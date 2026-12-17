@@ -67,13 +67,13 @@
         root-rows (filterv #(= [root-slot-id] (:target-path %)) bindings)
         selector-rows (filterv #(= [selector-slot-id] (:target-path %)) bindings)
         [root] root-rows
-        [selector] selector-rows]
+        [bound-selector] selector-rows]
     (when-not (and (= [carrier-id] (:parent-ids handler))
                    (static-ref? root-rows nil)
                    (static-ref? selector-rows resolution/root-resolver-id)
-                   (every? #(= ["ref" []] ((juxt :expression-kind :scope-path) %)) [root selector]))
+                   (every? #(= ["ref" []] ((juxt :expression-kind :scope-path) %)) [root bound-selector]))
       (reject! :root-binding))
-    {:root (:ref-fn-id root) :root-row root :selector-row selector}))
+    {:root (:ref-fn-id root) :root-row root :selector-row bound-selector}))
 
 
 (defn http-execution-view

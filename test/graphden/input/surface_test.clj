@@ -88,13 +88,13 @@
 
 
 (deftest renamed-record-member-preserves-the-whole-value-interface-test
-  (let [[owner root record person name alias] (repeatedly 6 random-uuid)
+  (let [[owner root record person name input-alias] (repeatedly 6 random-uuid)
         ctx (context/build-context
               {:fns {owner {:input-type-fn-id root}}
                :members {root [{:slot-id person :position 0}] record [{:slot-id name :position 0}]}
                :fields {person {:id person :name "person" :type-fn-id record :required true}
                         name {:id name :name "name" :type-fn-id (ids/primitive-fn-id :text) :required true}}
-               :bindings {alias {:id alias :fn-id owner :scope-path [] :target-path [person name]
+               :bindings {input-alias {:id input-alias :fn-id owner :scope-path [] :target-path [person name]
                                  :public-name "nickname" :value-present false}}})
         graph (analysis/analyze-effective-input ctx owner)
         public (:public-input graph)

@@ -1,5 +1,6 @@
 (ns graphden.input.offline-registry-semver
   "Lower the archived selector's original arguments and their name precedence."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
@@ -71,10 +72,10 @@
         [reads] (observed graph selector [{:versions version :spec requested}])
         [version-reader & extra] (marked reads version)
         spec-readers (marked reads requested)
-        [use output] (site version-reader)
-        [sort-call] use
+        [usage output] (site version-reader)
+        [sort-call] usage
         sort-owner (stored-site target [sort-call])
-        filter-owner (stored-site target use)
+        filter-owner (stored-site target usage)
         sort-native (ids/fn-id "core.hof" :sort-by)
         filter-native (ids/fn-id "core.hof" :filter)
         [constraint & others] (filter #(= constraint-fn (:ref-fn-id %)) (get-in target [:bindings filter-owner]))
@@ -82,18 +83,18 @@
         original-constraint (get-in graph [:binding-by-fn-slot [filter-owner original-port]])
         capture (ids/slot-id (ids/fn-id "app.registry" :_anon-9e620e2be119798a) :spec)
         spec-sites (into #{} (map :uses) spec-readers)]
-    (when (and version-reader (empty? extra) (= 2 (count use)) (= (count spec-readers) (count spec-sites) 4)
+    (when (and version-reader (empty? extra) (= 2 (count usage)) (= (count spec-readers) (count spec-sites) 4)
                (= [sort-native] (get-in target [:fns sort-owner :parent-ids]))
                (= [filter-native] (get-in target [:fns filter-owner :parent-ids]))
                (= (peek output) (ids/slot-id filter-owner :versions))
                (empty? others) (= (:id constraint) (:id original-constraint))
                (= ["ref" [] [(migration/derived-id :lexical-field (:id constraint))]]
                   ((juxt :expression-kind :scope-path :target-path) constraint))
-               (every? #(= (conj use (:id constraint)) (vec (take 3 %))) spec-sites)
+               (every? #(= (conj usage (:id constraint)) (vec (take 3 %))) spec-sites)
                (some #(= capture (:slot-id %)) spec-readers)
                (some #(= capture (:slot-id %)) (get-in target [:members (get-in target [:fns filter-owner :input-type-fn-id])])))
       (let [row (partial new-row selector)]
-        (into (aliases/empty-list-default-rows row use output versions) (aliases/optional-value-rows row use [capture] spec))))))
+        (into (aliases/empty-list-default-rows row usage output versions) (aliases/optional-value-rows row usage [capture] spec))))))
 
 
 (defn- priorities
@@ -118,9 +119,9 @@
                          (let [hits (filter (comp readers :reader) reads)]
                            (and (= readers (set (map :reader hits))) (= (count readers) (count hits))
                                 (every? (fn [{:keys [reader origin]}]
-                                          (let [first (choices reader)
-                                                second (if (= first :spec) :pkg-version :spec)
-                                                chosen (some #(when (contains? arguments %) %) [first second])]
+                                          (let [initial (choices reader)
+                                                bound-second (if (= initial :spec) :pkg-version :spec)
+                                                chosen (some #(when (contains? arguments %) %) [initial bound-second])]
                                             (if chosen
                                               (and (= :supplied (:kind origin))
                                                    (identical? (arguments chosen) (:value origin)))
@@ -202,13 +203,13 @@
   [source plan {:keys [graph latest cuts]}]
   (let [target (ordinary/index-target source plan)
         original (when graph (graph latest))
-        versions (group-by :fn-id (:fn-version source))
-        [birth & other] (versions selector)
-        [alias-birth & alias-other] (versions aliased)
+        row-versions (group-by :fn-id (:fn-version source))
+        [birth & other] (row-versions selector)
+        [alias-birth & alias-other] (row-versions aliased)
         owner (get-in target [:fns aliased])
         states (when (and original (pos-int? (:change-revision birth)))
                  (map graph (subseq cuts >= (:change-revision birth))))]
-    (if-let [rows (when (and original birth alias-birth (empty? other) (empty? alias-other)
+    (when-let [rows (when (and original birth alias-birth (empty? other) (empty? alias-other)
                              (= (:change-revision birth) (:change-revision alias-birth))
                              (uuid? (:change-id birth)) (= (:change-id birth) (:change-id alias-birth))
                              (= (:branch-id birth) (:branch-id alias-birth) (get-in source [:branch 0 :id]))
@@ -236,14 +237,14 @@
 (defn- reader-rebases
   [source target plan scope field]
   (let [writers (into #{} (map :id) (concat (:binding source) (:binding-list-item source)))
-        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        row-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         readers (keep (fn [{:keys [target-path scope-path] :as row}]
                         (when (and (= [field] target-path) (= "projection" (:expression-kind row)))
                           (when-let [scope (receiver-path scope-path scope)]
                             (assoc row :receiver-scope scope)))) (vals (:by-id target)))
         history-keys [:fn-id :target-path :scope-path :expression-kind :value-present :projection-path :projection-scope-path]]
     (when (every? (fn [{:keys [id receiver-scope projection-path] :as r}]
-                    (let [[version & later] (versions id)
+                    (let [[version & later] (row-versions id)
                           producer (when (seq receiver-scope) (stored-site target receiver-scope))]
                       (and (not (writers id)) (empty? later) version (nil? (:deleted-at version))
                            (= (mapv r history-keys) (mapv version history-keys))
@@ -303,24 +304,24 @@
   "Keep the alias selector's presence semantics at all of a call's readers."
   [source plan reader-sites]
   (let [target (ordinary/index-target source plan)
-        alias (ids/slot-id aliased :pkg-version)
+        input-alias (ids/slot-id aliased :pkg-version)
         archived (into #{} (map :id) (concat (:binding source) (:binding-list-item source)))
-        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        row-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         version-keys [:fn-id :scope-path :target-path :expression-kind :value-present :projection-path :projection-scope-path]
         calls (into #{} (comp (filter #(= aliased (:ref-fn-id %))) (map :id)) (vals (:by-id target)))
         candidates
         (keep (fn [{:keys [id fn-id scope-path target-path] :as row}]
                 (when (and (not (archived id)) (input-rows/default-source? row)
-                           (= [alias] (:projection-path row)) (= [] (:projection-scope-path row))
+                           (= [input-alias] (:projection-path row)) (= [] (:projection-scope-path row))
                            (false? (:value-present row))
                            (not-any? some? (map row [:value :ref-fn-id :resolver-fn-id :type-override-fn-id :required :terminal :public-name])))
                   (let [[cut & more] (keep-indexed (fn [i edge] (when (calls edge) (inc i))) scope-path)
-                        [version & later] (versions id)]
+                        [version & later] (row-versions id)]
                     (when (and cut (empty? more) version (empty? later) (nil? (:deleted-at version))
                                (= (mapv row version-keys) (mapv version version-keys)))
-                      (let [site [(subvec scope-path cut) target-path]]
-                        (when (reader-sites site)
-                          {:id id :call [fn-id (subvec scope-path 0 cut)] :site site}))))))
+                      (let [local-site [(subvec scope-path cut) target-path]]
+                        (when (reader-sites local-site)
+                          {:id id :call [fn-id (subvec scope-path 0 cut)] :site local-site}))))))
               (get-in plan [:additions :input-binding]))
         removals (into {} (mapcat (fn [[_ rows]]
                                     (when (= (zipmap reader-sites (repeat 1)) (frequencies (map :site rows)))

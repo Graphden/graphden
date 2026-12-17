@@ -35,17 +35,17 @@
   [{:keys [fn-map slot-map fn-slots-by-fn namespace-paths]} {:keys [native-ids prepared declarations]}]
   (let [prepared (rename/prepare-context
                    (update prepared :defs-by-name update-vals
-                           (fn [{:keys [namespace name] :as definition}]
+                           (fn [{:keys [name] ns-label :namespace :as definition}]
                              (cond-> definition
-                               (and (string? namespace) (simple-keyword? name))
-                               (assoc :fn-id (ids/fn-id namespace name))))))]
+                               (and (string? ns-label) (simple-keyword? name))
+                               (assoc :fn-id (ids/fn-id ns-label name))))))]
     (into {}
-          (keep (fn [{:keys [fn-id parent namespace] :as definition}]
+          (keep (fn [{:keys [fn-id parent] ns-label :namespace :as definition}]
                   (let [row (fn-map fn-id)
                         base (get-in prepared [:defs-by-name parent :fn-id])
                         members (fn-slots-by-fn fn-id)]
                     (when (and (native-ids base) (= [base] (:parent-ids row))
-                               (= namespace (namespace-paths (:namespace-id row))))
+                               (= ns-label (namespace-paths (:namespace-id row))))
                       (let [records {:slot (mapv #(assoc (slot-map (:slot-id %)) :kind :slot) members)
                                      :fn-slot (mapv #(assoc % :kind :fn-slot) members)}]
                         (when-let [links (not-empty (source/native-field-links prepared definition records))]
@@ -149,7 +149,7 @@
             links (declared-links graph domains)
             birth (update-vals (group-by :fn-id (:fn-version raw))
                                #(when (every? (comp pos-int? :change-revision) %)
-                                  (reduce min (map :change-revision %))))
+                                  (apply min (map :change-revision %))))
             context {:graph graph :branch (:id root) :versions (group-by (juxt :fn-id :slot-id)
                                                                          (concat (:binding raw) (:binding-version raw)))
                      :birth birth :last-birth @history}]
@@ -251,8 +251,8 @@
             context {:graph graph :native-ids native-ids :native-fields native-fields
                      :children children :occupied occupied}
             history (delay (revisions/reader-history source (into #{} (map :namespace) declarations)))
-            claims (with-schema #(into {} (keep (partial direct-writer-target context emitted history)) writers))
-            groups (group-by (fn [[id path]] [(:fn-id (emitted id)) path]) claims)
+            writer-claims (with-schema #(into {} (keep (partial direct-writer-target context emitted history)) writers))
+            groups (group-by (fn [[id path]] [(:fn-id (emitted id)) path]) writer-claims)
             relocated (into {} (keep (fn [[_ [one & more]]] (when (empty? more) one))) groups)
             move (fn [foreign row] (if-let [path (relocated (foreign row))] (assoc row :target-path path) row))]
         (-> plan

@@ -157,18 +157,18 @@
 
 
 (defn- projected-reader?
-  [rows ancestors target source]
+  [rows ancestor-ids target source]
   (loop [field target seen #{}]
     (or (= field source)
         (when-not (seen field)
-          (let [[projection & others] (mapcat #(rows [% field]) ancestors)]
+          (let [[projection & others] (mapcat #(rows [% field]) ancestor-ids)]
             (when (and projection (empty? others))
               (recur (first (:projection-path projection)) (conj seen field))))))))
 
 
 (defn- reader-field
   [{:keys [graph members projections bindings-by-id]} {:keys [fn-id slot-id item-id] :as reader}]
-  (let [ancestors (lookups/inheritance-chain* fn-id graph)
+  (let [ancestor-ids (lookups/inheritance-chain* fn-id graph)
         input-id (:id (migration/input-type-record {:id fn-id}))
         native-slots (when-not item-id (routes/native-reader-slots graph reader))]
     (when (contains? (members input-id) slot-id)
@@ -176,9 +176,9 @@
         (let [row (bindings-by-id item-id)]
           (when (and (= "projection" (:expression-kind row))
                      (= [] (:projection-scope-path row)) (= [slot-id] (:projection-path row))
-                     (some #{(:fn-id row)} ancestors))
+                     (some #{(:fn-id row)} ancestor-ids))
             #{slot-id}))
-        (when (and (seq native-slots) (every? #(projected-reader? projections ancestors % slot-id) native-slots))
+        (when (and (seq native-slots) (every? #(projected-reader? projections ancestor-ids % slot-id) native-slots))
           (conj native-slots slot-id))))))
 
 
@@ -383,12 +383,12 @@
 
 
 (defn- supplied-capture
-  [{:keys [parser-transport query-transport] :as layout} {:keys [origin reader]}]
+  [{local-parser-transport :parser-transport local-query-transport :query-transport :as layout} {:keys [origin reader]}]
   (when (and (uuid? (:value origin)) (empty? (:callbacks reader)))
     (let [source (:value origin)
           [address _ wrapper] (cond
-                                (= (:field parser-transport) source) [((:reader parser-transport) reader)]
-                                (= (:field query-transport) source) ((:reader query-transport) reader)
+                                (= (:field local-parser-transport) source) [((:reader local-parser-transport) reader)]
+                                (= (:field local-query-transport) source) ((:reader local-query-transport) reader)
                                 :else (when-let [fields (reader-field layout reader)]
                                         [[(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]]))]
       (when address (cond-> {:source source :address address} wrapper (assoc :wrapper wrapper))))))
@@ -400,7 +400,7 @@
     (let [owned? #(= writer (first (get-in % [:reader :uses])))
           reads (filter owned? (:reads index))
           captures
-          (mapv (fn [{:keys [origin reader] :as read}]
+          (mapv (fn [{:keys [origin reader] :as input-read}]
                   (if (forwarded? (:owner index) reader)
                     {}
                     (case (:kind origin)
@@ -409,7 +409,7 @@
                                 (and (empty? (:uses origin)) (empty? (:callbacks origin))
                                      (not= writer (:binding-id origin)))
                                 {:writer (:binding-id origin)})
-                      :supplied (supplied-capture layout read)
+                      :supplied (supplied-capture layout input-read)
                       :positional (when (or (= writer (peek (:edge origin))) (contains? edges (:edge origin))) {})
                       nil)))
                 reads)]
@@ -420,13 +420,13 @@
                             (map (fn [[name field]] [field name]))
                             (into {}))
               needed (select-keys implicit borrowed)
-              outside (filter (fn [{:keys [origin] :as read}]
-                                (and (not (owned? read)) (= :supplied (:kind origin)) (needed (:value origin))))
+              outside (filter (fn [{:keys [origin] :as input-read}]
+                                (and (not (owned? input-read)) (= :supplied (:kind origin)) (needed (:value origin))))
                               (:reads index))
               ;; A shared projection must leave every sibling reader absent when the caller omits the input.
-              shared (into [] (map (fn [{:keys [reader] :as read}]
+              shared (into [] (map (fn [{:keys [reader] :as input-read}]
                                      (when (and (:complete? original) ((:absent-readers original) reader))
-                                       (if (forwarded? (:owner index) reader) {} (supplied-capture layout read)))))
+                                       (if (forwarded? (:owner index) reader) {} (supplied-capture layout input-read)))))
                            outside)
               shared-public (into #{} (filter :source) shared)
               all-public (into public shared-public)]
@@ -488,12 +488,12 @@
 
 (defn- historical-identity
   [row versions]
-  (let [keys [:fn-id :slot-id :ref-fn-id :type-override-fn-id :value-present :list-append :list-closed]
-        identity (select-keys row keys)
+  (let [field-keys [:fn-id :slot-id :ref-fn-id :type-override-fn-id :value-present :list-append :list-closed]
+        entity-id (select-keys row field-keys)
         stamps (map :change-revision versions)]
     (when (and (seq versions) (every? pos-int? stamps)
-               (every? #(and (= identity (select-keys % keys)) (nil? (:deleted-at %))) versions))
-      (reduce min stamps))))
+               (every? #(and (= entity-id (select-keys % field-keys)) (nil? (:deleted-at %))) versions))
+      (apply min stamps))))
 
 
 (defn list-uses
@@ -519,19 +519,19 @@
 
 (defn replay-address
   "Expand original list-item occurrences to the constructor and operand UUID path."
-  [list-uses [uses fields]]
-  [(into [] (mapcat #(get-in list-uses [% :path] [%])) uses) fields])
+  [list-readers [uses fields]]
+  [(into [] (mapcat #(get-in list-readers [% :path] [%])) uses) fields])
 
 
 (defn- forwarded-readers
-  [list-uses forwards]
+  [list-readers forwards]
   (let [by-address (group-by (comp (juxt :scope-path :target-path) :row)
                              (filter #(and (:receiver %) (seq (:steps %))) forwards))]
     (if (empty? by-address)
       (constantly false)
       (fn [owner {:keys [fn-id uses slot-id callbacks item-id]}]
         (when (and (seq uses) (empty? callbacks) (nil? item-id))
-          (let [[claim & others] (filter #((:owners %) owner) (by-address (replay-address list-uses [uses [slot-id]])))]
+          (let [[claim & others] (filter #((:owners %) owner) (by-address (replay-address list-readers [uses [slot-id]])))]
             (and claim (empty? others) (= fn-id (:ref-fn-id (peek (:steps claim)))))))))))
 
 
@@ -558,7 +558,7 @@
 
 
 (defn- stable-path?
-  [{:keys [graph bindings-by-id versions versions-by-field root-branch migrated-lists list-uses]} binding
+  [{:keys [graph bindings-by-id versions versions-by-field root-branch migrated-lists] list-readers :list-uses} binding
    [uses _ reader fields] dependencies]
   (let [writer-versions (versions (:id binding))
         birth (historical-identity binding writer-versions)]
@@ -572,7 +572,7 @@
                          slot-id fields
                          version (versions-by-field [ancestor slot-id])]
                      version))
-         (every? #(<= (get-in list-uses [% :revision] 0) birth) uses)
+         (every? #(<= (get-in list-readers [% :revision] 0) birth) uses)
          (every? (fn [id]
                    (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
                          history (versions id)
@@ -581,7 +581,7 @@
                      (and first-revision (<= first-revision birth)
                           (some #(and (= root-branch (:branch-id %)) (= first-revision (:change-revision %))) history)
                           (every? #(= id (:binding-id %)) (versions-by-field [fn-id slot-id])))))
-                 (into dependencies (mapcat #(if-let [path (get-in list-uses [% :path])] (pop path) [%])) uses)))))
+                 (into dependencies (mapcat #(if-let [path (get-in list-readers [% :path])] (pop path) [%])) uses)))))
 
 
 (def ^:private version-stamp-keys
@@ -592,8 +592,8 @@
   [bindings found]
   (->> found
        (mapcat (fn [[writer {:keys [public shared-public]}]]
-                 (for [{:keys [source address] :as read} (into public shared-public)]
-                   {:writer writer :read read :source source :shared? (contains? shared-public read)
+                 (for [{:keys [source address] :as input-read} (into public shared-public)]
+                   {:writer writer :read input-read :source source :shared? (contains? shared-public input-read)
                     :target [(:fn-id (bindings writer)) (public-bindings/capture-address found address)]})))
        (group-by :target)
        vals))
@@ -623,12 +623,12 @@
   "Identify the child's one writer supplying the same original optional reader."
   [layout context scoped-rows child-index child public implicit needed]
   (let [[field & more-fields] implicit
-        [{:keys [address] :as read} & other-reads] public
+        [{:keys [address] :as input-read} & other-reads] public
         [id & other-writers] (:captures needed)
         raw (get-in context [:bindings-by-id id])
         lineage (set (lookups/inheritance-chain* child (:graph context)))]
-    (when (and field (empty? more-fields) read (empty? other-reads) id (empty? other-writers)
-               (= field (:source read) (:slot-id raw)) (= child (:fn-id raw))
+    (when (and field (empty? more-fields) input-read (empty? other-reads) id (empty? other-writers)
+               (= field (:source input-read) (:slot-id raw)) (= child (:fn-id raw))
                (= #{address} (reader-addresses layout child-index raw))
                (empty? (:public needed)) (empty? (:shared-public needed)) (empty? (:implicit needed))
                (not-any? (fn [row]
@@ -646,17 +646,17 @@
                (every? #(contains? branch-ids (:branch-id %)) (:binding-version source)))
       (let [scoped-rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) scoped-rows)
-            list-uses (list-uses source emitted migrated-lists (:id root))
-            forwarded? (forwarded-readers list-uses forwards)
+            list-readers (list-uses source emitted migrated-lists (:id root))
+            forwarded? (forwarded-readers list-readers forwards)
             forwarded-writers (into #{} (keep (fn [{:keys [receiver steps]}]
                                                 (when receiver (:id (first steps))))) forwards)
             graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
-            parser-transport (parser-transport source graph emitted list-uses plan)
-            query-transport (query-transport source graph emitted list-uses domains plan)
+            local-parser-transport (parser-transport source graph emitted list-readers plan)
+            local-query-transport (query-transport source graph emitted list-readers domains plan)
             candidates (set (map :fn-id writers))
-            descendants (reduce (fn [owners {:keys [id]}]
+            descendant-ids (reduce (fn [owners {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           owners (filter candidates (lookups/inheritance-chain* id graph))))
                                 {} (:fn source))
@@ -671,7 +671,7 @@
                                       :retry-literal-trace? (#{:budget :sparse-callback-presence}
                                                              (some-> index :answers ::routes/origins :error ex-data :reason))
                                       :allow-lexical-callbacks? true
-                                      :list-uses list-uses
+                                      :list-uses list-readers
                                       :captured-writers (captured-writers index forwarded?)
                                       :position-reads (position-reads index)))))
             descendant-index (memoize (fn [owner binding]
@@ -695,22 +695,22 @@
                                     (if (and request (not (contains? implicit :request))
                                              (not-any? #(= "request" (:name (fields %))) owned))
                                       (cond
-                                        (and query-transport (not (owned (:field query-transport)))
-                                             (complete-query-request? graph id query-transport))
-                                        (assoc implicit :request (:field query-transport))
-                                        (and parser-transport (not (owned (:field parser-transport))))
-                                        (assoc implicit :request (:field parser-transport))
+                                        (and local-query-transport (not (owned (:field local-query-transport)))
+                                             (complete-query-request? graph id local-query-transport))
+                                        (assoc implicit :request (:field local-query-transport))
+                                        (and local-parser-transport (not (owned (:field local-parser-transport))))
+                                        (assoc implicit :request (:field local-parser-transport))
                                         :else implicit)
                                       implicit)))))
             function-birth (update-vals (group-by :fn-id (:fn-version source))
                                         #(when (every? (comp pos-int? :change-revision) %)
-                                           (reduce min (map :change-revision %))))
+                                           (apply min (map :change-revision %))))
             layout {:parsed-proof (when prepared
                                     (parsed-captures/reader-proof
                                       (assoc prepared :graphden.input.source-legacy-readers/frozen-roots
                                              (:by-id @registry/*rich-types-override*))
                                       reader-history))
-                    :graph graph :parser-transport parser-transport :query-transport query-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
+                    :graph graph :parser-transport local-parser-transport :query-transport local-query-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
                     :forwarded-writers forwarded-writers
                     :occupied (into #{} (keep #(when (and (empty? (:scope-path %)) (= 1 (count (:target-path %))))
                                                  [(:fn-id %) (first (:target-path %))])) scoped-rows)
@@ -731,7 +731,7 @@
             context {:graph graph :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
                      :versions versions
                      :versions-by-field (group-by (juxt :fn-id :slot-id) (:binding-version source))
-                     :root-branch (:id root) :migrated-lists migrated-lists :list-uses list-uses}]
+                     :root-branch (:id root) :migrated-lists migrated-lists :list-uses list-readers}]
         (complete-public-claims
           (into {}
                 (keep (fn [{:keys [id fn-id] :as binding}]
@@ -740,7 +740,7 @@
                             (when-let [{:keys [dependencies captures public shared-public implicit]}
                                        (bindings-needed layout producer origin-index supplied-index fn-id binding)]
                               (when-let [addresses (reader-addresses layout origin-index binding)]
-                                (let [inheritors (for [child (remove #{fn-id} (descendants fn-id))
+                                (let [inheritors (for [child (remove #{fn-id} (descendant-ids fn-id))
                                                        :let [child-index (descendant-index child binding)
                                                              needed (bindings-needed layout producer child-index supplied-index child binding)]]
                                                    (when (descendant-readers-match? layout child-index binding addresses)
@@ -770,12 +770,12 @@
                                                                      (stable-path? context binding (:original-address wrapper) #{})))))
                                                      (into public shared-public))
                                              (every? some? inheritors))
-                                    [id {:paths (vec (sort (into #{} (map #(replay-address list-uses (subvec % 0 2))) addresses)))
+                                    [id {:paths (vec (sort (into #{} (map #(replay-address list-readers (subvec % 0 2))) addresses)))
                                          :captures (into captures (filter cross-references) dependencies)
                                          :implicit implicit
                                          :bound-inputs (into {} (filter vector?) inheritors)
-                                         :public (into #{} (map #(update % :address (partial replay-address list-uses))) public)
-                                         :shared-public (into #{} (map #(update % :address (partial replay-address list-uses))) shared-public)}])))))
+                                         :public (into #{} (map #(update % :address (partial replay-address list-readers))) public)
+                                         :shared-public (into #{} (map #(update % :address (partial replay-address list-readers))) shared-public)}])))))
                           (catch clojure.lang.ExceptionInfo _ nil))))
                 writers)
           cross-references context scoped-rows)))))
@@ -791,8 +791,8 @@
     (seed/assert-callable-returns! expanded (seed/seed! expanded))
     (swap! registry/*rich-types-override* update :by-id
            (fn [signatures]
-             (reduce (fn [result {:keys [namespace name] :as definition}]
-                       (let [id (ids/fn-id namespace name)]
+             (reduce (fn [result {:keys [name] ns-label :namespace :as definition}]
+                       (let [id (ids/fn-id ns-label name)]
                          (if-let [signature (result id)]
                            (assoc result id (callbacks/annotate-signature signature definition))
                            result)))
@@ -868,8 +868,8 @@
                  :fn-slot [(own member)]
                  :fn-slot-version (mapv #(stamped-row member :fn-slot-id %) versions)
                  :input-binding (mapv own reads)
-                 :input-binding-version (vec (for [read reads version versions]
-                                               (stamped-row read :input-binding-id version)))}}))
+                 :input-binding-version (vec (for [input-read reads version versions]
+                                               (stamped-row input-read :input-binding-id version)))}}))
 
 
 (defn- implicit-members
@@ -901,8 +901,8 @@
             (let [emitted (if (some :shared? claims)
                             [(first (sort-by (juxt :shared? :writer (comp :address :read)) claims))]
                             claims)]
-              (reduce (fn [reads {:keys [writer read]}]
-                        (update reads writer (fnil conj []) read))
+              (reduce (fn [reads {:keys [writer] input-read :read}]
+                        (update reads writer (fnil conj []) input-read))
                       reads emitted)))
           {} (public-claims bindings found)))
 

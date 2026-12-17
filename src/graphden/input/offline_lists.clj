@@ -125,11 +125,11 @@
 
 
 (defn- retain-reference-types
-  [context fragment binding items]
+  [context local-fragment binding items]
   (if-let [types (not-empty (immutable-reference-types context binding items))]
-    (update fragment :items #(mapv (fn [item]
+    (update local-fragment :items #(mapv (fn [item]
                                      (if-let [type (types (:id item))] (assoc item :type type) item)) %))
-    fragment))
+    local-fragment))
 
 
 (defn- chain-history
@@ -138,12 +138,12 @@
     (when-not (and (every? #(and (= root-branch (:branch-id %))
                                  (uuid? (:change-id %)) (pos-int? (:change-revision %))) births)
                    (apply <= (map :change-revision births))
-                   (every? (fn [[fragment birth]]
+                   (every? (fn [[local-fragment birth]]
                              (every? (fn [{:keys [id]}]
                                        (= (select-keys birth [:branch-id :change-id :change-revision])
                                           (select-keys (earliest (item-versions id))
                                                        [:branch-id :change-id :change-revision])))
-                                     (:items fragment)))
+                                     (:items local-fragment)))
                            (map vector chain births)))
       (reject! :list-constructor-history-required (:binding-id (peek chain))))))
 
@@ -196,10 +196,10 @@
           ports (memoize (partial resolved-ports graph))
           prepared (some-> (:prepared contracts)
                            (update :defs-by-name update-vals
-                                   (fn [{:keys [fn-id namespace name] :as definition}]
+                                   (fn [{:keys [fn-id name] ns-label :namespace :as definition}]
                                      (cond-> definition
-                                       (and (nil? fn-id) (string? namespace) (simple-keyword? name))
-                                       (assoc :fn-id (ids/fn-id namespace name))))))
+                                       (and (nil? fn-id) (string? ns-label) (simple-keyword? name))
+                                       (assoc :fn-id (ids/fn-id ns-label name))))))
           authored-context {:definitions (into {} (map (juxt :fn-id identity)) (:declarations contracts))
                             :prepared prepared :graph graph :namespaces (ns-path/path-map (:ns source))
                             :item-versions item-versions :binding-versions binding-versions

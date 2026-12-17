@@ -117,8 +117,8 @@
 
 
 (defn- moves
-  [uses proposal]
-  (let [ports (into {} (map (juxt (juxt :scope-path :target-path) :projection-path)) (mapcat :rows proposal))]
+  [uses local-proposal]
+  (let [ports (into {} (map (juxt (juxt :scope-path :target-path) :projection-path)) (mapcat :rows local-proposal))]
     (vec (for [[row n] uses
                :let [via (:scope-path row)
                      dest (ports [(subvec via n) (:target-path row)])]
@@ -405,12 +405,12 @@
                                    (every? (fn [id]
                                              (let [v (one (versions id))]
                                                (and (= latest (:change-revision v)) (nil? (:deleted-at v))))) ids)))
-                      (let [moves (closed-child-moves idx (graph latest) uses original trusted owner)
-                            candidate (reduce relocate prior moves)
+                      (let [local-moves (closed-child-moves idx (graph latest) uses original trusted owner)
+                            candidate (reduce relocate prior local-moves)
                             current (ordinary/index-target source candidate)
                             a (:analysis (compile/compile-stored (view/collect-frozen owner current) owner trusted))]
                         (prove! (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields]))))
-                        (doseq [[_ row] moves]
+                        (doseq [[_ row] local-moves]
                           (prove! (= row (get-in current [:by-id (:id row)])))
                           (inputs/validate-row! (assoc current :bindings (:by-id current)) row))
                         (update candidate :exceptions

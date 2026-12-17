@@ -169,8 +169,8 @@
                          (every? (fn [[scope path]]
                                    (loop [at [[owner scope] path] seen #{}]
                                      (or (= at origin)
-                                         (when-let [next (and (not (seen at)) (source at))]
-                                           (recur next (conj seen at)))))) readers)))
+                                         (when-let [following (and (not (seen at)) (source at))]
+                                           (recur following (conj seen at)))))) readers)))
                      paths))))
     owners))
 

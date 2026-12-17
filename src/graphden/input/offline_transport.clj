@@ -262,7 +262,7 @@
   [{:keys [uses fields emitted by-owner] :as context} plan history writer]
   (let [paths (supplied-reads history uses cache-wrap :base-handler 2)
         slot call-handler-slot
-        destination (fn [[scope path]]
+        local-destination (fn [[scope path]]
                       (let [parent (pop scope)
                             inlet (some #(when (and (= "projection" (:expression-kind %))
                                                     (= [(peek scope)] (:scope-path %))
@@ -287,7 +287,7 @@
                       {:id (migration/derived-id :archived-transport-reader (:id writer) scope path)
                        :fn-id cache-wrap :scope-path scope :target-path path :expression-kind "projection"
                        :projection-scope-path [] :projection-path [handler-slot] :value-present false})
-                    (sort (map destination paths)))
+                    (sort (map local-destination paths)))
        :verified {:field :base-handler :slot-id handler-slot :readers paths}})))
 
 
@@ -404,9 +404,9 @@
                                                    (mapv #(scoped/replay-address (:uses context) [(:uses %) [(:slot-id %)]])
                                                          (sites (:id writer))))) others))]
               (if (groups encoder)
-                (when-let [{:keys [claim] verified-handler :verified} (encoder-handler context history writers)]
+                (when-let [{writer-claim :claim verified-handler :verified} (encoder-handler context history writers)]
                   (let [verified (update verified wrapper conj verified-handler)]
-                    (ordinary/install-group source moved (conj claims claim)
+                    (ordinary/install-group source moved (conj claims writer-claim)
                                             (partial checked? trusted (assoc verified fresh (verified wrapper))))))
                 (if-let [relay-fn (cond (groups store) relay-request (groups cache-wrap) relay-handler)]
                   (when-let [relay (relay-fn context moved history (first writers))]

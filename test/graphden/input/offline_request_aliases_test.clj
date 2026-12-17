@@ -37,13 +37,13 @@
 (deftest request-lookup-keeps-the-archived-key-order
   (let [[parent edge callee owner via target projection] (repeatedly 7 random-uuid)
         id (migration/derived-id :callback-envelope-lookup owner [edge via] [target])
-        selector {:fn-id owner :id id :ref-fn-id callback/selector-id :scope-path [edge via] :target-path [target]}
+        selection {:fn-id owner :id id :ref-fn-id callback/selector-id :scope-path [edge via] :target-path [target]}
         row {:id projection :scope-path [via] :target-path [target]}
         declaration {:id owner :constraint (callback/declaration (random-uuid) parent (random-uuid) #{id} {})}
         preferred ["keyword" "request"]
         secondary ["uuid" (str target)]
         packed #(callback/pack declaration [[(str id) %1 %2 nil]])
-        proof #(#'aliases/replacements {:fns {owner %} :by-id {edge {:id edge :ref-fn-id callee} id selector}}
+        proof #(#'aliases/replacements {:fns {owner %} :by-id {edge {:id edge :ref-fn-id callee} id selection}}
                                        #{callee} [row])]
     (is (= {owner {id projection}} (proof (packed preferred secondary))))
     (is (thrown? clojure.lang.ExceptionInfo (proof (packed secondary preferred))))))

@@ -101,8 +101,8 @@
   "Restore independently verified children annotations on direct hiccup wrappers.
    Card and form are checked together with the contact page."
   [source plan target index trusted prepared all-targets?]
-  (let [components (for [{component :name :keys [namespace parent args]} (:fn-defs prepared)
-                         :when (and (= "web.components" namespace) (= :hiccup parent)
+  (let [components (for [{component :name :keys [parent args] ns-label :namespace} (:fn-defs prepared)
+                         :when (and (= "web.components" ns-label) (= :hiccup parent)
                                     (= :children (get-in args [:children :as]))
                                     (not (#{:card :form} component)))]
                      component)

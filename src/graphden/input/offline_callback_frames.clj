@@ -48,10 +48,10 @@
 
 (defn- represented?
   [abi [edge uses callbacks] reads]
-  (let [{:keys [parameters routes] :as signature} (abi edge)
+  (let [{:keys [parameters routes] :as local-signature} (abi edge)
         path (conj uses (peek edge))
         stack (conj callbacks edge)]
-    (and signature (= (set parameters) (into #{} (map #(get-in % [:origin :parameter])) reads))
+    (and local-signature (= (set parameters) (into #{} (map #(get-in % [:origin :parameter])) reads))
          (every? (fn [{:keys [reader origin]}]
                    (and (= (:parameter origin) (routes (:slot-id reader)))
                         (prefix? path (:uses reader)) (prefix? stack (:callbacks reader)))) reads))))

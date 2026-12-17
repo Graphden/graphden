@@ -2,8 +2,8 @@
   "Share the candidate snapshot and preserve the per-row callback item."
   (:require
     [graphden.input.offline-input-changes :as changes]
-    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-mounted-inputs :as mounted]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as public]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.source-env-routes :as routes]
@@ -45,10 +45,10 @@
 (defn- proposal
   [idx graph _ original _]
   (let [input (get-in idx [:fns predicate :input-type-fn-id])
-        read (fn [k] (one (original #(:readers (routes/supplied-reader-ownership graph predicate k)))))
-        snapshot (read :snapshot)
-        item (read :item)
-        allowed (read :allowed-effects)
+        input-read (fn [k] (one (original #(:readers (routes/supplied-reader-ownership graph predicate k)))))
+        snapshot (input-read :snapshot)
+        item (input-read :item)
+        allowed (input-read :allowed-effects)
         via (:uses snapshot)
         callers (get (public/callers idx #{predicate}) predicate)
         [row n] (one (filter #(= [(:slot-id snapshot)] (:target-path (first %))) callers))

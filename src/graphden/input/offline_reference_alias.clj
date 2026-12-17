@@ -9,7 +9,7 @@
 
 
 (defn- same-use?
-  [graph compact owner {:keys [field alias target-id reference-binding-id occupied-address reader-address]}]
+  [graph compact owner {:keys [field target-id reference-binding-id occupied-address reader-address] input-alias :alias}]
   (let [before (alias/reader-state graph owner target-id)
         after (alias/reader-state compact owner target-id)
         occupied (first (second occupied-address))
@@ -17,9 +17,9 @@
         [edge & more] (filter #(= occupied (:slot-id %)) (:arguments before))
         [reader & other] (remove #(= :value (:kind %)) (:callee-arguments before))]
     (and edge (empty? more) (= reference-binding-id (:id (::bindings/origin (meta edge))))
-         (= [:ref target-id field alias] ((juxt :kind :ref-id :base-name :ext-name) edge))
+         (= [:ref target-id field input-alias] ((juxt :kind :ref-id :base-name :ext-name) edge))
          (not (:is-fn edge)) (not (:produces-callable? edge))
-         (empty? other) (= :free (:kind reader)) (= alias (:ext-name reader))
+         (empty? other) (= :free (:kind reader)) (= input-alias (:ext-name reader))
          (= inner (lookups/effective-reader-slot-id target-id (:slot-id reader) graph))
          (alias/same-readers? before after edge field))))
 
@@ -39,7 +39,7 @@
   [versions]
   (let [revisions (map :change-revision versions)]
     (when (and (seq revisions) (every? pos-int? revisions))
-      (reduce min revisions))))
+      (apply min revisions))))
 
 
 (defn- claim
@@ -65,14 +65,14 @@
                       (mapv alias-slot [:id :name :source-slot-id :type-fn-id :required]))
                    (= (mapv member [:id :fn-id :slot-id :position :input-default])
                       (mapv membership [:id :fn-id :slot-id :position :input-default])))
-          (let [descendants (into #{} (filter #(some #{owner} (lookups/inheritance-chain* % graph))) (keys (:fn-map graph)))
+          (let [descendant-ids (into #{} (filter #(some #{owner} (lookups/inheritance-chain* % graph))) (keys (:fn-map graph)))
                 compact (lookups/build-lookups
                           {:fns (:fn raw) :bindings (:binding raw) :list-items (:binding-list-item raw)
                            :slots (remove #(= slot (:id %)) (:slot raw))
                            :fn-slots (remove #(= (:id member) (:id %)) (:fn-slot raw))})
                 target-lineage (lookups/inheritance-chain* target-id graph)
                 fn-births (group-by :fn-id (:fn-version raw))]
-            (when (and (not (item-read? raw descendants field))
+            (when (and (not (item-read? raw descendant-ids field))
                        (every?
                          (fn [id]
                            (let [fn-birth (birth-revision (fn-births id))
@@ -80,7 +80,7 @@
                              (and cutoff (every? #(<= (histories % Long/MAX_VALUE) cutoff)
                                                  (concat target-lineage (lookups/inheritance-chain* id graph)))
                                   (same-use? graph compact id proof))))
-                         descendants))
+                         descendant-ids))
               {:membership-id (:id member) :alias-id slot
                :reader-address reader-address :occupied-address occupied-address})))))))
 

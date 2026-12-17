@@ -65,9 +65,9 @@
 (defn- optional-encoder-input?
   [analysis expressions [scope :as address] expected]
   (let [data [scope [(ids/slot-id encode-id :data)]]
-        read (expressions data)]
-    (and (= :read (:op read)) (:nil-when-absent? read)
-         (or (= data address) (= address (:source read)))
+        input-read (expressions data)]
+    (and (= :read (:op input-read)) (:nil-when-absent? input-read)
+         (or (= data address) (= address (:source input-read)))
          (encoder-input? analysis address expected))))
 
 
@@ -194,14 +194,14 @@
 
 (defn- decoder-consumer?
   [analysis scopes [scope path]]
-  (let [{:keys [name namespace args return effects]} (get-in scopes [scope :root-entry])]
-    (and (or (and (= namespace "core.logic") (#{:nil? :some? :equal? :coalesce} name))
-             (and (= namespace "core.strings") (= :pr-str name))
-             (and (= namespace "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?
+  (let [{:keys [name args return effects] ns-label :namespace} (get-in scopes [scope :root-entry])]
+    (and (or (and (= ns-label "core.logic") (#{:nil? :some? :equal? :coalesce} name))
+             (and (= ns-label "core.strings") (= :pr-str name))
+             (and (= ns-label "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?
                                               :closed-enum-of :fn-type-bound-effects} name)))
          (= #{} effects)
          (some #{path} (vals (get-in scopes [scope :argument-paths])))
-         (domain/native? analysis scopes scope (ids/fn-id namespace name) args return #{}))))
+         (domain/native? analysis scopes scope (ids/fn-id ns-label name) args return #{}))))
 
 
 (defn optional-read-type

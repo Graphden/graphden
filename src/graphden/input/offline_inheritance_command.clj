@@ -7,9 +7,9 @@
     [graphden.input.offline-reader-paths :as paths :refer [prove! one alias-source slot local-row original-reads project]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
-    [graphden.input.stored-route-scopes :as partitions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.stored-route-scopes :as partitions]
     [graphden.packages.records.ids :as ids]
     [graphden.versioning.storage.input :as inputs]))
 
@@ -206,13 +206,13 @@
                 (original #(:readers (routes/supplied-reader-ownership graph pair-value k))))
         key-reads (sites :item)
         body (one (sites :body))
-        address (get-in analysis [:public-input :routes [:wire-value :coll :body] :address])]
+        input-address (get-in analysis [:public-input :routes [:wire-value :coll :body] :address])]
     (and (inherited-uuid? idx graph pair-value analysis)
          (= [:item :wire-value] (mapv :name (get-in analysis [:public-input :root :fields])))
          (= 2 (count key-reads))
          (= #{[[pair-value []] [(slot idx pair-value "item")]]}
             (set (map (partial paths/terminal links uses pair-value) key-reads)))
-         (= address (paths/terminal links uses pair-value body)))))
+         (= input-address (paths/terminal links uses pair-value body)))))
 
 
 (defn verify-item

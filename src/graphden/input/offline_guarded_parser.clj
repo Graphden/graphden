@@ -52,11 +52,11 @@
     (ids/fn-id "core.logic" :const)
     (let [row (arg g target :value)] (and (bindings/value-binding? row) (false? (:ok (:value row)))))
     (ids/fn-id "core.collections" :zipmap)
-    (let [keys (items g target :keys) values (items g target :vals)
-          names (mapv :value keys) tag (.indexOf names :ok)]
-      (and (seq keys) (= (count keys) (count values))
-           (every? #(and (nil? (:ref-fn-id %)) (keyword? (:value %))) keys)
-           (= (count keys) (count (set names))) (<= 0 tag)
+    (let [field-keys (items g target :keys) values (items g target :vals)
+          names (mapv :value field-keys) tag (.indexOf names :ok)]
+      (and (seq field-keys) (= (count field-keys) (count values))
+           (every? #(and (nil? (:ref-fn-id %)) (keyword? (:value %))) field-keys)
+           (= (count field-keys) (count (set names))) (<= 0 tag)
            (item-literal? (nth values tag) false)))
     false))
 
@@ -141,13 +141,13 @@
     (let [binding (port analysis owner path :value)]
       (and (= :literal (get-in binding [:reference :mode])) (false? (get-in binding [:expression :value :ok]))))
     (ids/fn-id "core.collections" :zipmap)
-    (let [[_ keys] (list-ports analysis owner path :keys)
-          [_ vals] (list-ports analysis owner path :vals)
-          names (mapv #(get-in % [:expression :value]) keys)
+    (let [[_ field-keys] (list-ports analysis owner path :keys)
+          [_ field-values] (list-ports analysis owner path :vals)
+          names (mapv #(get-in % [:expression :value]) field-keys)
           index (.indexOf names :ok)]
-      (and (seq keys) (= (count keys) (count vals) (count (set names)))
-           (every? keyword? names) (every? true? (map checked-literal? keys names))
-           (<= 0 index) (checked-literal? (nth vals index) false)))
+      (and (seq field-keys) (= (count field-keys) (count field-values) (count (set names)))
+           (every? keyword? names) (every? true? (map checked-literal? field-keys names))
+           (<= 0 index) (checked-literal? (nth field-values index) false)))
     false))
 
 
@@ -250,14 +250,14 @@
 (defn- failure-tag-input
   [analysis root path]
   (let [test (child analysis path (port analysis root path :test) :value)
-        get (child analysis test (port analysis root test :a) :value)]
+        lookup-value (child analysis test (port analysis root test :a) :value)]
     (when (and (= (ids/fn-id "core.logic" :if) (native analysis path))
                (= (ids/fn-id "core.logic" :equal?) (native analysis test))
-               (= (ids/fn-id "core.collections" :get) (native analysis get))
+               (= (ids/fn-id "core.collections" :get) (native analysis lookup-value))
                (checked-literal? (port analysis root test :b) false)
-               (checked-literal? (port analysis root get :key) :ok)
-               (checked-literal? (port analysis root get :default) nil))
-      (original-value analysis (:address (port analysis root get :coll))))))
+               (checked-literal? (port analysis root lookup-value :key) :ok)
+               (checked-literal? (port analysis root lookup-value :default) nil))
+      (original-value analysis (:address (port analysis root lookup-value :coll))))))
 
 
 (defn- preserved-map-input
@@ -265,9 +265,9 @@
   (let [source (original-value analysis (:address (port analysis root path :map)))
         [scope] source
         binding (get-in analysis [:scopes (second scope) :bindings source])
-        identity (child analysis (second scope) binding :value)]
-    (if (= (ids/fn-id "core.logic" :const) (native analysis identity))
-      (original-value analysis (:address (port analysis root identity :value)))
+        entity-id (child analysis (second scope) binding :value)]
+    (if (= (ids/fn-id "core.logic" :const) (native analysis entity-id))
+      (original-value analysis (:address (port analysis root entity-id :value)))
       source)))
 
 

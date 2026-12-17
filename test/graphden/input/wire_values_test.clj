@@ -33,9 +33,9 @@
            (get-in (structured/project-analysis graph true) [:fields 0 :scalar-input-modes])))
     (doseq [expected ["false" "" "null" ":delete" :delete :http/delete nil]]
       (let [literal (wire/encode-literal expected)
-            send (fn [body] (request/read-json-body {:body (json/generate-string body)}))
-            args (:args (send {:args {:method literal :other ["keyword" nil "ordinary"]}}))
-            command (assoc (send {:value literal}) :fn-id owner :path [:method])
+            send-request (fn [body] (request/read-json-body {:body (json/generate-string body)}))
+            args (:args (send-request {:args {:method literal :other ["keyword" nil "ordinary"]}}))
+            command (assoc (send-request {:value literal}) :fn-id owner :path [:method])
             saved (bind/checked-row {} context command binding-id)]
         (is (:value-present saved))
         (is (= expected (:value saved) (:method (wire/decode-arguments paths args))))

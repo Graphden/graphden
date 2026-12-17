@@ -1160,9 +1160,9 @@
         actual (get-in binding [:reference :actual-type])
         cell (expressions address)
         port [scope [(ids/slot-id filter-id :coll)]]
-        alias (expressions port)]
+        input-alias (expressions port)]
     (when (and (or (= address port)
-                   (and (= :read (:op alias)) (= address (:source alias)) (= expected (:type alias))
+                   (and (= :read (:op input-alias)) (= address (:source input-alias)) (= expected (:type input-alias))
                         (= {:kind :projection :scope scope :path path}
                            (get-in analysis [:scopes (second scope) :bindings port :expression]))))
                (= (:type cell) (:expected-type binding))

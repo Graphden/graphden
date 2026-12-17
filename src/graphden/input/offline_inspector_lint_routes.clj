@@ -105,10 +105,10 @@
 
 
 (defn- version
-  [stamp fk row]
-  (merge (select-keys stamp stamp-keys)
+  [revision-stamp fk row]
+  (merge (select-keys revision-stamp stamp-keys)
          (dissoc row :namespace-id :parent-ids :org-id)
-         {fk (:id row) :id (migration/derived-id :archived-lint-version fk (:id row) (:id stamp))}))
+         {fk (:id row) :id (migration/derived-id :archived-lint-version fk (:id row) (:id revision-stamp))}))
 
 
 (defn- check-declarations
@@ -255,12 +255,12 @@
         paths (fn [binding]
                 (into {} (keep (fn [k] (when (some #{id} (k binding)) [k (rebase (k binding))])))
                       [:scope-path :projection-scope-path]))
-        descendants (into {} (keep (fn [binding]
+        descendant-ids (into {} (keep (fn [binding]
                                      (when-let [changed (not-empty (paths binding))]
                                        [(:id binding) changed]))) (vals (:by-id index)))]
     (require-proof! (and (= [owner [field] "ref"] ((juxt :fn-id :target-path :expression-kind) row))
                          (nil? (:type-override-fn-id row))))
-    {:edits (assoc descendants id {:scope-path [outer] :target-path [(ids/slot-id ensure-id :value)]})
+    {:edits (assoc descendant-ids id {:scope-path [outer] :target-path [(ids/slot-id ensure-id :value)]})
      :generated [[check event] [(literal-check owner outer domain) event]]}))
 
 
@@ -337,12 +337,12 @@
         row (get-in index [:by-id id])
         birth (stamp source owner)
         events (filter #(= id (:binding-id %)) (:binding-version source))
-        keys ["Content-Type" "Cache-Control"]
+        field-keys ["Content-Type" "Cache-Control"]
         values ["application/json" "no-cache"]
         zipmap-id (ids/fn-id "core.collections" :zipmap)
         same-map? (fn [value]
                     (and (map? value) (= 2 (count value))
-                         (= (zipmap keys values) (update-keys value name))))
+                         (= (zipmap field-keys values) (update-keys value name))))
         write-port (fn [port value]
                      [{:id (migration/derived-id :archived-lint-header-literal id port)
                        :fn-id owner :scope-path [id] :target-path [(ids/slot-id zipmap-id port)]
@@ -356,7 +356,7 @@
                                        (same-map? (:value %))) events)))
     ;; JSONB decoded the original map's string keys as keywords. Lists retain their strings.
     {:edits {id {:expression-kind "ref" :value-present false :value nil :ref-fn-id zipmap-id}}
-     :generated [(write-port :keys keys) (write-port :vals values)]}))
+     :generated [(write-port :keys field-keys) (write-port :vals values)]}))
 
 
 (defn- render-plan

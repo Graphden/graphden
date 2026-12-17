@@ -53,9 +53,9 @@
 
 
 (defn- archived-reads
-  [trace markers alias name original]
+  [trace markers input-alias name original]
   (if original
-    (let [accepts? #(= [:writer (:id original) (:fn-id original) alias []]
+    (let [accepts? #(= [:writer (:id original) (:fn-id original) input-alias []]
                        ((juxt :kind :binding-id :fn-id :slot-id :uses) %))
           omitted (readers (trace {}) accepts?)]
       (when (and (seq omitted)
@@ -133,13 +133,13 @@
 
 
 (defn- checked-port?
-  [graph index analysis owner trusted list-uses projection-reads trace markers complete? [alias current name]]
+  [graph index analysis owner trusted list-uses projection-reads trace markers complete? [input-alias current name]]
   (let [source [[owner []] [current]]
-        before (get-in graph [:binding-by-fn-slot [owner alias]])
-        original (archived-reads trace markers alias name before)
-        readers (cond-> (consumer-sites projection-reads source) complete? (conj source))
-        compiled (set (filter #(or (empty? (projection-reads %)) (native-port? analysis trusted %)) readers))
-        wanted (set (map (partial authored-site graph analysis owner trusted list-uses readers (when complete? index)) original))
+        before (get-in graph [:binding-by-fn-slot [owner input-alias]])
+        original (archived-reads trace markers input-alias name before)
+        reader-rows (cond-> (consumer-sites projection-reads source) complete? (conj source))
+        compiled (set (filter #(or (empty? (projection-reads %)) (native-port? analysis trusted %)) reader-rows))
+        wanted (set (map (partial authored-site graph analysis owner trusted list-uses reader-rows (when complete? index)) original))
         root-field (descriptor/find-node (get-in analysis [:scopes [] :configured-contract]) [current])
         public (get-in analysis [:public-input :routes [name]])]
     (and (seq original) (not (contains? wanted nil)) (= (count original) (count wanted)) (= compiled wanted)

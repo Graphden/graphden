@@ -46,7 +46,7 @@
 (deftest published-alias-retains-a-fresh-binding-type-pin
   (let [source (fixture)
         binding (first (:binding source))
-        alias (ids/slot-id (:fn-id binding) :body)
+        input-alias (ids/slot-id (:fn-id binding) :body)
         operand (:slot-id binding)
         previous-type (ids/primitive-fn-id :text)
         current-pin (ids/primitive-fn-id :any)
@@ -55,13 +55,13 @@
                                          (cond-> row (= operand (:id row)) (assoc :type-fn-id current-pin))) %))
                   (assoc-in [:binding 0 :type-override-fn-id] current-pin)
                   (assoc-in [:binding-version 0 :type-override-fn-id] current-pin))
-        receipt {alias {:physical previous-type :binding-id (:id binding) :binding-physical current-pin}}
+        receipt {input-alias {:physical previous-type :binding-id (:id binding) :binding-physical current-pin}}
         plan (migration/plan fresh receipt)
         changed (assoc-in fresh [:binding-version 0 :type-override-fn-id] previous-type)
-        other-binding (assoc-in receipt [alias :binding-id] (random-uuid))
+        other-binding (assoc-in receipt [input-alias :binding-id] (random-uuid))
         projection (juxt :expression-kind :target-path :projection-path :type-override-fn-id)]
     (is (empty? (:exceptions plan)))
-    (is (= ["projection" [operand] [alias] current-pin]
+    (is (= ["projection" [operand] [input-alias] current-pin]
            (projection (first (get-in plan [:additions :input-binding])))
            (projection (first (get-in plan [:additions :input-binding-version])))))
     (is (some #(= :rename-binding-history-changed (:code %))
@@ -74,10 +74,10 @@
   (let [native (ids/fn-id "core.collections" :dissoc)
         input (ids/slot-id native :map)
         owner (ids/fn-id "fixture" :scrub)
-        alias (ids/slot-id owner :result)
+        input-alias (ids/slot-id owner :result)
         type-id (ids/fn-id "core.refinements" :keyword-map)
         native-member {:id (ids/fn-slot-id native input) :fn-id native :slot-id input :position 0}
-        member {:id (ids/fn-slot-id owner alias) :fn-id owner :slot-id alias :position 0}
+        member {:id (ids/fn-slot-id owner input-alias) :fn-id owner :slot-id input-alias :position 0}
         binding {:id (ids/binding-id owner input) :fn-id owner :slot-id input
                  :value-present false :type-override-fn-id type-id}
         branch (random-uuid)
@@ -89,7 +89,7 @@
                      {:id owner :parent-ids [native]}
                      {:id type-id :parent-ids [] :constraint [:map :keyword :any]}]
                 :slot [{:id input :name "map" :required true :type-fn-id (ids/primitive-fn-id :jsonb)}
-                       {:id alias :name "result" :required false :type-fn-id type-id :source-slot-id input}]
+                       {:id input-alias :name "result" :required false :type-fn-id type-id :source-slot-id input}]
                 :fn-slot [native-member member]
                 :fn-slot-version [(merge stamp member {:id (random-uuid) :fn-slot-id (:id member)})]
                 :binding [binding] :binding-version [history]}
@@ -99,26 +99,26 @@
         [current] (:input-binding additions)
         [version] (:input-binding-version additions)]
     (is (empty? exceptions))
-    (is (= ["projection" [] [input] [] [alias] type-id] (projection current) (projection version)))
+    (is (= ["projection" [] [input] [] [input-alias] type-id] (projection current) (projection version)))
     (is (= [(:id binding) (:id history)] [(:id current) (:id version)]))
     (let [other-domain (assoc-in source [:fn 2 :constraint] [:map :text :int])]
       (is (nil? (get-in (migration/plan other-domain) [:additions :input-binding 0 :projection-path]))))))
 
 
 (deftest nominal-refinement-follows-the-original-rename-through-composed-parents
-  (let [namespace "fixture"
+  (let [ns-label "fixture"
         definitions [{:name :encode :args {:value :text} :return-type :text}
                      {:name :body :parent :encode :args {:value {:as :body :type :text}}}
                      {:name :header :args {:header :text} :return-type :text}
                      {:name :response :parents [:body :header]}
                      {:name :source-text :refine {:base :text}}
                      {:name :stylesheet :parent :response :args {:body {:as :source :type :source-text}}}]
-        records (->> definitions (mapv #(assoc % :namespace namespace))
+        records (->> definitions (mapv #(assoc % :namespace ns-label))
                      (#(parse/prepare-module % {} {})) parse/parse-prepared-module (group-by :kind))
-        owner (ids/fn-id namespace :stylesheet)
-        type-id (ids/fn-id namespace :source-text)
+        owner (ids/fn-id ns-label :stylesheet)
+        type-id (ids/fn-id ns-label :source-text)
         public-slot (ids/slot-id owner :source)
-        body-slot (ids/slot-id (ids/fn-id namespace :body) :body)
+        body-slot (ids/slot-id (ids/fn-id ns-label :body) :body)
         binding-id (ids/binding-id owner body-slot)
         branch (random-uuid)
         stamps {:branch-id branch :change-id (random-uuid) :change-revision 3

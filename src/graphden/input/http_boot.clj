@@ -15,7 +15,7 @@
 
 (def ^:private handler-ports
   (into #{}
-        (map (fn [[namespace owner field]] (ids/slot-id (ids/fn-id namespace owner) field)))
+        (map (fn [[ns-label owner field]] (ids/slot-id (ids/fn-id ns-label owner) field)))
         [["web.http" :http-server :handler]
          ["web.errors" :error-boundary-wrap :handler]
          ["web.http" :response-cache-wrap :base-handler]

@@ -69,8 +69,8 @@
   (let [path (:target-path row)
         expected (:type (descriptor/node-at contract path {:scope scope :binding-id (:id row)}))
         expression (expression-of ctx row scope)
-        selector (callback-map/selector-lookup ctx scope row)
-        host-selector? (:host? selector)
+        selection (callback-map/selector-lookup ctx scope row)
+        host-selector? (:host? selection)
         dispatch (case (:kind expression)
                    :ref (reference-mode ctx scope (:id row) (:fn-id expression) expected host-selector?)
                    :value (if-let [target (:resolver-fn-id row)]
@@ -83,13 +83,13 @@
                             {:mode :literal :actual-type (literals/classify-input-literal (:value expression))})
                    :projection {:mode :unresolved :reason :projection-analysis-required})
         ;; A migrated selector can read a fallback computed in this invocation.
-        owner (when (and (= :ref (:kind expression)) (not (:scoped-fallback? selector))
+        owner (when (and (= :ref (:kind expression)) (not (:scoped-fallback? selection))
                          (not (callback-map/local-query-reader? ctx scope row)))
                 (lexical-value-owner ctx scope row))]
     (cond-> {:address [scope path] :binding-id (:id row) :origin-fn-id (:origin-fn-id row)
              :expression expression :dispatch-type expected :expected-type expected :reference dispatch}
       host-selector? (assoc :host-selector? true)
-      (:scoped-fallback? selector) (assoc :callback-selector? true)
+      (:scoped-fallback? selection) (assoc :callback-selector? true)
       owner (assoc :lexical-value-owner owner))))
 
 

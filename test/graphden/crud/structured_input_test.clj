@@ -63,9 +63,9 @@
 
 
 (deftest stored-mixed-literal-remains-editable-after-runtime-validated-binding
-  (let [[root use field-id binding-id] (repeatedly 4 random-uuid)
+  (let [[root usage field-id binding-id] (repeatedly 4 random-uuid)
         target [field-id]
-        scope-path [use]
+        scope-path [usage]
         address [[root scope-path] target]
         type [:list :any]
         field {:id field-id :name :fragment :type type}

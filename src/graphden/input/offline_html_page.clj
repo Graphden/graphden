@@ -237,12 +237,12 @@
           owned (into {} (map (juxt :id identity)) (get-in graph [:bindings-by-fn owner]))]
       (when (:complete? trace)
         (let [writes (into {} (keep (fn [[key {:keys [operand reader]}]]
-                                      (let [[read & more] (by-site (:item operand))
-                                            origin (:origin read)
+                                      (let [[input-read & more] (by-site (:item operand))
+                                            origin (:origin input-read)
                                             writer (get owned (:binding-id origin))]
                                         (when (and writer (= owner (:fn-id origin)) (= :writer (:kind origin))
-                                                   (= reader (:reader read)) (empty? more)
-                                                   (= [read] (by-origin (:id writer))))
+                                                   (= reader (:reader input-read)) (empty? more)
+                                                   (= [input-read] (by-origin (:id writer))))
                                           [key writer])))) options)]
           (when (= (set (keys options)) (set (keys writes))) writes))))))
 
@@ -293,7 +293,7 @@
   [snapshot additions trusted instance]
   (let [updated (snapshot-with-bindings snapshot additions)
         analyze (fn [owner rows] (compile/analyze-stored (view/collect-frozen owner rows) owner trusted))
-        address (fn [root] [[root []] [(ids/slot-id (ids/fn-id "core.collections" :postwalk) :f)]])]
+        input-address (fn [root] [[root []] [(ids/slot-id (ids/fn-id "core.collections" :postwalk) :f)]])]
     (every? (fn [owner]
               (let [before (:analysis (analyze owner snapshot))
                     after (:analysis (analyze owner updated))
@@ -303,7 +303,7 @@
                      (= (:dependencies before) (:dependencies after))
                      (= (set (keys (:scopes before))) (set (keys (:scopes after))))
                      (if instance
-                       (let [call (address owner)
+                       (let [call (input-address owner)
                              previous (get-in before [:closures call :callable-type])
                              proof (assoc-in instance [:native-address 0 0] owner)]
                          (and (= [:fn {:value :any} :any :any :unknown] (get-in after [:scopes [] :bindings call :expected-type]))
@@ -317,12 +317,12 @@
 (defn- identify-native-definitions
   [prepared trusted]
   (update prepared :defs-by-name update-vals
-          (fn [{:keys [fn-id name namespace] :as definition}]
-            (if (or fn-id (not (string? namespace)) (not (simple-keyword? name)))
+          (fn [{:keys [fn-id name] ns-label :namespace :as definition}]
+            (if (or fn-id (not (string? ns-label)) (not (simple-keyword? name)))
               definition
-              (let [id (ids/fn-id namespace name) abi (get-in trusted [id :signature])]
+              (let [id (ids/fn-id ns-label name) abi (get-in trusted [id :signature])]
                 (cond-> definition
-                  (= [id namespace name] ((juxt :fn-id :namespace :name) abi)) (assoc :fn-id id)))))))
+                  (= [id ns-label name] ((juxt :fn-id :namespace :name) abi)) (assoc :fn-id id)))))))
 
 
 (defn- same-expression?
@@ -777,13 +777,13 @@
 
 (defn- inherited-option-rows
   "Identify generated descendant projections supplied by the same root projection throughout their original writer histories."
-  [source plan closed-writers options uses]
+  [source plan local-closed-writers options uses]
   (let [rows (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
         versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         source-ids (into #{} (map :id) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
         stamps (filter #(= page (:fn-id %)) (:fn-version source))
         branch (get-in source [:branch 0 :id])]
-    (into #{} (for [[owner writers] closed-writers [name {:keys [field reader]}] options
+    (into #{} (for [[owner writers] local-closed-writers [name {:keys [field reader]}] options
                     :let [[scope path] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])
                           id (migration/derived-id :html-closed-reader owner scope path)
                           expected {:fn-id owner :scope-path scope :target-path path :expression-kind "projection"

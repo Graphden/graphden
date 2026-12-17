@@ -54,12 +54,12 @@
   [idx id]
   (let [input (get-in idx [:fns id :input-type-fn-id])
         parent (one (get-in idx [:fns id :parent-ids]))
-        alias (paths/slot idx parent "method")
-        preset (paths/local-row idx parent alias)
-        native (get-in idx [:fields alias :source-slot-id])
+        input-alias (paths/slot idx parent "method")
+        preset (paths/local-row idx parent input-alias)
+        native (get-in idx [:fields input-alias :source-slot-id])
         members (filter #(= "method" (get-in idx [:fields (:slot-id %) :name])) (get-in idx [:members input]))
         duplicate (one (filter #(= native (:slot-id %)) members))]
-    (prove! (and (= 2 (count members)) (= #{alias native} (set (map :slot-id members)))
+    (prove! (and (= 2 (count members)) (= #{input-alias native} (set (map :slot-id members)))
                  (every? #(and (zero? (:position %)) (nil? (:input-default %))) members)
                  (:value-present preset) (= (calls id) (:value preset))
                  (not-any? #(= [native] (:target-path %)) (get-in idx [:bindings id]))))

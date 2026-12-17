@@ -348,10 +348,10 @@
         branch (random-uuid)
         receipt {:format :graphden/stock-installation-v1 :package-names ["demo"]
                  :catalog (assoc (dissoc data :ns) :branch branch)}
-        catalog (stock-catalog/installed-catalog receipt (stock-catalog/installation-digest receipt) ["demo"] branch)
+        local-catalog (stock-catalog/installed-catalog receipt (stock-catalog/installation-digest receipt) ["demo"] branch)
         storage (remote/from-bundle data)
         token (str (random-uuid))
-        ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)
+        ctx {:storage storage :stock-source (stock/bind-catalog storage local-catalog)
              :auth-provider (auth/single-token-provider token)}
         request {:headers {"authorization" (str "Bearer " token)}}
         export! #(export/export-graph storage identity (partial structured/export-whole-definitions ctx))

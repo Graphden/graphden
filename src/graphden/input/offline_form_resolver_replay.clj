@@ -378,14 +378,13 @@
                                    :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
                                   compile/compile-stored)
         analysis (:analysis (compile/compile-stored (or (:context prepared) frozen) api
-                                                    (or (:trusted prepared) trusted)))]
-
-    (let [[scope node] (only (filter #(= descriptor (:fn-id (val %))) (:scopes analysis)))
-          port (contract/find-node (:configured-contract node) [(replacement expression)])]
-      (and (seq scope) (= :checked (:status analysis))
-           (= [:items] (mapv :name (get-in analysis [:public-input :root :fields])))
-           (= control (get-in analysis [:scopes (pop scope) :fn-id]))
-           (= [[api (pop scope)] [effective]] (:default-source port))))))
+                                                    (or (:trusted prepared) trusted)))
+        [scope node] (only (filter #(= descriptor (:fn-id (val %))) (:scopes analysis)))
+        port (contract/find-node (:configured-contract node) [(replacement expression)])]
+    (and (seq scope) (= :checked (:status analysis))
+         (= [:items] (mapv :name (get-in analysis [:public-input :root :fields])))
+         (= control (get-in analysis [:scopes (pop scope) :fn-id]))
+         (= [[api (pop scope)] [effective]] (:default-source port)))))
 
 
 (defn- checked-owner?
@@ -400,8 +399,8 @@
         leaf [[owner path] [(replacement (:slot-id reader))]]
         access (get-in analysis [:scopes path :bindings leaf])
         item (get-in frozen [:bindings (:item-id reader)])
-        use (into path (:scope-path item))
-        operand (get-in analysis [:scopes use :bindings [[owner use] (:target-path item)]])]
+        usage (into path (:scope-path item))
+        operand (get-in analysis [:scopes usage :bindings [[owner usage] (:target-path item)]])]
     (and (= :checked (:status analysis))
          (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
          (= [[:input :self] true [] []] ((juxt :parameters :recursive-parameters? :captures :external-captures) closure))

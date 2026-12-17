@@ -1,5 +1,6 @@
 (ns graphden.input.text-record
   "Match record inference against native assoc chains that preserve literal string keys."
+  (:refer-clojure :exclude [list?])
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
@@ -60,12 +61,12 @@
   "Validate a view of the string fields. The original value and its keys reach the consumer."
   [proof]
   (when (instance? TextRecord proof)
-    (let [{:keys [domain fields list?]} proof
+    (let [{:keys [domain fields] listed? :list?} proof
           validate (validator/build domain)
           view (fn [value]
                  (if (and (map? value) (seq value) (every? fields (keys value)))
                    (update-keys value fields)
                    value))]
       (fn [value]
-        (validate (if (and list? (sequential? value)) (map view value) (view value)))
+        (validate (if (and listed? (sequential? value)) (map view value) (view value)))
         value))))

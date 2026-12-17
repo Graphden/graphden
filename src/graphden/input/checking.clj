@@ -205,12 +205,12 @@
   [node [scope :as address]]
   (let [{:keys [reference expression]} (get-in node [:bindings address])
         [source-scope field :as source] (:source reference)
-        alias (get-in node [:bindings source])]
+        input-alias (get-in node [:bindings source])]
     (when (and (= scope source-scope) (= 1 (count field)) (not (equality-fields field))
-               (= :projection (:mode reference) (get-in alias [:reference :mode]))
+               (= :projection (:mode reference) (get-in input-alias [:reference :mode]))
                (= {:kind :projection :scope scope :path field} expression)
                (not-any? reference [:nil-when-absent? :presence-source])
-               (not-any? (:reference alias) [:nil-when-absent? :presence-source]))
+               (not-any? (:reference input-alias) [:nil-when-absent? :presence-source]))
       source)))
 
 
@@ -221,11 +221,11 @@
       (some (fn [[literal-name value-name]]
               (let [{narrow :type value :value present? :value-present literal :address} (operands literal-name)
                     {broad :type other :address} (operands value-name)
-                    alias (equality-alias node other)
-                    addresses [literal other alias]]
+                    input-alias (equality-alias node other)
+                    addresses [literal other input-alias]]
                 (when (and (true? present?) (types/primitive? narrow)
                            (= literal [scope (equality-paths literal-name)]) (= other [scope (equality-paths value-name)])
-                           alias (some #{narrow} (types/union-members broad))
+                           input-alias (some #{narrow} (types/union-members broad))
                            (not (types/type-any? types/marker-type? broad))
                            (= {:mode :literal :actual-type narrow} (get-in node [:bindings literal :reference]))
                            (= {:kind :value :value value} (get-in node [:bindings literal :expression]))
@@ -307,15 +307,15 @@
     (let [scope [root []]
           {:keys [func arg]} (:argument-paths signature-source)
           bound (bindings [scope func])
-          alias (get-in bound [:expression :path])
+          input-alias (get-in bound [:expression :path])
           a (variables/type-in-scope scope 'a)
           b (variables/type-in-scope scope 'b)
           callable [:fn {:arg a} b :any :unknown]]
       (if (and (= :projection (get-in bound [:reference :mode]))
-               (= {:kind :projection :scope scope :path alias} (:expression bound))
-               (= 1 (count alias)) (not (contains? bindings [scope alias]))
+               (= {:kind :projection :scope scope :path input-alias} (:expression bound))
+               (= 1 (count input-alias)) (not (contains? bindings [scope input-alias]))
                (= callable (descriptor/read-type-at configured-contract func)
-                  (descriptor/read-type-at configured-contract alias))
+                  (descriptor/read-type-at configured-contract input-alias))
                (= a (descriptor/read-type-at configured-contract arg))
                (= :value (get-in bindings [[scope arg] :reference :mode]))
                (= :numeric (get substitution a)) (not (contains? substitution b))

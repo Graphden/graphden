@@ -19,9 +19,9 @@
                   rewrite)
         branch (random-uuid)
         stamp {:branch-id branch :change-id (random-uuid) :change-revision 1 :created-at (java.util.Date. 1)}]
-    (reduce (fn [snapshot kind]
+    (reduce (fn [local-snapshot kind]
               (let [fk (keyword (str (name kind) "-id")) versions (keyword (str (name kind) "-version"))]
-                (assoc snapshot versions (mapv #(assoc (merge % stamp) fk (:id %) :id (random-uuid)) (rows kind)))))
+                (assoc local-snapshot versions (mapv #(assoc (merge % stamp) fk (:id %) :id (random-uuid)) (rows kind)))))
             (assoc rows :branch [{:id branch}]) [:fn :fn-slot :binding])))
 
 

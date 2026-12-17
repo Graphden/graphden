@@ -63,7 +63,7 @@
   [branch source target {:keys [declarations names prepared] :as domains}]
   (let [published-types (aliases domains)
         primitive-types (set ids/primitive-names)]
-    (keep (fn [{:keys [fn-id namespace return-type] :as definition}]
+    (keep (fn [{:keys [fn-id return-type] ns-label :namespace :as definition}]
             (let [[form element] (when (vector? return-type) return-type)
                   owner (get-in source [:fns fn-id])
                   [birth & more] (get-in source [:versions fn-id])]
@@ -71,7 +71,7 @@
                          (or (:parent definition) (:parents definition))
                          (public-identity? owner) (nil? (:anonymous-hash owner))
                          (= sequence-id (:return-type-fn-id owner))
-                         (= namespace (get-in source [:paths (:namespace-id owner)]))
+                         (= ns-label (get-in source [:paths (:namespace-id owner)]))
                          (empty? more) (live-generation? branch birth)
                          (same-fields? annotation-keys owner birth))
                 (let [expected (first (parse/parse-fn-def definition names (:defs-by-name prepared)))
@@ -133,8 +133,8 @@
 
 
 (defn- install
-  [plan target rows candidates branch [element-id claims]]
-  (let [earliest (:birth (first (sort-by (comp (juxt :change-revision :id) :birth) claims)))
+  [plan target rows candidates branch [element-id writer-claims]]
+  (let [earliest (:birth (first (sort-by (comp (juxt :change-revision :id) :birth) writer-claims)))
         existing (reused-list branch target earliest (candidates element-id))
         {:keys [id] :as descriptor} (list-descriptor element-id)
         version-id (migration/derived-id :archived-list-return-version id (:id earliest))
@@ -142,13 +142,13 @@
     (if (or existing (and (not (contains? (:fns target) id))
                           (not (contains? (:versions target) id))
                           (not (contains? (:fn-version rows) version-id))))
-      (let [edits {:fn (into {} (map (juxt :owner (constantly type-id))) claims)
-                   :fn-version (into {} (map (juxt (comp :id :birth) (constantly type-id))) claims)}
+      (let [edits {:fn (into {} (map (juxt :owner (constantly type-id))) writer-claims)
+                   :fn-version (into {} (map (juxt (comp :id :birth) (constantly type-id))) writer-claims)}
             origins (into {} (map (fn [{:keys [owner birth]}]
                                     [owner {:source-type-fn-id sequence-id
                                             :target-type-fn-id type-id
                                             :source-versions {(:id birth) (:return-type-fn-id birth)}}]))
-                          claims)]
+                          writer-claims)]
         (cond-> (-> (rewrite plan rows edits)
                     (update-in [:mapping :return-type-origins] merge origins))
           (nil? existing)

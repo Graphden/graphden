@@ -10,12 +10,12 @@
 
 (defn- membership-birth
   [row versions branch]
-  (let [keys [:fn-id :slot-id :position :input-default]]
+  (let [field-keys [:fn-id :slot-id :position :input-default]]
     (when (and (seq versions)
                (every? #(and (= branch (:branch-id %)) (uuid? (:change-id %))
                              (pos-int? (:change-revision %)) (nil? (:deleted-at %))
-                             (= (mapv row keys) (mapv % keys))) versions))
-      (reduce min (map :change-revision versions)))))
+                             (= (mapv row field-keys) (mapv % field-keys))) versions))
+      (apply min (map :change-revision versions)))))
 
 
 (defn- field-proof
@@ -84,7 +84,7 @@
            member-versions descriptor-versions emitted]} domains bindings {:keys [writer additions]}]
   (let [{owner :fn-id callee :ref-fn-id slot :slot-id :as source} (bindings writer)
         {:keys [canonical? type row membership]} (domains slot)
-        [alias & extra] (bindings-by-owner callee)
+        [input-alias & extra] (bindings-by-owner callee)
         [member & others] (memberships callee)
         original (functions callee)
         native (functions identity-fn)
@@ -100,7 +100,7 @@
         stamp (when-let [version (first (binding-versions writer))]
                 (mapv version [:branch-id :change-id :change-revision]))
         call (emitted writer)
-        port (emitted (:id alias))
+        port (emitted (:id input-alias))
         columns [:fn-id :slot-id :ref-fn-id :value-present :value :type-override-fn-id
                  :resolver-fn-id :required :terminal :list-append :list-closed]
         fn-columns [:lambda-params :return-type-fn-id :base-fn-id :element-fn-id :constraint :expects-effects]]
@@ -111,15 +111,15 @@
                (= [identity-fn] (:parent-ids original)) (nil? (:lambda-params original))
                (not-any? original [:return-type-fn-id :base-fn-id :element-fn-id :constraint])
                (or (nil? (:expects-effects original)) (= [] (:expects-effects original)))
-               (apply = (map :org-id [source row original parent alias member]))
+               (apply = (map :org-id [source row original parent input-alias member]))
                (not-any? source [:type-override-fn-id :resolver-fn-id :value-present :value :required :terminal :list-append :list-closed])
                (= writer (ids/binding-id owner slot)) (empty? extra) (empty? others) (= membership member)
-               member alias
+               member input-alias
                (= [callee slot nil] (mapv member [:fn-id :slot-id :input-default]))
                (= (:id member) (ids/fn-slot-id callee slot))
-               (= (:id alias) (ids/binding-id callee identity-port))
-               (= [callee identity-port sequence-id] (mapv alias [:fn-id :slot-id :type-override-fn-id]))
-               (not-any? alias [:ref-fn-id :resolver-fn-id :value-present :value :required :terminal :list-append :list-closed])
+               (= (:id input-alias) (ids/binding-id callee identity-port))
+               (= [callee identity-port sequence-id] (mapv input-alias [:fn-id :slot-id :type-override-fn-id]))
+               (not-any? input-alias [:ref-fn-id :resolver-fn-id :value-present :value :required :terminal :list-append :list-closed])
                call port
                (not-any? call [:type-override-fn-id :resolver-fn-id :terminal :value-present])
                (not-any? port [:resolver-fn-id :terminal :value-present])
@@ -142,7 +142,7 @@
                        consumers)
                (= branch (first stamp)) (uuid? (second stamp)) (pos-int? (last stamp))
                (same-birth? stamp (binding-versions writer) source columns)
-               (same-birth? stamp (binding-versions (:id alias)) alias columns)
+               (same-birth? stamp (binding-versions (:id input-alias)) input-alias columns)
                (same-birth? stamp (member-versions (:id member)) member [:fn-id :slot-id :position :input-default])
                (same-birth? stamp (fn-versions callee) original fn-columns)
                (same-birth? stamp (fn-versions owner) parent fn-columns)
@@ -209,10 +209,10 @@
         [member & others] (filter #(= field (:slot-id %)) (members input))
         producer (:ref-fn-id writer)
         [value & extra] (bindings producer)
-        [read & more] (filter #(= [field] (:projection-path %)) (bindings owner))
-        target (:ref-fn-id (by-id (peek (:scope-path read))))
+        [input-read & more] (filter #(= [field] (:projection-path %)) (bindings owner))
+        target (:ref-fn-id (by-id (peek (:scope-path input-read))))
         record (:input-type-fn-id (fns target))
-        slot (first (:target-path read))
+        slot (first (:target-path input-read))
         physical (ids/primitive-fn-id :jsonb)]
     (when (and member (empty? others) (empty? more) (empty? extra)
                (= (:id member) (migration/derived-id :lexical-member (:id writer)))
@@ -222,7 +222,7 @@
                (= ["ref" [] [identity-port]] (mapv value [:expression-kind :scope-path :target-path]))
                (= [(ids/fn-id "core.collections" :zipmap)] (:parent-ids (fns (:ref-fn-id value))))
                (= physical (:type-fn-id (fields field)) (:type-fn-id (fields slot)))
-               (= ["projection" [] [slot]] (mapv read [:expression-kind :projection-scope-path :target-path]))
+               (= ["projection" [] [slot]] (mapv input-read [:expression-kind :projection-scope-path :target-path]))
                (nil? (:constraint (fns input)))
                (some (fn [{:keys [field-id type-id membership-id position type]}]
                        (and (= [slot physical [:map :text :any]] [field-id type-id type])

@@ -123,16 +123,16 @@
         paths (into {} (map #(vector % [(ids/slot-id native %)])) [:a :b])
         literal [scope (:b paths)]
         other [scope (:a paths)]
-        alias [scope [(random-uuid)]]
+        input-alias [scope [(random-uuid)]]
         source [scope [(random-uuid)]]
         observed [:union :keyword :text [:list :any]]
-        project (fn [address [use path :as source]]
+        project (fn [address [usage path :as source]]
                   {:address address :expected-type :keyword
-                   :expression {:kind :projection :scope use :path path}
+                   :expression {:kind :projection :scope usage :path path}
                    :reference {:mode :projection :source source :actual-type observed}})
         fields [{:id (last (second literal)) :name :b :type 'a}
                 {:id (last (second other)) :name :a :type 'a}
-                {:id (last (second alias)) :name :local :type :any}]
+                {:id (last (second input-alias)) :name :local :type :any}]
         node {:declared-contract {:fields fields :type '{:a a :b a :local :any}}
               :configured-contract {:fields (mapv #(assoc % :type :keyword) fields)
                                     :type {:a :keyword :b :keyword :local :keyword}}
@@ -140,8 +140,8 @@
               :bindings {literal {:address literal :expected-type :keyword
                                   :reference {:mode :literal :actual-type :keyword}
                                   :expression {:kind :value :value :fn-ref}}
-                         other (project other alias)
-                         alias (project alias source)}
+                         other (project other input-alias)
+                         input-alias (project input-alias source)}
               :signature-source {:base-fn-id native :argument-paths paths
                                  :root-entry {:fn-id native :namespace "core.logic" :name :equal?
                                               :args '{:a a :b a} :return :bool :effects #{}}}
@@ -150,7 +150,7 @@
         run (fn [node]
               (let [graph (checking/check-graph {:fn-id root :scopes {[] node}}
                                                (fn [{:keys [substitution]}] {:status :checked :substitution substitution}))]
-                (mapv #(get-in graph [:scopes [] :bindings % :expected-type]) [literal other alias])))]
+                (mapv #(get-in graph [:scopes [] :bindings % :expected-type]) [literal other input-alias])))]
     (is (= [observed observed observed] (run node)))
     (doseq [changed [(assoc-in node [:declared-contract :fields 2 :type] :keyword)
                      (assoc-in node [:signature :resolved-bindings :a :type] [:union :null :text])
@@ -220,16 +220,16 @@
         callback [:fn {:arg a} b :any :unknown]
         call (native-call "core.system" :invoke args 'b {:func callback :arg a :self callback})
         paths (get-in call [:signature-source :argument-paths])
-        alias [(:id (last (get-in call [:configured-contract :fields])))]
+        input-alias [(:id (last (get-in call [:configured-contract :fields])))]
         node (assoc call :substitution {a :numeric}
                          :bindings {[scope (paths :func)] {:reference {:mode :projection}
-                                                           :expression {:kind :projection :scope scope :path alias}}
+                                                           :expression {:kind :projection :scope scope :path input-alias}}
                                     [scope (paths :arg)] {:reference {:mode :value}}})
         prepare #(#'checking/open-invocation-result root %1 %2)]
     (is (= {a :numeric b :any} (:substitution (prepare [] node))))
     (is (= node (prepare [(random-uuid)] node)))
     (doseq [changed [(assoc-in node [:substitution b] :bool)
-                     (assoc-in node [:bindings [scope alias]] {:expression {:kind :value}})
+                     (assoc-in node [:bindings [scope input-alias]] {:expression {:kind :value}})
                      (assoc-in node [:signature-source :root-entry :effects] #{:process})]]
       (is (= changed (prepare [] changed))))))
 

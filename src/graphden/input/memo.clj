@@ -392,9 +392,9 @@
   "Find the key for a checked read in the current request frame."
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (execution-lookup/input-key frame scope)
-      (when-let [[address identity carrier] (get-in ir [::branch-operations scope])]
+      (when-let [[address entity-id carrier] (get-in ir [::branch-operations scope])]
         (when-let [request (cells address)]
-          (cond-> [::branch-operation request identity]
+          (cond-> [::branch-operation request entity-id]
             carrier (conj (or (cells carrier)
                               (ir/reject! :callback-outside-invocation {:scope scope}))))))
       (when-let [address (get-in ir [::test-runs scope])]
@@ -474,7 +474,7 @@
    Known eager literals/parameters retain value equality through projections."
   [{:keys [ir supplied input-sources present cells invocation-key registry-hub-request-key]}]
   (let [result (volatile! {})
-        keys (volatile! {})
+        field-keys (volatile! {})
         hosts (IdentityHashMap.)
         callbacks (::checked-hof-keys ir)
         dictionaries (or (::raw-ring/dictionary-carriers ir)
@@ -608,11 +608,11 @@
                                invocation-key)]
                 (if boundary [boundary key] key)))]
       (fn [scope]
-        (locking keys
-          (if-let [entry (find @keys scope)]
+        (locking field-keys
+          (if-let [entry (find @field-keys scope)]
             (val entry)
             (let [key (key-for scope)]
-              (vswap! keys assoc scope key)
+              (vswap! field-keys assoc scope key)
               key)))))))
 
 

@@ -1,5 +1,6 @@
 (ns graphden.input.offline-registry-remote
   "Share the remote version selector's package, source and version constraint."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.input.callback-map :as callback]
     [graphden.input.compile :as compile]

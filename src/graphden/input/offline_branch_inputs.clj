@@ -98,8 +98,8 @@
 
 
 (defn- plan-commands
-  [index graph with-original trusted commands]
-  (loop [[owner & more] commands current index changes []]
+  [index graph with-original trusted edit-commands]
+  (loop [[owner & more] edit-commands current index changes []]
     (if owner
       (let [names (with-original #(:names (surface/surface-names owner graph)))
             entries (proposal current owner names trusted)
@@ -119,9 +119,9 @@
 
 
 (defn- optional-fields
-  [graph index commands]
+  [graph index edit-commands]
   (let [fields (:fields index)
-        originals (for [owner commands
+        originals (for [owner edit-commands
                         {:keys [slot-id]} (get-in graph [:fn-slots-by-fn owner])
                         :let [field (fields slot-id)]
                         :when (and (:source-slot-id field) (nullable-types (:type-fn-id field)))]
@@ -152,15 +152,15 @@
 
 
 (defn- replay-group
-  [source plan {:keys [births graph latest cuts]} with-original trusted commands]
-  (let [birth (get births (first commands))]
-    (prove! (and (pos-int? birth) (= #{birth} (set (map births commands))) (<= birth latest) (contains? cuts latest)
+  [source plan {:keys [births graph latest cuts]} with-original trusted edit-commands]
+  (let [birth (get births (first edit-commands))]
+    (prove! (and (pos-int? birth) (= #{birth} (set (map births edit-commands))) (<= birth latest) (contains? cuts latest)
                  (= 1 (count (:branch source))) (nil? (get-in source [:branch 0 :base-branch-id]))
                  (empty? (:branch-merge source))))
     (let [index (ordinary/index-target ((revisions/structured-target-at source plan) latest) {})
-          changes (plan-commands index (graph latest) with-original trusted commands)
-          proposed (changes/install source plan index changes commands :branch-member-version)
-          fields (optional-fields (graph latest) index commands)
+          changes (plan-commands index (graph latest) with-original trusted edit-commands)
+          proposed (changes/install source plan index changes edit-commands :branch-member-version)
+          fields (optional-fields (graph latest) index edit-commands)
           replacements (update-vals fields :id)
           defaulted (defaults/install-defaults source proposed index fields)
           _ (prove! defaulted)
@@ -182,20 +182,20 @@
             (let [row (get-in after [:by-id row-id])]
               (prove! row)
               (inputs/validate-row! storage row)))
-          (doseq [id commands]
+          (doseq [id edit-commands]
             (prove! (forwarded/checked? original after id replacements uses with-original trusted)))))
       candidate)))
 
 
 (defn- replay-candidate
-  [source history with-original trusted plan commands]
-  (let [family (set commands)
+  [source history with-original trusted plan edit-commands]
+  (let [family (set edit-commands)
         pending? (fn [{:keys [id code entity]}]
                    (and (= :fn entity) (= :rename-projection-required code) (family id)))]
     (if-not (and (:graph history) (= family (set (map :id (filter pending? (:exceptions plan))))))
       plan
       (try
-        (update (replay-group source plan history with-original trusted commands) :exceptions #(filterv (complement pending?) %))
+        (update (replay-group source plan history with-original trusted edit-commands) :exceptions #(filterv (complement pending?) %))
         (catch clojure.lang.ExceptionInfo error
           (let [type (:type (ex-data error))]
             (if (or (= ::paths/unsupported type) (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))

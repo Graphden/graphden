@@ -27,8 +27,8 @@
   "Give private supplied cells equivalent value binders at the same relative addresses."
   [code]
   (let [names (volatile! {})
-        normalize (fn [sort variable]
-                    (if (= :value sort)
+        normalize (fn [ordering variable]
+                    (if (= :value ordering)
                       (or (get @names variable)
                           (let [name (symbol (str "supplied-" (count @names)))]
                             (vswap! names assoc variable name)

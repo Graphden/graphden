@@ -338,12 +338,12 @@
 
 (defn- memoized-text-call
   [graph implementations path binding]
-  (when-let [use (selector-child graph path binding)]
-    (let [node (get-in graph [:scopes use])
+  (when-let [usage (selector-child graph path binding)]
+    (let [node (get-in graph [:scopes usage])
           impl (or (get implementations (:fn-id node)) (:signature-source node))
           {:keys [fn-id args effects] :as root} (:root-entry impl)
           argument (some-> (:argument-paths impl) first val)
-          at [[(:fn-id graph) use] argument]
+          at [[(:fn-id graph) usage] argument]
           input (get-in node [:bindings at])
           source (simple-projection graph at)]
       (when (and (= fn-id (:base-fn-id impl) (first (:declaration-order node)))
@@ -379,15 +379,15 @@
                           (at source seen)
                           [:captured (capture-origin source)]))
                       :value
-                      (when-let [use (selector-child graph path binding)]
-                        (when-let [result (call use seen)]
+                      (when-let [usage (selector-child graph path binding)]
+                        (when-let [result (call usage seen)]
                           [binding-id expression result]))
                       nil))))
               (call
-                [use seen]
-                (let [node (get-in graph [:scopes use])
+                [usage seen]
+                (let [node (get-in graph [:scopes usage])
                       {:keys [argument-paths root-entry base-fn-id]} (or (get implementations (:fn-id node)) (:signature-source node))
-                      scope [(:fn-id graph) use]
+                      scope [(:fn-id graph) usage]
                       bound (set (keys (:bindings node)))
                       effects (get-in node [:signature :effects])]
                   ;; A nonempty allowed effect can only come from a captured
@@ -457,9 +457,9 @@
 
 (defn- vector-assoc-operand?
   [graph implementations path address]
-  (when-let [assoc (selector-node graph implementations path :assoc)]
-    (let [key-binding (selector-binding graph assoc path :assoc :key)]
-      (and (= address (:address (selector-binding graph assoc path :assoc :map)))
+  (when-let [assignment (selector-node graph implementations path :assoc)]
+    (let [key-binding (selector-binding graph assignment path :assoc :key)]
+      (and (= address (:address (selector-binding graph assignment path :assoc :map)))
            (= :literal (get-in key-binding [:reference :mode]))
            (= :value (get-in key-binding [:expression :kind]))
            (integer? (get-in key-binding [:expression :value]))))))
@@ -515,11 +515,11 @@
                (types/map-type? dictionary)
                (types/map-type? expected-type))
       (let [origin #(or (projection-origin graph %) %)
-            read #(pure-read #{:db} graph implementations %1 %2 origin)]
-        (when-let [reader (read path binding)]
+            input-read #(pure-read #{:db} graph implementations %1 %2 origin)]
+        (when-let [reader (input-read path binding)]
           (when (find-positive-guard graph implementations path :contains?
                                      (fn [guard predicate]
-                                       (= reader (read guard (selector-binding graph predicate guard :contains? :coll)))))
+                                       (= reader (input-read guard (selector-binding graph predicate guard :contains? :coll)))))
             dictionary))))))
 
 

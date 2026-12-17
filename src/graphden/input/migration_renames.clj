@@ -118,13 +118,13 @@
 (defn- checked-chains
   [candidates]
   (letfn [(certified?
-            [id ancestors]
+            [id ancestor-ids]
             (when-let [{:keys [predecessor exception]} (candidates id)]
-              (and (nil? exception) (not (ancestors id))
+              (and (nil? exception) (not (ancestor-ids id))
                    (or (nil? predecessor)
-                       (let [[parent alias] predecessor]
-                         (and (= alias (get-in candidates [parent :alias-id]))
-                              (certified? parent (conj ancestors id))))))))]
+                       (let [[parent input-alias] predecessor]
+                         (and (= input-alias (get-in candidates [parent :alias-id]))
+                              (certified? parent (conj ancestor-ids id))))))))]
     (into {}
           (keep (fn [[id row]]
                   (when (or (:exception row) (certified? id #{}))
@@ -135,10 +135,10 @@
 (defn- inherited-native-source
   "Classify an unshadowed native field reached through composed parents."
   [{:keys [fns by-owner bindings binding-versions versions-by-slot fn-versions fields]} owner destination type-id origin]
-  (let [ancestors (rest (lookups/inheritance-chain owner fns))
-        [root & other-roots] (filter #(empty? (:parent-ids (fns %))) ancestors)
-        [pin & other-pins] (mapcat #(bindings [% destination]) ancestors)
-        history (mapcat #(versions-by-slot [% destination]) ancestors)
+  (let [ancestor-ids (rest (lookups/inheritance-chain owner fns))
+        [root & other-roots] (filter #(empty? (:parent-ids (fns %))) ancestor-ids)
+        [pin & other-pins] (mapcat #(bindings [% destination]) ancestor-ids)
+        history (mapcat #(versions-by-slot [% destination]) ancestor-ids)
         stable-fn? (fn [id]
                      (let [rows (fn-versions id)
                            shape [:name :return-type-fn-id :input-type-fn-id :constraint
@@ -147,11 +147,11 @@
                                                      (= (mapv (fns id) shape) (mapv % shape))) rows))))]
     (when (and root (empty? other-roots)
                (nil? (:source-slot-id (fields destination)))
-               (= [root] (filterv #(some (fn [m] (= destination (:slot-id m))) (by-owner %)) ancestors))
+               (= [root] (filterv #(some (fn [m] (= destination (:slot-id m))) (by-owner %)) ancestor-ids))
                (not-any? (fn [ancestor]
                            (some #(= destination (:source-slot-id (fields (:slot-id %)))) (by-owner ancestor)))
-                         ancestors)
-               (every? stable-fn? (cons owner ancestors)))
+                         ancestor-ids)
+               (every? stable-fn? (cons owner ancestor-ids)))
       (if-not pin
         (when (empty? history) :unbound)
         (let [[birth & other-births] (binding-versions (:id origin))
@@ -175,10 +175,10 @@
    type names the previous field's domain without imposing a constraint."
   [{:keys [fns fields by-owner bindings binding-versions versions-by-slot fn-versions]} topology
    owner origin destination operand type-id]
-  (let [ancestors (rest (lookups/inheritance-chain owner fns))
+  (let [ancestor-ids (rest (lookups/inheritance-chain owner fns))
         [declaring & other-members] (filter #(some (fn [member] (= destination (:slot-id member)))
-                                                   (by-owner %)) ancestors)
-        [prior & other-writers] (mapcat #(bindings [% operand]) ancestors)
+                                                   (by-owner %)) ancestor-ids)
+        [prior & other-writers] (mapcat #(bindings [% operand]) ancestor-ids)
         [origin-version] (binding-versions (:id origin))
         existed? (fn [id]
                    (let [rows (fn-versions id)]
@@ -188,14 +188,14 @@
                           (some #(<= (:change-revision %) (:change-revision origin-version)) rows))))]
     (when (and declaring (empty? other-members) prior (empty? other-writers)
                (= declaring (:fn-id prior)) (pos-int? (:change-revision origin-version))
-               (every? existed? (into [owner type-id] ancestors))
+               (every? existed? (into [owner type-id] ancestor-ids))
                (not-any? (fn [ancestor]
                            (or (seq (bindings [ancestor destination]))
                                (seq (versions-by-slot [ancestor destination]))
                                (some #(= destination (:source-slot-id (fields (:slot-id %))))
-                                     (by-owner ancestor)))) ancestors)
+                                     (by-owner ancestor)))) ancestor-ids)
                (= (vec (get binding-versions (:id prior)))
-                  (vec (mapcat #(versions-by-slot [% operand]) ancestors))))
+                  (vec (mapcat #(versions-by-slot [% operand]) ancestor-ids))))
       (paired-chain-origin topology binding-versions prior origin))))
 
 
@@ -203,9 +203,9 @@
   [parent source type-id origin nominal-data]
   ;; The stored JSONB field represents the shipped dissoc signature's
   ;; polymorphic [:map a :any] operand.
-  (let [dissoc (ids/fn-id "core.collections" :dissoc)]
-    (and (= dissoc parent)
-         (= (:id source) (ids/slot-id dissoc :map))
+  (let [removal (ids/fn-id "core.collections" :dissoc)]
+    (and (= removal parent)
+         (= (:id source) (ids/slot-id removal :map))
          (= (:type-fn-id source) (ids/primitive-fn-id :jsonb))
          (= type-id (:type-override-fn-id origin))
          (= [:map :keyword :any] (nominal-data type-id)))))

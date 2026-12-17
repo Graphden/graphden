@@ -160,14 +160,14 @@
 (deftest cache-predicate-retains-the-typed-fresh-response
   (let [{:keys [source trusted history response plan]} (cache-fixture)
         after (transport/replay source plan history trusted)
-        [read] (filter #(= "projection" (:expression-kind %)) (get-in after [:additions :input-binding]))
+        [input-read] (filter #(= "projection" (:expression-kind %)) (get-in after [:additions :input-binding]))
         [edge] (filter #(= (id :_response-headers) (:ref-fn-id %)) (:binding source))
         field [(:slot-id response)]]
     (is (= [(:id response)] (mapv :id (:exceptions plan))))
     (is (empty? (:exceptions after)))
     (is (= [(:fn-id response) [(:id edge)] field [] field]
-           ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) read)))
-    (is (= [1] (mapv :change-revision (filter #(= (:id read) (:input-binding-id %))
+           ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) input-read)))
+    (is (= [1] (mapv :change-revision (filter #(= (:id input-read) (:input-binding-id %))
                                              (get-in after [:additions :input-binding-version])))))
     (is (= after (transport/replay source after history trusted)))
     (testing "Only the fresh response input remains public"
@@ -206,7 +206,7 @@
         {:keys [source history trusted plan]} (fixture (merge-with into extras extra))
         baseline (transport/replay source plan history trusted)
         key-row (some #(when (= (id :_response-cache-key) (:ref-fn-id %)) %) (:binding source))
-        stamp (some #(when (= (:id key-row) (:binding-id %)) %) (:binding-version source))
+        revision-stamp (some #(when (= (:id key-row) (:binding-id %)) %) (:binding-version source))
         graph ((:graph history) 1)
         marker (Object.)
         args (surface/translate-arguments (surface/surface-entries owner graph) {:request marker})
@@ -214,7 +214,7 @@
         request (ids/slot-id (id :_call-base-handler) :request)
         public (for [{:keys [origin reader]} (:reads trace) :when (identical? marker (:value origin))]
                  {:source request :address [(:uses reader) [(:slot-id reader)]]})
-        generated (:additions (scoped/shared-writer {} (constantly nil) key-row {:public public} nil 0 [stamp]))
+        generated (:additions (scoped/shared-writer {} (constantly nil) key-row {:public public} nil 0 [revision-stamp]))
         input (migration/derived-id :input-type owner)
         member {:id (migration/derived-id :implicit-input-member owner request) :fn-id input :slot-id request :position 4}
         before (-> baseline

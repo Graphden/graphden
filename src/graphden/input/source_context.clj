@@ -677,8 +677,8 @@
 
 (defn- restore-revised-slot
   [context definition saved row]
-  (let [field (keyword (:name saved))
-        spec (get-in definition [:input field])]
+  (let [local-field (keyword (:name saved))
+        spec (get-in definition [:input local-field])]
     (if (and (nil? (:source-slot-id row)) (= (:required row) (:required spec))
              (forward/revised-declaration? saved spec (:name->id context)))
       (history/immutable-slot (assoc row :source-slot-id (:source-slot-id saved))

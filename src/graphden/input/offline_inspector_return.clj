@@ -1,5 +1,6 @@
 (ns graphden.input.offline-inspector-return
   "Replace the archived inspector's metadata lookup with the checked return read."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
@@ -222,7 +223,7 @@
   [analysis path]
   (let [routes (get-in analysis [:public-input :routes])
         leaf (get routes path)]
-    (when (and (= #{path} (into #{} (keep (fn [[path entry]] (when (= :input-field (:kind entry)) path))) routes))
+    (when (and (= #{path} (into #{} (keep (fn [[path local-entry]] (when (= :input-field (:kind local-entry)) path))) routes))
                (:whole-bindable? leaf))
       (select-keys leaf [:type :required]))))
 

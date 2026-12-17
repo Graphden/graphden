@@ -102,10 +102,10 @@
 (defn- stable-readers
   [{:keys [graph latest cuts]} stamp observe]
   (when (pos-int? (:change-revision stamp))
-    (let [readers (observe (graph latest))]
-      (when (and (seq readers)
-                 (every? #(= readers (observe (graph %))) (subseq cuts >= (:change-revision stamp) < latest)))
-        readers))))
+    (let [reader-rows (observe (graph latest))]
+      (when (and (seq reader-rows)
+                 (every? #(= reader-rows (observe (graph %))) (subseq cuts >= (:change-revision stamp) < latest)))
+        reader-rows))))
 
 
 (defn- read-address
@@ -137,9 +137,9 @@
 (defn- target-readers
   [graph owner]
   (when (= #{:target-fn-id} (:accepted (surface/surface-names owner graph)))
-    (let [readers (set (:readers (routes/supplied-reader-ownership graph owner :target-fn-id)))
+    (let [reader-rows (set (:readers (routes/supplied-reader-ownership graph owner :target-fn-id)))
           absent (set (:readers (routes/absent-reader-ownership graph owner)))]
-      (when (every? absent readers) readers))))
+      (when (every? absent reader-rows) reader-rows))))
 
 
 (defn- target-relays
@@ -155,7 +155,7 @@
                                     out (range 1 (count scope))))
                           {} root-read-addresses)]
     (reduce-kv
-      (fn [relays [prefix callee] readers]
+      (fn [relays [prefix callee] reader-rows]
         (let [declaration (get-in index [:fns callee :input-type-fn-id])
               slots (get-in index [:members declaration])]
           (if (and (not= owner callee) (some #(= field (:slot-id %)) slots))
@@ -169,9 +169,9 @@
                                                        (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal])))
                                               [scope-path target-path])))
                                  (get-in index [:bindings callee]))]
-              (if (and (seq original) (= (set (keys readers)) expected existing))
+              (if (and (seq original) (= (set (keys reader-rows)) expected existing))
                 (reduce (fn [out address] (update out address (fnil conj []) [prefix [field]]))
-                        relays (vals readers))
+                        relays (vals reader-rows))
                 relays))
             relays)))
       {} positions)))
@@ -199,8 +199,8 @@
                (= physical (get-in index [:fields field :type-fn-id]))
                (false? (get-in index [:fields field :required])) (nil? (:input-default child-member))
                (not-any? target-field? members))
-      (when-let [readers (stable-readers history stamp #(target-readers % owner))]
-        (let [addresses (into #{} (map (partial read-address list-uses)) readers)
+      (when-let [reader-rows (stable-readers history stamp #(target-readers % owner))]
+        (let [addresses (into #{} (map (partial read-address list-uses)) reader-rows)
               relay (target-relays data owner addresses where-field)
               destinations (into #{} (map (fn [address]
                                             (or (first (sort-by (comp count first) (relay address))) address)))
@@ -308,13 +308,13 @@
 (defn- inherited-target
   [{:keys [index original stamps history list-uses]} owner]
   (let [[parent & more] (get-in original [:fn-map owner :parent-ids])
-        [alias & others] (seq (verified/aliases original owner))
-        field (:slot-id alias)
+        [input-alias & others] (seq (verified/aliases original owner))
+        field (:slot-id input-alias)
         source (get-in index [:fields field :source-slot-id])
         row (get-in original [:binding-by-fn-slot [owner source]])
         emitted (get-in index [:by-id (:id row)])
         stamp (when row (ordinary/archived-writer-stamp stamps row))]
-    (when (and (index-owners parent) (empty? more) (empty? others) (= owner (:fn-id alias))
+    (when (and (index-owners parent) (empty? more) (empty? others) (= owner (:fn-id input-alias))
                (empty? (get-in original [:children-by-fn owner])) stamp
                (= "target-fn-id" (get-in index [:fields source :name]))
                (= "fn-id" (get-in index [:fields field :name]))
@@ -325,7 +325,7 @@
                                      (fn [g]
                                        (let [sites (target-readers g owner)]
                                          (when (and (= sites (target-readers g parent))
-                                                    (= #{alias} (verified/aliases g owner))
+                                                    (= #{input-alias} (verified/aliases g owner))
                                                     (= [parent] (get-in g [:fn-map owner :parent-ids])))
                                            sites))))
             installed (into #{} (for [r (get-in index [:bindings parent])
@@ -334,7 +334,7 @@
                                   [(:scope-path r) (:target-path r)]))]
         (when (and (seq observed)
                    (= installed (into #{} (map #(paths/alias-source index (read-address list-uses %))) observed)))
-          {:owner owner :writer (:id row) :stamp stamp :membership (:id alias)
+          {:owner owner :writer (:id row) :stamp stamp :membership (:id input-alias)
            :projection (query-projection :archived-query-alias owner source [[] [field]])})))))
 
 

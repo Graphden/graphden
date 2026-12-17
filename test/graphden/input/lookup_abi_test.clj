@@ -127,7 +127,7 @@
         outer [owner [outer-id]]
         inner [owner [outer-id inner-id]]
         source [root [field]]
-        alias [inner [alias-field]]
+        input-alias [inner [alias-field]]
         dict [:union :null [:map :keyword :any]]
         reader (native-source "core.collections" :get
                               '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
@@ -140,7 +140,7 @@
                      {:binding-id (random-uuid)
                       :reference {:mode :projection :source source :actual-type t}
                       :expression {:kind :projection :scope scope :path path}})
-        inner-coll (update (projection alias :any) :reference assoc :nil-when-absent? true)
+        inner-coll (update (projection input-alias :any) :reference assoc :nil-when-absent? true)
         getter (fn [scope id coll key]
                  {:fn-id id :signature-source reader :signature {:return :any}
                   :bindings {(address scope :coll) coll
@@ -151,11 +151,11 @@
                             :bindings {source {:expected-type dict :reference {:mode :value :actual-type dict}}}}
                         [outer-id] (getter outer outer-id (reference (address outer :coll) inner-id inner-id) :reason)
                         [outer-id inner-id] (assoc-in (getter inner inner-id inner-coll :error-data)
-                                                      [:bindings alias] (projection source dict))}}
+                                                      [:bindings input-alias] (projection source dict))}}
         reads? #(lookup/keyword-map-field? % outer-ref)]
     (is (reads? graph))
     (is (not (reads? (assoc-in graph [:scopes [] :bindings source :reference :actual-type] :any))))
-    (is (not (reads? (assoc-in graph [:scopes [outer-id inner-id] :bindings alias :reference :source] alias))))
+    (is (not (reads? (assoc-in graph [:scopes [outer-id inner-id] :bindings input-alias :reference :source] input-alias))))
     (is (not (reads? (assoc-in graph [:scopes [outer-id inner-id] :bindings (address inner :default)]
                                (literal :bool false)))))))
 
@@ -300,14 +300,14 @@
       (is (nil? (prove drift))))
     (is (nil? (lookup/projected-dictionary-result (assoc-in analysis [:scopes (second producer) :signature :return] {:paths :text})
                                                   expressions scopes address type)))
-    (let [alias [scope [(random-uuid)]]
+    (let [input-alias [scope [(random-uuid)]]
           through-alias (-> analysis
-                            (assoc-in [:scopes [] :bindings address] (projection alias))
-                            (assoc-in [:scopes [] :bindings alias] (projection source)))
-          cells (-> expressions (assoc-in [address :source] alias) (assoc alias {:op :read :source source}))
+                            (assoc-in [:scopes [] :bindings address] (projection input-alias))
+                            (assoc-in [:scopes [] :bindings input-alias] (projection source)))
+          cells (-> expressions (assoc-in [address :source] input-alias) (assoc input-alias {:op :read :source source}))
           check #(lookup/projected-dictionary-result through-alias % scopes address type)]
       (is (= type (check cells)))
-      (is (nil? (check (assoc-in cells [alias :nil-when-absent?] true)))))))
+      (is (nil? (check (assoc-in cells [input-alias :nil-when-absent?] true)))))))
 
 
 (deftest projected-dictionary-can-use-the-checked-lookup-result-of-a-jsonb-field
@@ -440,11 +440,11 @@
         operand (fn [scope k] [scope (ports k)])
         base {:from :fn-execution :select [:*] :order-by [[:started-at :desc]]}
         where [:list [:union :keyword [:list :any]]]
-        partial {:from :keyword :select [:list :keyword] :order-by [:list [:list :keyword]] :where where}
+        partial-result {:from :keyword :select [:list :keyword] :order-by [:list [:list :keyword]] :where where}
         limit [:refine :int [:>= 0]]
-        expected (assoc partial :limit limit)
+        expected (assoc partial-result :limit limit)
         calls [[at outer :jsonb expected]
-               [(operand outer :map) inner [:union :null [:map :keyword :any]] partial]
+               [(operand outer :map) inner [:union :null [:map :keyword :any]] partial-result]
                [(operand outer :value) limit-scope limit :any]
                [(operand inner :value) vector-scope :any where]]
         literals [[(operand outer :key) :limit] [(operand inner :key) :where] [(operand inner :map) base]]
@@ -483,7 +483,7 @@
                           [[:scopes (second outer) :obligations] []]
                           [[:scopes (second outer) :configured-contract :fields 0 :type] :any]
                           [[:scopes (second limit-scope) :signature :return] :int]
-                          [[:scopes (second inner) :signature :return] (dissoc partial :order-by)]
+                          [[:scopes (second inner) :signature :return] (dissoc partial-result :order-by)]
                           [[:scopes (second outer) :bindings (operand outer :key) :reference :mode] :value]]]
       (is (nil? (proof (assoc-in graph path stale)))))))
 

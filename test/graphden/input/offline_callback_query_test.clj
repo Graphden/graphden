@@ -97,29 +97,29 @@
 
 
 (deftest version-relays-yield-only-to-their-exact-callback-fallback
-  (let [[parent edge callback nested use carrier field branch] (repeatedly 8 random-uuid)
+  (let [[parent edge callback nested usage carrier field branch] (repeatedly 8 random-uuid)
         owner (ids/fn-id "storage.versioned" :resolve-fn-rows)
-        relay-id (migration/derived-id :archived-version-query-input owner [use] [field])
-        selector-id (migration/derived-id :callback-envelope-lookup callback [nested use] [field])
+        relay-id (migration/derived-id :archived-version-query-input owner [usage] [field])
+        selector-id (migration/derived-id :callback-envelope-lookup callback [nested usage] [field])
         fallback-id (migration/derived-id :callback-envelope-operand selector-id :fallback)
-        relay {:id relay-id :fn-id owner :scope-path [use] :target-path [field]
+        relay {:id relay-id :fn-id owner :scope-path [usage] :target-path [field]
                :expression-kind "projection" :value-present false
                :projection-path [branch] :projection-scope-path []}
-        selector {:id selector-id :fn-id callback :scope-path [nested use] :target-path [field]
+        selection {:id selector-id :fn-id callback :scope-path [nested usage] :target-path [field]
                   :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
-        fallback {:id fallback-id :fn-id callback :scope-path [nested use selector-id]
+        fallback {:id fallback-id :fn-id callback :scope-path [nested usage selector-id]
                   :target-path [(ids/slot-id callback-map/selector-id :fallback)]
                   :expression-kind "projection" :value-present false
                   :projection-path [branch] :projection-scope-path [nested]}
         handler {:id edge :fn-id parent :scope-path [] :expression-kind "ref" :ref-fn-id callback
                  :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
         constraint (callback-map/declaration edge parent carrier #{selector-id fallback-id} {selector-id relay-id})
-        ctx {:bindings {edge handler selector-id selector fallback-id fallback relay-id relay}
+        ctx {:bindings {edge handler selector-id selection fallback-id fallback relay-id relay}
              :fns {callback {:constraint constraint}}}
         at-use (fn [row prefix] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path prefix))
-        replacement (at-use selector [edge])
+        replacement (at-use selection [edge])
         rows [(at-use relay [edge nested]) replacement]
-        choose #(callback-map/with-forwarding % [parent [edge nested use]] rows)]
+        choose #(callback-map/with-forwarding % [parent [edge nested usage]] rows)]
     (is (= [replacement] (choose ctx)))
     (is (= rows (choose (assoc-in ctx [:bindings fallback-id :projection-path] [(random-uuid)]))))
     (is (= rows (choose (assoc-in ctx [:bindings fallback-id :type-override-fn-id] (random-uuid)))))
@@ -142,15 +142,15 @@
 
 
 (deftest branch-command-forwarding-retains-the-typed-callback-fallback
-  (let [[edge caller use field operand alternate type] (repeatedly 7 random-uuid)
+  (let [[edge caller usage field operand alternate type] (repeatedly 7 random-uuid)
         command (ids/fn-id "app.branches" :set-branch-policy!)
-        generated {:id (migration/derived-id :branch-reader command [use] [field])
-                   :fn-id command :scope-path [use] :target-path [field]
+        generated {:id (migration/derived-id :branch-reader command [usage] [field])
+                   :fn-id command :scope-path [usage] :target-path [field]
                    :expression-kind "projection" :value-present false
                    :projection-path [operand] :projection-scope-path []}
         fallback {:expression-kind "projection" :value-present false
                   :projection-path [alternate] :projection-scope-path [caller]}
-        reader {:scope-path [caller edge use]}
+        reader {:scope-path [caller edge usage]}
         descriptor {:name "write-policy" :type-fn-id type}
         fields {operand descriptor alternate descriptor}
         matches? (fn [fields reader generated fallback]
@@ -163,13 +163,13 @@
 
 
 (deftest mapper-captures-follow-only-their-version-resolver-relay
-  (let [[edge caller use local outward] (repeatedly 5 random-uuid)
+  (let [[edge caller usage local outward] (repeatedly 5 random-uuid)
         mapper (ids/fn-id "storage.versioned" :_rv-mapped-rows)
         resolver (ids/fn-id "storage.versioned" :resolve-versioned-rows)
         fallback {:expression-kind "projection" :value-present false
                   :projection-path [outward] :projection-scope-path [caller]}
-        reader (assoc fallback :id (migration/derived-id :archived-version-resolver-callback-input mapper [use] [local])
-                               :fn-id mapper :scope-path [use] :target-path [local]
+        reader (assoc fallback :id (migration/derived-id :archived-version-resolver-callback-input mapper [usage] [local])
+                               :fn-id mapper :scope-path [usage] :target-path [local]
                                :projection-path [local] :projection-scope-path [])
         link-id (migration/derived-id :archived-version-resolver-input resolver [edge] [local])
         link (assoc fallback :id link-id :fn-id resolver :scope-path [edge] :target-path [local] :projection-scope-path [])
@@ -185,14 +185,14 @@
 
 (deftest preserve-the-order-of-authenticated-query-keys
   (doseq [named? [false true]]
-    (let [[parent edge callback nested use carrier field] (repeatedly 7 random-uuid)
+    (let [[parent edge callback nested usage carrier field] (repeatedly 7 random-uuid)
           query (ids/fn-id "web.crud" :query-param)
           port (ids/slot-id query :param-name)
-          previous-id (migration/derived-id :query-projection query [use] [field])
-          previous {:id previous-id :fn-id query :scope-path [use] :target-path [field]
+          previous-id (migration/derived-id :query-projection query [usage] [field])
+          previous {:id previous-id :fn-id query :scope-path [usage] :target-path [field]
                     :expression-kind "projection" :value-present false
                     :projection-scope-path [] :projection-path [port]}
-          address [[nested use] [field]]
+          address [[nested usage] [field]]
           ordered (cond-> [field] named? (conj :param-name))
           claim {:physical address :keys ordered :steps [[address previous-id]]
                  :fallback {:expression-kind "value" :value-present true :value nil}}
@@ -201,19 +201,19 @@
                   (#'maps/split-forwarded-selection {:rows {previous-id original} :stored-fields fields :query-label field}
                                                    callback carrier #{} [selected]))
           {:keys [rows forwarded]} (split previous claim)
-          [selector _ preferred secondary] rows
+          [selection _ preferred secondary] rows
           handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
                    :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
-          constraint (callback-map/declaration edge parent carrier #{(:id selector)} forwarded)
-          ctx {:bindings {edge handler previous-id previous (:id selector) selector}
+          constraint (callback-map/declaration edge parent carrier #{(:id selection)} forwarded)
+          ctx {:bindings {edge handler previous-id previous (:id selection) selection}
                :fields fields :fns {callback {:constraint constraint}}}
           overlay (fn [row prefix]
                     (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path prefix))
-          replacement (overlay selector [edge])
+          replacement (overlay selection [edge])
           both [(overlay previous [edge nested]) replacement]
-          select-input #(callback-map/with-forwarding % [parent [edge nested use]] both)]
+          select-input #(callback-map/with-forwarding % [parent [edge nested usage]] both)]
       (is (= ordered (into [] (keep :value) [preferred secondary])))
-      (is (= {(:id selector) previous-id} forwarded))
+      (is (= {(:id selection) previous-id} forwarded))
       (is (nil? (split (assoc previous :id (random-uuid)) claim)))
       (is (nil? (split (assoc previous :required true) claim)))
       (is (nil? (split previous (assoc claim :keys [(random-uuid) :param-name]))))
@@ -224,17 +224,17 @@
 
 (deftest late-fallback-accepts-either-authenticated-key-order
   (let [field (random-uuid)
-        selector {:id (random-uuid) :target-path [field]}
+        selection {:id (random-uuid) :target-path [field]}
         fallback {:expression-kind "value" :value-present true :value nil}
         recognize (fn [preferred secondary alternate]
                     (let [rows (into {}
                                      (map (fn [[operand row]]
-                                            [(migration/derived-id :callback-envelope-operand (:id selector) operand)
+                                            [(migration/derived-id :callback-envelope-operand (:id selection) operand)
                                              row]))
                                      {:preferred (assoc fallback :value preferred)
                                       :secondary (assoc fallback :value secondary)
                                       :fallback fallback})]
-                      (#'maps/late-physical-fallback rows selector alternate)))]
+                      (#'maps/late-physical-fallback rows selection alternate)))]
     (is (= fallback (recognize field nil :default)))
     (is (= fallback (recognize field :default :default)))
     (is (= fallback (recognize :default field :default)))
@@ -284,15 +284,15 @@
 
 (deftest nullable-native-string-keeps-the-archived-key-order
   (let [slot (ids/slot-id (ids/fn-id "core.strings" :str-to-keyword) :string)
-        alias (random-uuid)]
-    (is (query-key/ordered-label? alias [slot] [alias]))
-    (is (query-key/ordered-label? alias [slot] [alias :param-name]))
-    (is (not (query-key/ordered-label? alias [slot] [:param-name alias])))
-    (is (not (query-key/ordered-label? alias [slot] [(random-uuid)])))))
+        input-alias (random-uuid)]
+    (is (query-key/ordered-label? input-alias [slot] [input-alias]))
+    (is (query-key/ordered-label? input-alias [slot] [input-alias :param-name]))
+    (is (not (query-key/ordered-label? input-alias [slot] [:param-name input-alias])))
+    (is (not (query-key/ordered-label? input-alias [slot] [(random-uuid)])))))
 
 
 (deftest nullable-query-substitution-is-local-to-the-certified-callback
-  (let [[parent edge owner caller via-owner alias] (repeatedly 6 random-uuid)
+  (let [[parent edge owner caller via-owner input-alias] (repeatedly 6 random-uuid)
         choice (ids/fn-id "core.logic" :coalesce)
         query (ids/fn-id "web.crud" :query-param)
         original (ids/fn-id "web.crud" :_query-param-keyword-key)
@@ -302,7 +302,7 @@
         old (ids/binding-id via-owner (ids/slot-id choice :value))
         list-id (ids/binding-id original (ids/slot-id (ids/fn-id "core.collections" :get-in) :path))
         request (ids/slot-id original :request)
-        label (ids/slot-id alias :param-name)
+        label (ids/slot-id input-alias :param-name)
         string (ids/slot-id (ids/fn-id "core.strings" :str-to-keyword) :string)
         projection (fn [scope target source] (#'query-key/projection scope target (ids/slot-id query source)))
         req (projection [via old] request :request)
@@ -314,12 +314,12 @@
         prefix [caller via]
         replacement (migration/derived-id :callback-query-key owner prefix)
         redirect (ref owner replacement prefix (ids/slot-id choice :value) nullable)
-        selector (fn [arg field]
+        selection (fn [arg field]
                    (let [scope (conj prefix replacement (ids/binding-id nullable (ids/slot-id getter arg)))]
                      (ref owner (migration/derived-id :callback-envelope-lookup owner scope [field])
                           scope field callback-map/selector-id)))
-        coll (selector :coll request)
-        kw (selector :key string)
+        coll (selection :coll request)
+        kw (selection :key string)
         claims {replacement old (:id coll) (:id req) (:id kw) (:id key)}
         handler (ref parent edge [] (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler) owner)
         ctx {:bindings (into {} (map (juxt :id identity))

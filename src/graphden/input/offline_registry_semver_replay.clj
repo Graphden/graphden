@@ -1,5 +1,6 @@
 (ns graphden.input.offline-registry-semver-replay
   "Restore arguments of the archived Registry selector and its closed callers."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
@@ -98,8 +99,8 @@
         members (get-in index [:members input])
         matches (for [{:keys [slot-id] path :uses} (get-in archive [owner key])
                       :let [address (scoped/replay-address uses [path [slot-id]])
-                            [one & rest] (filter #(covers? % address) leaves)]]
-                  (do (prove! (and one (empty? rest))) one))
+                            [one & remaining] (filter #(covers? % address) leaves)]]
+                  (do (prove! (and one (empty? remaining))) one))
         [stamp & more] (stamps owner)]
     ;; Multiple archived reads may already be supplied by one nested request
     ;; argument. Every occurrence must land under exactly one such argument.
@@ -149,8 +150,8 @@
 
 
 (defn- consumers
-  [index claims]
-  (let [calls (into {} (map (juxt :owner identity)) claims)]
+  [index writer-claims]
+  (let [calls (into {} (map (juxt :owner identity)) writer-claims)]
     (for [{:keys [scope-path target-path] :as row} (vals (:by-id index))
           n (range (count scope-path))
           :let [owner (get-in index [:by-id (nth scope-path n) :ref-fn-id])
@@ -163,15 +164,15 @@
 
 
 (defn- rebase
-  [source plan index claims]
-  (let [entries (vec (consumers index claims))
+  [source plan index writer-claims]
+  (let [entries (vec (consumers index writer-claims))
         groups (vals (group-by (comp address :destination) entries))
         archived (into #{} (map :id) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
         occupied (set (map address (vals (:by-id index))))
         origins (get-in plan [:mapping :binding-origins])
         versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         identities (group-by :id (get-in plan [:additions :input-binding]))
-        expected (into {} (for [{:keys [owner reads]} claims] [owner (set (map (juxt :scope-path :target-path) reads))]))
+        expected (into {} (for [{:keys [owner reads]} writer-claims] [owner (set (map (juxt :scope-path :target-path) reads))]))
         old (map :row entries)
         moves (into {} (map (fn [xs]
                               (let [row (:destination (first (sort-by (comp :id :row) xs)))] [(:id row) row]))) groups)
@@ -241,7 +242,7 @@
 
 
 (defn- check-mount
-  [before after trusted root claim]
+  [before after trusted root writer-claim]
   (let [inspect (fn [index]
                   (try (analysis index trusted root)
                        (catch clojure.lang.ExceptionInfo error
@@ -257,7 +258,7 @@
         new (inspect after)]
     (if (:failure old)
       (prove! (= old new))
-      (let [groups (when claim (projected-readers root new claim))
+      (let [groups (when writer-claim (projected-readers root new writer-claim))
             restore (fn [[key closure]]
                       (let [prior (get-in old [:closures key :call-sites])]
                         [key (if (= prior (:call-sites closure))
@@ -266,9 +267,9 @@
             restored (assoc new :closures (into {} (map restore) (:closures new)))]
         (when (= root (registry :api-packages-panel-install))
           (let [receivers (mapcat val groups)
-                calls (fn [analysis targets]
+                calls (fn [local-analysis targets]
                         (frequencies (filter (set targets)
-                                             (map :target (mapcat :call-sites (vals (:closures analysis)))))))]
+                                             (map :target (mapcat :call-sites (vals (:closures local-analysis)))))))]
             (prove! (and (= 2 (count groups)) (= 16 (count receivers))
                          (= (frequencies receivers) (calls old receivers))
                          (= (frequencies (keys groups)) (calls new (keys groups)))))))
@@ -276,17 +277,17 @@
 
 
 (defn- verify-owner
-  [index trusted owner claim]
+  [index trusted owner writer-claim]
   (let [{:keys [public-input closures] :as result} (analysis index trusted owner)
         fields (map :name (get-in public-input [:root :fields]))]
     (prove! (and (= (set fields) (set (keys (readers owner))))
                  (= (count fields) (count (readers owner)))
                  (not-any? (comp seq :external-captures) (vals closures))))
-    (when claim
-      (let [route (get-in public-input [:routes [(keyword (:name claim))]])
-            port [[owner []] [(get-in claim [:member :slot-id])]]]
+    (when writer-claim
+      (let [route (get-in public-input [:routes [(keyword (:name writer-claim))]])
+            port [[owner []] [(get-in writer-claim [:member :slot-id])]]]
         (prove! (= [:input-field true port] ((juxt :kind :whole-bindable? :address) route)))
-        (prove! (= #{port} (set (keys (projected-readers owner result claim)))))))))
+        (prove! (= #{port} (set (keys (projected-readers owner result writer-claim)))))))))
 
 
 (defn- verify-declarations
@@ -295,17 +296,17 @@
                     :writers (group-by :binding-id (:binding-version source))}
         spec (ids/slot-id selector :spec)
         versions (ids/slot-id selector :versions)
-        alias (ids/slot-id aliased :pkg-version)
+        input-alias (ids/slot-id aliased :pkg-version)
         receipt (get-in index [:fns aliased :constraint])
         [tag pairs] (when (vector? receipt) receipt)]
     (prove! (= [spec (ids/slot-id (registry :_anon-8c0e7d364095c6c6) :spec)
                 (ids/slot-id (registry :_anon-9247da050c44fc74) :versions)]
-               (mapv #(get-in index [:fields % :source-slot-id]) [alias spec versions])))
+               (mapv #(get-in index [:fields % :source-slot-id]) [input-alias spec versions])))
     (prove! (= :graphden.input/alias-reader-precedence-v1 tag))
     (prove! (and (vector? pairs) (= 4 (count pairs))))
     (doseq [id (remove #{selector} (keys readers))]
       (prove! (= [(if (= resolver id) selector resolver)] (get-in index [:fns id :parent-ids]))))
-    (doseq [[owner field] [[selector spec] [selector versions] [aliased alias]]
+    (doseq [[owner field] [[selector spec] [selector versions] [aliased input-alias]]
             :let [input (get-in index [:fns owner :input-type-fn-id])]]
       (prove! (and (uuid? (get-in index [:fields field :source-slot-id]))
                    (= 1 (count (filter #(= field (:slot-id %)) (get-in index [:members input])))))))
@@ -331,27 +332,27 @@
         (if (and (= kind "graphden.input/list-constructor/2")
                  (= owner (str (registry :_pub-err-breaking)))
                  (= :runtime-obligations-required (:code (ex-data error))))
-          (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen id index) id trusted)
+          (let [{local-analysis :analysis} (compile/analyze-stored (view/collect-frozen id index) id trusted)
                 version (ids/slot-id (registry :_pub-prev-spec) :pkg-version)
                 earlier (set (:obligations prior))
-                projected? (fn [{:keys [address kind trigger expected-type] :as obligation}]
-                             (let [row (get-in analysis [:scopes (get-in address [0 1]) :bindings address])]
+                projected? (fn [{:keys [kind trigger expected-type] input-address :address :as obligation}]
+                             (let [row (get-in local-analysis [:scopes (get-in input-address [0 1]) :bindings input-address])]
                                (and (not (earlier obligation)) (contains? restored (:binding-id row))
                                     (= [:projection [version] :value-type :field-read :any]
-                                       [(get-in row [:reference :mode]) (last address) kind trigger expected-type]))))]
-            (prove! (= :checked (:status analysis)))
-            {:failure (ex-data error) :obligations (filterv (complement projected?) (:obligations analysis))
-             :public (mapv :name (get-in analysis [:public-input :root :fields]))})
+                                       [(get-in row [:reference :mode]) (last input-address) kind trigger expected-type]))))]
+            (prove! (= :checked (:status local-analysis)))
+            {:failure (ex-data error) :obligations (filterv (complement projected?) (:obligations local-analysis))
+             :public (mapv :name (get-in local-analysis [:public-input :root :fields]))})
           (throw error))))))
 
 
 (defn- verify-target
-  [before after trusted claims moves verified]
-  (let [by-owner (into {} (map (juxt :owner identity)) claims)
-        restored (into #{} (map :id) (concat moves (mapcat :reads claims)))
+  [before after trusted writer-claims moves verified]
+  (let [by-owner (into {} (map (juxt :owner identity)) writer-claims)
+        restored (into #{} (map :id) (concat moves (mapcat :reads writer-claims)))
         parents (into (set (map :fn-id moves))
                       (keep #(when (by-owner (:ref-fn-id %)) (:fn-id %))) (vals (:by-id before)))]
-    (doseq [row (concat moves (mapcat :reads claims))]
+    (doseq [row (concat moves (mapcat :reads writer-claims))]
       (prove! (= row (select-keys (get-in after [:by-id (:id row)]) (keys row))))
       (inputs/validate-row! (assoc after :bindings (:by-id after)) row))
     (let [mounts {(registry :api-packages-panel-install) (by-owner install)
@@ -367,8 +368,8 @@
           (verify-owner after trusted owner (by-owner owner)))
         (doseq [id parents :let [prior (parent-surface before trusted id #{} nil)]]
           (prove! (= prior (parent-surface after trusted id restored prior))))
-        (doseq [[root claim] mounts]
-          (check-mount before after trusted root claim))
+        (doseq [[root writer-claim] mounts]
+          (check-mount before after trusted root writer-claim))
         (vreset! verified contexts)))))
 
 

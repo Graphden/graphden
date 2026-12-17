@@ -108,15 +108,15 @@
     (let [destination (ids/slot-id pin-writer :pkg-name)
           reader (only (filter #(= [pin-writer destination] ((juxt :fn-id :slot-id) %)) readers))]
       (when (and reader (empty? (:callbacks reader)) (nil? (:item-id reader)) (< 1 (count (:uses reader))))
-        (let [read (project ctx owner (:slot-id writer) reader)
-              prior (get-in index [:by-id (origin (address read))])
+        (let [input-read (project ctx owner (:slot-id writer) reader)
+              prior (get-in index [:by-id (origin (address input-read))])
               version (only (versioned (:id prior)))
               path (pop (:uses reader))
               callee (get-in index [:by-id (peek path) :ref-fn-id])
               new (project ctx owner (:slot-id writer) (assoc reader :uses path :slot-id package-name))
               version-keys [:fn-id :scope-path :target-path :expression-kind :value-present :projection-path :projection-scope-path]]
           (when (and prior version (not (old-ids (:id prior))) (nil? (:deleted-at version))
-                     (= (mapv prior version-keys) (mapv read version-keys) (mapv version version-keys))
+                     (= (mapv prior version-keys) (mapv input-read version-keys) (mapv version version-keys))
                      (= (registry :_upd-pin) callee) (nil? (origin (address new))))
             [prior (merge prior (select-keys new [:scope-path :target-path]))]))))))
 

@@ -37,18 +37,18 @@
         [tag category mine] (map #(ids/fn-id "app.marketplace" %) [:_mkf-by-tag :_mkf-by-category :_mkf-by-mine])
         choice (ids/fn-id "core.logic" :if)
         filter-id (ids/fn-id "core.hof" :filter)
-        bases {search filter-id tag choice tag-filter filter-id category choice category-filter filter-id}
+        local-bases {search filter-id tag choice tag-filter filter-id category choice category-filter filter-id}
         edge (fn [from field to]
-               (let [slot (ids/slot-id (bases from) field)]
+               (let [slot (ids/slot-id (local-bases from) field)]
                  {:id (ids/binding-id from slot) :fn-id from :expression-kind "ref" :scope-path []
                   :target-path [slot] :ref-fn-id to}))
         rows [(edge search :coll tag)
               (edge tag :then category) (edge tag :else tag-filter) (edge tag-filter :coll category)
               (edge category :then mine) (edge category :else category-filter) (edge category-filter :coll mine)]
-        ctx {:fns (update-vals bases #(hash-map :parent-ids [%]))
+        ctx {:fns (update-vals local-bases #(hash-map :parent-ids [%]))
              :bindings (into {} (map (juxt :id identity)) rows)}
         last-id (:id (peek rows))
-        owned-ids (conj (set (keys bases)) mine)]
+        owned-ids (conj (set (keys local-bases)) mine)]
     (with-redefs [owned/owned-fn-id? owned-ids]
       (is (= 4 (count (scopes/partitions ctx search))))
       (is (nil? (scopes/partitions (update ctx :bindings dissoc last-id) search)))

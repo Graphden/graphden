@@ -24,7 +24,7 @@
         row {:id (random-uuid) :fn-id owner :scope-path [edge (random-uuid)]
              :expression-kind "projection" :projection-scope-path [] :projection-path [source]}
         idx {:fields {source {:name "pkg-name"}}}
-        deliver #(#'versions/delivery idx {:pkg-name field} [[owner [edge] :pkg-name] [row %]])
+        complete #(#'versions/delivery idx {:pkg-name field} [[owner [edge] :pkg-name] [row %]])
         copy (assoc row :id (random-uuid) :scope-path [edge (random-uuid)])]
-    (is (= [field] (get-in (deliver copy) [:move 1 :target-path])))
-    (is (thrown? clojure.lang.ExceptionInfo (deliver (assoc copy :projection-scope-path [edge]))))))
+    (is (= [field] (get-in (complete copy) [:move 1 :target-path])))
+    (is (thrown? clojure.lang.ExceptionInfo (complete (assoc copy :projection-scope-path [edge]))))))

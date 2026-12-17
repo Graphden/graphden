@@ -74,12 +74,12 @@
 
 
 (defn- plan
-  [exec-ctx storage {:keys [fn-id expected-state] :as command} apply?]
+  [exec-ctx storage {:keys [fn-id expected-state] :as edit-command} apply?]
   (let [ctx (bind/writable-context storage fn-id)
-        basis (bind/preview-basis storage ctx (assoc command :action :rename))]
+        basis (bind/preview-basis storage ctx (assoc edit-command :action :rename))]
     (when (and apply? (not= expected-state basis))
       (reject! :input/stale-preview "Refresh the structured input before renaming"))
-    (let [{:keys [row operation] :as proposal} (proposal (assoc exec-ctx :storage storage) ctx command)
+    (let [{:keys [row operation] :as local-proposal} (proposal (assoc exec-ctx :storage storage) ctx edit-command)
           binding-id (:id row)
           existing? (not= :create operation)
           version (when existing? (get (input-storage/binding-versions storage {binding-id fn-id}) binding-id))
@@ -88,12 +88,12 @@
         (reject! :input/stale-version "Refresh the structured input before renaming"))
       (input-storage/binding-call storage :check fn-id binding-id proof
                                   #(writer/assert-write-authorized! storage :input-binding row (when existing? binding-id)))
-      (assoc proposal :basis basis :owner (get-in ctx [:fns fn-id]) :proof proof))))
+      (assoc local-proposal :basis basis :owner (get-in ctx [:fns fn-id]) :proof proof))))
 
 
 (defn- apply-plan!
-  [ctx storage {:keys [fn-id] :as command}]
-  (let [{:keys [row operation proof] :as result} (plan ctx storage command true)
+  [ctx storage {:keys [fn-id] :as edit-command}]
+  (let [{:keys [row operation proof] :as result} (plan ctx storage edit-command true)
         id (:id row)
         write (fn []
                 (case operation
@@ -109,11 +109,11 @@
 
 (defn preview
   [ctx request]
-  (let [command (command false request)]
+  (let [edit-command (command false request)]
     (bind/with-input-write (request/require-storage ctx)
                            (fn [storage]
-                             (let [{:keys [basis path]} (plan ctx storage command false)]
-                               {:ok true :fn-id (:fn-id command) :path path :expected-state basis})))))
+                             (let [{:keys [basis path]} (plan ctx storage edit-command false)]
+                               {:ok true :fn-id (:fn-id edit-command) :path path :expected-state basis})))))
 
 
 (defn apply!
@@ -121,8 +121,8 @@
   (shield/run!
     (fn []
       (let [storage (request/require-storage ctx)
-            {:keys [fn-id] :as command} (command true request)
+            {:keys [fn-id] :as edit-command} (command true request)
             {:keys [owner row path]}
-            (bind/with-input-write storage #(apply-plan! ctx % command))]
+            (bind/with-input-write storage #(apply-plan! ctx % edit-command))]
         (bind/publish! ctx storage owner
                        {:ok true :committed true :action :rename :fn-id fn-id :binding-id (:id row) :path path})))))

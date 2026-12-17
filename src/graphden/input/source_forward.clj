@@ -326,13 +326,13 @@
   [{:keys [fn-defs name->id] :as prepared} {:keys [slot type]} {:keys [field-type] :as target}]
   (if-let [id (and (vector? type) (= :union (first type)) (keyword? field-type)
                    (history/token slot) (get name->id field-type))]
-    (let [[{:keys [namespace name union] :as alias} & more] (filter #(= id (:fn-id %)) fn-defs)
+    (let [[{:keys [name union] ns-label :namespace :as input-alias} & more] (filter #(= id (:fn-id %)) fn-defs)
           revision (history/revision slot)]
-      (if (and alias (empty? more) (vector? union) (string? namespace)
+      (if (and input-alias (empty? more) (vector? union) (string? ns-label)
                (= field-type name (:before revision)) (= type (:after revision))
                (= id (:before-id revision) (:type-fn-id slot)
-                  (ids/fn-id namespace name) (get name->id (keyword namespace (clojure.core/name name))))
-               (= type (qualified-type prepared alias (into [:union] union))))
+                  (ids/fn-id ns-label name) (get name->id (keyword ns-label (clojure.core/name name))))
+               (= type (qualified-type prepared input-alias (into [:union] union))))
         (assoc target :field-type type)
         target))
     target))

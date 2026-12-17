@@ -575,11 +575,11 @@
                                                       {:implementations implementations
                                                        :check-expression check/check-input-binding
                                                        :infer-signature check/infer-input-signature})
-            compiled (compile/compile-checked checked {:context context :implementations implementations})]
+            local-compiled (compile/compile-checked checked {:context context :implementations implementations})]
         (is (= [effects effects] (mapv #(get-in checked [:scopes [%] :signature :effects]) [left right])))
         ;; A stale global entry must not make a checked pure use fresh.
         (binding [eager/*always-fresh-fn-ids* (atom (if (seq effects) #{} #{source wrapper}))]
-          (is (= expected (invoke compiled))))))))
+          (is (= expected (invoke local-compiled))))))))
 
 
 (deftest ref-results-are-not-dereferenced-or-called-twice
@@ -769,8 +769,8 @@
 
 
 (deftest an-authenticated-dictionary-with-a-host-function-uses-its-call-cell
-  (let [[root use field] (repeatedly 3 random-uuid)
-        scope [root [use]]
+  (let [[root usage field] (repeatedly 3 random-uuid)
+        scope [root [usage]]
         address [scope [field]]
         type [:map :any :any]
         frame {:ir {:expressions {address {:op :supplied :type type}}
@@ -796,9 +796,9 @@
         right-child [root [parent-id right-id]]
         left-fallback [left-child [fallback-field]]
         right-fallback [right-child [fallback-field]]
-        selector (ids/fn-id "core.collections" :_callback-envelope-value)
+        selection (ids/fn-id "core.collections" :_callback-envelope-value)
         operation (fn [id child]
-                    {:op :invoke :binding-id id :scope child :target-id selector :type :text
+                    {:op :invoke :binding-id id :scope child :target-id selection :type :text
                      :memo-value-owner [root []]})
         frame {:ir {:expressions {left (operation left-id left-child)
                                   right (operation right-id right-child)
@@ -821,14 +821,14 @@
 
 
 (deftest checked-dictionary-lookups-canonicalize-only-proved-memo-types
-  (let [[root use lookup-field dictionary-field] (repeatedly 4 random-uuid)
+  (let [[root usage lookup-field dictionary-field] (repeatedly 4 random-uuid)
         lookup (ids/fn-id "core.collections" :get)
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         implementation {:base-fn-id lookup
                         :root-entry {:fn-id lookup :namespace "core.collections" :name :get
                                      :args args :return :any :effects #{}}
                         :argument-paths (into {} (map #(vector % [(ids/slot-id lookup %)])) (keys args))}
-        lookup-scope [root [use]]
+        lookup-scope [root [usage]]
         at [[root []] [lookup-field]]
         dictionary [[root []] [dictionary-field]]
         operand (fn [key] [lookup-scope (get-in implementation [:argument-paths key])])
@@ -839,7 +839,7 @@
                      coll {:op :read :type coll-type :source dictionary}
                      (operand :key) {:op :literal :value :id}
                      (operand :default) {:op :literal :value nil}}
-        analysis {:scopes {[use] {:signature-source implementation}}}
+        analysis {:scopes {[usage] {:signature-source implementation}}}
         checks {:value-obligations {coll [[:union :null [:list :any] [:map :any :any] [:set :any]]]}
                 :container-obligations {}
                 ::raw-ring/dictionary-selections #{dictionary}}

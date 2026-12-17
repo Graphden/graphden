@@ -22,17 +22,17 @@
         request (paths/slot idx save "request")
         raw (paths/slot idx parser "request")
         port (one (filter #(= [raw] (:projection-path %)) (get-in idx [:bindings handler])))
-        read (one (original #(paths/original-reads graph command)))]
+        input-read (one (original #(paths/original-reads graph command)))]
     (prove! (and (= [save] (get-in idx [:fns result :parent-ids]))
                  (= ["request"] (get-in idx [:fns handler :lambda-params]))
                  (= [operation parser result] (mapv :ref-fn-id [body command envelope]))
                  (= [:command [(:id body)] (paths/slot idx operation "command")]
-                    ((juxt :name :uses :slot-id) read))
+                    ((juxt :name :uses :slot-id) input-read))
                  (= request (paths/slot idx result "request"))
                  (= ["projection" [] [(:id envelope) (:id command)] [raw]]
                     ((juxt :expression-kind :projection-scope-path :scope-path :target-path) port))))
     [{:drop [(dissoc port :author-id :author-label)]
-      :changes [{:rows [(paths/project save (paths/slot idx save "command") [[(:id body)] [(:slot-id read)]])
+      :changes [{:rows [(paths/project save (paths/slot idx save "command") [[(:id body)] [(:slot-id input-read)]])
                         (paths/project save request [[(:id body)] [(paths/slot idx operation "request")]])
                         (paths/project result request [[(:id command)] [raw]])
                         (paths/project handler request [[(:id envelope)] [request]])]}]}]))

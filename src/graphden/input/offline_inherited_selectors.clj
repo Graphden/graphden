@@ -64,8 +64,8 @@
         inherited (fields source-slot-id)
         physical (:source-slot-id inherited)
         caller (one (incoming owner))
-        selector (one (through (:id caller)))
-        handler (:fn-id selector)
+        bound-selector (one (through (:id caller)))
+        handler (:fn-id bound-selector)
         local (one (filter #(= [source-slot-id] (:target-path %)) (bindings owner)))
         site (reader graph owner label)]
     (prove! (and (= 1 (count (filter #(= owner (:fn-id %)) members)))
@@ -84,11 +84,11 @@
                                   (bindings parent)))))
                  (= [owner [] nil false nil nil nil]
                     (mapv local [:fn-id :scope-path :expression-kind :value-present :type-override-fn-id :resolver-fn-id :terminal]))
-                 (= [source-slot-id] (:target-path selector))
-                 (= (:id caller) (peek (:scope-path selector)))
+                 (= [source-slot-id] (:target-path bound-selector))
+                 (= (:id caller) (peek (:scope-path bound-selector)))
                  (= caller (by-id (:id caller)))))
     {:owner owner :parent parent :members members :name label :field (assoc spec :type-fn-id nullable)
-     :selector selector :physical physical :handler handler
+     :selector bound-selector :physical physical :handler handler
      :projection (assoc local :expression-kind "projection" :projection-scope-path [] :projection-path [field])}))
 
 
@@ -112,16 +112,16 @@
 
 (defn- install
   [plan idx claims revision]
-  (let [moves (reduce (fn [{:keys [constraints] :as out} {:keys [selector handler field physical projection]}]
+  (let [moves (reduce (fn [{:keys [constraints] :as out} {:keys [handler field physical projection] bound-selector :selector}]
                         (let [base (get-in idx [:fns handler])
                               declaration (if-let [c (constraints handler)] (assoc base :constraint c) base)
-                              {:keys [row constraint]} (selection declaration selector (:id field) physical)]
+                              {:keys [row constraint]} (selection declaration bound-selector (:id field) physical)]
                           (prove! (and (nil? (get-in idx [:by-id (:id row)]))
-                                       (= (:id selector) (get-in plan [:mapping :binding-origins (address selector)]))
+                                       (= (:id bound-selector) (get-in plan [:mapping :binding-origins (address bound-selector)]))
                                        (nil? (get-in plan [:mapping :binding-origins (address row)]))))
                           (-> out
                               (assoc-in [:constraints handler] constraint)
-                              (assoc-in [:rows (:id selector)] row)
+                              (assoc-in [:rows (:id bound-selector)] row)
                               (assoc-in [:rows (:id projection)] projection))))
                       {:constraints {} :rows {}} claims)
         {:keys [constraints rows]} moves
@@ -146,9 +146,9 @@
         (update-in [:additions :input-binding] (partial rewrite :id rows false))
         (update-in [:additions :input-binding-version] (partial rewrite :input-binding-id rows false))
         (update-in [:mapping :binding-origins]
-                   #(reduce (fn [origins {:keys [selector]}]
-                              (let [new (rows (:id selector))]
-                                (assoc (dissoc origins (address selector)) (address new) (:id new)))) % claims))
+                   #(reduce (fn [origins {bound-selector :selector}]
+                              (let [new (rows (:id bound-selector))]
+                                (assoc (dissoc origins (address bound-selector)) (address new) (:id new)))) % claims))
         (update-in [:mapping :proved-rename-memberships] (fnil into #{}) (map :id (mapcat :members claims)))
         (update :exceptions #(filterv (fn [{:keys [id code]}]
                                         (not (and (= code :rename-projection-required) (owners id)))) %)))))

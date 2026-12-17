@@ -22,7 +22,7 @@
 (defn- forward
   "Only collapse the error branch when its envelope projections account for
    exactly the archived reads. Keep the success predicate on its own edge."
-  [{:keys [owner member reads] :as claim} edge alias envelope projections]
+  [{:keys [owner member reads] :as claim} edge input-alias envelope projections]
   (let [{nested true direct false} (group-by #(= edge (first (:scope-path %))) reads)
         expected (mapv #(vector (into [edge] (:scope-path %)) (:target-path %)) projections)]
     (prove! (and (= 1 (count direct)) (seq nested)
@@ -31,7 +31,7 @@
                  (every? #(= ["projection" [] [envelope]]
                              (mapv % [:expression-kind :projection-scope-path :projection-path]))
                          projections)))
-    (assoc claim :reads [(first direct) (paths/project owner (:slot-id member) [[edge] [alias]])])))
+    (assoc claim :reads [(first direct) (paths/project owner (:slot-id member) [[edge] [input-alias]])])))
 
 
 (defn- evidence
@@ -40,22 +40,22 @@
         error (:ref-fn-id edge)
         parent (one (get-in idx [:fns error :parent-ids]))
         member (one (remove #(proved (:id %)) (aliases/aliases graph error)))
-        alias (paths/slot idx error "outcome")
+        input-alias (paths/slot idx error "outcome")
         envelope (paths/slot idx error "envelope")
         row (paths/local-row idx error envelope)
-        field (get-in graph [:slot-map alias])
+        field (get-in graph [:slot-map input-alias])
         projections (filter #(= [envelope] (:projection-path %)) (get-in idx [:bindings parent]))
         readers #(set (:readers (routes/supplied-reader-ownership graph %1 %2)))]
     (prove! (and (= [result] (get-in idx [:fns (:owner claim) :parent-ids]))
-                 (= [error alias] ((juxt :fn-id :slot-id) member))
+                 (= [error input-alias] ((juxt :fn-id :slot-id) member))
                  (= envelope (:source-slot-id field))
                  (= (:id row) (get-in graph [:binding-by-fn-slot [error envelope] :id]))
                  (= [nil false nil (:type-fn-id field)]
                     (mapv row [:expression-kind :value-present :ref-fn-id :type-override-fn-id]))
                  (seq (readers error :outcome))
                  (= (readers error :outcome) (readers parent :envelope))))
-    {:error error :member (:id member) :row (dissoc row :author-id :author-label) :alias alias
-     :claim (forward claim (:id edge) alias envelope projections)}))
+    {:error error :member (:id member) :row (dissoc row :author-id :author-label) :alias input-alias
+     :claim (forward claim (:id edge) input-alias envelope projections)}))
 
 
 (defn- restore
@@ -68,11 +68,11 @@
                        (every? (comp empty? :heirs) claims)))
         proved (get-in plan [:mapping :proved-rename-memberships])
         observe (fn [index cut] (original #(evidence index (graph cut) proved outcome)))
-        {:keys [error row alias member claim] :as proof} (observe idx latest)
+        {:keys [error row member claim] input-alias :alias :as proof} (observe idx latest)
         birth (one (set (map births [handler result error (:owner claim)])))
         _ (prove! (and (contains? cuts birth)
                        (some #(= [:rename-projection-required error] ((juxt :code :id) %)) (:exceptions plan))))
-        rewrite #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [alias])
+        rewrite #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [input-alias])
         base (-> plan
                  (update-in [:additions :input-binding] changes/revise :id (:id row) rewrite)
                  (update-in [:additions :input-binding-version] changes/revise :input-binding-id (:id row) rewrite))

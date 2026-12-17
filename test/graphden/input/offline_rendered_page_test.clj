@@ -45,10 +45,10 @@
       (is (= id (:id (versions input-binding-id))))
       (is (= (dissoc (stored input-binding-id) :id)
              (select-keys (versions input-binding-id) (keys (dissoc (stored input-binding-id) :id))))))
-    (doseq [[key alias] [[:title :pv-title] [:body :pv-body]]]
+    (doseq [[key input-alias] [[:title :pv-title] [:body :pv-body]]]
       (let [id (ids/binding-id preview (slot key))]
         (is (= id (get-in result [:mapping :binding-origins [[preview []] [(transferred key)]]])))
-        (is (= [(ids/slot-id preview alias)] (:projection-path (stored id))))))
+        (is (= [(ids/slot-id preview input-alias)] (:projection-path (stored id))))))
     (is (nil? (replay (assoc-in plan [:additions :fn-slot-version 0 :change-revision] 2))))
     (is (nil? (replay (assoc-in plan [:mapping :binding-origins [[preview []] [(transferred :title)]]] (random-uuid)))))
     (is (nil? (replay (update plan :exceptions pop))))))

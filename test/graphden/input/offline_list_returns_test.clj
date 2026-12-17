@@ -9,13 +9,13 @@
 
 (defn- archived-owner
   []
-  (let [namespace "fixture"
+  (let [ns-label "fixture"
         ns-id (random-uuid)
         branch (random-uuid)
-        parent (ids/fn-id namespace :producer)
+        parent (ids/fn-id ns-label :producer)
         primitive (ids/primitive-fn-id :uuid)
-        definition {:name :matching :namespace namespace :parent :producer
-                    :fn-id (ids/fn-id namespace :matching) :return-type [:list :uuid]}
+        definition {:name :matching :namespace ns-label :parent :producer
+                    :fn-id (ids/fn-id ns-label :matching) :return-type [:list :uuid]}
         names {:producer parent}
         owner (-> (parse/composed-declaration-record definition [parent] (ids/primitive-fn-id :sequence))
                   (dissoc :kind)
@@ -26,11 +26,11 @@
                     (dissoc :namespace-id :parent-ids)
                     (merge stamp {:id (random-uuid) :fn-id (:id owner)}))]
     {:source {:branch [{:id branch}]
-              :ns [{:id ns-id :name namespace}]
+              :ns [{:id ns-id :name ns-label}]
               :fn [owner {:id primitive :name "uuid" :parent-ids []}]
               :fn-version [version (merge stamp {:id (random-uuid) :fn-id primitive :name "uuid"})]}
      :domains {:declarations [definition] :names names
-               :prepared {:defs-by-name {:producer {:name :producer :namespace namespace}}}}
+               :prepared {:defs-by-name {:producer {:name :producer :namespace ns-label}}}}
      :owner owner :version version :primitive primitive :stamp stamp}))
 
 

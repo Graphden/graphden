@@ -189,10 +189,10 @@
 
 (defn- presence-inputs
   [idx graph uses original _]
-  (let [[via target :as address] (scoped/replay-address uses (original #(presence-read graph)))
+  (let [[via target :as input-address] (scoped/replay-address uses (original #(presence-read graph)))
         input (paths/slot idx presence "input")
         type-id (get-in idx [:fns presence :input-type-fn-id])
-        alias (ids/slot-id presence :coll)
+        input-alias (ids/slot-id presence :coll)
         {:keys [selectors rows]} (form/two-selectors idx presence type-id input :coll)
         record (one (:fn rows))
         by-id (into {} (map (juxt :id identity)) (:slot rows))
@@ -202,7 +202,7 @@
         prefix (vec (drop-last (count via) (:scope-path outer)))
         writer (dissoc outer :author-id :author-label)
         source (paths/slot idx envelope "input")]
-    (prove! (and (= 6 (count members)) (= alias (:id (by-id alias))) (uuid? slot-type)
+    (prove! (and (= 6 (count members)) (= input-alias (:id (by-id input-alias))) (uuid? slot-type)
                  (= (:anonymous-hash record) (get-in idx [:fns (:id record) :anonymous-hash]))
                  (every? (fn [m]
                            (let [field (:slot-id m)]
@@ -214,11 +214,11 @@
                  (callback/exact-projection-fallback? [] [source] outer)
                  (some #(and (= prefix (:scope-path %)) (= [input] (:target-path %))
                              (callback/exact-projection-fallback? [] [source] %)) (get-in idx [:bindings envelope]))))
-    [{:changes (into [{:rows (conj (:input-binding rows) (paths/project presence (second selectors) address))}]
+    [{:changes (into [{:rows (conj (:input-binding rows) (paths/project presence (second selectors) input-address))}]
                     (map (fn [m] (let [field (:slot-id m)]
-                                   {:member m :slot (cond-> (by-id field) (= alias field) (assoc :type-fn-id slot-type))})))
+                                   {:member m :slot (cond-> (by-id field) (= input-alias field) (assoc :type-fn-id slot-type))})))
                     members)
-      :moves [{:move [writer (assoc writer :scope-path prefix :target-path [alias])]}]
+      :moves [{:move [writer (assoc writer :scope-path prefix :target-path [input-alias])]}]
       :callers [envelope endpoint]}]))
 
 

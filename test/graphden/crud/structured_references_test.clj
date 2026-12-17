@@ -21,10 +21,18 @@
         slots [{:id field :name "callback"}]
         snapshot {:fns fns :slots slots :bindings []}
         reads (atom [])
+        unexpected #(throw (ex-info "Unexpected storage access" {:method %}))
         storage (reify
                   sp/StorageCRUD
+                  (create-entity [_ _ _] (unexpected :create-entity))
+                  (read-entity [_ _ _] (unexpected :read-entity))
+                  (update-entity [_ _ _ _] (unexpected :update-entity))
+                  (delete-entity [_ _ _] (unexpected :delete-entity))
+                  (query-entities [_ _ _ _] (unexpected :query-entities))
+                  (query-latest-per-group [_ _ _ _] (unexpected :query-latest-per-group))
                   (query-entities [_ entity _] (case entity :fn fns :slot slots []))
                   sp/StorageBoundedQuery
+                  (query-identity-candidates [_ _ _ _ _] (unexpected :query-identity-candidates))
                   (query-bounded-entities [_ entity where _]
                     (is (= :input-binding entity))
                     (swap! reads conj (set (:fn-id where)))

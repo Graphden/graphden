@@ -72,9 +72,9 @@
         reference (fn [address id target]
                     {:from address :to [root (conj (second (first address)) id)] :binding-id id
                      :target-fn-id target :mode :value})
-        projection (fn [[use field] expected]
-                     {:expected-type expected :expression {:kind :projection :scope use :path field}
-                      :reference {:mode :projection :source [use field] :actual-type nullable}})
+        projection (fn [[usage field] expected]
+                     {:expected-type expected :expression {:kind :projection :scope usage :path field}
+                      :reference {:mode :projection :source [usage field] :actual-type nullable}})
         graph {:fn-id root
                :scopes {[] {:fn-id or-id :declaration-order [or-id] :bindings {or-input (value or-input binding-id builder-id)}}
                         [binding-id] {:fn-id builder-id
@@ -157,10 +157,10 @@
         projection (fn [[scope path :as source]]
                      {:expression {:kind :projection :scope scope :path path}
                       :reference {:mode :projection :source source :actual-type nullable}})
-        const-scope (fn [path alias]
+        const-scope (fn [path input-alias]
                       {:fn-id const-id :signature {:effects #{:db}}
                        :signature-source (native "core.logic" :const '{:value a} 'a)
-                       :bindings {(address path const-id :value) (projection alias)}})
+                       :bindings {(address path const-id :value) (projection input-alias)}})
         graph {:fn-id root
                :scopes {[] {:fn-id conditional-id :declaration-order [conditional-id]
                             :signature-source (native "core.logic" :if '{:test :any :then a :else b} '[:union a b])

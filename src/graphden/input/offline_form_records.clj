@@ -124,8 +124,8 @@
                 [(:binding-id source-row) (get-in source-row [:reference :mode])
                  (get-in source-row [:expression :fn-id])])
              (every? (fn [row]
-                       (let [use (:scope-path row)
-                             entry (get-in analysis [:scopes use :bindings [[owner use] (:target-path row)]])]
+                       (let [usage (:scope-path row)
+                             entry (get-in analysis [:scopes usage :bindings [[owner usage] (:target-path row)]])]
                          (= (:id row) (:binding-id entry))))
                      projections)))
       (catch clojure.lang.ExceptionInfo error

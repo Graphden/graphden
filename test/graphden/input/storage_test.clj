@@ -458,78 +458,78 @@
                         {:name :sealed :parent :add-middle :args {:items {:append ["four"] :closed true}}}]
           legacy (install-original! storage module [:text :sequence] declarations with-variation-list-identities)
           natives (trusted-native native :collect {:items list-type} list-type
-                                  (fn [args _] (vec (runtime/resolve-arg args :items))))]
-      (let [old (exec-context/create-context {:storage storage :base-fns natives})
-            field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
-            {:keys [fragments records]} (resolved-list legacy sealed field)
-            by-kind (group-by :kind records)
-            binding-ids (into #{} (map :binding-id) fragments)
-            versions (sp/query-entities base :binding-version {:binding-id (vec binding-ids)})
-            source-item-versions (sp/query-entities base :binding-list-item-version {:binding-id (vec binding-ids)})
-            binding-versions (concat (list-records/replay-binding-versions fragments records versions)
-                                     (list-records/replay-item-versions fragments records source-item-versions))
-            constructor-versions (group-by :kind (list-records/replay-constructor-versions fragments records versions))
-            executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
-            membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
-            expected (mapv #(exec/execute-with-named-args old % {}) roots)
-            item-ids (into #{} (map :id) (:binding-list-item legacy))]
-        (is (= [["one" "two"] ["one" "two"] ["one" "two" "three"] ["one" "two" "three" "four"]] expected))
-        (doseq [root roots]
-          (is (= :execution-error/unknown-arg-name
-                 (attempt #(exec/execute-with-named-args old root {:items ["outside"]})))))
-        (tx/in-transaction storage
-                           (fn [st]
-                             (doseq [owner executable
-                                     :let [input (migration/input-type-record owner)]]
-                               (sp/create-entity st :fn input)
-                               (sp/update-entity st :fn (:id owner) {:input-type-fn-id (:id input)})
-                               (sp/create-entity st :fn-slot (migration/input-membership-record owner membership)))
-                             (let [raw (:base-storage st)]
-                               (doseq [kind [:fn :slot :fn-slot :input-binding]
-                                       row (get by-kind kind)]
-                                 (sp/create-entity raw kind (dissoc row :kind)))
-                               (doseq [kind [:fn-version :fn-slot-version :input-binding-version]]
-                                 (sp/create-entities raw kind (mapv #(dissoc % :kind) (get constructor-versions kind))))
-                               (sp/create-entities raw :input-binding-version binding-versions))))
-        (let [owner (first roots)
-              first-binding (some #(when (= owner (:fn-id %)) (:id %)) (:binding legacy))
-              {:keys [builder-id tail-id]} (list-builder/origin owner (:id field) first-binding)]
-          (sp/create-entity storage :input-binding {:fn-id builder-id :scope-path [] :target-path [tail-id]
-                                                    :description "Continued by descendants"}))
-        (let [cold (exec-context/create-context {:storage storage :base-fns natives})]
-          (doseq [[root result] (map vector roots expected)]
-            (doseq [args [nil {}]]
-              (let [plan (structured-run/plan cold root args)]
-                (is (= result ((:invoke plan) args cold)))))
-            (is (= :input/compile-rejected
-                   (attempt #(structured-run/plan cold root {:items ["outside"]})))))
-          (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
-          (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))
-          (let [stamp [:id :branch-id :created-at :change-id :change-revision]
-                converted (sp/query-entities base :input-binding-version {:input-binding-id (vec binding-ids)})]
-            (is (= (set (map #(select-keys % stamp) versions))
-                   (set (map #(select-keys % stamp) converted))))))
-        (let [item-id (some #(when (= "one" (:value %)) (:id %)) (:binding-list-item legacy))
-              branch-id (:id (vs/create-branch! storage "change-list-item"))
-              branch (vs/switch-branch storage branch-id)
-              _ (sp/update-entity branch :binding-list-item item-id {:value "edited"})
-              [original] (sp/query-entities base :binding-list-item-version {:item-id item-id :branch-id branch-id})
-              [converted] (list-records/replay-item-versions fragments records [original])
-              run (fn [storage]
-                    (let [ctx (exec-context/create-context {:storage storage :base-fns natives})
-                          {:keys [invoke]} (structured-run/plan ctx sealed {})]
-                      (invoke {} ctx)))
-              historical (exec-context/create-context {:storage branch :base-fns natives})]
-          (is (= ["edited" "two" "three" "four"] (exec/execute-with-named-args historical sealed {})))
-          (is (= :list-item-structure-history-required
-                 (try (list-records/replay-item-versions fragments records [(update original :position inc)]) nil
-                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
-          (sp/create-entity base :input-binding-version converted)
-          (let [stamp [:id :branch-id :created-at :change-id :change-revision :author-id :author-label]
-                persisted (sp/read-entity base :input-binding-version (:id original))]
-            (is (= (select-keys original stamp) (select-keys persisted stamp))))
-          (is (= ["one" "two" "three" "four"] (run storage)))
-          (is (= ["edited" "two" "three" "four"] (run branch))))))))
+                                  (fn [args _] (vec (runtime/resolve-arg args :items))))
+          old (exec-context/create-context {:storage storage :base-fns natives})
+          field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
+          {:keys [fragments records]} (resolved-list legacy sealed field)
+          by-kind (group-by :kind records)
+          binding-ids (into #{} (map :binding-id) fragments)
+          versions (sp/query-entities base :binding-version {:binding-id (vec binding-ids)})
+          source-item-versions (sp/query-entities base :binding-list-item-version {:binding-id (vec binding-ids)})
+          binding-versions (concat (list-records/replay-binding-versions fragments records versions)
+                                   (list-records/replay-item-versions fragments records source-item-versions))
+          constructor-versions (group-by :kind (list-records/replay-constructor-versions fragments records versions))
+          executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
+          membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
+          expected (mapv #(exec/execute-with-named-args old % {}) roots)
+          item-ids (into #{} (map :id) (:binding-list-item legacy))]
+      (is (= [["one" "two"] ["one" "two"] ["one" "two" "three"] ["one" "two" "three" "four"]] expected))
+      (doseq [root roots]
+        (is (= :execution-error/unknown-arg-name
+               (attempt #(exec/execute-with-named-args old root {:items ["outside"]})))))
+      (tx/in-transaction storage
+                         (fn [st]
+                           (doseq [owner executable
+                                   :let [input (migration/input-type-record owner)]]
+                             (sp/create-entity st :fn input)
+                             (sp/update-entity st :fn (:id owner) {:input-type-fn-id (:id input)})
+                             (sp/create-entity st :fn-slot (migration/input-membership-record owner membership)))
+                           (let [raw (:base-storage st)]
+                             (doseq [kind [:fn :slot :fn-slot :input-binding]
+                                     row (get by-kind kind)]
+                               (sp/create-entity raw kind (dissoc row :kind)))
+                             (doseq [kind [:fn-version :fn-slot-version :input-binding-version]]
+                               (sp/create-entities raw kind (mapv #(dissoc % :kind) (get constructor-versions kind))))
+                             (sp/create-entities raw :input-binding-version binding-versions))))
+      (let [owner (first roots)
+            first-binding (some #(when (= owner (:fn-id %)) (:id %)) (:binding legacy))
+            {:keys [builder-id tail-id]} (list-builder/origin owner (:id field) first-binding)]
+        (sp/create-entity storage :input-binding {:fn-id builder-id :scope-path [] :target-path [tail-id]
+                                                  :description "Continued by descendants"}))
+      (let [cold (exec-context/create-context {:storage storage :base-fns natives})]
+        (doseq [[root result] (map vector roots expected)]
+          (doseq [args [nil {}]]
+            (let [plan (structured-run/plan cold root args)]
+              (is (= result ((:invoke plan) args cold)))))
+          (is (= :input/compile-rejected
+                 (attempt #(structured-run/plan cold root {:items ["outside"]})))))
+        (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
+        (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))
+        (let [stamp [:id :branch-id :created-at :change-id :change-revision]
+              converted (sp/query-entities base :input-binding-version {:input-binding-id (vec binding-ids)})]
+          (is (= (set (map #(select-keys % stamp) versions))
+                 (set (map #(select-keys % stamp) converted))))))
+      (let [item-id (some #(when (= "one" (:value %)) (:id %)) (:binding-list-item legacy))
+            branch-id (:id (vs/create-branch! storage "change-list-item"))
+            branch (vs/switch-branch storage branch-id)
+            _ (sp/update-entity branch :binding-list-item item-id {:value "edited"})
+            [original] (sp/query-entities base :binding-list-item-version {:item-id item-id :branch-id branch-id})
+            [converted] (list-records/replay-item-versions fragments records [original])
+            run (fn [storage]
+                  (let [ctx (exec-context/create-context {:storage storage :base-fns natives})
+                        {:keys [invoke]} (structured-run/plan ctx sealed {})]
+                    (invoke {} ctx)))
+            historical (exec-context/create-context {:storage branch :base-fns natives})]
+        (is (= ["edited" "two" "three" "four"] (exec/execute-with-named-args historical sealed {})))
+        (is (= :list-item-structure-history-required
+               (try (list-records/replay-item-versions fragments records [(update original :position inc)]) nil
+                    (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+        (sp/create-entity base :input-binding-version converted)
+        (let [stamp [:id :branch-id :created-at :change-id :change-revision :author-id :author-label]
+              persisted (sp/read-entity base :input-binding-version (:id original))]
+          (is (= (select-keys original stamp) (select-keys persisted stamp))))
+        (is (= ["one" "two" "three" "four"] (run storage)))
+        (is (= ["edited" "two" "three" "four"] (run branch)))))))
 
 
 (deftest offline-artifact-applies-and-restores-published-list-chains
@@ -584,8 +584,8 @@
         (is (= [11 9] original-nested (mapv #(run nested-root %) (contexts))))
         (is (= [13 11] original-scoped (mapv #(run scoped-root %) (contexts))))
         (let [item (some #(when (= operand (:ref-fn-id %)) %) (:binding-list-item legacy))
-              literal (some #(when (and (= scoped-root (:fn-id %)) (= 4 (:value %))) %) (:binding legacy))
-              migrated (rows/normalize (sp/read-entity storage :input-binding (:id literal)))]
+              local-literal (some #(when (and (= scoped-root (:fn-id %)) (= 4 (:value %))) %) (:binding legacy))
+              migrated (rows/normalize (sp/read-entity storage :input-binding (:id local-literal)))]
           (is (= 3 (count (:scope-path migrated))))
           (is (= (:id item) (peek (:scope-path migrated)))))
         (is (= old-ids (set (keys (sp/read-entities storage :input-binding old-ids))))))
@@ -730,8 +730,8 @@
           items (record-ids/slot-id (fn-id :capture-feed) :items)
           suffix (record-ids/slot-id (fn-id :capture-feed) :suffix)
           capture (record-ids/slot-id (fn-id :capture-join) :suffix)
-          project (fn [use target source]
-                    {:fn-id owner :scope-path [use] :target-path [target]
+          project (fn [usage target source]
+                    {:fn-id owner :scope-path [usage] :target-path [target]
                      :expression-kind "projection" :value-present false
                      :projection-scope-path [] :projection-path [source]})
           cases [{:items ["A" "B"] :suffix "!"}
@@ -1243,7 +1243,7 @@
                              (sp/create-entity st :fn {:id (record-ids/primitive-fn-id kind) :name (name kind)}))
                            (composition/write-records! st records (package-loader/sync-namespaces! st (set (map :namespace forms))))))
       (let [source (offline/snapshot base)
-            literal (first (filter #(= owner (:fn-id %)) (:binding source)))
+            local-literal (first (filter #(= owner (:fn-id %)) (:binding source)))
             run-old (fn [value] (exec/execute-with-named-args (context) owner {:value value}))
             valid {:a false}
             invalid {"a" false}
@@ -1253,8 +1253,8 @@
           (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
             (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
             (is (= {:status :applied} (offline/apply! base artifact)))
-            (is (= :keyword-map (:value (sp/read-entity base :binding (:id literal)))))
-            (is (= [nominal/tag (str type-id)] (:value (sp/read-entity storage :input-binding (:id literal)))))
+            (is (= :keyword-map (:value (sp/read-entity base :binding (:id local-literal)))))
+            (is (= [nominal/tag (str type-id)] (:value (sp/read-entity storage :input-binding (:id local-literal)))))
             (let [invoke (compile-from-storage storage owner natives)
                   run #(invoke {:value %} (context))]
               (is (= [valid :execution-error/type-mismatch] expected [(run valid) (attempt #(run invalid))])))
@@ -1326,7 +1326,7 @@
           module "test.sequence-rename"
           native (record-ids/fn-id module :head)
           owner (record-ids/fn-id module :renamed-head)
-          alias (record-ids/slot-id owner :items)
+          input-alias (record-ids/slot-id owner :items)
           sequence-type '[:list a]
           head {:name :head :namespace module :args {:coll {:type sequence-type}} :return-type 'a}
           renamed {:name :renamed-head :namespace module :parent :head :args {:coll {:as :items}}}
@@ -1341,7 +1341,7 @@
         (let [artifact (offline/artifact (offline/snapshot base) {:package-names ["test"]})]
           (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
           (is (= {:status :applied} (offline/apply! base artifact)))
-          (is (= (record-ids/primitive-fn-id :sequence) (:type-fn-id (sp/read-entity storage :slot alias))))
+          (is (= (record-ids/primitive-fn-id :sequence) (:type-fn-id (sp/read-entity storage :slot input-alias))))
           (let [run (compile-from-storage storage owner natives)
                 cold (context)]
             (is (= ["value" false] expected (mapv #(run % cold) cases)))
@@ -1366,12 +1366,12 @@
                                    (trusted-native (fid :read) :read {:payload :text} :text
                                                    (fn [args _] (runtime/resolve-arg args :payload))))
           snapshot (offline/snapshot base)
-          alias (record-ids/slot-id owner :payload)
+          input-alias (record-ids/slot-id owner :payload)
           target (record-ids/slot-id (fid :read) :payload)
-          use (:id (first (filter #(= owner (:fn-id %)) (:binding snapshot))))
-          member (first (filter #(= alias (:slot-id %)) (:fn-slot snapshot)))
+          usage (:id (first (filter #(= owner (:fn-id %)) (:binding snapshot))))
+          member (first (filter #(= input-alias (:slot-id %)) (:fn-slot snapshot)))
           artifact (offline/artifact snapshot)
-          projection (first (filter #(= [use] (:scope-path %)) (get-in artifact [:plan :additions :input-binding])))
+          projection (first (filter #(= [usage] (:scope-path %)) (get-in artifact [:plan :additions :input-binding])))
           stamped (first (filter #(= (:id projection) (:input-binding-id %))
                                  (get-in artifact [:plan :additions :input-binding-version])))
           version (first (filter #(= (:id member) (:fn-slot-id %)) (:fn-slot-version snapshot)))
@@ -1381,8 +1381,8 @@
           old (mapv #(exec/execute-with-named-args (cold) % args) [owner child])]
       (is (= ["from caller" "from caller"] old))
       (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
-      (is (= [owner [use] [target] [] [alias]] ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) projection)))
-      (is (= (:id projection) (migration/binding-origin (:plan artifact) [owner [use]] [target])))
+      (is (= [owner [usage] [target] [] [input-alias]] ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) projection)))
+      (is (= (:id projection) (migration/binding-origin (:plan artifact) [owner [usage]] [target])))
       (is (= (select-keys version stamps) (select-keys stamped stamps)))
       (is (= {:status :applied} (offline/apply! base artifact)))
       (let [revision (:change-revision version)
@@ -1398,7 +1398,7 @@
                            (invoke args ctx))) [owner child])))
       (is (= {:status :restored} (offline/restore! base artifact)))
       (is (= (migration/fingerprint snapshot) (migration/fingerprint (offline/snapshot base))))
-      (sp/create-entity storage :binding {:fn-id child :slot-id alias :value-present true :value "local"})
+      (sp/create-entity storage :binding {:fn-id child :slot-id input-alias :value-present true :value "local"})
       (is (= "local" (exec/execute-with-named-args (cold) child {})))
       (let [blocked (offline/artifact (offline/snapshot base))]
         (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (get-in blocked [:plan :exceptions])))
@@ -1433,12 +1433,12 @@
           old (run exec/execute-with-named-args)
           source (offline/snapshot base)
           artifact (offline/artifact source)
-          alias (record-ids/slot-id owner :payload)
+          input-alias (record-ids/slot-id owner :payload)
           native (record-ids/slot-id (fid :read) :payload)
           relay (:id (first (filter #(= (fid :relay) (:fn-id %)) (:binding source))))
           edges (filter #(= owner (:fn-id %)) (:binding source))
-          projected (filter #(= [alias] (:projection-path %)) (get-in artifact [:plan :additions :input-binding]))
-          member (:id (first (filter #(= alias (:slot-id %)) (:fn-slot source))))
+          projected (filter #(= [input-alias] (:projection-path %)) (get-in artifact [:plan :additions :input-binding]))
+          member (:id (first (filter #(= input-alias (:slot-id %)) (:fn-slot source))))
           stamps [:branch-id :change-id :change-revision]
           born (mapv #(select-keys % stamps) (filter #(= member (:fn-slot-id %)) (:fn-slot-version source)))]
       (is (= ["caller|caller" "local|local"] (first old)))
@@ -1459,12 +1459,12 @@
             rebound (-> source (update :binding (partial computed :id)) (update :binding-version (partial computed :binding-id)))
             blocked (offline/artifact rebound)]
         (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (get-in blocked [:plan :exceptions])))
-        (is (not-any? #(= [alias] (:projection-path %)) (get-in blocked [:plan :additions :input-binding]))))
+        (is (not-any? #(= [input-alias] (:projection-path %)) (get-in blocked [:plan :additions :input-binding]))))
       (let [version (first (filter #(= relay (:binding-id %)) (:binding-version source)))
             changed (update source :binding-version conj (assoc version :id (random-uuid) :ref-fn-id (fid :join)))
             blocked (offline/artifact changed)]
         (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (get-in blocked [:plan :exceptions])))
-        (is (not-any? #(= [alias] (:projection-path %)) (get-in blocked [:plan :additions :input-binding])))))))
+        (is (not-any? #(= [input-alias] (:projection-path %)) (get-in blocked [:plan :additions :input-binding])))))))
 
 
 (deftest offline-artifact-finds-scoped-values-at-cloned-reference-addresses

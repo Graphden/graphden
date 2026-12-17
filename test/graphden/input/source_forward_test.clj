@@ -100,9 +100,9 @@
         reader (ids/slot-id (ids/fn-id "app.common" :method-map) :method)
         verify #(forward/verify-forwarded-field prepared % :method)
         proof (verify entry)
-        roots (into {} (for [{:keys [name namespace args return-type]} forms :when return-type
-                             :let [id (ids/fn-id namespace name)]]
-                         [id {:name name :namespace namespace :fn-id id :args (update-vals args :type)
+        roots (into {} (for [{:keys [name args return-type] ns-label :namespace} forms :when return-type
+                             :let [id (ids/fn-id ns-label name)]]
+                         [id {:name name :namespace ns-label :fn-id id :args (update-vals args :type)
                               :return return-type :effects #{} :execution #{:jvm-server}}]))
         baseline (:entry (source/forwarded-field-baseline prepared entry :method))
         verified (last (get-in (certification/verify-plan prepared forms {} roots) [:plan :definitions]))
@@ -464,7 +464,7 @@
 (deftest revised-readers-require-the-original-unambiguous-union
   (let [name :nullable-keyword-map
         id (ids/fn-id "core.refinements" name)
-        alias {:name name :namespace "core.refinements" :union [:null :keyword-map] :fn-id id}
+        input-alias {:name name :namespace "core.refinements" :union [:null :keyword-map] :fn-id id}
         names {name id :core.refinements/nullable-keyword-map id}
         type [:union :null :keyword-map]
         field (ids/slot-id (ids/fn-id "web.errors" :json-envelope-response) :envelope)
@@ -473,8 +473,8 @@
         expand (fn [defs index row]
                  (:field-type (#'forward/expand-revised-reader {:fn-defs defs :name->id index}
                                                                {:slot row :type type} {:field-type name})))]
-    (is (= type (expand [alias] names slot)))
-    (is (= name (expand [alias alias] names slot)))
-    (is (= name (expand [(assoc alias :union [:null :text])] names slot)))
-    (is (= name (expand [alias] (dissoc names :core.refinements/nullable-keyword-map) slot)))
-    (is (= name (expand [alias] names (dissoc slot :source-slot-id))))))
+    (is (= type (expand [input-alias] names slot)))
+    (is (= name (expand [input-alias input-alias] names slot)))
+    (is (= name (expand [(assoc input-alias :union [:null :text])] names slot)))
+    (is (= name (expand [input-alias] (dissoc names :core.refinements/nullable-keyword-map) slot)))
+    (is (= name (expand [input-alias] names (dissoc slot :source-slot-id))))))

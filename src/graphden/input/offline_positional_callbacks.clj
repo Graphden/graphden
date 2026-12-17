@@ -348,12 +348,12 @@
 
 
 (defn- install-search-cohort
-  [source plan target stamp environments owner selector heirs readers]
+  [source plan target stamp environments owner selection heirs readers]
   (let [{:keys [cohort options]} readers
         {:keys [uses] :as context} environments
-        input (get-in target [:fns selector :input-type-fn-id])
+        input (get-in target [:fns selection :input-type-fn-id])
         position (inc (reduce max -1 (keep :position (get-in target [:members input]))))
-        field (ids/slot-id selector :cohort)
+        field (ids/slot-id selection :cohort)
         slot {:id field :name "cohort" :type-fn-id (ids/fn-id "web.crud" :_graph-cohort-shape) :required true}
         member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position position}
         version (assoc (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
@@ -370,7 +370,7 @@
         inherited (into [] (mapcat (fn [[option paths]]
                                      (search-projections stamp owner option paths)))
                         paths)
-        projections (into inherited (search-projections stamp selector field (cohort-addresses target uses cohort)))]
+        projections (into inherited (search-projections stamp selection field (cohort-addresses target uses cohort)))]
     (when (and (uuid? input) (contains? (:fns target) (:type-fn-id slot))
                (not (contains? (:fields target) field)) (seq projections))
       (let [candidate (-> plan
@@ -396,15 +396,15 @@
         port (ids/slot-id native :selector)
         original (when graph (graph latest))
         writer (get-in original [:binding-by-fn-slot [owner port]])
-        selector (:ref-fn-id writer)
+        selection (:ref-fn-id writer)
         branch (get-in source [:branch 0 :id])
         stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                 :functions (group-by :fn-id (:fn-version source))}
-        selector-versions (get-in stamps [:functions selector])
+        selector-versions (get-in stamps [:functions selection])
         signature (get-in trusted [native :signature])]
     (or
      (when (and (= [native] (get-in original [:fn-map owner :parent-ids]))
-                (= selector (ids/fn-id "web.crud" :_search-selection))
+                (= selection (ids/fn-id "web.crud" :_search-selection))
                 (= #{:db} (:effects signature))
                 (= #{:cohort} (set (keys (get-in signature [:args :selector 1]))))
                 (= #{} (get-in signature [:args :selector 3]))
@@ -423,10 +423,10 @@
                               :rows (into #{} (map :id) (:input-binding source))
                               :versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
                               :uses (scoped/list-uses source (:by-id target) lists branch)}]
-                 (when-let [candidate (install-search-cohort source plan target stamp context owner selector heirs readers)]
+                 (when-let [candidate (install-search-cohort source plan target stamp context owner selection heirs readers)]
                    (let [indexed (ordinary/index-target source candidate)]
                      (try
-                       (doseq [root (conj heirs owner selector)]
+                       (doseq [root (conj heirs owner selection)]
                          (compile/compile-stored (view/collect-frozen root indexed) root trusted))
                        candidate
                        (catch clojure.lang.ExceptionInfo error
@@ -465,14 +465,14 @@
    true and false traces, then check every installed query and flag read."
   [source plan {:keys [graph latest cuts births] :as history} original trusted]
   (let [owner (ids/fn-id "web.crud" :graph-search)
-        selector (ids/slot-id (ids/fn-id "web.crud" :_project-graph-cohort) :selector)
+        selection (ids/slot-id (ids/fn-id "web.crud" :_project-graph-cohort) :selector)
         roots (when graph (conj (set (get-in (graph latest) [:children-by-fn owner])) owner))
         pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))]
     (or
       (when (and (pending owner) (< 1 (count roots)) (= 1 (count (:branch source)))
                  (contains? cuts (births owner)) (every? #(= (births owner) (births %)) roots))
         (let [g (graph latest)
-              writer (get-in g [:binding-by-fn-slot [owner selector]])
+              writer (get-in g [:binding-by-fn-slot [owner selection]])
               reads (original #(search-readers g owner writer))
               target (revisions/structured-target-at source plan)
               lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))

@@ -225,7 +225,7 @@
         field {:id slot :name "item" :type-fn-id sequence-id :required false :source-slot-id value}
         member {:id (ids/fn-slot-id callee slot) :fn-id callee :slot-id slot :position 0}
         writer {:id id :fn-id owner :slot-id slot :ref-fn-id callee}
-        alias {:id alias-id :fn-id callee :slot-id value :type-override-fn-id sequence-id}
+        input-alias {:id alias-id :fn-id callee :slot-id value :type-override-fn-id sequence-id}
         native-member {:id (ids/fn-slot-id constant value) :fn-id constant :slot-id value :position 0}
         functions {owner {:id owner :lambda-params ["item"]} callee {:id callee :parent-ids [constant]}
                    constant {:id constant :name "const" :return-type-fn-id (ids/primitive-fn-id :any)}}
@@ -239,7 +239,7 @@
         stamp {:branch-id branch :change-id (random-uuid) :change-revision 7}
         versions #(vector (merge % stamp))
         context {:branch branch :functions functions :fn-versions (update-vals functions versions)
-                 :bindings-by-owner {callee [alias]} :binding-versions {id (versions writer) alias-id (versions alias)}
+                 :bindings-by-owner {callee [input-alias]} :binding-versions {id (versions writer) alias-id (versions input-alias)}
                  :memberships {callee [member] constant [native-member]}
                  :member-versions {(:id member) (versions member) (:id native-member) (versions native-member)}
                  :descriptor-versions {descriptor [stamp]}

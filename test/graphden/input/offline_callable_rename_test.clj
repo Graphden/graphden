@@ -29,9 +29,9 @@
         source (original [call rename])
         owner (ids/fn-id module :aliased)
         prior (ids/slot-id (ids/fn-id module :call) :func)
-        alias (ids/slot-id owner :handler)
+        input-alias (ids/slot-id owner :handler)
         binding (ids/binding-id owner prior)
-        type-id (:type-fn-id (first (filter #(= alias (:id %)) (:slot source))))
+        type-id (:type-fn-id (first (filter #(= input-alias (:id %)) (:slot source))))
         plan (fn [snapshot p]
                (let [domains (offline-types/package-fields p snapshot)
                      aliases (offline-types/structural-aliases domains snapshot)]
@@ -44,7 +44,7 @@
         original-type (first (filter #(= type-id (:fn-id %)) (:fn-version source)))
         change (assoc original-type :id (random-uuid) :change-revision 2 :constraint '[:fn {:arg a} a #{}])]
     (is (empty? (:exceptions result)) (pr-str (:exceptions result)))
-    (is (= [[prior] [alias] "projection"] ((juxt :target-path :projection-path :expression-kind) row)))
+    (is (= [[prior] [input-alias] "projection"] ((juxt :target-path :projection-path :expression-kind) row)))
     (is (= (select-keys version [:change-revision :change-id :branch-id :id])
            (select-keys stamped [:change-revision :change-id :branch-id :id])))
     (is (blocked? (plan (update source :fn-version conj change) packages)))
@@ -76,7 +76,7 @@
         [current] (:fn result)
         [version] (:fn-version result)
         expected [:fn {} [nominal/tag (str nominal-id)]]
-        alias (ids/slot-id owner :fragment)
+        input-alias (ids/slot-id owner :fragment)
         prior (ids/slot-id (ids/fn-id module :call) :func)
         package-plan (fn [snapshot pkgs]
                        (let [domains (offline-types/package-fields pkgs snapshot)
@@ -92,7 +92,7 @@
     (is (uuid? (:id stored-type)))
     (is (= (:id stored-type) (:id current) (:fn-id version)))
     (is (= expected (:constraint current) (:constraint version)))
-    (is (= [[prior] [alias] (:id stored-type) "projection"]
+    (is (= [[prior] [input-alias] (:id stored-type) "projection"]
            ((juxt :target-path :projection-path :type-override-fn-id :expression-kind) projected)))
     (is (empty? (:fn (changes changed-history packages))))
     (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %))

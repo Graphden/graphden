@@ -219,8 +219,8 @@
 (defn expected-record-graph
   "Resolve package records to writer input without reading or publishing rows."
   [records ns-id-map]
-  (let [{:keys [fn slot fn-slot binding binding-list-item]} (group-records-by-kind records)]
-    {:fns (prep-fn-rows fn ns-id-map)
+  (let [{:keys [slot fn-slot binding binding-list-item] function-row :fn} (group-records-by-kind records)]
+    {:fns (prep-fn-rows function-row ns-id-map)
      :slots (strip-kind slot)
      :fn-slots (strip-kind fn-slot)
      :bindings (strip-kind binding)

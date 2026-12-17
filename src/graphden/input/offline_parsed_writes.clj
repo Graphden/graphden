@@ -1,6 +1,7 @@
 (ns graphden.input.offline-parsed-writes
   "Keep create and update arguments on the validated parsed value. Each
    callback lookup retains its own UUID key and original fallback."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback]
@@ -108,9 +109,9 @@
      :move [(dissoc capture :author-id :author-label)
             (assoc (dissoc capture :author-id :author-label) :scope-path via :target-path [field])]
      :types (into {} (map (juxt :binding :type)) reads)
-     :claims (into {} (keep (fn [[read row]]
-                              (when (not= :entity-type (:label read))
-                                (selector idx handler via fallback read row)))) (map vector reads rows))}))
+     :claims (into {} (keep (fn [[input-read row]]
+                              (when (not= :entity-type (:label input-read))
+                                (selector idx handler via fallback input-read row)))) (map vector reads rows))}))
 
 
 (defn- install

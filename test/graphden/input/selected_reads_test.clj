@@ -75,7 +75,7 @@
 
 
 (deftest a-vector-guard-requires-the-actual-read-to-share-the-memoized-input
-  (let [[owner guard branch nested tested read source other] (repeatedly 8 random-uuid)
+  (let [[owner guard branch nested tested input-read source other] (repeatedly 8 random-uuid)
         conditional (native "core.logic" :if '{:test :any :then a :else b} '[:union a b])
         predicate (native "core.logic" :is-a? {:value :any :type :keyword} :bool)
         get-value (native "core.collections" :get
@@ -88,7 +88,7 @@
         bound (fn [path name from id to]
                 {:address (at path from name) :binding-id id :expression {:kind :ref :fn-id (:fn-id to)}
                  :reference {:mode :value :actual-type result-type}})
-        destination (assoc (bound [branch nested] :coll get-value read producer)
+        destination (assoc (bound [branch nested] :coll get-value input-read producer)
                            :expected-type (get-in get-value [:signature-source :root-entry :args :coll]))
         bindings [(bound [] :test conditional guard predicate)
                   (bound [] :then conditional branch conditional)
@@ -96,7 +96,7 @@
                   (bound [guard] :value predicate tested producer)
                   destination]
         nodes {[] conditional [guard] predicate [branch] conditional [branch nested] get-value
-               [guard tested] producer [branch nested read] producer}
+               [guard tested] producer [branch nested input-read] producer}
         graph (reduce (fn [g {[[root path] :as address] :address :keys [binding-id expression] :as binding}]
                         (-> g (assoc-in [:scopes path :bindings address] binding)
                             (update :dependencies conj {:from address :to [root (conj path binding-id)]
@@ -110,10 +110,10 @@
                       :reference {:mode :projection :source [[owner []] [field]] :actual-type :text}})
         graph (-> graph (assoc-in guard-binding {:expression {:kind :value :value :vector} :reference {:mode :literal}})
                   (assoc-in (argument [guard tested]) (projection source))
-                  (assoc-in (argument [branch nested read]) (projection source)))
+                  (assoc-in (argument [branch nested input-read]) (projection source)))
         verify #(conditional/selected-read-type % nil [branch nested] destination)]
     (is (= [:list :any] (verify graph)))
-    (is (nil? (verify (assoc-in graph (argument [branch nested read]) (projection other)))))
+    (is (nil? (verify (assoc-in graph (argument [branch nested input-read]) (projection other)))))
     (is (nil? (verify (assoc-in graph (conj guard-binding :expression :value) :map))))
     (is (nil? (verify (assoc-in graph [:dependencies 2 :mode] :graph-callable))))
     (is (nil? (verify (assoc-in graph [:scopes [guard tested] :signature :effects] #{:db :time}))))))

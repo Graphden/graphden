@@ -123,12 +123,12 @@
   (let [type-id (ids/primitive-fn-id :sequence)
         rich '[:union :null [:list a]]
         port {:type-id type-id :type rich}
-        alias {:type-id type-id :type :sequence :required false}
+        input-alias {:type-id type-id :type :sequence :required false}
         compatible? #'native-inputs/same-physical-domain?]
-    (is (compatible? port alias rich))
-    (is (not (compatible? port (assoc alias :required true) rich)))
-    (is (not (compatible? port (assoc alias :type-id (random-uuid)) rich)))
-    (is (not (compatible? port alias '[:list a])))))
+    (is (compatible? port input-alias rich))
+    (is (not (compatible? port (assoc input-alias :required true) rich)))
+    (is (not (compatible? port (assoc input-alias :type-id (random-uuid)) rich)))
+    (is (not (compatible? port input-alias '[:list a])))))
 
 
 (deftest archived-predicate-alias-keeps-the-native-set-arm-through-its-projection
@@ -142,7 +142,7 @@
         rich [:union predicate [:set :any]]
         type-id (ids/primitive-fn-id :fn)
         field {:id port :name :pred :type-id type-id :type rich :required true}
-        alias {:id local :name :allowed-effects :type-id type-id :type predicate :required true}
+        input-alias {:id local :name :allowed-effects :type-id type-id :type predicate :required true}
         member (fn [owner slot]
                  {:id (migration/derived-id :membership owner (ids/fn-slot-id owner slot))
                   :fn-id (input-type owner) :slot-id slot})
@@ -155,11 +155,11 @@
                                 :projection-scope-path [] :projection-path [local]}}}
         abi {:base-fn-id base :root-entry {:fn-id base :args {:pred rich}} :argument-paths {:pred [port]}
              :native-schema {:fields {port {:type-id type-id :physical rich :rich rich}}}}]
-    (with-redefs [descriptor/resolve-contract (fn [_ id] {:fields [(if (= base id) field alias)]})]
+    (with-redefs [descriptor/resolve-contract (fn [_ id] {:fields [(if (= base id) field input-alias)]})]
       (let [linked (native-inputs/implementation context owner [owner base] abi)]
         (is (= rich (get-in linked [:native-schema :fields local :rich])))
         (is (= [port] (get-in linked [:argument-paths :pred]))))
-      (doseq [changed [(update-in context [:bindings] dissoc id)
+      (doseq [changed [(update context :bindings dissoc id)
                        (assoc-in context [:bindings id :projection-path] [(random-uuid)])
                        (assoc-in context [:bindings id :type-override-fn-id] type-id)]]
         (is (= abi (native-inputs/implementation changed owner [owner base] abi)))))))

@@ -23,11 +23,11 @@
 (defn- projection
   "A reference use and a declaration membership supply independent identities.
    Reuse the membership's branch and revision for each projection version."
-  [member alias use scope target versions]
-  (let [id (migration/derived-id :forwarded-input (:id member) use)
+  [member input-alias usage scope target versions]
+  (let [id (migration/derived-id :forwarded-input (:id member) usage)
         row {:id id :fn-id (:fn-id member) :scope-path scope :target-path [target]
              :expression-kind "projection" :value-present false
-             :projection-scope-path [] :projection-path [alias]}]
+             :projection-scope-path [] :projection-path [input-alias]}]
     {:membership (:id member)
      :row (cond-> row (:org-id member) (assoc :org-id (:org-id member)))
      :versions (mapv (fn [version]
@@ -175,33 +175,33 @@
 
 
 (defn- trace
-  [graph owner entries supplied marker alias source {:keys [edge target native revision]}]
+  [graph owner entries supplied marker input-alias source {:keys [edge target native revision]}]
   (let [indexer (if revision routes/forwarding-origin-index routes/origin-cell-index)
         index (indexer graph owner (surface/translate-arguments entries supplied))]
     (when (:complete? index)
       (let [reads (filter (fn [{:keys [origin reader]}]
-                            (or (#{alias source} (:slot-id reader))
+                            (or (#{input-alias source} (:slot-id reader))
                                 (and (= :supplied (:kind origin)) (identical? marker (:value origin)))))
                           (:reads index))
-            [read & more] reads
-            origin (:origin read)
-            {:keys [fn-id slot-id uses item-id callbacks] :as reader} (:reader read)]
-        (when (and read (empty? more)
+            [input-read & more] reads
+            origin (:origin input-read)
+            {:keys [fn-id slot-id uses item-id callbacks] :as reader} (:reader input-read)]
+        (when (and input-read (empty? more)
                    (or (not= :writer (:kind origin)) (= #{reader} (get-in index [:readers-by-origin origin])))
                    (= fn-id target) (= slot-id source)
                    (= [edge] uses) (nil? item-id) (empty? callbacks)
                    (= #{native} (routes/native-reader-slots graph reader)))
-          {:origin (:origin read) :frames (into #{} (map first) (:original-frames index))})))))
+          {:origin (:origin input-read) :frames (into #{} (map first) (:original-frames index))})))))
 
 
 (defn- observed-frames
-  [graph owner field alias source address]
+  [graph owner field input-alias source address]
   (let [accepted (:accepted (surface/surface-names owner graph))]
     (when (contains? accepted field)
       (let [entries (surface/surface-entries owner graph)
             marker (Object.)
             full (assoc (zipmap accepted accepted) field marker)
-            trace-args #(trace graph owner entries % marker alias source address)
+            trace-args #(trace graph owner entries % marker input-alias source address)
             alone (trace-args {field marker}) all (trace-args full)
             missing (trace-args {}) other (trace-args (dissoc full field))
             keys-read (set (map #(get-in % [:origin :input-key]) [alone all]))]
@@ -238,7 +238,7 @@
                                      (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
                                                    (uuid? (:change-id %)) (pos-int? (:change-revision %))
                                                    (= (mapv row fields) (mapv % fields))) vs))
-                          birth (if valid (reduce min (map :change-revision vs)) Long/MAX_VALUE)
+                          birth (if valid (apply min (map :change-revision vs)) Long/MAX_VALUE)
                           owners (if (= :fn kind) [id] (set (keep owner-of (cons row vs))))]
                       (reduce #(update %1 %2 (fnil max 0) birth) result owners)))
                   frames (into (set (keys current)) (keys versions)))))
@@ -246,14 +246,14 @@
 
 
 (defn- unique-reachable-field?
-  [graph owner field alias source]
+  [graph owner field input-alias source]
   (loop [pending [owner] seen #{} found? false]
     (if-let [id (peek pending)]
       (let [todo (pop pending)]
         (if (seen id)
           (recur todo seen found?)
           (let [slots (map :slot-id (get-in graph [:fn-slots-by-fn id]))]
-            (when (every? #(or (#{alias source} %) (not= field (get-in graph [:slot-map % :name]))) slots)
+            (when (every? #(or (#{input-alias source} %) (not= field (get-in graph [:slot-map % :name]))) slots)
               (let [bindings (get-in graph [:bindings-by-fn id])
                     items (mapcat #(get-in graph [:items-by-binding (:id %)]) bindings)]
                 (recur (into (into todo (get-in graph [:fn-map id :parent-ids]))
@@ -273,19 +273,19 @@
 
 
 (defn- bound-forward-frames
-  [{:keys [graph bindings-by-id]} owner field alias source address]
+  [{:keys [graph bindings-by-id]} owner field input-alias source address]
   (let [accepted (:accepted (surface/surface-names owner graph))]
     (when-not (accepted field)
       (let [entries (surface/surface-entries owner graph)
-            read #(trace graph owner entries % (Object.) alias source address)
-            alone (read {})
+            input-read #(trace graph owner entries % (Object.) input-alias source address)
+            alone (input-read {})
             supplied (zipmap accepted accepted)
-            others (read supplied)
+            others (input-read supplied)
             origin (:origin alone)
             binding (bindings-by-id (:binding-id origin))]
         (when (and (= origin (:origin others)) (= :writer (:kind origin))
                    (= [] (:uses origin) (:callbacks origin))
-                   (= alias (:slot-id binding))
+                   (= input-alias (:slot-id binding))
                    (some #{(:fn-id binding)} (lookups/inheritance-chain* owner graph)))
           (let [frames (into (:frames alone) (:frames others))]
             (case (:writer-kind origin)
@@ -299,11 +299,11 @@
 
 
 (defn- stable-use?
-  [{:keys [graph fn-birth last-birth] :as ctx} alias source field {:keys [target revision] :as address} birth owner]
-  (when (and (fn-birth owner) (unique-reachable-field? graph owner field alias source)
+  [{:keys [graph fn-birth last-birth] :as ctx} input-alias source field {:keys [target revision] :as address} birth owner]
+  (when (and (fn-birth owner) (unique-reachable-field? graph owner field input-alias source)
              (= address (if revision (list-edge ctx owner source) (direct-edge graph owner source))))
-    (when-let [frames (or (observed-frames graph owner (keyword field) alias source address)
-                          (bound-forward-frames ctx owner (keyword field) alias source address))]
+    (when-let [frames (or (observed-frames graph owner (keyword field) input-alias source address)
+                          (bound-forward-frames ctx owner (keyword field) input-alias source address))]
       (let [cutoff (max birth (fn-birth owner))
             history-owners (mapcat #(lookups/inheritance-chain* % graph) (conj frames owner target))]
         (every? #(and (fn-birth %) (<= (get last-birth % Long/MAX_VALUE) cutoff)) history-owners)))))
@@ -319,50 +319,50 @@
 
 
 (defn- single-forward
-  [{:keys [graph descendants] :as ctx} member alias source name versions birth list?]
+  [{:keys [graph] descendant-ids :descendants :as ctx} member input-alias source name versions birth listed?]
   (let [owner (:fn-id member)]
     (when-let [{:keys [edge target scope native revision] :as address}
-               (if list? (list-edge ctx owner source) (direct-edge graph owner source))]
+               (if listed? (list-edge ctx owner source) (direct-edge graph owner source))]
       (let [lineage (lookups/inheritance-chain* target graph)
             [dest & duplicates] (filter #(= source (:slot-id %)) (mapcat #(get-in graph [:fn-slots-by-fn %]) lineage))]
         (when (and dest (empty? duplicates) (nil? (:input-default dest))
                    (or (nil? revision) (<= revision birth))
-                   (every? (partial stable-use? ctx alias source name address birth) (descendants owner)))
-          [(cond-> (assoc (projection member alias edge scope source versions)
-                          :owners (into #{} (mapcat #(lookups/inheritance-chain* % graph)) (descendants owner)))
-             list? (assoc :receiver {:owners (set lineage) :source source :native native}))])))))
+                   (every? (partial stable-use? ctx input-alias source name address birth) (descendant-ids owner)))
+          [(cond-> (assoc (projection member input-alias edge scope source versions)
+                          :owners (into #{} (mapcat #(lookups/inheritance-chain* % graph)) (descendant-ids owner)))
+             listed? (assoc :receiver {:owners (set lineage) :source source :native native}))])))))
 
 
 (defn- prove
-  [{:keys [graph descendants binding-versions member-versions] :as ctx} member]
-  (let [{owner :fn-id alias :slot-id} member
-        field (get-in graph [:slot-map alias])
-        list? (contains? (:list-fields ctx) alias)
-        receiver (get-in ctx [:nested-fields alias])
+  [{:keys [graph binding-versions member-versions] descendant-ids :descendants :as ctx} member]
+  (let [{owner :fn-id input-alias :slot-id} member
+        field (get-in graph [:slot-map input-alias])
+        listed? (contains? (:list-fields ctx) input-alias)
+        receiver (get-in ctx [:nested-fields input-alias])
         src (:source-slot-id field)
         versions (member-versions (:id member))
         birth (when (and (seq versions) (every? (comp pos-int? :change-revision) versions))
-                (reduce min (map :change-revision versions)))]
-    (when (and birth (some #{owner} (descendants owner))
+                (apply min (map :change-revision versions)))]
+    (when (and birth (some #{owner} (descendant-ids owner))
                (= (:org-id field) (:org-id member) (get-in graph [:fn-map owner :org-id]))
-               (not (binding-versions [owner alias])) (not (binding-versions [owner src]))
+               (not (binding-versions [owner input-alias])) (not (binding-versions [owner src]))
                (not (contains? (lookups/fn-owned-slot-ids owner graph) src))
                (nil? (:input-default member)))
-      (let [direct? (or list? (directly-references-field? graph owner src))]
+      (let [direct? (or listed? (directly-references-field? graph owner src))]
         (or (when direct?
-              (single-forward ctx member alias src (:name field) versions birth list?))
+              (single-forward ctx member input-alias src (:name field) versions birth listed?))
             (when (and (or receiver (and (not direct?) ((:scalars ctx) (:type-fn-id field))))
                        (or (and receiver (= (:source receiver) (:native receiver)))
                            ;; Route graphs can also contain a method field in a request
                            ;; or a JSON-RPC payload. Prove the original physical reader
                            ;; in every route before emitting the shared projection.
-                           (and receiver (= middleware-route-method [owner alias src (:native receiver)]))
-                           (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner))))
+                           (and receiver (= middleware-route-method [owner input-alias src (:native receiver)]))
+                           (every? #(unique-reachable-field? graph % (:name field) input-alias src) (descendant-ids owner))))
               (mapv (fn [{:keys [scope lineages] :as trail}]
-                      (cond-> (merge (projection member alias [scope [src]] scope src versions) trail)
+                      (cond-> (merge (projection member input-alias [scope [src]] scope src versions) trail)
                         receiver (assoc :receiver (assoc receiver :owners (peek lineages)))))
                     (paths/prove (cond-> ctx receiver (assoc :nested-receiver receiver))
-                                 owner alias src (keyword (:name field)) birth))))))))
+                                 owner input-alias src (keyword (:name field)) birth))))))))
 
 
 (defn claims
@@ -391,11 +391,11 @@
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
             owners (set (map :fn-id candidates))
-            descendants (reduce (fn [r {:keys [id]}]
+            descendant-ids (reduce (fn [r {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn source))
             list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
-            ctx {:graph graph :descendants descendants :list-fields list-fields :list-rows list-rows :scalars scalars
+            ctx {:graph graph :descendants descendant-ids :list-fields list-fields :list-rows list-rows :scalars scalars
                  :nested-fields nested-fields
                  :reader-history (delay
                                    (let [namespaces (into #{} (map :namespace) (:declarations domains))]
@@ -404,7 +404,7 @@
                  :list-uses (if (seq list-rows) (scoped/list-uses source list-rows (:bindings lists) (:id root)) {})
                  :last-birth (history source (:id root))
                  :fn-birth (update-vals (group-by :fn-id (:fn-version source)) #(when (every? (comp pos-int? :change-revision) %)
-                                                                                  (reduce min (map :change-revision %))))
+                                                                                  (apply min (map :change-revision %))))
                  :binding-versions (group-by (juxt :fn-id :slot-id) (:binding-version source))
                  :member-versions (group-by :fn-slot-id (:fn-slot-version source))}]
         (with-schema (fn []
@@ -524,7 +524,7 @@
             group-key (juxt (comp :fn-id :reader) (comp :projection-path :reader))
             expected (update-vals (group-by (juxt :fn-id :projection-path) readers) #(into #{} (map route) %))
             moves
-            (mapv (fn [[[_ prefix alias] entries]]
+            (mapv (fn [[[_ prefix input-alias] entries]]
                     (let [old (sort-by :id (map :old entries))
                           valid? (fn [row]
                                    (let [{:keys [id]} row
@@ -532,16 +532,16 @@
                                      (and (not (or (raw id) (referenced id) (receipts id)))
                                           version (empty? later) (nil? (:deleted-at version))
                                           (= (get-in source [:branch 0 :id]) (:branch-id version))
-                                          (= ["projection" [] alias false]
+                                          (= ["projection" [] input-alias false]
                                              (mapv row [:expression-kind :projection-scope-path :projection-path :value-present]))
                                           (not-any? some? (map row [:org-id :type-override-fn-id :required :description
                                                                     :terminal :public-name :resolver-fn-id :ref-fn-id]))
                                           (migration/same-edn? row (select-keys (assoc version :id id) (keys row))))))]
-                      (when (and (not (at-address [prefix alias]))
+                      (when (and (not (at-address [prefix input-alias]))
                                  (= (count entries) (count (set (map (comp route :reader) entries))))
                                  (= (expected (group-key (first entries))) (set (map (comp route :reader) entries)))
                                  (every? valid? old))
-                        {:replacement (assoc (first old) :scope-path prefix :target-path alias)
+                        {:replacement (assoc (first old) :scope-path prefix :target-path input-alias)
                          :discard (map :id (rest old))})))
                   (group-by (juxt :caller :prefix (comp :projection-path :reader)) overlaps))]
         (when (every? some? moves)
@@ -605,8 +605,8 @@
                 (if (and (seq required) (= required (into #{} (map :membership) complete)))
                   (if-let [candidate (some-> (install-reader-family current complete)
                                              (coalesce-incoming-readers source lineage (mapv :row complete)))]
-                    (let [claims (into accepted complete)
-                          verified (verify-addresses candidate claims)
+                    (let [writer-claims (into accepted complete)
+                          verified (verify-addresses candidate writer-claims)
                           heirs (filterv (fn [id] (some #{owner} (lineage id))) (keys (:fn-map graph)))
                           checked? (and (= (:exceptions candidate) (:exceptions verified))
                                         (let [index (ordinary/index-target source candidate)]
@@ -618,7 +618,7 @@
                              (assoc-in [:mapping :proved-rename-memberships] proved)
                              (update :exceptions #(filterv (fn [{:keys [code id]}]
                                                              (not (and (= :rename-projection-required code) (resolved id)))) %)))
-                         claims]
+                         writer-claims]
                         state))
                     state)
                   state)))

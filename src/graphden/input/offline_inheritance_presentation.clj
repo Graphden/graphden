@@ -106,13 +106,13 @@
       (let [available (vals (fields index preview))
             readers (mapv (fn [[input target-field]]
                             (let [info (get-in index [:fields target-field])
-                                  alias (some #(when (= (name input) (:name %)) %) available)
+                                  input-alias (some #(when (= (name input) (:name %)) %) available)
                                   expected #{{:fn-id target :slot-id target-field :name input
                                               :callbacks [] :uses [writer-id]}}]
-                              (when (and (= target-field (:source-slot-id alias))
-                                         (= (:type-fn-id info) (:type-fn-id alias))
+                              (when (and (= target-field (:source-slot-id input-alias))
+                                         (= (:type-fn-id info) (:type-fn-id input-alias))
                                          (= expected (historical-readers history preview stamp input #{:command :request})))
-                                (projection preview [writer-id] target-field (:id alias)))))
+                                (projection preview [writer-id] target-field (:id input-alias)))))
                           (map #(vector % (ids/slot-id target %)) [:command :request]))]
         (when (every? some? readers)
           (ordinary/install-group source plan
@@ -124,8 +124,8 @@
 (defn- nullable-ports
   [source plan]
   (let [index (ordinary/index-target source plan)
-        fields (select-keys (:fields index) [model descriptor])
-        transfer (into {} (map #(vector % (migration/derived-id :archived-inheritance-present-port %))) (keys fields))
+        local-fields (select-keys (:fields index) [model descriptor])
+        transfer (into {} (map #(vector % (migration/derived-id :archived-inheritance-present-port %))) (keys local-fields))
         move #(get transfer % %)
         lexical (migration/derived-id :lexical-field (ids/binding-id (app :_inheritance-present-model-descriptor) descriptor))
         adapt-binding (fn [row]
@@ -147,8 +147,8 @@
                                                                       (source-versions owner))}]))
                              nullable-returns)
         source-ids (into #{} (mapcat (comp keys :source-versions)) (vals return-origins))]
-    (when (and (= #{model descriptor} (set (keys fields)))
-               (every? #(= keyword-map-id (:type-fn-id %)) (vals fields))
+    (when (and (= #{model descriptor} (set (keys local-fields)))
+               (every? #(= keyword-map-id (:type-fn-id %)) (vals local-fields))
                (= keyword-map-id (get-in index [:fields lexical :type-fn-id]))
                (not-any? (:fields index) (vals transfer))
                (every? (fn [owner]
@@ -164,7 +164,7 @@
                      #(into (mapv (fn [row]
                                     (cond-> row (= lexical (:id row)) (assoc :type-fn-id nullable-map-id))) %)
                             (map (fn [row] (-> row (update :id move) (assoc :type-fn-id nullable-map-id))))
-                            (sort-by :id (vals fields))))
+                            (sort-by :id (vals local-fields))))
           (update-in [:additions :fn-slot] #(mapv adapt-field %))
           (update-in [:additions :fn-slot-version] #(mapv adapt-field %))
           (update-in [:additions :input-binding] #(mapv adapt-binding %))

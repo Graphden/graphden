@@ -113,9 +113,9 @@
    caller owns the branch snapshot and supplies one authorized leaf factory
    for each complete occurrence address."
   [tree invoke-leaf]
-  (letfn [(realize-items [[item & more :as items]]
+  (letfn [(realize-items [[item & more :as local-items]]
             (lazy-seq
-              (when (seq items)
+              (when (seq local-items)
                 (cons (cond
                         (:group item) (realize-items (:children item))
                         (contains? item :literal) (:literal item)
@@ -162,25 +162,25 @@
 
 
 (defn- attach-method-envelope
-  [owner handlers backend [path methods & children]]
+  [owner handlers backend [path method-entries & children]]
   (let [entries (group-by first
-                          (for [[method data] methods :when (map? data)
+                          (for [[method data] method-entries :when (map? data)
                                 key [:handler "handler"]
                                 :let [handler (get data key)
                                       {:graphden.executor/keys [fn-id lambda-params]} (meta handler)]
                                 :when (fn? handler)]
                             [[fn-id lambda-params] method key handler]))
-        mounted (reduce (fn [methods [_ parameters :as abi]]
+        mounted (reduce (fn [method-entries [_ parameters :as abi]]
                           (let [[[_ method key handler] & others] (entries abi)]
                             (when-not (and handler (empty? others)) (reject! owner))
-                            (assoc-in methods [method key]
+                            (assoc-in method-entries [method key]
                                       (with-meta
                                         (fn [_]
                                           (when-not *application-request* (reject! owner))
                                           (handler (cond-> {:request *application-request*}
                                                      (some #{:storage-query} parameters) (assoc :storage-query backend))))
                                         (meta handler)))))
-                        methods handlers)]
+                        method-entries handlers)]
     (into [path mounted] children)))
 
 
@@ -402,11 +402,11 @@
   "Prepare one branch's stored Ring handler and route tree in a shared source
    snapshot. Enter the compiled handler with the request and its mounted router."
   [{:keys [stock-application-source] :as ctx} handler {:keys [router] :as router-options}]
-  (let [compile (fn [storage authorize!]
+  (let [compile-entry (fn [storage authorize!]
                   (prepare-application-in-snapshot ctx storage authorize! handler router-options))
         build (if (and stock-application-source (uuid? router) (= router (:router (stock-applications handler))))
-                (stock-source/with-shared-application-snapshot ctx stock-application-source compile)
-                (stock-source/with-snapshot ctx compile))]
+                (stock-source/with-shared-application-snapshot ctx stock-application-source compile-entry)
+                (stock-source/with-snapshot ctx compile-entry))]
     (build)))
 
 

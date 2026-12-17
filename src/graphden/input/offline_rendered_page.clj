@@ -85,8 +85,8 @@
             direct (set (get-in original [:children-by-fn rendered]))
             branches (set (get-in original [:children-by-fn preview]))
             family {:inner inner :direct direct :branches branches}
-            birth (births rendered)]
-        (when (and (uuid? inner) birth (= [rendered (ids/slot-id render :hiccup)] ((juxt :fn-id :slot-id) edge))
+            local-birth (births rendered)]
+        (when (and (uuid? inner) local-birth (= [rendered (ids/slot-id render :hiccup)] ((juxt :fn-id :slot-id) edge))
                    (= 6 (count direct)) (direct preview) (= 3 (count branches)))
           (when-let [options (html/original-options history)]
             (let [ids (family-writers family options)
@@ -95,7 +95,7 @@
                                 :functions (group-by :fn-id (:fn-version source))}]
               (when (and (= 25 (count writers) (count ids))
                          (= ids (set (map :id writers)))
-                         (every? #(= birth (:change-revision (ordinary/archived-writer-stamp history-rows %))) writers))
+                         (every? #(= local-birth (:change-revision (ordinary/archived-writer-stamp history-rows %))) writers))
                 ids))))))))
 
 
@@ -148,14 +148,14 @@
                (every? (fn [[k {:keys [field]}]]
                          (let [row (port inner field)
                                public (fields (migration/derived-id :public-html-field field))
-                               alias (some->> (aliases k) (ids/slot-id preview) fields)]
+                               input-alias (some->> (aliases k) (ids/slot-id preview) fields)]
                            (and row (nil? (:expression-kind row))
                                 (not-any? some? (map row [:required :terminal :resolver-fn-id :public-name]))
                                 (= (:type-override-fn-id row) (:type-fn-id (fields field)))
                                 (= [(name k) false (ids/primitive-fn-id :any)]
                                    ((juxt :name :required :type-fn-id) public))
                                 (if (aliases k)
-                                  (and (= field (:source-slot-id alias)) (nil? (:expression-kind (port preview field))))
+                                  (and (= field (:source-slot-id input-alias)) (nil? (:expression-kind (port preview field))))
                                   (= "ref" (:expression-kind (port preview field))))))) options)
                (stable-writers? source plan target owners stamp)
                (every? #(routes-at? (graph %) options family) (subseq cuts >= (births rendered))))
@@ -180,7 +180,7 @@
   (let [input (get-in target [:fns rendered :input-type-fn-id])
         nested (get-in target [:fns inner :input-type-fn-id])
         public (into {} (map (fn [[_ {:keys [field]}]] [field (migration/derived-id :public-html-field field)])) options)
-        renamed (into {} (map (fn [[k alias]] [(get-in options [k :field]) (ids/slot-id preview alias)])) aliases)
+        renamed (into {} (map (fn [[k input-alias]] [(get-in options [k :field]) (ids/slot-id preview input-alias)])) aliases)
         members (map-indexed (fn [i slot]
                                {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot
                                 :position (inc i) :input-default {:value nil}})
@@ -320,13 +320,13 @@
         ids (into #{} (map #(ids/binding-id % content)) owners)
         rows (archived-rows source plan target ids)]
     (when (and rows (every? births owners) (apply = (map births owners))
-               (every? (fn [[owner descendants]]
-                         (and (seq descendants)
-                              (every? #(= [owner] (get-in current [:fn-map % :parent-ids])) descendants))) children)
+               (every? (fn [[owner descendant-ids]]
+                         (and (seq descendant-ids)
+                              (every? #(= [owner] (get-in current [:fn-map % :parent-ids])) descendant-ids))) children)
                (every? (fn [cut]
                          (let [old (graph cut)]
-                           (and (every? (fn [[owner descendants]]
-                                          (= descendants (set (get-in old [:children-by-fn owner])))) children)
+                           (and (every? (fn [[owner descendant-ids]]
+                                          (= descendant-ids (set (get-in old [:children-by-fn owner])))) children)
                                 (every? #(asset-readers? old % content (contains? children %)) owners))))
                        (subseq cuts >= (births (first roots)))))
       (let [result (into {}
@@ -469,13 +469,13 @@
                                 (= [true 300000] ((juxt :value-present :value) default))
                                 (= option (:ref-fn-id value))
                                 (every? (fn [{:keys [route handler lifetime]}]
-                                          (let [{render :reader writer :origin}
+                                          (let [{local-render :reader writer :origin}
                                                 (stream-reader (routes/forwarding-origin-index old handler {}) :fragment)
                                                 {reader :reader origin :origin} (stream-lifetime old route handler)]
                                             (and (= [:request :max-lifetime-ms] (:names (surface/surface-names handler old)))
                                                  (empty? (:names (surface/surface-names route old)))
                                                  (= [:writer (ids/binding-id handler fragment)] ((juxt :kind :binding-id) writer))
-                                                 (= [path fragment] ((juxt :uses :slot-id) render))
+                                                 (= [path fragment] ((juxt :uses :slot-id) local-render))
                                                  (= [lifetime :absent] [reader (:kind origin)])))) variants))))
                        (subseq cuts >= (apply min (map (comp births :route) variants)))))
       variants)))
@@ -504,21 +504,21 @@
   "Keep the nullary fragment call and the archived lifetime default at the mount."
   [source plan history trusted]
   (let [root (ids/fn-id "app.page" :sse-fragment-handler)
-        rendered (ids/fn-id "app.page" :_sse-fragment-rendered)
+        local-rendered (ids/fn-id "app.page" :_sse-fragment-rendered)
         fragment-owner (ids/fn-id "core.system" :call-noargs)
         fragment-source (ids/slot-id fragment-owner :func)
         mounts [[(ids/fn-id "app.contact-demo" :demo-contact-clock) (ids/fn-id "app.contact-demo" :_contact-demo-clock-handler)]
                 [(ids/fn-id "app.routes" :partial-tests-stream) (ids/fn-id "app.test-api" :_tests-stream-handler)]]
         target (ordinary/index-target source plan)
         render-row (get-in target [:by-id (ids/binding-id root (ids/slot-id (ids/fn-id "web.sse" :sse-stream) :render))])
-        hiccup-row (get-in target [:by-id (ids/binding-id rendered (ids/slot-id render :hiccup))])
+        hiccup-row (get-in target [:by-id (ids/binding-id local-rendered (ids/slot-id render :hiccup))])
         inline (:ref-fn-id hiccup-row)
         fragment (when (uuid? inline) (ids/slot-id inline :fragment))
         owners (set (map second mounts))
         ids (when fragment (into #{} (map #(ids/binding-id % fragment)) owners))
         [branch & more] (:branch source)]
     (or (when (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))
-                   (uuid? fragment) (= rendered (:ref-fn-id render-row)) (= "ref" (:expression-kind hiccup-row))
+                   (uuid? fragment) (= local-rendered (:ref-fn-id render-row)) (= "ref" (:expression-kind hiccup-row))
                    (= [fragment-owner] (get-in target [:fns inline :parent-ids]))
                    (= fragment-source (get-in target [:fields fragment :source-slot-id]))
                    (= owners (set (get-in ((:graph history) (:latest history)) [:children-by-fn root]))))

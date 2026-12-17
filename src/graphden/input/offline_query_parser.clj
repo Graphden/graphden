@@ -104,7 +104,7 @@
   (let [members (into {} (map (juxt :id identity)) members)
         versions (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
         rows (filterv (comp members :id) (get-in plan [:additions :fn-slot]))
-        replace (fn [id-key rows]
+        replacement (fn [id-key rows]
                   (mapv #(cond-> % (members (id-key %)) (assoc :input-default {:value nil})) rows))]
     (when (and (= (set (vals members)) (set rows))
                (not-any? (comp members :id) (:fn-slot source))
@@ -115,8 +115,8 @@
                                 (= (shape row) (shape version)))))
                        rows))
       (-> plan
-          (update-in [:additions :fn-slot] (partial replace :id))
-          (update-in [:additions :fn-slot-version] (partial replace :fn-slot-id))))))
+          (update-in [:additions :fn-slot] (partial replacement :id))
+          (update-in [:additions :fn-slot-version] (partial replacement :fn-slot-id))))))
 
 
 (defn- add-parser-inputs
@@ -240,7 +240,7 @@
       (let [decl {:constraint (callback-map/declaration binding enclosing carrier
                                                         (map #(get all-ids % %) locals) forwarded)}
             encoded (mapv (fn [[id :as item]]
-                            (if-let [next (ids (parse-uuid id))] (assoc item 0 (str next)) item)) packed)]
+                            (if-let [following (ids (parse-uuid id))] (assoc item 0 (str following)) item)) packed)]
         [owner (:constraint (callback-map/pack decl encoded))]))))
 
 
@@ -295,7 +295,7 @@
                                     (= (mapv row payload) (mapv version payload))
                                     (= prior (get origins (original-address row) prior)))))
                            old))
-          (let [replace (fn [id-key entries]
+          (let [replacement (fn [id-key entries]
                           (mapv (fn [entry]
                                   (let [prior (id-key entry)]
                                     (if-let [{:keys [row]} (rows prior)]
@@ -305,8 +305,8 @@
                 constraint (fn [id-key rows]
                              (mapv #(if-let [value (declarations (id-key %))] (assoc % :constraint value) %) rows))]
             (-> plan
-                (update-in [:additions :input-binding] (partial replace :id))
-                (update-in [:additions :input-binding-version] (partial replace :input-binding-id))
+                (update-in [:additions :input-binding] (partial replacement :id))
+                (update-in [:additions :input-binding-version] (partial replacement :input-binding-id))
                 (update-in [:changes :fn] (partial constraint :id))
                 (update-in [:changes :fn-version] (partial constraint :fn-id))
                 (update-in [:mapping :binding-origins]
@@ -379,7 +379,7 @@
         signature? (fn [owner] (= [owner #{}] ((juxt :fn-id :effects) (:signature (trusted owner)))))
         stored-shape [:fn-id :scope-path :target-path :expression-kind :value-present :ref-fn-id
                       :type-override-fn-id :resolver-fn-id :terminal :required :value]
-        use [id]
+        usage [id]
         coll-path [(ids/slot-id getter :coll)]
         key-path [(ids/slot-id getter :key)]]
     (when (and proof exact version (empty? later)
@@ -394,10 +394,10 @@
                                         (subseq cuts >= (:change-revision stamp) < latest))))
       (when-let [rebased (rebase-caller-selectors source plan index id (:id (:collection proof))
                                                   (first (:target-path reader)) limit-uses)]
-        (let [key {:id (migration/derived-id :archived-query-parser-input query-params use (first key-path))
-                   :fn-id query-params :scope-path use :target-path key-path
+        (let [key {:id (migration/derived-id :archived-query-parser-input query-params usage (first key-path))
+                   :fn-id query-params :scope-path usage :target-path key-path
                    :expression-kind "value" :value-present true :value (get-in proof [:key :value])}
-              project (projection query-params field {:uses use :slot-id (first coll-path)})
+              project (projection query-params field {:uses usage :slot-id (first coll-path)})
               member (:member request)
               claim (assoc request :member (assoc member :id (ids/fn-slot-id (:fn-id member) field)
                                                 :slot-id field :input-default {:value nil})

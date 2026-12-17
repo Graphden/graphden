@@ -172,6 +172,6 @@
     (is (not= [[{:id 2}]] checked))
     (is (empty? @events))
     (is (= [{:path [0 1 0 :key] :code :type-mismatch}]
-           (try (second (first checked)) nil (catch clojure.lang.ExceptionInfo e (:errors (ex-data e))))))
+           (try (second (first checked)) (catch clojure.lang.ExceptionInfo e (:errors (ex-data e))))))
     (is (= [:inner] @events))
     (is (= {:id 3} (get-in (guard [[{:id 3}]]) [0 0])))))

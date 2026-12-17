@@ -124,15 +124,15 @@
   [index before {:keys [id fn-id slot-id] :as row} field addresses]
   (let [[origin {:keys [binding mode callable]}] (get (own-declarations index fn-id) id)
         [reader & more] (get-in index [:readers-by-origin origin])
-        [use & nested :as path] (:uses reader)
+        [usage & nested :as path] (:uses reader)
         address [[fn-id path] [slot-id]]]
     (and (:complete? index) (= fn-id (:owner index))
          (leaf-callback? (:graph index) (:ref-fn-id row))
          (= row binding (:row callable)) (= :callback mode) (= {} (:captured callable))
-         reader (empty? more) (empty? (:callbacks reader)) (uuid? use) (empty? nested)
+         reader (empty? more) (empty? (:callbacks reader)) (uuid? usage) (empty? nested)
          (= field (:name reader)) (= slot-id (:slot-id reader))
          (= [address] (vec addresses))
-         (some #(and (= use (:binding-id %)) (= :value (:mode %))
+         (some #(and (= usage (:binding-id %)) (= :value (:mode %))
                      (= [fn-id []] (first (:from %))) (= [fn-id path] (:to %))
                      (= (:fn-id reader) (:target-fn-id %))) (:dependencies before)))))
 

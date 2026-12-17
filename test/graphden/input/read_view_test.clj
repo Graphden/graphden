@@ -40,12 +40,12 @@
 
 
 (defn- check-packed-default
-  [packed owner selector old operand]
+  [packed owner selection old operand]
   (let [field {:id old :name "query" :required true :type-fn-id (ids/primitive-fn-id :any)}
         new (defaults/optional-field-id old)
         fields {old (assoc field :id new :required false)}
         handler (get-in packed [:fns owner])
-        index (-> packed (assoc :by-id {(:id selector) selector}) (assoc-in [:fields old] field))
+        index (-> packed (assoc :by-id {(:id selection) selection}) (assoc-in [:fields old] field))
         input (migration/derived-id :input-type owner)
         member {:id (random-uuid) :slot-id old :fn-id owner :position 0}
         copy (assoc member :id (migration/derived-id :membership owner (:id member)) :fn-id input)
@@ -56,11 +56,11 @@
                 :fn-slot-version [(assoc stamp :fn-slot-id (:id member))]}
         plan {:changes {:fn [handler] :fn-version [(assoc version :constraint (:constraint handler))]}
               :additions {:fn-slot [copy] :fn-slot-version [(merge copy stamp {:fn-slot-id (:id copy)})]
-                          :input-binding [selector] :input-binding-version [(assoc stamp :input-binding-id (:id selector))]}
+                          :input-binding [selection] :input-binding-version [(assoc stamp :input-binding-id (:id selection))]}
               :mapping {:input-types {input owner} :memberships {(:id copy) member}}}
         installed (defaults/install-defaults source plan index fields)
         changed (get-in installed [:changes :fn 0])
-        expand #(get-in (view/collect-frozen owner (assoc-in packed [:fns owner] %)) [:bindings])
+        expand #(:bindings (view/collect-frozen owner (assoc-in packed [:fns owner] %)))
         original (expand handler)]
     (is (= (assoc-in handler [:constraint 2 0 3 1] (str new)) changed))
     (is (= (assoc version :constraint (:constraint changed)) (get-in installed [:changes :fn-version 0])))

@@ -6,8 +6,8 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-form-captures :as forms]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as reader-paths]
     [graphden.input.offline-revisions :as revisions]
@@ -189,9 +189,9 @@
 
 (defn- stamped
   [plan {:keys [origins] :as rows}]
-  (let [versions (group-by :fn-id (concat (get-in plan [:changes :fn-version]) (get-in plan [:additions :fn-version])))
+  (let [row-versions (group-by :fn-id (concat (get-in plan [:changes :fn-version]) (get-in plan [:additions :fn-version])))
         bindings (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
-        event (fn [id] (only (versions (get origins id id))))
+        event (fn [id] (only (row-versions (get origins id id))))
         version (fn [type row stamp]
                   (prove! (and (nil? (:deleted-at stamp)) (:change-id stamp)))
                   (assoc (merge (select-keys stamp stamps) row)

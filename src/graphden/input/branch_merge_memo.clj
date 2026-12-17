@@ -87,5 +87,5 @@
                                      programs (mapv #(scoped/program analysis plan % #{request branch} creators
                                                                      (partial approved? analysis plan (operations target))) scopes)]
                                  (when (and (next programs) (every? some? programs) (apply = programs))
-                                   (let [identity (Object.)]
-                                     (map (fn [scope] [scope [request identity]]) scopes))))) targets))))))))
+                                   (let [entity-id (Object.)]
+                                     (map (fn [scope] [scope [request entity-id]]) scopes))))) targets))))))))

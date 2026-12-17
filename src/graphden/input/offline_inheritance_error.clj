@@ -225,17 +225,17 @@
             replace-rows (fn [existing k copies]
                            (let [by-id (into {} (map (juxt :id identity)) (map k claims))]
                              (into (mapv #(get by-id (:id %) %) existing) (map copies) claims)))
-            claimed (set (map (comp :id :original) claims))]
-        (let [updated (if (seq claims)
-                        (-> plan
-                            (update-in [:additions :input-binding] replace-rows :original :copy)
-                            (update-in [:additions :input-binding-version] replace-rows :version :copy-version)
-                            (update-in [:mapping :binding-origins]
-                                       #(reduce (fn [m {:keys [old original copy]}]
-                                                  (assoc (dissoc m old) (address original) (:id original) (address copy) (:id copy)))
-                                                % claims))
-                            (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                           (not (and (= :cross-reference-input code) (claimed id)))) %)))
-                       plan)]
-          (if evidenced? (attach-computed source updated context refs with-schema) updated)))
+            claimed (set (map (comp :id :original) claims))
+            updated (if (seq claims)
+                      (-> plan
+                          (update-in [:additions :input-binding] replace-rows :original :copy)
+                          (update-in [:additions :input-binding-version] replace-rows :version :copy-version)
+                          (update-in [:mapping :binding-origins]
+                                     #(reduce (fn [m {:keys [old original copy]}]
+                                                (assoc (dissoc m old) (address original) (:id original) (address copy) (:id copy)))
+                                              % claims))
+                          (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                         (not (and (= :cross-reference-input code) (claimed id)))) %)))
+                     plan)]
+        (if evidenced? (attach-computed source updated context refs with-schema) updated))
       plan)))

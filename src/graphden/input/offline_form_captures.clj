@@ -214,10 +214,10 @@
       (when-let [{:keys [entries markers profiles]} (public-arguments graph owner)]
         (let [selected (set (:readers (routes/supplied-reader-ownership graph owner field)))
               absent (set (:readers (routes/absent-reader-ownership graph owner)))
-              keys (set (keys (surface/translate-arguments entries {field (markers field)})))]
+              bound-keys (set (keys (surface/translate-arguments entries {field (markers field)})))]
           (when (and (seq selected) (every? absent selected)
                      (every? (partial proven-reader? target approved? graph) selected)
-                     (every? (partial supplied-profile? graph owner field keys selected (= 1 (count markers))) profiles))
+                     (every? (partial supplied-profile? graph owner field bound-keys selected (= 1 (count markers))) profiles))
             (into #{} (map (partial destination graph)) selected)))))))
 
 
@@ -372,10 +372,10 @@
           lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
           uses (scoped/list-uses source (:by-id target) lists branch)
           occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals (:by-id target)))
-          ancestors (into #{} (mapcat :parent-ids) (:fn source))
+          ancestor-ids (into #{} (mapcat :parent-ids) (:fn source))
           destination (memoize (partial type-port-destination target))
           trace (memoize (partial type-port-sites target approved? destination))
-          claims (into [] (comp (remove (comp ancestors :fn-id))
+          claims (into [] (comp (remove (comp ancestor-ids :fn-id))
                                 (keep (partial type-port-claim target history (graph latest) stamps uses occupied trace)))
                        writers)
           installed (install-verified source plan target trusted claims)]
@@ -624,22 +624,22 @@
 
 
 (defn- renamed-list-readers
-  [target approved? alias graph owner {:keys [slot-id]}]
-  (let [field (keyword (:name alias))
+  [target approved? input-alias graph owner {:keys [slot-id]}]
+  (let [field (keyword (:name input-alias))
         old-field (keyword (get-in target [:fields slot-id :name]))
         entries (surface/surface-entries owner graph)]
     (when (and (not= field old-field)
                (= [field] (into [] (comp (filter #(= slot-id (:slot-id %))) (map :ext-name)) entries))
                (not-any? #(= old-field (:ext-name %)) entries)
-               (= (:id alias) (lookups/effective-reader-slot-id owner slot-id graph)))
+               (= (:id input-alias) (lookups/effective-reader-slot-id owner slot-id graph)))
       (when-let [{:keys [markers profiles]} (public-arguments graph owner)]
-        (let [keys (set (keys (surface/translate-arguments entries {field (markers field)})))
+        (let [bound-keys (set (keys (surface/translate-arguments entries {field (markers field)})))
               readers (fn [[args translated]]
                         (let [trace (routes/forwarding-origin-index graph owner translated)
                               supplied (find args field)
                               local? (fn [{:keys [reader]}] (= slot-id (:slot-id reader)))
                               comes-from? (fn [{:keys [origin]}]
-                                            (and supplied (= :supplied (:kind origin)) (keys (:input-key origin))
+                                            (and supplied (= :supplied (:kind origin)) (bound-keys (:input-key origin))
                                                  (identical? (val supplied) (:value origin))))
                               selected (filter local? (:reads trace))]
                           (when (and (:complete? trace) (seq selected)
@@ -654,7 +654,7 @@
 
 
 (defn- checked-renamed-policy?
-  [source plan trusted owner id alias rows]
+  [source plan trusted owner id input-alias rows]
   (let [index (ordinary/index-target source plan)
         storage (assoc index :bindings (:by-id index))]
     (try
@@ -662,7 +662,7 @@
       (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen owner index) owner trusted)
             policy (get-in analysis [:scopes [] :metadata-proofs id])]
         (and (= :checked (:status analysis))
-             (= [id [[owner []] [(:id alias)]] :accepted (:type-fn-id alias)]
+             (= [id [[owner []] [(:id input-alias)]] :accepted (:type-fn-id input-alias)]
                 (mapv policy [:binding-id :address :type-policy :type-override-fn-id]))
              (every? (fn [{:keys [id scope-path target-path]}]
                        (= id (get-in analysis [:scopes scope-path :bindings [[owner scope-path] target-path] :binding-id])))
@@ -687,14 +687,14 @@
                  (not-any? some? (map writer [:org-id :ref-fn-id :resolver-fn-id :required :terminal :list-append :list-closed])))
           (let [{:keys [fns fields members by-id] :as target} (ordinary/index-target source current)
                 input (get-in fns [fn-id :input-type-fn-id])
-                [alias & duplicates] (filter #(= slot-id (:source-slot-id %))
+                [input-alias & duplicates] (filter #(= slot-id (:source-slot-id %))
                                              (map (comp fields :slot-id) (members input)))
                 row (by-id id)
                 stamp (ordinary/archived-writer-stamp stamps writer)]
-            (if (and stamp alias (empty? duplicates) (= type-id (:type-fn-id alias)) (false? (:required alias))
+            (if (and stamp input-alias (empty? duplicates) (= type-id (:type-fn-id input-alias)) (false? (:required input-alias))
                      (= [fn-id [] [slot-id] nil false type-id]
                         (mapv row [:fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id])))
-              (let [trace (partial renamed-list-readers target approved? alias)
+              (let [trace (partial renamed-list-readers target approved? input-alias)
                     readers (trace original fn-id writer)]
                 (if (and (seq readers) (revisions/same-readers? history fn-id writer readers trace))
                   (let [uses (scoped/list-uses source by-id lists branch)
@@ -702,9 +702,9 @@
                         rows (mapv (fn [[scope path]]
                                      {:id (migration/derived-id :archived-form-typed-alias-reader id scope path)
                                       :fn-id fn-id :scope-path scope :target-path path :expression-kind "projection"
-                                      :projection-scope-path [] :projection-path [(:id alias)] :value-present false}) (sort ports))
-                        candidate (form-aliases/install current target row (:id alias) stamp {:input-binding rows})]
-                    (if (and candidate (checked-renamed-policy? source candidate trusted fn-id id alias rows))
+                                      :projection-scope-path [] :projection-path [(:id input-alias)] :value-present false}) (sort ports))
+                        candidate (form-aliases/install current target row (:id input-alias) stamp {:input-binding rows})]
+                    (if (and candidate (checked-renamed-policy? source candidate trusted fn-id id input-alias rows))
                       candidate
                       current))
                   current))
@@ -763,9 +763,9 @@
 
 
 (defn- encoder-reads?
-  [alias graph owner _]
-  (let [name (keyword (:name alias))
-        field (:id alias)
+  [input-alias graph owner _]
+  (let [name (keyword (:name input-alias))
+        field (:id input-alias)
         entries (surface/surface-entries owner graph)
         reader {:fn-id owner :slot-id field :name name :callbacks [] :uses []}
         marker (Object.)]
@@ -786,7 +786,7 @@
           encoder (ids/fn-id "core.system" :to-json-string)
           data (ids/slot-id encoder :data)
           type-id (ids/fn-id "core.refinements" :type-expression)
-          namespace (get-in target [:fns (ids/fn-id "app.forms" :value-form) :namespace-id])
+          ns-label (get-in target [:fns (ids/fn-id "app.forms" :value-form) :namespace-id])
           stamps {:branch (get-in source [:branch 0 :id])
                   :writers (group-by :binding-id (:binding-version source))
                   :functions (group-by :fn-id (:fn-version source))}]
@@ -794,22 +794,22 @@
         (fn [current {:keys [fn-id id slot-id type-override-fn-id] :as original}]
           (let [owner (get-in target [:fns fn-id])
                 row (get-in target [:by-id id])]
-            (if (and (uuid? namespace) (= namespace (:namespace-id owner)) (nil? (:org-id owner))
+            (if (and (uuid? ns-label) (= ns-label (:namespace-id owner)) (nil? (:org-id owner))
                      (= [encoder] (:parent-ids owner)) (= data slot-id) (= type-id type-override-fn-id)
                      (= [fn-id [] [data] nil false type-id]
                         ((juxt :fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id) row))
                      (not-any? some? (map row [:required :terminal :resolver-fn-id :public-name])))
               (let [fields (map (comp (:fields target) :slot-id) (get-in target [:members (:input-type-fn-id owner)]))
-                    [alias & others] (filter #(= data (:source-slot-id %)) fields)
+                    [input-alias & others] (filter #(= data (:source-slot-id %)) fields)
                     history-rows (filterv #(= id (:input-binding-id %)) (get-in current [:additions :input-binding-version]))
                     original-stamp (ordinary/archived-writer-stamp stamps original)
-                    trace (partial encoder-reads? alias)]
-                (if (and alias (empty? others) (= type-id (:type-fn-id alias)) (false? (:required alias))
+                    trace (partial encoder-reads? input-alias)]
+                (if (and input-alias (empty? others) (= type-id (:type-fn-id input-alias)) (false? (:required input-alias))
                          original-stamp (= [row] (filterv #(= id (:id %)) (get-in current [:additions :input-binding])))
                          (= 1 (count history-rows)) (= [data] (:target-path (first history-rows)))
                          (revisions/same-readers? history fn-id original true trace))
-                  (let [projection {:expression-kind "projection" :projection-scope-path [] :projection-path [(:id alias)]}
-                        revise (fn [identity rows] (mapv #(cond-> % (= id (identity %)) (merge projection)) rows))
+                  (let [projection {:expression-kind "projection" :projection-scope-path [] :projection-path [(:id input-alias)]}
+                        revise (fn [entity-id rows] (mapv #(cond-> % (= id (entity-id %)) (merge projection)) rows))
                         candidate (-> current
                                       (update-in [:additions :input-binding] (partial revise :id))
                                       (update-in [:additions :input-binding-version] (partial revise :input-binding-id)))
@@ -818,11 +818,11 @@
                       (inputs/validate-row! (assoc indexed :bindings (:by-id indexed)) (get-in indexed [:by-id id]))
                       (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen fn-id indexed) fn-id trusted)
                             fields (mapv (juxt :name :required) (get-in analysis [:public-input :root :fields]))]
-                        (if (and (= :checked (:status analysis)) (= [[(keyword (:name alias)) false]] fields))
+                        (if (and (= :checked (:status analysis)) (= [[(keyword (:name input-alias)) false]] fields))
                           candidate
                           current))
                       (catch clojure.lang.ExceptionInfo error
-                        (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                        (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type ns-label))
                           current
                           (throw error)))))
                   current))

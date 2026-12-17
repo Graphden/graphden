@@ -166,7 +166,7 @@
                  (nil? (:deleted-at before)) (nil? (:deleted-at copy))
                  (= [url 0 nil] (shape old) (shape before) (shape copy) (shape member))
                  (= 1 (:position (only (filter #(= head (:slot-id %)) members))))))
-    (let [position (inc (reduce max (map :position members)))
+    (let [position (inc (apply max (map :position members)))
           move (fn [k rows] (mapv #(if (= id (k %)) (assoc % :position position) %) rows))]
       (-> plan
           (update-in [:additions :fn-slot] #(move :id %))
@@ -197,7 +197,7 @@
               (prove! (not-any? #(= "default" (get-in index [:fields (:slot-id %) :name])) members))
               {:owner owner :name "default" :stamp (only (versions owner))
                :member {:id (ids/fn-slot-id input fallback) :fn-id input :slot-id fallback}
-               :position (inc (reduce max (map :position members))) :reads (vec reads)}))
+               :position (inc (apply max (map :position members))) :reads (vec reads)}))
           [page editor])))
 
 
@@ -219,18 +219,18 @@
                                 (assoc (merge v (select-keys row [:name :input-type-fn-id]))
                                        :fn-id (:id row) :id (migration/derived-id :cdn-script-version (:id row) (:id v)))))
                             [:tag :attrs] nodes)
-        keys [:tag :children :element-attrs :map :key]
+        field-keys [:tag :children :element-attrs :map :key]
         edge (comp :id edges)
         copy-id #(migration/derived-id :cdn-script-expression wrapper (edge %))
         copies (mapv (fn [k]
                        (let [owner (if (#{:map :key} k) :attrs :tag)]
                          (cond-> (assoc (dissoc (get-in index [:by-id (edge k)]) :author-id :author-label)
                                         :id (copy-id k) :fn-id (local owner))
-                           (= k :element-attrs) (assoc :ref-fn-id (local :attrs))))) keys)
+                           (= k :element-attrs) (assoc :ref-fn-id (local :attrs))))) field-keys)
         link (projection wrapper [(edge :item) (copy-id :element-attrs)] (:slot-id (:value edges)) url)
         rows (conj copies link)
         history (mapv (fn [k r] (ordinary/projection-version (only (stamps (edge k))) (dissoc r :org-id :kind)))
-                      (conj keys :item) rows)]
+                      (conj field-keys :item) rows)]
     {:fn nodes :fn-version node-versions :input-binding rows :input-binding-version history}))
 
 

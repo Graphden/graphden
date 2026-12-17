@@ -192,7 +192,7 @@
   (assoc trusted
          holder (abi holder "prepared-total-holder"
                      {:handler callback-type :arg domain :parsed :any}
-                     (fn [{:keys [handler arg]} _] ((handler) (arg))) #{:db :raw-sql})
+                     (fn [{:keys [arg] local-handler :handler} _] ((local-handler) (arg))) #{:db :raw-sql})
          handler (abi handler "prepared-total-reader"
                       {:value :numeric :parsed :any} (fn [{:keys [value]} _] (value)) #{})))
 

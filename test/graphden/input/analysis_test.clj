@@ -24,20 +24,20 @@
 
 
 (deftest archived-alias-precedence-requires-the-exact-inherited-projection
-  (let [[owner parent use leaf field primary alias] (repeatedly 7 random-uuid)
-        path [use leaf]
+  (let [[owner parent usage leaf field primary input-alias] (repeatedly 7 random-uuid)
+        path [usage leaf]
         projection (fn [id from scope]
                      (assoc (bind-row id field {:expression-kind "projection"
                                                 :projection-path [from]
                                                 :projection-scope-path []
                                                 :value-present false})
                             :scope-path scope))
-        replacement (projection owner alias path)
+        replacement (projection owner input-alias path)
         original (projection parent primary [leaf])
         receipt (alias-reads/declaration {(:id replacement) (:id original)})
         ctx {:fns {owner {:constraint receipt} parent {:constraint true}}
              :bindings (into {} (map (juxt :id identity)) [replacement original])}
-        local [(assoc original :origin-fn-id parent :origin-use-path [use])
+        local [(assoc original :origin-fn-id parent :origin-use-path [usage])
                (assoc replacement :origin-fn-id owner :origin-use-path [])]
         select (fn [context scope rows] (alias-reads/with-precedence context [owner scope] rows))
         unrelated (assoc (first local) :id (random-uuid))]

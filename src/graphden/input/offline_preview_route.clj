@@ -59,7 +59,7 @@
     {:uses uses :remaining (remove option? reads)
      :titles
      (into []
-           (keep (fn [{:keys [reader fallback keys] :as site}]
+           (keep (fn [{:keys [reader fallback] field-keys :keys :as site}]
                    (let [{:keys [name item-id slot-id fn-id]} reader
                          item (rows item-id)
                          [via] (scoped/replay-address (merge list-uses uses) [(subvec (:uses reader) 1) []])
@@ -75,23 +75,23 @@
                                   (= item-id (binding [[handler scope] (:target-path item)]))
                                   (= :writer (:kind fallback)) (= (:binding-id fallback) (binding source))))
                      (if (= :title name)
-                       (let [[[_ prefix] target :as selector] (last (butlast path))]
-                         (prove! (and (= [slot-id] keys) (= prefix parent) (= [(:slot-id fallback)] field)))
-                         {:address [prefix target] :projection (binding selector) :keys keys
+                       (let [[[_ prefix] target :as selection] (last (butlast path))]
+                         (prove! (and (= [slot-id] field-keys) (= prefix parent) (= [(:slot-id fallback)] field)))
+                         {:address [prefix target] :projection (binding selection) :keys field-keys
                           :fallback {:expression-kind "projection" :value-present false
                                      :projection-scope-path parent :projection-path field}})
-                       (do (prove! (nil? keys)) nil)))))
+                       (do (prove! (nil? field-keys)) nil)))))
            selected)}))
 
 
 (defn- restore
-  [source plan {:keys [births cuts]} original trusted selector]
+  [source plan {:keys [births cuts]} original trusted selection]
   (let [idx (ordinary/index-target source plan)
         frozen (view/collect-frozen handler idx)
         analysis (:analysis (compile/compile-stored frozen handler trusted))
         birth (births handler)
         _ (prove! (and (= :checked (:status analysis)) (= birth (births route)) (contains? cuts birth)))
-        installed (original #(callbacks/replay-preview source plan selector (partial html analysis)))
+        installed (original #(callbacks/replay-preview source plan selection (partial html analysis)))
         _ (prove! installed)
         candidate (callbacks/compact-selectors source installed)
         at (revisions/structured-target-at source candidate)
@@ -108,10 +108,10 @@
 
 
 (defn replay
-  [source plan history original trusted selector]
+  [source plan history original trusted selection]
   (let [pending (set (keep #(when (= :cross-reference-input (:code %)) (:id %)) (:exceptions plan)))]
     (if (and (:graph history) (some #(and (= route (:fn-id %)) (pending (:id %))) (:binding source)))
-      (try (restore source plan history original trusted selector)
+      (try (restore source plan history original trusted selection)
            (catch clojure.lang.ExceptionInfo error
              (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes" "input" "types" "compile"}
                             (some-> error ex-data :type namespace))

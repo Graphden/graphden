@@ -51,14 +51,14 @@
                {:name :fallback :namespace "fixture" :parent :const :args {:value {:as :value}}}
                {:name :replace-item :namespace "fixture" :parent :get
                 :args {:coll {:value {:a 1}} :key {:as :value} :default :fallback}}]
-        inspect (fn [defs alter]
+        inspect (fn [defs modify]
                   (let [rows (group-by :kind (parse/parse-prepared-module (parse/prepare-module defs {} {})))
                         graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
                                                       :bindings (:binding rows) :list-items (:binding-list-item rows)})
                         owner (ids/fn-id "fixture" :replace-item)
                         port (ids/slot-id (ids/fn-id "core.collections" :get) :default)
                         writer (get-in graph [:binding-by-fn-slot [owner port]])]
-                    (#'ordinary/lookup-readers graph owner (alter writer))))]
+                    (#'ordinary/lookup-readers graph owner (modify writer))))]
     (is (= 2 (count (inspect forms identity))))
     (is (nil? (inspect forms #(assoc % :id (random-uuid)))))
     (is (nil? (inspect forms #(assoc % :ref-fn-id (random-uuid)))))

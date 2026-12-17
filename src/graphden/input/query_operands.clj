@@ -37,9 +37,9 @@
   [analysis expressions scopes [scope path :as address]]
   (when (and (= path [(ids/slot-id vec-id :coll)])
              (domain/native? analysis scopes scope vec-id '{:coll [:list a]} '[:list a] #{}))
-    (when-let [{:keys [child item-paths operands tail-address]}
+    (when-let [{:keys [child item-paths tail-address] local-operands :operands}
                (domain/generated-argument-list analysis expressions scopes address 'a predicate-type)]
-      (let [[op column select :as fields] (mapv #(vector child (item-paths %)) operands)]
+      (let [[op column select :as fields] (mapv #(vector child (item-paths %)) local-operands)]
         (when (and (= 3 (count fields))
                    (or (literal? expressions tail-address [])
                        (and (get-in scopes [child :generated-list :append-only?])
@@ -57,8 +57,8 @@
     (when (operands analysis expressions scopes address) expected)
 
     (= subselect-type expected)
-    (let [[root use] scope
-          parent [root (when (seq use) (pop use))]
+    (let [[root usage] scope
+          parent [root (when (seq usage) (pop usage))]
           predicate [parent [(ids/slot-id vec-id :coll)]]]
       (when (= address (:subselect (operands analysis expressions scopes predicate)))
         expected))))

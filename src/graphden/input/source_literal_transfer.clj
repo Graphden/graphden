@@ -37,13 +37,13 @@
   [{:keys [root edges readers]}]
   (let [productive (productive-states edges readers)]
     (loop [pending (if (productive root) [[root [] #{}]] []) result #{} remaining 32768]
-      (if-let [[state uses ancestors] (peek pending)]
-        (if (or (zero? remaining) (ancestors state))
+      (if-let [[state uses ancestor-ids] (peek pending)]
+        (if (or (zero? remaining) (ancestor-ids state))
           {:error (if (zero? remaining) :transfer-replay-budget :transfer-replay-cycle)}
-          (let [ancestors (conj ancestors state)]
+          (let [ancestor-ids (conj ancestor-ids state)]
             (recur (into (pop pending)
                          (keep (fn [[edge child]]
-                                 (when (productive child) [child (conj uses edge) ancestors])))
+                                 (when (productive child) [child (conj uses edge) ancestor-ids])))
                          (get edges state))
                    (into result (map #(assoc-in % [:reader :uses] uses)) (get readers state))
                    (dec remaining))))

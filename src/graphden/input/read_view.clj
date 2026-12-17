@@ -159,10 +159,10 @@
     (loop [pending (into (set roots) (keys bindings-by-owner)) found #{}]
       (if (seq pending)
         (let [found (into found pending)
-              dependencies (into #{} (comp (mapcat #(executable-dependencies (fns %) (bindings-by-owner %)))
+              local-dependencies (into #{} (comp (mapcat #(executable-dependencies (fns %) (bindings-by-owner %)))
                                            (filter fns)) pending)]
           (when (> (count found) max-functions) (context/reject! :stored-input-function-limit {}))
-          (recur (set/difference dependencies found) found))
+          (recur (set/difference local-dependencies found) found))
         found))))
 
 

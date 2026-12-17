@@ -22,8 +22,8 @@
 
 (defn- profiles
   [names markers]
-  (reduce (fn [profiles name]
-            (into [] (mapcat #(vector % (assoc % name nil) (assoc % name (markers name)))) profiles))
+  (reduce (fn [local-profiles name]
+            (into [] (mapcat #(vector % (assoc % name nil) (assoc % name (markers name)))) local-profiles))
           [{}] (sort names)))
 
 
@@ -84,7 +84,7 @@
   (let [any (ids/primitive-fn-id :any)
         second-field (ids/slot-id owner second-name)
         names [:$form-value :$form-alias :$form-presence :$prefer-form-value :$prefer-form-alias]
-        [value alias presence prefer-value prefer-alias :as hidden] (mapv (partial ids/slot-id owner) names)
+        [value input-alias presence prefer-value prefer-alias :as hidden] (mapv (partial ids/slot-id owner) names)
         declared (array-map :value {:type :any :required false}
                             :alias {:type :any :required false} :tag :bool)
         records (parse/inline-record-rows-for-return-type declared {:any any})
@@ -116,11 +116,11 @@
                                (row [] [presence (ids/slot-id record-id :tag)]
                                     {:expression-kind "value" :value-present true :value true})]
                               (concat (aliases/optional-value-rows row [] [value] second-field)
-                                      (aliases/optional-value-rows row [] [alias] first-field)
+                                      (aliases/optional-value-rows row [] [input-alias] first-field)
                                       (aliases/presence-selection-rows row {:destination prefer-value :record presence :key :value
-                                                                            :preferred value :fallback alias})
+                                                                            :preferred value :fallback input-alias})
                                       (aliases/presence-selection-rows row {:destination prefer-alias :record presence :key :alias
-                                                                            :preferred alias :fallback value})))))})))
+                                                                            :preferred input-alias :fallback value})))))})))
 
 
 (defn- address
@@ -192,24 +192,24 @@
         input (get-in target [:fns fn-id :input-type-fn-id])
         type (ids/primitive-fn-id :any)
         legacy (get-in target [:fields slot-id])
-        [alias & duplicates] (keep (fn [{:keys [slot-id]}]
+        [input-alias & duplicates] (keep (fn [{:keys [slot-id]}]
                                      (let [member (get-in target [:fields slot-id])]
                                        (when (= (:id legacy) (:source-slot-id member)) member)))
                                    (get-in target [:members input]))
         original (get-in target [:by-id id])]
-    (if (and original alias (empty? duplicates) (false? (:required alias)) (= type type-override-fn-id (:type-fn-id alias) (:type-fn-id legacy))
-             (not= (:name alias) (:name legacy))
+    (if (and original input-alias (empty? duplicates) (false? (:required input-alias)) (= type type-override-fn-id (:type-fn-id input-alias) (:type-fn-id legacy))
+             (not= (:name input-alias) (:name legacy))
              (= [id fn-id [] [slot-id] nil false type]
                 (mapv original [:id :fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id]))
              (not-any? some? (map writer [:org-id :ref-fn-id :value :resolver-fn-id :required :terminal :list-append :list-closed])))
-      (let [names (mapv (comp keyword :name) [alias legacy])
+      (let [names (mapv (comp keyword :name) [input-alias legacy])
             trace (fn [graph owner _] (reader-priorities owner names graph))
             graph ((:graph history) (:latest history))
             sites (trace graph fn-id writer)
             stamp (ordinary/archived-writer-stamp stamps writer)]
         (if (and stamp sites (every? (partial approved? graph) (keys sites))
                  (revisions/same-readers? history fn-id writer sites trace))
-          (if-let [{:keys [selectors rows]} (two-selectors target fn-id input (:id alias) (second names))]
+          (if-let [{:keys [selectors rows]} (two-selectors target fn-id input (:id input-alias) (second names))]
             (let [priority (zipmap names selectors)
                   lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                   list-uses (scoped/list-uses source (:by-id target) lists (:branch stamps))
@@ -222,9 +222,9 @@
               (if (and (every? some? readers)
                        (= (count readers) (count (set (map address readers)))))
                 (let [additions (update rows :input-binding into readers)
-                      candidate (install plan target original (:id alias) stamp additions)]
+                      candidate (install plan target original (:id input-alias) stamp additions)]
                   (if (and candidate (verify source candidate fn-id names trusted
-                                             (conj (:input-binding additions) (assoc original :target-path [(:id alias)]))))
+                                             (conj (:input-binding additions) (assoc original :target-path [(:id input-alias)]))))
                     candidate plan))
                 plan))
             plan)
@@ -244,25 +244,25 @@
   "Route a caller's entire archived reader set through the callee's restored named input."
   [target graph owner {:keys [slot-id]} readers]
   (let [field (get-in target [:fields slot-id])
-        use (when (seq readers) (first (:uses (first readers))))
-        callee (get-in target [:by-id use :ref-fn-id])
+        usage (when (seq readers) (first (:uses (first readers))))
+        callee (get-in target [:by-id usage :ref-fn-id])
         source (:source-slot-id field)
         name (some-> field :name keyword)
         policy (when (and (uuid? callee) (uuid? source)) (get-in target [:by-id (ids/binding-id callee source)]))
         input (get-in target [:fns callee :input-type-fn-id])]
-    (when (and use name policy
+    (when (and usage name policy
                (contains? #{[source] [slot-id]} (:target-path policy))
                (= [callee [] nil (ids/primitive-fn-id :any)]
                   (mapv policy [:fn-id :scope-path :expression-kind :type-override-fn-id]))
                (some #(= slot-id (:slot-id %)) (get-in target [:members input]))
                (every? (fn [{:keys [uses callbacks item-id]}]
                          (let [[parent _ target edge] (first callbacks)]
-                           (and (= use (first uses)) (nil? item-id)
-                                (= [owner callee use] [parent target edge]))))
+                           (and (= usage (first uses)) (nil? item-id)
+                                (= [owner callee usage] [parent target edge]))))
                        readers)
                (= (supplied-readers graph callee name)
                   (into #{} (map #(-> % (update :uses subvec 1) (update :callbacks subvec 1))) readers)))
-      #{{:fn-id callee :slot-id slot-id :name name :uses [use] :callbacks (:callbacks (first readers))}})))
+      #{{:fn-id callee :slot-id slot-id :name name :uses [usage] :callbacks (:callbacks (first readers))}})))
 
 
 (defn- branch-value-readers?

@@ -28,23 +28,23 @@
 
 
 (deftest preview-selection-keeps-the-omitted-namespace-default
-  (let [[id mount edge use] (repeatedly 4 random-uuid)
+  (let [[id mount edge usage] (repeatedly 4 random-uuid)
         handler (ids/fn-id "app.editor" :_pv-handler)
         owner (ids/fn-id "app.lookups" :fn-ns-path)
         field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
-        stored {:id (migration/derived-id :archived-ns-path-default owner [use] field)
-                :fn-id owner :scope-path [use] :target-path [field]
+        stored {:id (migration/derived-id :archived-ns-path-default owner [usage] field)
+                :fn-id owner :scope-path [usage] :target-path [field]
                 :expression-kind "value" :value-present true :value nil}
-        selector {:fn-id handler :id id :scope-path [edge use] :target-path [field]
+        selection {:fn-id handler :id id :scope-path [edge usage] :target-path [field]
                   :expression-kind "ref" :ref-fn-id callback/selector-id :value-present false}
         operand (fn [port value]
                   {:id (migration/derived-id :callback-envelope-operand id port)
-                   :fn-id handler :scope-path [edge use id] :target-path [(ids/slot-id callback/selector-id port)]
+                   :fn-id handler :scope-path [edge usage id] :target-path [(ids/slot-id callback/selector-id port)]
                    :expression-kind "value" :value-present true :value value})
         proof (fn [row fallback key]
-                (let [rows [selector (operand :preferred field) (operand :secondary key) (operand :fallback fallback)]]
+                (let [rows [selection (operand :preferred field) (operand :secondary key) (operand :fallback fallback)]]
                   (#'callback/preview-fallback? {:bindings (into {} (map (juxt :id identity)) rows)}
-                                               (assoc selector :origin-use-path [mount] :origin-fn-id handler)
+                                               (assoc selection :origin-use-path [mount] :origin-fn-id handler)
                                                {:origin-use-path [mount edge]} row)))]
     (is (proof stored nil :default))
     (is (not (proof stored false :default)))

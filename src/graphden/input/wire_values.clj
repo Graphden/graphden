@@ -78,10 +78,10 @@
 
 (defn decode-arguments
   [formats args]
-  (reduce-kv (fn [value path format]
+  (reduce-kv (fn [value path bound-format]
                (let [literal (get-in value path)]
                  (if (vector? literal)
-                   (case format
+                   (case bound-format
                      :keyword (assoc-in value path (decode-literal [:keyword] literal))
                      :map (if (contains? #{"map" "nil"} (first literal))
                             (assoc-in value path (decode-typed-literal literal))

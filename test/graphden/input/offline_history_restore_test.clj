@@ -10,8 +10,8 @@
              :expression-kind "projection" :projection-scope-path [] :projection-path [request] :value-present false}
         copy (assoc row :id (random-uuid) :scope-path [fn-edge b] :target-path [b])
         propose #(#'history/move-input {:request request} [[owner [fn-edge] :request] [row %]])
-        {:keys [move drop]} (propose copy)]
-    (is (= #{row copy} (set (cons (first move) drop))))
+        {:keys [move] removals :drop} (propose copy)]
+    (is (= #{row copy} (set (cons (first move) removals))))
     (is (= [[fn-edge] [request]] ((juxt :scope-path :target-path) (second move))))
     (doseq [changed [{:projection-scope-path [a]} {:projection-path [b]} {:expression-kind "value"}]]
       (is (thrown? clojure.lang.ExceptionInfo

@@ -28,16 +28,16 @@
         ctx
         (fn []
           (let [by-owner (group-by :fn-id (vals (:bindings ctx)))
-                {route-binding :constructor-binding [path methods & more] :operands}
+                {route-binding :constructor-binding [path method-entries & more] :operands}
                 (constructor/bound-operands ctx by-owner owner list-id (ids/slot-id list-id :items))
                 {merge-binding :constructor-binding items :operands}
                 (constructor/bound-operands ctx by-owner merged-methods merge-id (ids/slot-id merge-id :maps))]
             (when (and (empty? more) (= ["value" true "/:type/:id"]
                                         ((juxt :expression-kind :value-present :value) path))
-                       (= ["ref" merged-methods] ((juxt :expression-kind :ref-fn-id) methods))
+                       (= ["ref" merged-methods] ((juxt :expression-kind :ref-fn-id) method-entries))
                        (= method-ids (mapv :ref-fn-id items))
                        (every? #(= "ref" (:expression-kind %)) items))
-              (into #{} (map (fn [item] [route-binding (:id methods) merge-binding (:id item)])) items)))))
+              (into #{} (map (fn [item] [route-binding (:id method-entries) merge-binding (:id item)])) items)))))
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))))

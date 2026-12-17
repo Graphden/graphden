@@ -54,13 +54,13 @@
 (defn- archived-argument
   [source history owner argument caller]
   (let [{:keys [graph births cuts latest]} history
-        read #(argument-sites (graph %) owner argument caller)
+        input-read #(argument-sites (graph %) owner argument caller)
         birth (births owner)
         [stamp & later] (filter #(= owner (:fn-id %)) (:fn-version source))]
     (when-let [original (when (and stamp birth (empty? later) (= birth (:change-revision stamp))
                                    (nil? (:deleted-at stamp)))
-                          (read latest))]
-      (when (every? #(= original (read %)) (subseq cuts >= birth < latest))
+                          (input-read latest))]
+      (when (every? #(= original (input-read %)) (subseq cuts >= birth < latest))
         (assoc original :stamp stamp)))))
 
 
@@ -89,7 +89,7 @@
 
 (defn- clamped-count
   [plan owner writer field stamp]
-  (let [ensure (ids/fn-id "core.logic" :ensure-type)
+  (let [verify (ids/fn-id "core.logic" :ensure-type)
         maximum (ids/fn-id "core.arithmetic" :max)
         cons-id (ids/fn-id "core.collections" :cons)
         ref #(hash-map :expression-kind "ref" :ref-fn-id % :value-present false)
@@ -98,18 +98,18 @@
                (merge {:id (migration/derived-id :archived-signed-count-clamp writer scope port)
                        :fn-id owner :scope-path scope :target-path [port]}
                       data))
-        max-row (edge [writer] (ids/slot-id ensure :value) (ref maximum))
+        max-row (edge [writer] (ids/slot-id verify :value) (ref maximum))
         max-scope [writer (:id max-row)]
         cons-row (edge max-scope (ids/slot-id maximum :nums) (ref cons-id))
         cons-scope (conj max-scope (:id cons-row))
         added [max-row cons-row
-               (edge [writer] (ids/slot-id ensure :type) (value [:refine :int [:>= 0]]))
+               (edge [writer] (ids/slot-id verify :type) (value [:refine :int [:>= 0]]))
                (edge cons-scope (ids/slot-id cons-id :coll) (value [0]))
                (edge cons-scope (ids/slot-id cons-id :item)
                      {:expression-kind "projection" :value-present false
                       :projection-scope-path [] :projection-path [field]})]
         rewrite (fn [id-key rows]
-                  (mapv #(if (= writer (id-key %)) (merge (assoc % :type-override-fn-id nil) (ref ensure)) %)
+                  (mapv #(if (= writer (id-key %)) (merge (assoc % :type-override-fn-id nil) (ref verify)) %)
                         rows))]
     (-> plan
         (update-in [:additions :input-binding] #(into (rewrite :id %) added))

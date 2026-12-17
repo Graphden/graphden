@@ -95,7 +95,7 @@
         field (paths/slot idx versions "fn-id")
         query (one (set (map (comp one second) (:storage-query base))))
         parameter (one (second request))
-        project (fn [id slot sites] (mapv #(mounted/forwarded (paths/project id slot %)) (sort sites)))
+        project (fn [id slot call-sites] (mapv #(mounted/forwarded (paths/project id slot %)) (sort call-sites)))
         rows (into (project versions field (:fn-id base)) (project versions query (:storage-query base)))
         request-row (paths/project panel parameter request)
         ports (into {} (map (juxt (juxt :scope-path :target-path) identity)) (conj rows request-row))
@@ -106,9 +106,9 @@
                     :let [action (edit idx ports query owner (subvec (:scope-path r) 0 (inc n))
                                        (dissoc r :author-id :author-label))]
                     :when action] action)
-        {:keys [move drop claim]} (reduce (fn [m [k v]] (update m k (fnil conj []) v)) {} edits)
+        {:keys [move claim] removals :drop} (reduce (fn [m [k v]] (update m k (fnil conj []) v)) {} edits)
         argument (one (set (keep #(nth % 3) claim)))
-        claims (reduce (fn [m [id selector port]] (assoc-in m [id selector] port)) {} claim)
+        claims (reduce (fn [m [id selection port]] (assoc-in m [id selection] port)) {} claim)
         member (fn [id slot pos]
                  (let [input (get-in idx [:fns id :input-type-fn-id])]
                    {:fn-id input :slot-id slot :id (ids/fn-slot-id input slot) :position pos}))]
@@ -116,12 +116,12 @@
                  (= #{panel} (get-in graph [:children-by-fn versions]))
                  (= (:storage-query base) (:storage-query child))
                  (= ["storage-query" "request"] (mapv #(get-in idx [:fields % :name]) [query parameter]))
-                 (= [25 8 34 3 3 129] (mapv count [(:fn-id base) (:storage-query base) ports move drop claim]))
+                 (= [25 8 34 3 3 129] (mapv count [(:fn-id base) (:storage-query base) ports move removals claim]))
                  (= [33 96] (mapv #(count (claims (handlers %))) [versions panel]))))
     [{:changes [{:member (member versions query 2) :rows (conj rows argument)}
                 {:member (member panel query 2)}
                 {:member (member panel parameter 3) :rows [request-row]}]
-      :moves (sort-by (comp :id first :move) move) :drop (sort-by :id drop)
+      :moves (sort-by (comp :id first :move) move) :drop (sort-by :id removals)
       :callers (set (vals handlers)) :claims claims}]))
 
 

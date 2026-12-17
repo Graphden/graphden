@@ -33,29 +33,29 @@
 
 
 (defn- relay
-  [index owner via field alias row]
+  [index owner via field input-alias row]
   (let [scope (:scope-path row)
         n (- (count scope) (count via))]
     (prove! (and (pos? n) (= via (subvec scope n))
                  (= owner (get-in index [:by-id (scope (dec n)) :ref-fn-id]))
                  (= ["projection" [field] []] (mapv row [:expression-kind :target-path :projection-scope-path]))
                  (= 1 (count (:projection-path row)))
-                 (= (get-in index [:fields alias :name])
+                 (= (get-in index [:fields input-alias :name])
                     (get-in index [:fields (first (:projection-path row)) :name]))))
-    (assoc row :scope-path (subvec scope 0 n) :target-path [alias])))
+    (assoc row :scope-path (subvec scope 0 n) :target-path [input-alias])))
 
 
 (defn- claim
   [index graph uses {:keys [fn-id slot-id id] :as writer}]
   (let [parent (one (get-in graph [:fn-map fn-id :parent-ids]))
         member (one (aliases/aliases graph fn-id))
-        alias (:slot-id member)
-        field (get-in index [:fields alias])
+        input-alias (:slot-id member)
+        field (get-in index [:fields input-alias])
         label (keyword (:name field))
         raw (get-in index [:by-id id])
         public (surface/surface-names fn-id graph)]
     (prove! (and (= fn-id (:fn-id member)) (= slot-id (:source-slot-id field))
-                 (= alias (paths/slot index fn-id (:name field)))
+                 (= input-alias (paths/slot index fn-id (:name field)))
                  (= writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]]))
                  (empty? (get-in graph [:children-by-fn fn-id]))
                  (= [fn-id [] [slot-id] false nil nil nil nil nil]
@@ -72,9 +72,9 @@
       (prove! (and (= (count scopes) (count (set scopes))) (or (empty? overrides) (empty? others))))
       {:owner fn-id :member (:id member) :public (:accepted public)
        :moves (into [(assoc raw :expression-kind "projection" :scope-path via
-                            :projection-scope-path [] :projection-path [alias])]
-                    (map (partial relay index fn-id via slot-id alias)) (sort-by :id overrides))
-       :extra (mapv #(paths/project fn-id alias [% [slot-id]]) others)})))
+                            :projection-scope-path [] :projection-path [input-alias])]
+                    (map (partial relay index fn-id via slot-id input-alias)) (sort-by :id overrides))
+       :extra (mapv #(paths/project fn-id input-alias [% [slot-id]]) others)})))
 
 
 (defn- install

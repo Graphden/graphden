@@ -2,8 +2,8 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-branch-inputs :as branch]
-    [graphden.input.offline-input-changes :as changes]
-    [graphden.input.offline-forwarded-inputs :as forwarded]))
+    [graphden.input.offline-forwarded-inputs :as forwarded]
+    [graphden.input.offline-input-changes :as changes]))
 
 
 (deftest named-input-keeps-each-physical-key-on-nil
@@ -13,14 +13,14 @@
                    (fn [arguments]
                      (let [supplied? (contains? arguments :parsed)
                            value (:parsed arguments)
-                           keys (if (and supplied? (nil? value)) nil-keys [a b])]
+                           field-keys (if (and supplied? (nil? value)) nil-keys [a b])]
                        {:complete? true
                         :reads (mapv (fn [reader key]
                                        {:reader reader
                                         :origin (if supplied?
                                                   {:kind :supplied :value value :input-key key}
                                                   {:kind :absent})})
-                                     [:left :right] keys)})))
+                                     [:left :right] field-keys)})))
         readers #(#'forwarded/archived-reads (observed %) markers a :parsed nil)]
     (is (= #{:left :right} (readers [a b])))
     (is (nil? (readers [b a])))

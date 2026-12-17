@@ -16,12 +16,12 @@
                {:id reader :expression-kind "projection" :fn-id owner :scope-path [call marker]
                 :projection-scope-path [call]}
                {:id marker :fn-id owner :scope-path [] :expression-kind nil}]
-        [_ guard relay read annotation] (mapv second (#'rendered/copied-bindings input))]
+        [_ guard relay input-read annotation] (mapv second (#'rendered/copied-bindings input))]
     (is (= (ids/fn-id "core.logic" :assert-some) (:ref-fn-id guard)))
     (is (= source (:ref-fn-id relay)))
     (is (= [(private-id call)] (:scope-path relay)))
-    (is (= [(:id guard) (:id relay) (private-id marker)] (:scope-path read)))
-    (is (= [(:id guard) (:id relay)] (:projection-scope-path read)))
+    (is (= [(:id guard) (:id relay) (private-id marker)] (:scope-path input-read)))
+    (is (= [(:id guard) (:id relay)] (:projection-scope-path input-read)))
     (is (nil? (:expression-kind annotation)))))
 
 

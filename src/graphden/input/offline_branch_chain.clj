@@ -107,9 +107,9 @@
   [graph]
   (and (= [recursion/fix-id input-record] (get-in graph [:fn-map owner :parent-ids]))
        (every? (fn [id]
-                 (let [ancestors (lookups/inheritance-chain* id graph)]
-                   (and (some #{get-id} ancestors)
-                        (not-any? #(get-in graph [:binding-by-fn-slot [% (first default-path)]]) ancestors))))
+                 (let [ancestor-ids (lookups/inheritance-chain* id graph)]
+                   (and (some #{get-id} ancestor-ids)
+                        (not-any? #(get-in graph [:binding-by-fn-slot [% (first default-path)]]) ancestor-ids))))
                default-owners)
        (loop [seen #{owner} pending (seq (get-in graph [:children-by-fn owner]))]
          (if-let [child (first pending)]
@@ -132,8 +132,8 @@
   [plan rows stamp]
   (let [address (fn [{:keys [fn-id scope-path target-path]}] [[fn-id scope-path] target-path])
         origins (into {} (map (juxt address :id)) rows)
-        versions (mapv (fn [{:keys [id] :as read}]
-                         (assoc (merge (select-keys stamp [:change-id :change-revision :branch-id :created-at]) read)
+        versions (mapv (fn [{:keys [id] :as input-read}]
+                         (assoc (merge (select-keys stamp [:change-id :change-revision :branch-id :created-at]) input-read)
                                 :id (migration/derived-id :branch-reader-version id (:id stamp)) :input-binding-id id))
                        rows)
         additions (:additions plan)

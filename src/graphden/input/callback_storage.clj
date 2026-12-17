@@ -12,8 +12,8 @@
 
 
 (defn operand-id
-  [selector port]
-  (migration/derived-id :callback-envelope-operand selector port))
+  [selection port]
+  (migration/derived-id :callback-envelope-operand selection port))
 
 
 (defn- canonical-id
@@ -61,18 +61,18 @@
 
 
 (defn- generated-operands
-  [{:keys [members fields]} owner [writer _ carrier locals] selector [preferred secondary fallback]]
+  [{:keys [members fields]} owner [writer _ carrier locals] selection [preferred secondary fallback]]
   (let [[member & extra] (get members carrier)
         field (migration/derived-id :callback-envelope-field owner writer)
-        id (:id selector)
-        scope (:scope-path selector)]
+        id (:id selection)
+        scope (:scope-path selection)]
     (when (and (= carrier (migration/derived-id :callback-envelope-input owner writer))
                (empty? extra) (= [carrier field] ((juxt :fn-id :slot-id) member))
                (= "arg" (get-in fields [field :name]))
-               (selector-address? selector owner) (locals id)
+               (selector-address? selection owner) (locals id)
                (every? #(locals (operand-id id %)) ports))
       (mapv (fn [port payload]
-              (merge (select-keys selector [:fn-id :author-id :author-label])
+              (merge (select-keys selection [:fn-id :author-id :author-label])
                      {:id (operand-id id port)
                       :scope-path (conj scope id)
                       :target-path [(ids/slot-id callback-map/selector-id port)]}
@@ -96,16 +96,16 @@
   (when (and (vector? encoded) (= 4 (count encoded)))
     (let [[id preferred secondary fallback] encoded
           id (canonical-id id)
-          selector (some-> (get bindings id) rows/normalize)
+          selection (some-> (get bindings id) rows/normalize)
           [receipt & extra] (get receipts id)
           first-key (decode-key preferred)
           second-key (decode-key secondary)
           [_ _ _ locals] receipt]
       (when (and receipt (empty? extra) first-key (or (nil? secondary) second-key)
                  (every? #(locals (operand-id id %)) ports))
-        (if selector
-          (when-let [expression (fallback-expression (:scope-path selector) fallback)]
-            (generated-operands view owner receipt selector [first-key second-key expression]))
+        (if selection
+          (when-let [expression (fallback-expression (:scope-path selection) fallback)]
+            (generated-operands view owner receipt selection [first-key second-key expression]))
           ;; Before the selector's historical birth, its operands are absent too.
           (when (and (or (nil? fallback)
                          (and (vector? fallback) (= 2 (count fallback))
@@ -117,17 +117,17 @@
 
 (defn encode-selector
   "Prove the generated rows can be reconstructed from their stored selector."
-  [{:keys [bindings] :as view} owner receipt selector]
+  [{:keys [bindings] :as view} owner receipt selection]
   (let [[_ _ _ locals] receipt
-        id (:id selector)]
-    (when (and (locals id) (selector-address? selector owner))
+        id (:id selection)]
+    (when (and (locals id) (selector-address? selection owner))
       (let [operands (mapv #(get bindings (operand-id id %)) ports)
             [_ preferred secondary fallback] operands
             preferred-key (encode-key (:value preferred))
             secondary-key (encode-key (:value secondary))
             source (:projection-scope-path fallback)
             [field & extra] (:projection-path fallback)
-            scope (:scope-path selector)
+            scope (:scope-path selection)
             prefix (count source)
             fallback-key (when (and (= "projection" (:expression-kind fallback))
                                     (uuid? field) (empty? extra)
@@ -175,8 +175,8 @@
 
 (defn- translate-fallback
   [view owner receipt item field]
-  (let [selector (canonical-id (first item))
-        receipts {selector [receipt]}
+  (let [selection (canonical-id (first item))
+        receipts {selection [receipt]}
         operands (decode-selector view owner receipts item)]
     (when (= (count ports) (count operands))
       (let [updated (assoc-in item [3 1] (str field))]

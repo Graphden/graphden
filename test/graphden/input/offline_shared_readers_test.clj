@@ -23,7 +23,7 @@
 (deftest packed-selection-must-fall-back-to-the-actual-inherited-writer
   (let [[owner parent edge via source port target dest] (repeatedly 8 random-uuid)
         id (migration/derived-id :callback-envelope-lookup owner [edge via] [target])
-        selector {:fn-id owner :id id :ref-fn-id callback/selector-id :scope-path [edge via] :target-path [target]}
+        selection {:fn-id owner :id id :ref-fn-id callback/selector-id :scope-path [edge via] :target-path [target]}
         decl {:id owner :constraint (callback/declaration (random-uuid) parent (random-uuid) #{id} {})}
         writer {:fn-id parent :scope-path [] :target-path [port] :expression-kind "projection"
                 :projection-scope-path [] :projection-path [source] :value-present false}
@@ -31,7 +31,7 @@
                 (let [choice [(str id) ["uuid" (str key)] nil [offset (str fallback)]]
                       idx {:fns {owner (callback/pack decl [choice])}
                            :by-id {edge {:ref-fn-id parent}} :bindings {parent [writer]}}]
-                  (#'readers/override idx selector [edge] {:id dest :projection-path [port]})))]
+                  (#'readers/override idx selection [edge] {:id dest :projection-path [port]})))]
     (is (= [:claim [owner id dest]] (check target 1 source)))
     (is (thrown? clojure.lang.ExceptionInfo (check source 1 source)))
     (is (thrown? clojure.lang.ExceptionInfo (check target 2 source)))
@@ -61,7 +61,7 @@
   (let [[handler owner edge builder item source target child] (repeatedly 8 random-uuid)
         via [edge builder item]
         id (migration/derived-id :callback-envelope-lookup handler via [target])
-        selector {:fn-id handler :id id :ref-fn-id callback/selector-id :scope-path via :target-path [target]}
+        selection {:fn-id handler :id id :ref-fn-id callback/selector-id :scope-path via :target-path [target]}
         decl {:id handler :constraint (callback/declaration (random-uuid) (random-uuid) (random-uuid) #{id} {})}
         writer {:fn-id owner :scope-path [] :target-path [source] :expression-kind "ref" :ref-fn-id (random-uuid)}
         site {:fn-id child :uses [item] :slot-id target :callbacks [] :name :loaded}
@@ -73,9 +73,9 @@
                            :fields {source {:name "loaded"} target {:name "loaded"}}
                            :by-id {edge {:fn-id handler :scope-path [] :expression-kind "ref" :ref-fn-id owner}
                                    item {:ref-fn-id child}}
-                           :bindings {owner [writer] handler [selector]}}]
+                           :bindings {owner [writer] handler [selection]}}]
                   (with-redefs [paths/original-reads (fn [_ actual] (is (= writer actual)) [reader])]
-                    (#'readers/returned-port idx {} {item {:path [builder item]}} handler selector))))
+                    (#'readers/returned-port idx {} {item {:path [builder item]}} handler selection))))
         fallback [1 (str source)]
         {[port] :rows claims :claim} (check site fallback)]
     (is (= [owner [builder item] [target] [] [source]]

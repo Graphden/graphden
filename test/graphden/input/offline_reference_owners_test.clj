@@ -9,10 +9,10 @@
 (deftest inherited-name-requires-the-actual-physical-reader
   (let [[child field source type-id writer use-id leaf] (repeatedly 7 random-uuid)
         parent (ids/fn-id "web.crud" :ref-owner-bindings)
-        alias {:id (random-uuid) :fn-id child :slot-id field}
+        input-alias {:id (random-uuid) :fn-id child :slot-id field}
         original {:fn-map {child {:parent-ids [parent]} parent {}}
                   :slot-map {field {:source-slot-id source}}
-                  :fn-slots-by-fn {child [alias]}
+                  :fn-slots-by-fn {child [input-alias]}
                   :binding-by-fn-slot {[child source] {:id writer :type-override-fn-id type-id}}}
         index {:fields {field {:source-slot-id source :name "fn-id" :type-fn-id type-id}
                         source {:name "target-fn-id"}}

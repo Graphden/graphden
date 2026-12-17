@@ -122,9 +122,9 @@
   [source plan {:keys [graph latest cuts births]} with-original trusted prepared index writers]
   (let [birth (births handler)
         before (revisions/structured-target-at source plan)
-        all-targets? (fn [_ _ _ stamp check]
+        all-targets? (fn [_ _ _ revision-stamp check]
                        (every? #(check (ordinary/index-target (before %) {}))
-                               (subseq cuts >= (:change-revision stamp))))
+                               (subseq cuts >= (:change-revision revision-stamp))))
         typed (reduce (fn [current component]
                         (let [p (layout/replay-component source current (:additions current) index trusted prepared
                                                          all-targets? component)]

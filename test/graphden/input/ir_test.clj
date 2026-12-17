@@ -39,12 +39,12 @@
         analysis {:scopes {[] {:signature-source abi}}}
         proved? (fn [model path callable]
                   (#'ir/local-cohort-selector? model {scope abi} [scope path] callable))
-        selector [(ids/slot-id id :selector)]]
-    (is (proved? analysis selector pure))
-    (is (not (proved? analysis selector (assoc pure 3 #{:db}))))
+        selection [(ids/slot-id id :selector)]]
+    (is (proved? analysis selection pure))
+    (is (not (proved? analysis selection (assoc pure 3 #{:db}))))
     (is (not (proved? analysis [(ids/slot-id id :namespaces?)] pure)))
     (is (not (proved? (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
-                      selector pure)))))
+                      selection pure)))))
 
 
 (deftest a-native-filter-memoizes-each-whole-positional-reader-by-cell
@@ -127,16 +127,16 @@
         parent [owner []]
         inner [owner [binding-id]]
         target [inner [field]]]
-    (doseq [[namespace native arm args returned]
+    (doseq [[ns-label native arm args returned]
             [["core.system" :try :body '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} '[:union a b]]
              ["core.system" :try :on-throw '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} '[:union a b]]
              ["core.hof" :map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
              ["core.hof" :filter :pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]
              ["core.system" :call :func '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b]]]
-      (let [id (ids/fn-id namespace native)
+      (let [id (ids/fn-id ns-label native)
             argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
             signature {:base-fn-id id :argument-paths argument-paths
-                       :root-entry {:namespace namespace :name native :fn-id id :effects #{} :args args :return returned}}
+                       :root-entry {:namespace ns-label :name native :fn-id id :effects #{} :args args :return returned}}
             address [parent (argument-paths arm)]
             routes {[:handler arm] {:kind :reference-inputs :reference-mode :graph-callable
                                     :result-address address :input-scope inner
@@ -487,12 +487,12 @@
       (is (nil? (read-vector graph (assoc-in cells [source :binding-id] (random-uuid)))))
       (is (nil? (read-vector (assoc-in graph [:scopes [writer] :signature :return] [:list :int]) cells)))
       (is (nil? (read-vector (assoc-in graph [:scopes [writer] :signature-source :root-entry :effects] #{:db}) cells))))
-    (doseq [alias [:sequence optional-list]]
+    (doseq [input-alias [:sequence optional-list]]
       (let [model (-> analysis
                       (assoc-in [:scopes [] :bindings reader :reference :actual-type] list-type)
-                      (assoc-in [:scopes [] :bindings source :expected-type] alias)
-                      (assoc-in [:scopes [] :declared-contract :fields 0 :type] alias))
-            cells (assoc-in expressions [source :type] alias)
+                      (assoc-in [:scopes [] :bindings source :expected-type] input-alias)
+                      (assoc-in [:scopes [] :declared-contract :fields 0 :type] input-alias))
+            cells (assoc-in expressions [source :type] input-alias)
             proof #(#'ir/projected-sequence-result %1 %2 reader source list-type)]
         (is (= :text (:type (proof model cells))))
         (is (nil? (proof model (assoc-in cells [source :binding-id] (random-uuid)))))
@@ -716,17 +716,17 @@
 
 
 (deftest projected-nullable-record-keeps-validation-from-a-whole-public-input
-  (let [[owner use field leaf port] (repeatedly 5 random-uuid)
+  (let [[owner usage field leaf port] (repeatedly 5 random-uuid)
         root [owner []]
         source [root [field]]
         child [root [field leaf]]
-        address [[owner [use]] [port]]
+        address [[owner [usage]] [port]]
         record {:uri :text}
         expected [:union :null record]
         binding {:expected-type expected
                  :expression {:kind :projection :scope root :path [field]}
                  :reference {:mode :projection :source source :actual-type record}}
-        graph {:scopes {[use] {:bindings {address binding}}}}
+        graph {:scopes {[usage] {:bindings {address binding}}}}
         expressions {source {:op :record :type record :fields [[:uri child]]}
                      child {:op :supplied :type :text}
                      address {:op :read :type expected :source source}}
@@ -901,12 +901,12 @@
                  (let [id (ids/fn-id module name)]
                    {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return return :effects effects}
                     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
-        take (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{})
+        retained (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{})
         get-row (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
                                                   :key :any :default :any} :any #{})
         load-page (update (native "app.editor" :_load-fn-change-page {:limit :int} page-type #{:db})
                           :root-entry assoc :materialized-result? true)
-        scopes {scope take getter get-row page load-page}
+        scopes {scope retained getter get-row page load-page}
         port (fn [at name] [at (get-in scopes [at :argument-paths name])])
         address (port scope :coll)
         collection (port getter :coll)
@@ -921,7 +921,7 @@
                      collection (invoke page page-edge load-page page-type)
                      (port getter :key) {:op :literal :value :rows}
                      (port getter :default) {:op :literal :value []}}
-        analysis {:scopes {[] {:signature-source take :bindings {address (reference get-edge get-row list-type)}}
+        analysis {:scopes {[] {:signature-source retained :bindings {address (reference get-edge get-row list-type)}}
                            [get-edge] {:fn-id (:base-fn-id get-row) :signature-source get-row :signature {:return list-type}
                                        :bindings {collection (reference page-edge load-page page-type)}}
                            [get-edge page-edge] {:fn-id (:base-fn-id load-page)
@@ -1476,7 +1476,7 @@
         writer (random-uuid)
         invocation [[owner []] [(random-uuid)]]
         scope (fn [[root path]] [root (into [writer] path)])
-        address (fn [[use path]] [(scope use) path])
+        address (fn [[usage path]] [(scope usage) path])
         producer (scope [owner []])
         checked-binding {:binding-id writer :expected-type expected
                          :expression {:kind :ref :fn-id owner}
@@ -1491,7 +1491,7 @@
                       (map (fn [[at expression]]
                              [(address at) (cond-> expression (:scope expression) (update :scope scope))]))
                       expressions)
-        natives (into {} (map (fn [[use abi]] [(scope use) abi])) scopes)
+        natives (into {} (map (fn [[usage abi]] [(scope usage) abi])) scopes)
         obligation {:address invocation :expected-type expected :trigger :container-materialization}
         proof #(materialized-record/proof {:scopes nodes} % natives obligation)
         receipt (proof lowered)
@@ -1801,7 +1801,7 @@
         args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
         paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
         reader [scope (:coll paths)]
-        alias [scope [alias-id]]
+        input-alias [scope [alias-id]]
         source [parent [dictionary-id]]
         dictionary [:union :null [:map :any :any]]
         expected [:union :null [:list :any] [:map :any :any] [:set :any]]
@@ -1813,16 +1813,16 @@
                       :expression {:kind :projection :scope source-scope :path source-path}})
         analysis {:scopes {[] {:configured-contract {:fields [{:id dictionary-id :type dictionary}]}}
                            [edge] {:signature-source abi
-                                   :bindings {reader (projection alias :any)
-                                              alias (projection source dictionary)}}}}
-        expressions {reader {:op :read :type :any :source alias}
-                     alias {:op :read :type :any :source source}
+                                   :bindings {reader (projection input-alias :any)
+                                              input-alias (projection source dictionary)}}}}
+        expressions {reader {:op :read :type :any :source input-alias}
+                     input-alias {:op :read :type :any :source source}
                      source {:op :supplied :type dictionary}}
         contract (fn [model expr implementation type]
                    (lookup/projected-nullable-dictionary-read-type model expr {scope implementation} reader type))]
     (is (= dictionary (contract analysis expressions abi expected)))
     (is (nil? (contract analysis expressions abi [:union :null [:map :text :int]])))
-    (is (nil? (contract analysis (assoc-in expressions [alias :source] alias) abi expected)))
+    (is (nil? (contract analysis (assoc-in expressions [input-alias :source] input-alias) abi expected)))
     (is (nil? (contract analysis expressions (assoc-in abi [:root-entry :effects] #{:network}) expected)))
     (is (nil? (contract (assoc-in analysis [:scopes [] :configured-contract :fields 0 :type] :any)
                         expressions abi expected)))))
@@ -1838,30 +1838,30 @@
              :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])}
         argument [scope (get-in abi [:argument-paths :arg])]
         callable [scope (get-in abi [:argument-paths :func])]
-        alias [scope [alias-field]]
+        input-alias [scope [alias-field]]
         source [parent [request-field]]
         leaf [parent [request-field uri-field]]
         expected {:uri :text}
         project (fn [[source-scope source-path :as at]]
                   {:expected-type expected :reference {:mode :projection :source at :actual-type expected}
                    :expression {:kind :projection :scope source-scope :path source-path}})
-        expressions {argument {:op :read :type expected :source alias}
-                     alias {:op :read :type expected :source source}
+        expressions {argument {:op :read :type expected :source input-alias}
+                     input-alias {:op :read :type expected :source source}
                      callable {:op :supplied :type [:fn {:arg expected} :text :any :unknown]}
                      source {:op :record :type expected :fields [[:uri leaf]]}
                      leaf {:op :supplied :type :text}}
         obligation (fn [address] {:address address :kind :value-type :trigger :field-read :expected-type expected})
-        analysis {:scopes {[edge] {:bindings {argument (project alias) alias (project source)}
+        analysis {:scopes {[edge] {:bindings {argument (project input-alias) input-alias (project source)}
                                    :signature-source abi}}
                   :public-input {:routes {[:request] {:address source :kind :input-field :whole-bindable? true}}}
-                  :obligations (mapv obligation [argument alias])}
+                  :obligations (mapv obligation [argument input-alias])}
         obligations (#'ir/read-obligations analysis expressions {scope abi} {})]
-    (is (= {argument [expected] alias [expected]} (:value-obligations obligations)))
+    (is (= {argument [expected] input-alias [expected]} (:value-obligations obligations)))
     (is (= {source :any} (:whole-record-inputs obligations)))
-    (is (nil? (#'ir/projected-call-record-source analysis (assoc-in expressions [alias :nil-when-absent?] true)
-                                                 {scope abi} alias expected)))
+    (is (nil? (#'ir/projected-call-record-source analysis (assoc-in expressions [input-alias :nil-when-absent?] true)
+                                                 {scope abi} input-alias expected)))
     (is (nil? (#'ir/projected-call-record-source analysis (assoc-in expressions [leaf :op] :invoke)
-                                                 {scope abi} alias expected)))))
+                                                 {scope abi} input-alias expected)))))
 
 
 (deftest computed-assoc-input-keeps-a-proved-text-key-a-text-key
@@ -2299,8 +2299,8 @@
 
 
 (deftest checks-can-be-omitted-only-for-unread-members-of-private-record-views
-  (let [[root use key] (repeatedly 3 random-uuid)
-        scope [root [use]]
+  (let [[root usage key] (repeatedly 3 random-uuid)
+        scope [root [usage]]
         view [scope []]
         member [scope [key]]
         caller [[root []] [(random-uuid)]]
@@ -2316,10 +2316,10 @@
 
 
 (deftest generated-merge-reads-an-opaque-map-without-narrowing-its-keys
-  (let [[root use item] (repeatedly 3 random-uuid)
+  (let [[root usage item] (repeatedly 3 random-uuid)
         native (ids/fn-id "core.collections" :merge)
         parent [root []]
-        builder [root [use]]
+        builder [root [usage]]
         maps [(ids/slot-id native :maps)]
         address [builder [item]]
         expected [:union :null [:map :keyword :any]]
@@ -2328,10 +2328,10 @@
                       :return [:map :any :any]}
         analysis {:dependencies [{:from [parent maps] :to builder :mode :value}]
                   :scopes {[] {:signature-source {:base-fn-id native :root-entry native-entry :argument-paths {:maps maps}}}
-                           [use] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
+                           [usage] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
                                   :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
     (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))
-    (let [record-analysis (assoc-in analysis [:scopes [use] :bindings address :reference :actual-type]
+    (let [record-analysis (assoc-in analysis [:scopes [usage] :bindings address :reference :actual-type]
                                     {:get :any :middleware [:list :any]})
           check (#'ir/field-read-type record-analysis address expected :invoke)]
       (is (= [:union :null [:map [:union :keyword :text] :any]] check))
@@ -2418,10 +2418,10 @@
 
 
 (deftest projected-vector-retains-the-consumer-domain-through-an-erased-alias
-  (let [[owner writer field alias port] (repeatedly 5 random-uuid)
+  (let [[owner writer field input-alias port] (repeatedly 5 random-uuid)
         root [owner []]
         source [root [field]]
-        via [root [alias]]
+        via [root [input-alias]]
         reader [root [port]]
         domain [:list {:a :int}]
         optional [:union :null domain]
@@ -2646,12 +2646,12 @@
 
 
 (deftest projected-empty-dictionary-keeps-the-key-type-of-its-own-literal
-  (let [[owner alias field] (repeatedly 3 random-uuid)
+  (let [[owner input-alias field] (repeatedly 3 random-uuid)
         scope [owner []]
         address [scope [field]]
-        source [scope [alias]]
+        source [scope [input-alias]]
         expected [:map :text :any]
-        projected {:expression {:kind :projection :scope scope :path [alias]}
+        projected {:expression {:kind :projection :scope scope :path [input-alias]}
                    :reference {:mode :projection :source source :actual-type :empty-map}
                    :expected-type expected}
         literal {:expression {:kind :value :value {}}

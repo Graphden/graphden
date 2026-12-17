@@ -29,7 +29,7 @@
   [removed claims row]
   (let [[_ _ _ _ prior] (one (callback/entries row))]
     (prove! (and (not-any? removed (keys prior))
-                 (every? (fn [[selector target]] (or (not (removed target)) (contains? claims selector))) prior)))
+                 (every? (fn [[selection target]] (or (not (removed target)) (contains? claims selection))) prior)))
     (request/attach claims (callback/without-local-bindings row removed))))
 
 

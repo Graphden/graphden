@@ -8,19 +8,19 @@
 
 (deftest only-an-inherited-copy-of-the-preset-method-can-be-removed
   (let [id (ids/fn-id "web.service" :service-get)
-        [parent input inherited native alias] (repeatedly 5 random-uuid)
+        [parent input inherited native input-alias] (repeatedly 5 random-uuid)
         duplicate {:id (random-uuid) :position 0 :slot-id native}
-        member {:id (random-uuid) :position 0 :slot-id alias}
+        member {:id (random-uuid) :position 0 :slot-id input-alias}
         index {:fns {id {:input-type-fn-id input :parent-ids [parent]}
                      parent {:input-type-fn-id inherited}}
                :members {input [member duplicate] inherited [member]}
-               :fields {alias {:source-slot-id native :name "method"} native {:name "method"}}
-               :bindings {parent [{:scope-path [] :target-path [alias] :value-present true :value "get"}]}}]
+               :fields {input-alias {:source-slot-id native :name "method"} native {:name "method"}}
+               :bindings {parent [{:scope-path [] :target-path [input-alias] :value-present true :value "get"}]}}]
     (is (= duplicate (#'service/duplicate-method index id)))
     (doseq [changed [(assoc-in index [:bindings parent 0 :value] "post")
                      (assoc-in index [:bindings id] [{:target-path [native]}])
                      (assoc-in index [:members input 1 :input-default] "post")
-                     (assoc-in index [:fields alias :source-slot-id] (random-uuid))]]
+                     (assoc-in index [:fields input-alias :source-slot-id] (random-uuid))]]
       (is (thrown? clojure.lang.ExceptionInfo (#'service/duplicate-method changed id))))))
 
 

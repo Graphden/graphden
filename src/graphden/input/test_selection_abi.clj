@@ -2,8 +2,8 @@
   "Keep raw test selection inputs at the native operations that consume them."
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.package-identity :as package]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.packages.records.ids :as ids]))
 
 

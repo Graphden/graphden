@@ -117,12 +117,12 @@
   (let [birth (one (set (map births family)))
         before (graph latest)
         index (ordinary/index-target source plan)
-        alias (one (aliases/aliases before router))
+        input-alias (one (aliases/aliases before router))
         rows (original #(proposal before))
         edits (conj (vec (mapcat #(memberships index %) family)) {:rows rows})
         candidate (changes/install source (remove-duplicates plan index rows) index edits family :router-member-version)
         at (revisions/structured-target-at source candidate)]
-    (prove! (and (contains? cuts birth) (= (peek fields) (:slot-id alias))))
+    (prove! (and (contains? cuts birth) (= (peek fields) (:slot-id input-alias))))
     (prove! (not-any? #(= (:binding-id fixture-routes) (:binding-id %))
                       (concat (:binding-list-item source) (:binding-list-item-version source))))
     (doseq [cut (subseq cuts >= birth)]
@@ -134,7 +134,7 @@
         (prove! (= [combined] (get-in g [:fn-map application :parent-ids])))
         (prove! (= {:names [] :accepted #{}} (original #(surface/surface-names application g))))
         (doseq [owner family]
-          (prove! (and (= #{alias} (aliases/aliases g owner))
+          (prove! (and (= #{input-alias} (aliases/aliases g owner))
                        (every? (set family) (get-in g [:children-by-fn owner])))))
         (doseq [row rows]
           (prove! (= row (select-keys (get-in current [:by-id (:id row)]) (keys row))))
@@ -144,7 +144,7 @@
         (prove! (and (= presets (get-in g [:fn-map combined :parent-ids]))
                      (forwarded/checked? g current combined :public {} original trusted)))
         (verify-mount! current trusted)))
-    (update-in candidate [:mapping :proved-rename-memberships] (fnil conj #{}) (:id alias))))
+    (update-in candidate [:mapping :proved-rename-memberships] (fnil conj #{}) (:id input-alias))))
 
 
 (defn replay

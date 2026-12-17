@@ -99,7 +99,7 @@
 
 
 (defn- exact-originals?
-  [{:keys [source-rows rows]} [via edge path string request absent :as ids] fallback alias]
+  [{:keys [source-rows rows]} [via edge path string request absent :as ids] fallback input-alias]
   (let [source #(mapv (source-rows %) [:ref-fn-id :value-present :value :list-append :type-override-fn-id])
         shape #(mapv (rows %) [:expression-kind :value-present :value :type-override-fn-id])
         ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
@@ -109,7 +109,7 @@
                      (and (= id (ids/binding-id (:fn-id row) (:slot-id row)))
                           (not-any? some? (map row [:org-id :resolver-fn-id :required :description :terminal :list-closed])))))
                  ids)
-         (= [query fallback lookup alias lookup lookup] (mapv #(:fn-id (source-rows %)) ids))
+         (= [query fallback lookup input-alias lookup lookup] (mapv #(:fn-id (source-rows %)) ids))
          (= [fallback false nil nil nil] (source via))
          (= [lookup false nil nil nil] (source edge))
          (= [nil false nil true nil] (source path))
@@ -137,12 +137,12 @@
   (let [port (fn [owner native k] (ids/binding-id owner (ids/slot-id native k)))
         via (port query choice :default)
         fallback (:ref-fn-id (rows via))
-        alias (:ref-fn-id (rows item))]
-    (when (and (uuid? alias) (uuid? fallback)
+        input-alias (:ref-fn-id (rows item))]
+    (when (and (uuid? input-alias) (uuid? fallback)
                (or (::reuse? context) (and (not (functions nullable)) (not (functions params)))))
       (let [edge (port fallback choice :value)
-            label (ids/slot-id alias :param-name)
-            string (ids/binding-id alias string-port)
+            label (ids/slot-id input-alias :param-name)
+            string (ids/binding-id input-alias string-port)
             request (port lookup get-in-id :map)
             absent (port lookup get-in-id :default)
             scope [via edge]
@@ -157,11 +157,11 @@
             text (ids/primitive-fn-id :text)
             additions (operands (:namespace-id (functions lookup)))]
         (when (and stamp (stored-fields request-port) (stored-fields label) (= 10 (count (select-keys rows selected)))
-                   (every? #(born-together? stamp (function-versions %)) [query fallback lookup alias])
+                   (every? #(born-together? stamp (function-versions %)) [query fallback lookup input-alias])
                    (= [[choice] [choice] [get-in-id] [cast-id]]
-                      (mapv #(:parent-ids (functions %)) [query fallback lookup alias]))
+                      (mapv #(:parent-ids (functions %)) [query fallback lookup input-alias]))
                    (every? source-rows original)
-                   (exact-originals? context original fallback alias)
+                   (exact-originals? context original fallback input-alias)
                    (= [fallback lookup] (mapv #(:ref-fn-id (rows %)) [via edge]))
                    (every? #(and (= [] (:scope-path (rows %)))
                                  (= (:fn-id (source-rows %)) (:fn-id (rows %)))
@@ -182,18 +182,18 @@
                                   additions)
                           (vacant? context {} [moved-req moved-key]))
                      (vacant? context additions [moved-req moved-key])))
-          {:stamp stamp :additions additions :alias alias :label label
+          {:stamp stamp :additions additions :alias input-alias :label label
            :moves {edge (assoc (rows edge) :ref-fn-id nullable)
                    (:id req) moved-req (:id key) moved-key}})))))
 
 
 (defn adapt
   "Reuse the original list item's birth revision and resolve its new physical edge."
-  [context {:keys [alias label additions] :as proof}]
+  [context {:keys [label additions] input-alias :alias :as proof}]
   (-> context
       (assoc-in [:list-uses item :path] [key-edge])
       (update-in [:graph :fn-map] into (map (juxt :id identity) (:fn additions)))
-      (assoc :query-proof proof :query-alias alias :query-label label
+      (assoc :query-proof proof :query-alias input-alias :query-label label
              :query-users (group-by (juxt :fn-id :projection-scope-path (comp first :projection-path))
                                     (filter :projection-path (vals (:rows context)))))))
 
@@ -211,9 +211,9 @@
 
 
 (defn ordered-label?
-  [label [slot] keys]
+  [label [slot] field-keys]
   (let [original (if (= slot string-port) label slot)]
-    (and (uuid? original) (or (= keys [original]) (= keys [original :param-name])))))
+    (and (uuid? original) (or (= field-keys [original]) (= field-keys [original :param-name])))))
 
 
 (defn- users
@@ -270,11 +270,11 @@
 (defn scoped-selection
   "Translate a proven reader from the temporary planning view to this
    handler's own reference. The shared query declaration stays untouched."
-  [{:keys [query-proof]} owner [scope field :as address] projection]
+  [{:keys [query-proof]} owner [scope field :as address] local-projection]
   (let [{:keys [moves]} query-proof
-        [prior moved] (some (fn [[id row]] (when (= projection (:id row)) [id row])) moves)]
+        [prior moved] (some (fn [[id row]] (when (= local-projection (:id row)) [id row])) moves)]
     (if-not moved
-      {:address address :projection projection}
+      {:address address :projection local-projection}
       (let [[via edge operand :as suffix] (:scope-path moved)
             n (- (count scope) (count suffix))]
         (when (and (nat-int? n) (= suffix (subvec scope n)) (= field (:target-path moved))

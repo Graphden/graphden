@@ -8,7 +8,7 @@
 
 
 (def ^:private natives
-  (into {} (map (fn [[namespace name]] [(ids/fn-id namespace name) name]))
+  (into {} (map (fn [[ns-label name]] [(ids/fn-id ns-label name) name]))
         [["core.logic" :if] ["core.logic" :const] ["core.logic" :cond] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw] ["core.collections" :assoc]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :get] ["core.collections" :sort]

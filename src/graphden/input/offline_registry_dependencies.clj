@@ -1,5 +1,6 @@
 (ns graphden.input.offline-registry-dependencies
   "Restore the original Registry dependency list and its exact collection readers."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
@@ -48,7 +49,7 @@
         uses (scoped/list-uses source (:by-id target) lists (:branch stamps))
         occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals (:by-id target)))]
     (when (and writer (empty? others))
-      (when-let [{:keys [reads owner] :as claim} (ordinary/unary-hof-claim target history graph stamps uses occupied writer)]
+      (when-let [{:keys [reads] owner-id :owner :as claim} (ordinary/unary-hof-claim target history graph stamps uses occupied writer)]
         (let [[reader & others] reads
               scope (:scope-path reader)
               field (get-in target [:fields present])
@@ -56,12 +57,12 @@
               receiver (get-in target [:by-id (peek scope) :ref-fn-id])
               contains (ids/fn-id "core.collections" :contains?)]
           (when (and reader (empty? others) (= [present] (:target-path reader))
-                     (= (:fn-id reader) owner) (= 2 (count scope))
+                     (= (:fn-id reader) owner-id) (= 2 (count scope))
                      (= (ids/slot-id receiver :present-names) present)
                      (= [contains] (get-in target [:fns receiver :parent-ids]))
                      (= source-slot (ids/slot-id contains :coll)))
             (update claim :reads conj
-                    (write owner scope [source-slot]
+                    (write owner-id scope [source-slot]
                            {:expression-kind "projection" :projection-scope-path scope :projection-path [present]}))))))))
 
 
@@ -94,10 +95,10 @@
     (when (and (seq rows)
                (every? #(= rows (public-rows (graph %) target)) (subseq cuts >= (:change-revision version))))
       (let [[candidate] (reduce (fn [[current index] row]
-                                  (let [next (ordinary/append-archived-projection current index version row)]
-                                    (if (identical? current next)
+                                  (let [following (ordinary/append-archived-projection current index version row)]
+                                    (if (identical? current following)
                                       [current index]
-                                      [next (-> index
+                                      [following (-> index
                                                 (assoc-in [:by-id (:id row)] row)
                                                 (update-in [:bindings (:fn-id row)] conj row))])))
                                 [plan target] rows)]
@@ -113,8 +114,8 @@
         map-id (ids/fn-id "core.hof" :map)
         get-id (ids/fn-id "core.collections" :get)
         storage (ids/fn-id "app.registry" :_registry-dependency-rows)
-        bound (fn [owner base field]
-                (get-in graph [:binding-by-fn-slot [owner (ids/slot-id base field)]]))
+        bound (fn [owner-id base field]
+                (get-in graph [:binding-by-fn-slot [owner-id (ids/slot-id base field)]]))
         mapper (:ref-fn-id (bound producer to-set :coll))
         reader (:ref-fn-id (bound mapper map-id :func))
         rows (:ref-fn-id (bound mapper map-id :coll))
@@ -218,12 +219,12 @@
   "Confirm the archived dependency argument after both inheriting operations have been restored."
   [source plan {:keys [births graph cuts]} original trusted]
   (let [pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))
-        birth (get births owner)]
-    (if (and graph birth (contains? cuts birth) (= 1 (count (:branch source))) (pending owner)
-             (not-any? pending (get-in (graph birth) [:children-by-fn owner])))
+        local-birth (get births owner)]
+    (if (and graph local-birth (contains? cuts local-birth) (= 1 (count (:branch source))) (pending owner)
+             (not-any? pending (get-in (graph local-birth) [:children-by-fn owner])))
       (let [at (revisions/structured-target-at source plan)]
         (if (every? #(verified-input? (ordinary/index-target (at %) {}) (graph %) original trusted)
-                    (subseq cuts >= birth))
+                    (subseq cuts >= local-birth))
           (update plan :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn owner]
                                                             ((juxt :code :entity :id) e))) %))
           plan))
@@ -268,7 +269,7 @@
 (defn- restore-lookup
   [source plan {:keys [births cuts graph latest]} original trusted]
   (let [idx (ordinary/index-target source plan)
-        birth (one (set (map births [lookup selector owner])))
+        local-birth (one (set (map births [lookup selector owner])))
         {:keys [input key names writer outer] :as proof} (original #(lookup-inputs idx (graph latest)))
         project #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [present])
         order #(update % :constraint (partial move-receipt names))
@@ -281,9 +282,9 @@
                       (update-in [:additions :fn-version] changes/revise :fn-id input order))
         before (revisions/structured-target-at source plan)
         after (revisions/structured-target-at source candidate)]
-    (prove! (and (contains? cuts birth) (not-any? #(= (:id outer) (:id %)) (:binding source))
+    (prove! (and (contains? cuts local-birth) (not-any? #(= (:id outer) (:id %)) (:binding source))
                  (not-any? #(some #{(:id outer)} (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
-    (doseq [cut (subseq cuts >= birth)]
+    (doseq [cut (subseq cuts >= local-birth)]
       (let [current (ordinary/index-target (after cut) {})
             prior (ordinary/index-target (before cut) {})
             a (:analysis (compile/compile-stored (view/collect-frozen lookup current) lookup trusted))]

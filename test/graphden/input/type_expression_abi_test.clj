@@ -84,17 +84,17 @@
   (let [scope [(random-uuid) []]
         native (ids/fn-id "core.system" :to-json-string)
         path [(ids/slot-id native :data)]
-        alias [(random-uuid)]
+        input-alias [(random-uuid)]
         data [scope path]
-        source [scope alias]
+        source [scope input-alias]
         type-id (ids/fn-id "core.refinements" :type-expression)
         declared [:union :keyword :text [:list :any] [:map :keyword :any]]
         node {:signature-source {:base-fn-id native :argument-paths {:data path}
                                  :root-entry {:fn-id native :namespace "core.system" :name :to-json-string
                                               :args {:data :jsonb} :return :text :effects #{}}}
               :configured-contract {:fields [{:id (first path) :type-id type-id :type declared}
-                                             {:id (first alias) :type-id type-id :type declared}]}
-              :bindings {data {:expression {:kind :projection :scope scope :path alias}
+                                             {:id (first input-alias) :type-id type-id :type declared}]}
+              :bindings {data {:expression {:kind :projection :scope scope :path input-alias}
                                :reference {:mode :projection :source source}}}}
         check (fn [model address]
                 (type-expression/encoder-input? {:scopes {[] model}} address declared))]

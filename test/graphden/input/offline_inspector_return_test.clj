@@ -14,7 +14,7 @@
         stamp {:branch-id branch :change-id change :change-revision 100 :created-at #inst "2026-03-01"}
         owner @#'inspector/owner
         entry @#'inspector/entry
-        selector @#'inspector/selector
+        selection @#'inspector/selector
         get-id @#'inspector/legacy-get
         lookup @#'inspector/read-entry
         any-id (ids/primitive-fn-id :any)
@@ -23,7 +23,7 @@
         lookup-field (ids/slot-id lookup :fn-id)
         functions [{:id owner :namespace-id editor :name "_insp-return" :parent-ids [get-id]}
                    {:id entry :namespace-id editor :name "_insp-entry" :parent-ids [lookup]}
-                   {:id selector :namespace-id editor :name "_insp-fn-id" :parent-ids [] :return-type-fn-id nullable}
+                   {:id selection :namespace-id editor :name "_insp-fn-id" :parent-ids [] :return-type-fn-id nullable}
                    {:id get-id :name "get" :parent-ids [] :return-type-fn-id any-id}
                    {:id lookup :namespace-id crud :name "rich-type-of-id" :parent-ids [] :return-type-fn-id any-id}]
         member (fn [id position field] {:id (ids/fn-slot-id id field) :fn-id id :slot-id field :position position})
@@ -31,7 +31,7 @@
         bind #(merge {:id (ids/binding-id %1 %2) :fn-id %1 :slot-id %2} %3)
         writers (conj (mapv (partial bind owner) fields
                             [{:ref-fn-id entry :value-present false} {:value :return :value-present true} {:value-present true}])
-                      (bind entry lookup-field {:ref-fn-id selector :type-override-fn-id nullable :value-present false}))
+                      (bind entry lookup-field {:ref-fn-id selection :type-override-fn-id nullable :value-present false}))
         version (fn [fk row] (assoc (merge stamp (dissoc row :namespace-id :parent-ids)) fk (:id row) :id (random-uuid)))]
     {:ns [{:id app :name "app"} {:id editor :name "editor" :parent-id app}
           {:id web :name "web"} {:id crud :name "crud" :parent-id web}]

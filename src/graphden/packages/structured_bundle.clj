@@ -645,8 +645,8 @@
   [ctx storage definitions]
   (when (nil? definitions) (reject! :missing-stock-source-definitions))
   (let [catalog (installed-source ctx)
-        claimed (keep (fn [{:keys [namespace name] :as definition}]
-                        (let [id (ids/fn-id namespace name)]
+        claimed (keep (fn [{:keys [name] ns-label :namespace :as definition}]
+                        (let [id (ids/fn-id ns-label name)]
                           (when (owned/owned-fn-id? id)
                             (cond
                               (composition? (get-in catalog [:fns id])) [id definition]

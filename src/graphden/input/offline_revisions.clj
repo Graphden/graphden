@@ -115,7 +115,7 @@
                                     (when (< revision latest) @archive))))]
         {:graph graph :cuts cuts :latest latest
          :retired-graph (delay (when (seq (:fn @archive)) (build source @archive)))
-         :births (update-vals (histories :fn) #(reduce min (map :change-revision %)))}))))
+         :births (update-vals (histories :fn) #(apply min (map :change-revision %)))}))))
 
 
 (def ^:private literal-shape

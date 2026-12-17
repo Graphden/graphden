@@ -10,8 +10,8 @@
              :expression-kind "value" :value-present true :value nil}
         copy (assoc row :id (random-uuid) :scope-path [root b])
         propose #(#'step/move-default [[owner [root]] [row %]])
-        {:keys [move drop]} (propose copy)]
-    (is (= #{row copy} (set (cons (first move) drop))))
+        {:keys [move] removals :drop} (propose copy)]
+    (is (= #{row copy} (set (cons (first move) removals))))
     (is (= (assoc (first move) :scope-path [root]) (second move)))
     (doseq [changed [{:value false} {:value-present false} {:target-path [(random-uuid)]}
                      {:ref-fn-id (random-uuid)}]]

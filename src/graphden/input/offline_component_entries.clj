@@ -24,10 +24,10 @@
 
 (defn- candidates
   [source prepared]
-  (let [carriers (into #{} (keep (fn [{:keys [namespace name parent return-type args]}]
-                                   (when (and (= "app.ui-config" namespace) (= :const parent)
+  (let [carriers (into #{} (keep (fn [{:keys [name parent return-type args] ns-label :namespace}]
+                                   (when (and (= "app.ui-config" ns-label) (= :const parent)
                                               (= :fn-ref return-type) (= :fn-ref (get-in args [:value :type])))
-                                     (ids/fn-id namespace name)))) (:fn-defs prepared))
+                                     (ids/fn-id ns-label name)))) (:fn-defs prepared))
         indirect (into (set (keep :resolver-fn-id (:binding source))) (keep :ref-fn-id) (:binding-list-item source))
         refs (group-by :ref-fn-id (:binding source))]
     (sort (keep (fn [[id rows]]

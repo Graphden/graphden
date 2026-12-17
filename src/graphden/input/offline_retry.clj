@@ -56,7 +56,7 @@
 (defn- proposal
   [idx graph uses original _]
   (let [child (one (get-in graph [:children-by-fn retry-id]))
-        step-row (paths/local-row idx retry-id (paths/slot idx retry-id "step"))
+        local-step-row (paths/local-row idx retry-id (paths/slot idx retry-id "step"))
         parameter (fn [k id position expected]
                     (let [field (paths/slot idx id (name k))
                           reads (original #(:readers (routes/supplied-reader-ownership graph step k)))]
@@ -68,10 +68,10 @@
                         row (paths/local-row idx child field)
                         reads (original #(paths/original-reads graph row))]
                     (prove! (and (= {target n} (frequencies (map :fn-id reads)))
-                                 (every? #(= (:id step-row) (first (:uses %))) reads)))
+                                 (every? #(= (:id local-step-row) (first (:uses %))) reads)))
                     {:rows (project uses retry-id field reads)}))]
     (prove! (and (= [(ids/fn-id "core.recursion" :fix)] (get-in graph [:fn-map retry-id :parent-ids]))
-                 (= step (:ref-fn-id step-row)) (= record-id (get-in idx [:fns step :input-type-fn-id]))
+                 (= step (:ref-fn-id local-step-row)) (= record-id (get-in idx [:fns step :input-type-fn-id]))
                  (= params (get-in idx [:fns step :lambda-params]))
                  (= #{0 1 2} (set (map :position (get-in idx [:members record-id]))))))
     [{:changes [(parameter :input (operation :_retry-attempt) 3

@@ -53,10 +53,10 @@
       (is (thrown? clojure.lang.ExceptionInfo
             (rows/state [row (assoc row :id (random-uuid) :target-path [field child])]))))
     (testing "The same binding identity can appear independently in distinct uses"
-      (let [use (random-uuid)
-            other (assoc row :scope-path [use] :target-path [field child])
+      (let [usage (random-uuid)
+            other (assoc row :scope-path [usage] :target-path [field child])
             state (rows/state [row other row other])]
-        (is (= #{[[owner []] [field]] [[owner [use]] [field child]]} (set (keys state))))
+        (is (= #{[[owner []] [field]] [[owner [usage]] [field child]]} (set (keys state))))
         (is (thrown? clojure.lang.ExceptionInfo (rows/state [row other (assoc other :target-path [field])])))))
     (testing "A repeated shared origin deduplicates"
       (is (= 1 (count (rows/state [row row])))))
@@ -111,18 +111,18 @@
 
 
 (deftest renaming-an-inherited-field-cannot-hide-a-descendant-field
-  (let [[parent child parent-type child-type text original other alias] (repeatedly 8 random-uuid)
-        row {:id alias :fn-id parent :scope-path [] :target-path [original] :public-name "chosen"}
+  (let [[parent child parent-type child-type text original other input-alias] (repeatedly 8 random-uuid)
+        row {:id input-alias :fn-id parent :scope-path [] :target-path [original] :public-name "chosen"}
         view {:fns {parent {:id parent :input-type-fn-id parent-type}
                     child {:id child :input-type-fn-id child-type :parent-ids [parent]}
                     parent-type {:id parent-type} child-type {:id child-type} text {:id text}}
               :fields {original {:id original :type-fn-id text :name "original"}
                        other {:id other :type-fn-id text :name "chosen"}}
               :members {parent-type [{:slot-id original}] child-type [{:slot-id other}]}
-              :bindings {alias row}}
+              :bindings {input-alias row}}
         issue (try (input-storage/validate-view! view)
                    (catch clojure.lang.ExceptionInfo error (ex-data error)))
-        safe (assoc-in view [:bindings alias :public-name] "different")]
+        safe (assoc-in view [:bindings input-alias :public-name] "different")]
     (is (= :ambiguous-public-name (:code issue)))
     (is (= safe (input-storage/validate-view! safe)))))
 

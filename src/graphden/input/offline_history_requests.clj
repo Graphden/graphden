@@ -25,8 +25,8 @@
 
 (def ^:private native-defaults
   (into {}
-        (map (fn [[namespace name port]]
-               (let [base (ids/fn-id namespace name)]
+        (map (fn [[ns-label name port]]
+               (let [base (ids/fn-id ns-label name)]
                  [(ids/slot-id base port) [base port]])))
         [["core.collections" :get :default] ["core.strings" :str-split :limit]]))
 
@@ -167,19 +167,19 @@
                              (= exposed (set/intersection exposed proved))))
                 (reduce (fn [result address]
                           (let [row (projection owner source address)
-                                next (ordinary/append-archived-projection result index stamp row)]
-                            (prove! (not (identical? result next)))
-                            next)) result (sort (cond-> exposed guard (conj guard)))))) plan arguments)))
+                                following (ordinary/append-archived-projection result index stamp row)]
+                            (prove! (not (identical? result following)))
+                            following)) result (sort (cond-> exposed guard (conj guard)))))) plan arguments)))
 
 
 (defn- check-methods!
   [index trusted]
   (doseq [[handler route] history-methods]
-    (let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen route index) route trusted)
-          [address closure] (one (filter #(= [method/method-port] (second (key %))) (:closures analysis)))
-          target (get-in analysis [:scopes (second (first address)) :bindings address :expression :fn-id])
-          exposed (vals (get-in analysis [:public-input :routes]))]
-      (prove! (= :checked (:status analysis)))
+    (let [{local-analysis :analysis} (compile/compile-stored (view/collect-frozen route index) route trusted)
+          [address closure] (one (filter #(= [method/method-port] (second (key %))) (:closures local-analysis)))
+          target (get-in local-analysis [:scopes (second (first address)) :bindings address :expression :fn-id])
+          exposed (vals (get-in local-analysis [:public-input :routes]))]
+      (prove! (= :checked (:status local-analysis)))
       (prove! (= [handler [:request]] [target (:parameters closure)]))
       (prove! (not-any? #(= :input-field (:kind %)) exposed)))))
 
@@ -187,14 +187,14 @@
 (defn- native-default-readers?
   [scopes readers address native parameter]
   (loop [pending [address] visited #{}]
-    (if-let [[[[_ scope] path :as next] & rest] (seq pending)]
-      (when-not (visited next)
+    (if-let [[[[_ scope] path :as following] & remaining] (seq pending)]
+      (when-not (visited following)
         (let [{:keys [base-fn-id argument-paths root-entry]} (get-in scopes [scope :signature-source])
-              downstream (readers next)
+              downstream (readers following)
               optional? (and (= native base-fn-id (:fn-id root-entry)) (= path (argument-paths parameter))
                              (false? (get-in root-entry [:physical-abi :arguments parameter :required])))]
           (when (or (seq downstream) optional?)
-            (recur (into (vec rest) downstream) (conj visited next)))))
+            (recur (into (vec remaining) downstream) (conj visited following)))))
       true)))
 
 
@@ -227,8 +227,8 @@
         _ (prove! (every? pos-int? (map births owners)))
         birth (apply min (map births owners))
         index-at (fn [plan]
-                   (let [resolve (revisions/structured-target-at source plan)]
-                     #(ordinary/index-target (resolve %) {})))
+                   (let [resolve-target (revisions/structured-target-at source plan)]
+                     #(ordinary/index-target (resolve-target %) {})))
         original-index (index-at plan)
         original (graph latest)
         index (original-index latest)
@@ -257,9 +257,9 @@
                                 history-methods))
           defaults (vec (defaults-at latest))
           complete (reduce (fn [current [stamp row]]
-                             (let [next (ordinary/append-archived-projection current latest-forwarded stamp row)]
-                               (prove! (not (identical? current next)))
-                               next)) forwarded defaults)
+                             (let [following (ordinary/append-archived-projection current latest-forwarded stamp row)]
+                               (prove! (not (identical? current following)))
+                               following)) forwarded defaults)
           after (index-at complete)
           claims (drop (count (get-in plan [:additions :input-binding])) (get-in complete [:additions :input-binding]))
           arguments (fn [archived]

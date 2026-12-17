@@ -5,9 +5,9 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mcp-upsert-guard :as guard]
     [graphden.input.migration :as migration]
+    [graphden.input.package-identity :as package]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.scoped-program-memo :as scoped]
-    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -157,15 +157,15 @@
 
 
 (defn- creators
-  [calls]
-  (update-vals (group-by (comp :scope val) calls) #(mapv key %)))
+  [local-calls]
+  (update-vals (group-by (comp :scope val) local-calls) #(mapv key %)))
 
 
 (defn decoded-bundle-mismatch
   "Return the first decoded operand whose vector guard reads a different program."
   [{:keys [scopes expressions] :as plan} analysis]
   (when-let [bindings (seq (::guard/decoded-vectors analysis))]
-    (let [creators (creators (calls expressions))
+    (let [local-creators (creators (calls expressions))
           carrier (request-carrier plan analysis)
           pure? (fn [local]
                   (every? (fn [scope]
@@ -173,30 +173,30 @@
                                  (not (indirect (get-in scopes [scope :base-fn-id])))))
                           local))]
       (some (fn [[address {:keys [anchor parsers]}]]
-              (let [[guarded loaded] (mapv (partial request-program plan analysis creators anchor carrier pure?) parsers)]
+              (let [[guarded loaded] (mapv (partial request-program plan analysis local-creators anchor carrier pure?) parsers)]
                 (when-not (and guarded (= guarded loaded)) address)))
             bindings))))
 
 
 (defn- operation-keys
-  [plan analysis creators anchor carrier groups [operation expected approved?]]
+  [plan analysis local-creators anchor carrier groups [operation expected approved?]]
   (let [region (first anchor)
         uses (into [] (comp (map (comp :scope val)) (filter (partial inside? region))) (groups operation))]
     (when (= expected (count uses))
-      (let [programs (mapv (partial request-program plan analysis creators anchor carrier
+      (let [programs (mapv (partial request-program plan analysis local-creators anchor carrier
                                     (partial approved? analysis plan operation carrier)) uses)]
         (when (and (every? some? programs) (apply = programs))
-          (let [identity (Object.)]
-            (map #(vector % (cond-> [anchor identity] carrier (conj carrier))) uses)))))))
+          (let [entity-id (Object.)]
+            (map #(vector % (cond-> [anchor entity-id] carrier (conj carrier))) uses)))))))
 
 
 (defn operations-for-request
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
   (when (and (#{tool route} fn-id) (package/known? fn-id))
-    (let [calls (calls expressions)
-          creators (creators calls)
-          groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) calls))
+    (let [local-calls (calls expressions)
+          local-creators (creators local-calls)
+          groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) local-calls))
           carrier (request-carrier plan analysis)]
       (into {}
             (mapcat (fn [[path node]]
@@ -213,7 +213,7 @@
                         (when (seq operations)
                           (let [entries (when (and (= :supplied (:op (expressions anchor)))
                                                    (or (nil? carrier) (inside? (first carrier) (first anchor))))
-                                          (into [] (mapcat (partial operation-keys plan analysis creators anchor carrier groups))
+                                          (into [] (mapcat (partial operation-keys plan analysis local-creators anchor carrier groups))
                                                 operations))]
                             (if (= (reduce + (map second operations)) (count entries))
                               entries

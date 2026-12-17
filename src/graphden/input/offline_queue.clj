@@ -60,18 +60,18 @@
 
 (defn- claims
   [graph uses idx rows stamps]
-  (let [backend (backend graph uses idx rows)
-        [take-field [batch]] (:take backend)
+  (let [local-backend (backend graph uses idx rows)
+        [take-field [batch]] (:take local-backend)
         take-row (paths/local-row idx pg take-field)
         queue-site (paths/one (supplied graph uses (:ref-fn-id take-row) :queue))
         [_ [queue]] queue-site
         [via [handler] :as handler-site] (paths/one (supplied graph uses handle :handler))
         item (paths/slot idx handle "item")
         sites (supplied graph uses handle :item)
-        scope (vec (take (count batch) (first (second (:ack backend)))))
-        root-fields (mapv first (vals backend))
+        scope (vec (take (count batch) (first (second (:ack local-backend)))))
+        root-fields (mapv first (vals local-backend))
         fields {template (conj root-fields handler) leaseless root-fields pg (conj root-fields queue) handle [handler]}
-        projections (concat (map (fn [[slot site]] (paths/project template slot site)) (vals backend))
+        projections (concat (map (fn [[slot site]] (paths/project template slot site)) (vals local-backend))
                             [(paths/project template handler [scope [handler]])
                              (paths/project pg queue [[(:id take-row)] [queue]])
                              (paths/project handle handler handler-site)]
@@ -81,7 +81,7 @@
                        (= [[] [queue]] queue-site)
                        (= "handler" (get-in idx [:fields handler :name])) (= "queue" (get-in idx [:fields queue :name]))
                        (= handle (get-in idx [:by-id (peek scope) :ref-fn-id]))
-                       (= scope (vec (take (count batch) (first (second (:extend backend))))))
+                       (= scope (vec (take (count batch) (first (second (:extend local-backend))))))
                        (= 7 (count sites)) (contains? sites [[] [item]]) (seq via)))
     (vec
       (for [[owner slots] fields
@@ -102,9 +102,9 @@
 
 
 (defn- checked!
-  [idx trusted claims]
+  [idx trusted writer-claims]
   (let [storage (assoc idx :bindings (:by-id idx))]
-    (doseq [row (mapcat :reads claims)]
+    (doseq [row (mapcat :reads writer-claims)]
       (inputs/validate-row! storage (get-in idx [:by-id (:id row)])))
     (doseq [[owner names] expected
             :let [a (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted))

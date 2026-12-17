@@ -75,14 +75,14 @@
 
 
 (defn- claim
-  [{:keys [graph versions birth descendants root] :as ctx} {:keys [fn-id slot-id id] :as row}]
+  [{:keys [graph versions birth root] descendant-ids :descendants :as ctx} {:keys [fn-id slot-id id] :as row}]
   (let [history (versions id)
-        owners (descendants fn-id)]
+        owners (descendant-ids fn-id)]
     (when (and (authored? ctx row) (seq owners) (seq history)
                (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
                              (uuid? (:change-id %)) (pos-int? (:change-revision %))
                              (migration/same-edn? (mapv row shape) (mapv % shape))) history))
-      (let [cutoff (reduce min (map :change-revision history))
+      (let [cutoff (apply min (map :change-revision history))
             readers (reader-trails ctx fn-id slot-id cutoff)]
         (when (and (seq readers)
                    (every? #(and (birth %) (= readers (reader-trails ctx % slot-id (max cutoff (birth %))))) owners))
@@ -158,12 +158,12 @@
 
 
 (defn- root-record-projections
-  [{:keys [graph descendants versions birth declarations] :as ctx} rows {:keys [fn-id slot-id id]}]
+  [{:keys [graph versions birth declarations] descendant-ids :descendants :as ctx} rows {:keys [fn-id slot-id id]}]
   (let [name (keyword (get-in graph [:slot-map slot-id :name]))
         type (get-in declarations [fn-id :args name :type])
         history (versions id)
-        cutoff (reduce min (map :change-revision history))
-        owners (descendants fn-id)]
+        cutoff (apply min (map :change-revision history))
+        owners (descendant-ids fn-id)]
     (when (and (types/record-type? (types/resolve-alias type))
                (= #{fn-id} (set owners)))
       (when-let [trails (seq (named-record-readers ctx fn-id slot-id (max cutoff (birth fn-id))))]
@@ -181,10 +181,10 @@
 
 
 (defn- projection-version
-  [row identity version]
+  [row entity-id version]
   (assoc (merge (dissoc row :org-id)
                 (select-keys version [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
-         identity (:id row) :id (migration/derived-id :annotated-input-version (:id row) (:id version))))
+         entity-id (:id row) :id (migration/derived-id :annotated-input-version (:id row) (:id version))))
 
 
 (def ^:private json-parser (ids/fn-id "web.crud" :parse-json-body))
@@ -290,8 +290,8 @@
 
 
 (defn- json-request-claims
-  [{:keys [graph birth descendants declarations paths] :as ctx}]
-  (let [owners (descendants json-parser)
+  [{:keys [graph birth declarations paths] descendant-ids :descendants :as ctx}]
+  (let [owners (descendant-ids json-parser)
         declaration (declarations json-parser)
         stored (get-in graph [:fn-map json-parser])
         trails (json-request-trails ctx json-parser nil)
@@ -487,8 +487,8 @@
   [{:keys [graph birth] :as ctx} template field trails emitted {:keys [id fn-id] :as pin}]
   (let [[member & others] (filter #(= field (get-in graph [:slot-map (:slot-id %) :source-slot-id]))
                                   (get-in graph [:fn-slots-by-fn fn-id]))
-        alias (:slot-id member)
-        slot (get-in graph [:slot-map alias])
+        input-alias (:slot-id member)
+        slot (get-in graph [:slot-map input-alias])
         row (emitted id)]
     (when (and member (empty? others) (some #{template} (rest (lookups/inheritance-chain* fn-id graph)))
                (= (:type-fn-id slot) (get-in graph [:slot-map field :type-fn-id]))
@@ -499,7 +499,7 @@
             readers (:readers (routes/supplied-reader-ownership graph fn-id name))
             observed (into #{} (map (fn [reader] [(:slot-id reader) (paths/trail ctx fn-id reader (birth fn-id))])) readers)]
         (when (and (seq trails) (= (count readers) (count trails)) (= trails observed))
-          {:writer id :owner fn-id :field alias :membership (:id member)})))))
+          {:writer id :owner fn-id :field input-alias :membership (:id member)})))))
 
 
 (defn- attach-template-aliases
@@ -536,7 +536,7 @@
                                             (<= (:change-revision alias-version) (:change-revision version))
                                             (= capture (select-keys (assoc version :id id) (keys capture))))
                                    id))))
-                       (for [alias (vals aliases) projection projections] [alias projection]))
+                       (for [input-alias (vals aliases) projection projections] [input-alias projection]))
         paths (juxt :scope-path :target-path :projection-scope-path :projection-path)]
     (if (and (seq captures)
              (not-any? #(some captures (mapcat identity (paths %)))
@@ -552,14 +552,14 @@
 
 
 (defn- install-template-input
-  [{:keys [graph descendants declarations paths] :as ctx} plan
+  [{:keys [graph declarations paths] descendant-ids :descendants :as ctx} plan
    {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind
            follow-projections? form-pins? literal-pins? renamed-pins? relay]}]
   (let [field (ids/slot-id template argument)
         owner (get-in graph [:fn-map template])
         declaration (declarations template)
         slot (get-in graph [:slot-map field])
-        owners (descendants template)
+        owners (descendant-ids template)
         stamps (published-owner-stamps ctx template)]
     (if (and stamps (some #{template} owners) declaration (nil? (:org-id owner))
              (= (:namespace declaration) (paths (:namespace-id owner)))
@@ -815,10 +815,10 @@
 
 
 (defn- install-html-error-inputs
-  [{:keys [graph declarations paths descendants birth last-birth] :as ctx} plan]
+  [{:keys [graph declarations paths birth last-birth] descendant-ids :descendants :as ctx} plan]
   (let [owner html-error-response
         declaration (declarations owner)
-        roots (descendants owner)
+        roots (descendant-ids owner)
         stamps (published-owner-stamps ctx owner)
         arguments {:status :int :reason :text}
         fields (into {} (map (fn [name] [(ids/slot-id owner name) name])) (keys arguments))
@@ -936,16 +936,16 @@
         graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                              :bindings (:binding source) :list-items (:binding-list-item source)})
                      :namespace-paths (ns-path/path-map (:ns source)))
-        descendants (reduce (fn [found {:keys [id]}]
+        descendant-ids (reduce (fn [found {:keys [id]}]
                               (reduce #(update %1 %2 (fnil conj []) id)
                                       found (filter owners (lookups/inheritance-chain* id graph))))
                             {} (:fn source))
         fn-versions (group-by :fn-id (:fn-version source))]
-    {:graph graph :root (:id root) :descendants descendants :fn-versions fn-versions
+    {:graph graph :root (:id root) :descendants descendant-ids :fn-versions fn-versions
      :declarations (into {} (map (juxt :fn-id identity)) declarations)
      :prepared prepared :paths (:namespace-paths graph) :last-birth @history
      :birth (update-vals fn-versions
-                         #(when (every? (comp pos-int? :change-revision) %) (reduce min (map :change-revision %))))
+                         #(when (every? (comp pos-int? :change-revision) %) (apply min (map :change-revision %))))
      :versions (group-by :binding-id (:binding-version source))
      :item-versions (:binding-list-item-version source)
      :reference-users (group-by :ref-fn-id (:binding source))
@@ -1035,17 +1035,17 @@
         fields (into {} (map (fn [{:keys [slot-id]}] [(ids/binding-id action-response slot-id) slot-id])) members)
         rows (get-in plan [:additions :input-binding])
         versions (group-by :input-binding-id (filter #(fields (:input-binding-id %)) (get-in plan [:additions :input-binding-version])))
-        shape (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present)
-        installed (into #{} (keep (fn [{:keys [id ref-fn-id] :as row}]
+        local-shape (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present)
+        local-installed (into #{} (keep (fn [{:keys [id ref-fn-id] :as row}]
                                     (when-let [field (fields id)]
                                       (let [[version & later] (versions id)]
                                         (when (and (uuid? ref-fn-id) version (empty? later) (nil? (:deleted-at version))
                                                    (= id (get origins [[action-response []] [field]]))
                                                    (= [action-response [] [field] "ref" ref-fn-id false]
-                                                      (shape row) (shape version)))
+                                                      (local-shape row) (local-shape version)))
                                           id))))) rows)]
     (update plan :exceptions
-            #(filterv (fn [{:keys [id code]}] (not (and (= :cross-reference-input code) (installed id)))) %))))
+            #(filterv (fn [{:keys [id code]}] (not (and (= :cross-reference-input code) (local-installed id)))) %))))
 
 
 (defn replay-action-response
@@ -1128,7 +1128,7 @@
     (if (and prepared history root (empty? siblings) (nil? (:base-branch-id root))
              (empty? (:branch-merge source)) (some (comp owners :id) (:fn source)))
       (let [emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
-            {:keys [graph descendants] :as ctx} (source-context source emitted owners root field-domains history)
+            {:keys [graph] descendant-ids :descendants :as ctx} (source-context source emitted owners root field-domains history)
             service (id :parse-service-from-form)
             copies (frequencies (map (juxt :fn-id :slot-id) (get-in plan [:additions :fn-slot])))
             [result members]
@@ -1139,7 +1139,7 @@
                                policy (history/revision slot)
                                targets (mapv (fn [descendant]
                                                [(:id (migration/input-type-record {:id descendant})) field])
-                                             (descendants owner))]
+                                             (descendant-ids owner))]
                            (if (and (= :_form-data-shape (:before policy)) (= field (:id slot)) (aliases field)
                                     (every? (fn [target] (= 1 (copies target))) targets))
                              (let [projected (install-template-input ctx current
@@ -1200,17 +1200,17 @@
                                             (installed moved paths :id))))]
         (with-schema
           (fn []
-            (let [installed (reduce (fn [result {:keys [id] :as row}]
+            (let [local-installed (reduce (fn [result {:keys [id] :as row}]
                                       (if-let [scopes (paths id)]
                                         (install-root-record ctx result row scopes (emitted id))
                                         result))
                                     annotated (sort-by :id candidates))
-                  json-plan (if-let [stamps (when-not (installed-json-request? installed)
+                  json-plan (if-let [stamps (when-not (installed-json-request? local-installed)
                                               (published-owner-stamps ctx json-parser))]
                               (if-let [claims (json-request-claims ctx)]
-                                (install-json-request ctx installed claims stamps)
-                                installed)
-                              installed)]
+                                (install-json-request ctx local-installed claims stamps)
+                                local-installed)
+                              local-installed)]
               (->> json-plan
                    (install-configuration-outcome ctx)
                    (install-response-signature ctx)

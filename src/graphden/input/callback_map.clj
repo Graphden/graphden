@@ -50,8 +50,8 @@
     (let [pairs (mapv #(when (and (vector? %) (= 2 (count %))) (mapv canonical-id %)) entries)
           selectors (into #{} (map first) pairs)]
       (when (and (= (count pairs) (count selectors))
-                 (every? (fn [[selector projection]]
-                           (and (locals selector) projection (not (locals projection)))) pairs))
+                 (every? (fn [[selection projection]]
+                           (and (locals selection) projection (not (locals projection)))) pairs))
         (into {} pairs)))))
 
 
@@ -120,8 +120,8 @@
   (let [[[binding owner carrier locals prior :as entry] & others] (entries row)]
     (if (and (seq claims) entry (empty? others) (every? locals (keys claims))
              (not-any? locals (vals claims))
-             (every? (fn [[selector projection]]
-                       (= projection (get prior selector projection))) claims))
+             (every? (fn [[selection projection]]
+                       (= projection (get prior selection projection))) claims))
       (let [constraint (declaration binding owner carrier locals (merge prior claims))]
         (assoc row :constraint (if (packed? row)
                                  [packed-tag (second constraint) (get-in row [:constraint 2])]
@@ -335,8 +335,8 @@
 
 (def ^:private execution-relay-fields
   (into {}
-        (map (fn [[namespace name fields]]
-               (let [owner (ids/fn-id namespace name)]
+        (map (fn [[ns-label name fields]]
+               (let [owner (ids/fn-id ns-label name)]
                  [owner (into #{} (map #(ids/slot-id owner %)) fields)])))
         [["app.execution" :_er-body [:exec]]
          ["app.execution" :get-execution [:id]]
@@ -369,13 +369,13 @@
           route (:scope-path reader)
           original (get fields (first (:projection-path fallback)))
           operand (get fields (first (:projection-path stored)))
-          identity (juxt :name :type-fn-id :org-id)]
+          entity-id (juxt :name :type-fn-id :org-id)]
       (and (vector? source) (vector? route) (< (count source) (count route))
            (= source (subvec route 0 (count source)))
            (= 1 (count (:projection-path fallback)))
            (exact-projection-fallback? source (:projection-path fallback) fallback)
            (string? (:name original)) (uuid? (:type-fn-id original))
-           (nil? (:org-id original)) (= (identity original) (identity operand))))))
+           (nil? (:org-id original)) (= (entity-id original) (entity-id operand))))))
 
 
 (defn ordinary-lexical-reader?
@@ -398,12 +398,12 @@
         port (ids/slot-id (ids/fn-id "web.crud" :_project-graph-cohort) :selector)
         writer-id (ids/binding-id owner port)
         writer (some-> (get bindings writer-id) rows/normalize)
-        selector (ids/fn-id "web.crud" :_search-selection)]
-    (and writer (= selector fn-id) (seq scope-path)
-         (= [owner [] [port] "ref" selector]
+        selection (ids/fn-id "web.crud" :_search-selection)]
+    (and writer (= selection fn-id) (seq scope-path)
+         (= [owner [] [port] "ref" selection]
             (mapv writer [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
-         (= [(ids/slot-id selector :cohort)] (forwarding-source row))
-         (= id (migration/derived-id :archived-cohort-input writer-id selector scope-path target-path)))))
+         (= [(ids/slot-id selection :cohort)] (forwarding-source row))
+         (= id (migration/derived-id :archived-cohort-input writer-id selection scope-path target-path)))))
 
 
 (defn lexical-reader?
@@ -478,10 +478,10 @@
   [ctx owner locals forwarded prefix branch native field parameter old-path]
   (let [scope (conj prefix branch (ids/binding-id nullable-key (ids/slot-id (ids/fn-id "core.collections" :get) native)))
         id (migration/derived-id :callback-envelope-lookup owner scope [field])
-        selector (some-> (get-in ctx [:bindings id]) rows/normalize)
+        selection (some-> (get-in ctx [:bindings id]) rows/normalize)
         original (some-> (get-in ctx [:bindings (forwarded id)]) rows/normalize)]
-    (when (and selector original (locals id) (= id (:id selector))
-               (plain-reference? selector owner scope [field] selector-id)
+    (when (and selection original (locals id) (= id (:id selection))
+               (plain-reference? selection owner scope [field] selector-id)
                (= old-path (:scope-path original)) (= parameter (query-reader (:fields ctx) original)))
       (:id original))))
 
@@ -805,11 +805,11 @@
 
 
 (defn- selector-operand
-  [ctx locals selector port]
-  (let [id (migration/derived-id :callback-envelope-operand (:id selector) port)
+  [ctx locals selection port]
+  (let [id (migration/derived-id :callback-envelope-operand (:id selection) port)
         row (some-> (get-in ctx [:bindings id]) rows/normalize)]
     (when (and (locals id)
-               (= [id (:fn-id selector) (conj (:scope-path selector) (:id selector))
+               (= [id (:fn-id selection) (conj (:scope-path selection) (:id selection))
                    [(ids/slot-id selector-id port)]]
                   (mapv row [:id :fn-id :scope-path :target-path]))
                (not-any? some? (map row [:org-id :type-override-fn-id :required :description
@@ -827,7 +827,7 @@
   "Recognize the native lookup emitted at one authenticated callback read."
   [ctx [_ path] row]
   (when (selector? row)
-    (when-let [{:keys [id fn-id scope-path target-path] :as selector} (covered-row ctx path row)]
+    (when-let [{:keys [id fn-id scope-path target-path] :as selection} (covered-row ctx path row)]
       (when (and (seq scope-path)
                  (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path)))
         (let [binding (peek (:origin-use-path row))
@@ -839,7 +839,7 @@
                      (= [binding owner "ref" fn-id handler-path]
                         (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
             (let [[envelope preferred secondary fallback]
-                  (map #(selector-operand ctx locals selector %) [:envelope :preferred :secondary :fallback])]
+                  (map #(selector-operand ctx locals selection %) [:envelope :preferred :secondary :fallback])]
               (when (and (forwarding-source envelope)
                          (= carrier (private-source-record ctx envelope))
                          (selector-literal? preferred #(or (simple-keyword? %) (uuid? %)))
@@ -861,7 +861,7 @@
 
 
 (defn classify-reference
-  [host-selector? expected signature]
-  (if (and host-selector? (= :any (:return signature)) (host/read-type expected))
+  [local-host-selector? expected signature]
+  (if (and local-host-selector? (= :any (:return signature)) (host/read-type expected))
     {:mode :callable-producer :actual-type :any}
     (reference/classify expected signature)))

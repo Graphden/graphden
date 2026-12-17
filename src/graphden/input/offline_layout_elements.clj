@@ -51,7 +51,7 @@
         analysis (:analysis (compile/analyze-stored frozen handler trusted))
         public (group-by (comp :address val) (get-in analysis [:public-input :routes]))
         accepts? (fn [id reader] (some #{reader} (:declaration-order (inheritance/declared-view frozen id))))
-        resolve (fn [[reader source]]
+        resolve-target (fn [[reader source]]
                   (let [[scope field] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])
                         [from donor] (scoped/replay-address uses [(:uses source) [(:slot-id writer)]])
                         address [[handler scope] field] supply [[handler from] donor]
@@ -81,7 +81,7 @@
                                                :target-path [(ids/slot-id constant :value)])
                                     (update :scope-path conj id))]
                                [row])})))
-        joins (mapv resolve observations)
+        joins (mapv resolve-target observations)
         [source & other-sources] (distinct (map :source joins))]
     (when (and source (empty? other-sources) (every? some? joins))
       (let [rows (vec (sort-by :id (mapcat :rows joins)))

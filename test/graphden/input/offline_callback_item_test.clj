@@ -43,9 +43,9 @@
                   :source-rows {writer original} :stored-fields {slot {:name "value"}}
                   :branch branch :versions {writer [version]} :members {input [{:position 4}]}
                   :rows {writer stored}}
-        reads (mapv (fn [use]
-                      {:reader {:item-id use}
-                       :fallback {:kind :writer :binding-id writer :fn-id owner :slot-id slot :uses [use]}})
+        reads (mapv (fn [usage]
+                      {:reader {:item-id usage}
+                       :fallback {:kind :writer :binding-id writer :fn-id owner :slot-id slot :uses [usage]}})
                     [first-use second-use])
         {:keys [context borrowed]} (#'maps/restore-writer-slots snapshot writer owner reads)]
     (is (= [{:origin writer
@@ -55,22 +55,22 @@
 
 
 (deftest only-an-isolated-empty-item-source-can-borrow-an-ancestor-writer
-  (let [[owner target use writer source field inherited] (repeatedly 7 random-uuid)
+  (let [[owner target usage writer source field inherited] (repeatedly 7 random-uuid)
         root {:id source :fn-id owner :scope-path [] :target-path [inherited]
               :expression-kind "value" :value-present true :value false}
-        edge {:id use :fn-id owner :scope-path [] :target-path [(random-uuid)]
+        edge {:id usage :fn-id owner :scope-path [] :target-path [(random-uuid)]
               :expression-kind "ref" :ref-fn-id target}
-        context (#'maps/index-rows {:graph {:fn-map {}} :list-uses {} :relocated {}} {source root use edge})
-        address [[use] [field]]
+        context (#'maps/index-rows {:graph {:fn-map {}} :list-uses {} :relocated {}} {source root usage edge})
+        address [[usage] [field]]
         fallback {:kind :writer :binding-id source :fn-id owner :uses [writer] :slot-id inherited}
         proposal (#'maps/writer-capture context writer owner address fallback)
-        accepted? (fn [view count original rows]
-                    (#'maps/isolated-item-copy? view writer owner {address count} address original rows))]
+        accepted? (fn [view total original rows]
+                    (#'maps/isolated-item-copy? view writer owner {address total} address original rows))]
     (is (accepted? context 1 fallback proposal))
     (is (not (accepted? context 2 fallback proposal)))
     (is (not (accepted? context 1 (assoc fallback :binding-id (random-uuid)) proposal)))
     (is (not (accepted? context 1 fallback [(assoc (first proposal) :projection-path [field])])))
-    (let [occupied {:id (random-uuid) :fn-id owner :scope-path [use] :target-path [field]
+    (let [occupied {:id (random-uuid) :fn-id owner :scope-path [usage] :target-path [field]
                     :expression-kind "value" :value-present true :value nil}
           view (#'maps/index-rows context (assoc (:rows context) (:id occupied) occupied))]
       (is (not (accepted? view 1 fallback proposal))))))
@@ -97,35 +97,35 @@
                   :list-uses {} :function-versions {owner [stamp]}}
                  {fragment link item-id row})
         reader {:fn-id owner :item-id item-id :item-owner owner :item-position 0 :slot-id slot :list-slot-id target}
-        read {:reader reader :fallback {:kind :writer :binding-id writer-id :fn-id owner}}]
+        input-read {:reader reader :fallback {:kind :writer :binding-id writer-id :fn-id owner}}]
     (with-redefs [bindings/collect-bindings (fn [_ _] [{:kind :seq :slot-id target :items [original]}])]
       (is (= [[fragment] [operand]] (#'maps/item-address context owner [] reader)))
       (is (nil? (#'maps/item-address (assoc-in context [:rows item-id :projection-path] [source-slot]) owner [] reader))))
-    (is (#'maps/read-existed? context 5 read))
-    (is (not (#'maps/read-existed? (assoc-in context [:item-history item-id 0 :change-revision] 6) 5 read)))
-    (is (not (#'maps/read-existed? (assoc-in context [:versions writer-id 0 :change-revision] 6) 5 read)))))
+    (is (#'maps/read-existed? context 5 input-read))
+    (is (not (#'maps/read-existed? (assoc-in context [:item-history item-id 0 :change-revision] 6) 5 input-read)))
+    (is (not (#'maps/read-existed? (assoc-in context [:versions writer-id 0 :change-revision] 6) 5 input-read)))))
 
 
 (deftest callback-selector-replaces-only-its-certified-forwarding-row
-  (let [[parent callback parser leaf edge reader use field carrier extra] (repeatedly 10 random-uuid)
-        path [edge reader use]
+  (let [[parent callback parser leaf edge reader usage field carrier extra] (repeatedly 10 random-uuid)
+        path [edge reader usage]
         input (migration/derived-id :json-request-field parser)
-        previous-id (migration/derived-id :json-request-reader parser [use] field)
-        selector-id (migration/derived-id :callback-envelope-lookup callback [reader use] [field])
-        inherited {:id previous-id :fn-id parser :scope-path [use] :target-path [field]
+        previous-id (migration/derived-id :json-request-reader parser [usage] field)
+        selector-id (migration/derived-id :callback-envelope-lookup callback [reader usage] [field])
+        inherited {:id previous-id :fn-id parser :scope-path [usage] :target-path [field]
                    :expression-kind "projection" :value-present false
                    :projection-scope-path [] :projection-path [input]}
-        selector {:id selector-id :fn-id callback :scope-path [reader use] :target-path [field]
+        selection {:id selector-id :fn-id callback :scope-path [reader usage] :target-path [field]
                   :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
         handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
                  :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
         constraint (callback-map/declaration edge parent carrier #{selector-id} {selector-id previous-id})
-        ctx {:bindings {edge handler previous-id inherited selector-id selector}
+        ctx {:bindings {edge handler previous-id inherited selector-id selection}
              :fns {callback {:constraint constraint}}}
         as-overlay (fn [row origin-use-path]
                      (assoc row :fn-id leaf :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path origin-use-path))
         original (as-overlay inherited [edge reader])
-        replacement (as-overlay selector [edge])
+        replacement (as-overlay selection [edge])
         both [original replacement]
         select-input #(callback-map/with-forwarding %1 [parent path] %2)]
     (is (= [replacement] (select-input ctx both)))
@@ -137,19 +137,19 @@
 
 
 (deftest stored-callback-selector-evaluates-before-host-invocation
-  (let [[parent callback edge use field carrier envelope] (repeatedly 7 random-uuid)
-        selector (#'maps/ordered-lookup callback envelope [[use] [field]] [:storage-query field]
+  (let [[parent callback edge usage field carrier envelope] (repeatedly 7 random-uuid)
+        selection (#'maps/ordered-lookup callback envelope [[usage] [field]] [:storage-query field]
                                         {:expression-kind "value" :value-present true :value nil})
-        id (:id (first selector))
-        fallback (:id (peek selector))
+        id (:id (first selection))
+        fallback (:id (peek selection))
         handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
                  :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
-        ctx {:bindings (into {edge handler} (map (juxt :id identity)) selector)
-             :fns {callback {:constraint (callback-map/declaration edge parent carrier (set (map :id selector)) {})}}
+        ctx {:bindings (into {edge handler} (map (juxt :id identity)) selection)
+             :fns {callback {:constraint (callback-map/declaration edge parent carrier (set (map :id selection)) {})}}
              :members {carrier [{:slot-id envelope}]}
              :fields {envelope {:name "arg"} field {:name "storage-query"}}}
-        reader (assoc (first selector) :origin-fn-id callback :origin-use-path [edge] :scope-path [])
-        scope [parent [edge use]]
+        reader (assoc (first selection) :origin-fn-id callback :origin-use-path [edge] :scope-path [])
+        scope [parent [edge usage]]
         expected [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
         native {:return :any :effects #{}}
         selected (callback-map/host-selector? ctx scope reader)]
@@ -159,7 +159,7 @@
     (is (= :graph-callable (:mode (callback-map/classify-reference false expected native))))
     (is (= :graph-callable
            (:mode (callback-map/classify-reference selected [:fn {:hsql :jsonb} :any #{} :unknown] native))))
-    (is (not (callback-map/host-selector? ctx [parent [use]] reader)))
+    (is (not (callback-map/host-selector? ctx [parent [usage]] reader)))
     (is (not (callback-map/host-selector? (assoc-in ctx [:bindings fallback :value] false) scope reader)))
     (let [preferred (migration/derived-id :callback-envelope-operand id :preferred)
           secondary (migration/derived-id :callback-envelope-operand id :secondary)
@@ -175,8 +175,8 @@
       (is (= {:host? false :scoped-fallback? true} (callback-map/selector-lookup projected scope reader)))
       (is (= {:host? false :scoped-fallback? true}
              (callback-map/selector-lookup (assoc-in projected [:bindings secondary :value] :m) scope reader)))
-      (is (nil? (callback-map/selector-lookup (assoc-in projected [:bindings fallback :scope-path] [use]) scope reader))))
-    (is (not (callback-map/host-selector? (update-in ctx [:bindings] dissoc id) scope reader)))))
+      (is (nil? (callback-map/selector-lookup (assoc-in projected [:bindings fallback :scope-path] [usage]) scope reader))))
+    (is (not (callback-map/host-selector? (update ctx :bindings dissoc id) scope reader)))))
 
 
 (deftest callback-selector-covers-an-action-result-reader-of-its-own-ancestor
@@ -189,23 +189,23 @@
         id (migration/derived-id :callback-envelope-lookup callback [step] [field])
         projection {:id old :fn-id action :scope-path [step] :target-path [field] :value-present false
                     :expression-kind "projection" :projection-scope-path [] :projection-path [result]}
-        selector {:id id :fn-id callback :scope-path [step] :target-path [field] :value-present false
+        selection {:id id :fn-id callback :scope-path [step] :target-path [field] :value-present false
                   :expression-kind "ref" :ref-fn-id callback-map/selector-id}
         handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
                  :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
-        ctx {:bindings {edge handler old projection id selector}
+        ctx {:bindings {edge handler old projection id selection}
              :fns {action {:parent-ids []}
                    callback {:parent-ids [action]
                              :constraint (callback-map/declaration edge parent carrier #{id} {id old})}}}
         overlay (fn [row] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path [edge]))
         original (overlay projection)
-        replacement (overlay selector)
+        replacement (overlay selection)
         both [original replacement]
-        structural #(callback-map/effective-action-rows % callback [projection] [selector])]
-    (is (= [selector] (structural ctx)))
-    (is (= [projection selector] (structural (update-in ctx [:bindings] dissoc edge))))
-    (is (= [projection selector] (structural (assoc-in ctx [:bindings old :required] true))))
-    (is (= [projection selector selector] (callback-map/effective-action-rows ctx callback [projection] [selector selector])))
+        structural #(callback-map/effective-action-rows % callback [projection] [selection])]
+    (is (= [selection] (structural ctx)))
+    (is (= [projection selection] (structural (update ctx :bindings dissoc edge))))
+    (is (= [projection selection] (structural (assoc-in ctx [:bindings old :required] true))))
+    (is (= [projection selection selection] (callback-map/effective-action-rows ctx callback [projection] [selection selection])))
     (is (= [replacement] (callback-map/with-forwarding ctx [parent path] both)))
     (is (= [original] (callback-map/with-forwarding ctx [parent path] [original])))
     (is (= both (callback-map/with-forwarding (assoc-in ctx [:fns callback :parent-ids] []) [parent path] both)))
@@ -213,23 +213,23 @@
 
 
 (deftest a-late-form-reader-is-added-to-the-matching-callback-versions
-  (let [[parent callback edge step carrier field selector prior-selector prior-projection] (repeatedly 9 random-uuid)
+  (let [[parent callback edge step carrier field selection prior-selector prior-projection] (repeatedly 9 random-uuid)
         parser (ids/fn-id "web.crud" :parse-ns-from-form)
         old (migration/derived-id :form-data-reader parser [step] field)
         row {:id old :fn-id parser :scope-path [step] :target-path [field] :value-present false
              :expression-kind "projection" :projection-scope-path [] :projection-path [(ids/slot-id parser :form-data)]}
-        lookup {:id selector :fn-id callback :scope-path [step] :target-path [field]
+        lookup {:id selection :fn-id callback :scope-path [step] :target-path [field]
                 :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
-        locals #{selector prior-selector}
+        locals #{selection prior-selector}
         constraint (callback-map/declaration edge parent carrier locals {prior-selector prior-projection})
-        expected (callback-map/declaration edge parent carrier locals {prior-selector prior-projection selector old})
+        expected (callback-map/declaration edge parent carrier locals {prior-selector prior-projection selection old})
         changes {:fn [{:id callback :constraint constraint}]
                  :fn-version [{:id (random-uuid) :fn-id callback :constraint constraint}]}
         plan {:changes changes :additions {:input-binding [lookup row]}}]
     (with-redefs-fn {#'maps/source-context (fn [_ _] {})
                      #'maps/late-form-selection (fn [_ forms candidate]
-                                                  (when (and (forms old) (= selector (:id candidate)))
-                                                    [selector old]))}
+                                                  (when (and (forms old) (= selection (:id candidate)))
+                                                    [selection old]))}
       (fn []
         (let [result (maps/replay-form-forwarding {} {:additions {:input-binding [lookup]}} plan)]
           (is (= expected (get-in result [:changes :fn 0 :constraint])))

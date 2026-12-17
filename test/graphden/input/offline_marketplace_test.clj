@@ -9,11 +9,11 @@
 
 
 (deftest package-captures-must-reach-the-same-physical-input
-  (let [[reader callback alias field other] (repeatedly 5 random-uuid)
-        links {reader callback callback alias alias field}]
+  (let [[reader callback input-alias field other] (repeatedly 5 random-uuid)
+        links {reader callback callback input-alias input-alias field}]
     (is (#'market/connected? links reader field))
     (is (not (#'market/connected? links reader other)))
-    (is (not (#'market/connected? (assoc links alias reader) reader field)))
+    (is (not (#'market/connected? (assoc links input-alias reader) reader field)))
     (is (not (#'market/connected? (dissoc links callback) reader field)))))
 
 

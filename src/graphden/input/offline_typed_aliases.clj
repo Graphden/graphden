@@ -82,9 +82,9 @@
 
 
 (defn- install
-  [plan {:keys [row drop move] :as proof}]
+  [plan {:keys [row move] removals :drop :as proof}]
   (let [project (partial project-local proof)]
-    (-> (reduce public/relocate (shared/prune plan drop) move)
+    (-> (reduce public/relocate (shared/prune plan removals) move)
         (update-in [:additions :input-binding] changes/revise :id (:id row) project)
         (update-in [:additions :input-binding-version] changes/revise :input-binding-id (:id row) project))))
 
@@ -135,9 +135,9 @@
             current (ordinary/index-target (after cut) {})
             storage (assoc current :bindings (:by-id current))]
         (doseq [id active]
-          (let [{:keys [label row callers drop move]} (proposals id)]
+          (let [{:keys [label row callers move] removals :drop} (proposals id)]
             (prove! (= (proposals id) (original #(proposal prior (graph cut) id))))
-            (prove! (not-any? (comp (:by-id current) :id) drop))
+            (prove! (not-any? (comp (:by-id current) :id) removals))
             (doseq [r (cons row (map second move))]
               (inputs/validate-row! storage (get-in current [:by-id (:id r)])))
             (check! current trusted id label)

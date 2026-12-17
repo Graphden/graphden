@@ -46,7 +46,7 @@
         scope (into prefix via)
         port (mounted/forwarded (paths/project page limit [via target]))
         [_ _ _ _ forwarding] (one (callback/entries (get-in idx [:fns handler])))
-        selectors (for [[selector dest] forwarding :when (= dest (:id nested))] (get-in idx [:by-id selector]))]
+        selectors (for [[selection dest] forwarding :when (= dest (:id nested))] (get-in idx [:by-id selection]))]
     (prove! (and (= 3 (count projections)) (= page (get-in idx [:by-id (peek prefix) :ref-fn-id]))
                  (= scope (:scope-path nested) (:scope-path window))
                  (every? #(callback/exact-projection-fallback? [] [(paths/slot idx recent "limit")] %) [cap nested])

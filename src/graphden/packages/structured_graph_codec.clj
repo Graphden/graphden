@@ -79,9 +79,9 @@
   (let [{:keys [description parent-ids return-type-fn-id lambda-params expects-effects branch-local?]} (fns owner)
         ref (qualified-name ctx owner)
         input (into {} (map (fn [{:keys [name] :as field}]
-                              (let [use (uses [(:id field)])]
+                              (let [usage (uses [(:id field)])]
                                 [name (cond-> (select-keys field [:type :description :required])
-                                        (seq (:type-names use)) (assoc :type (get-in use [:field :type])))]))) (:fields contract))]
+                                        (seq (:type-names usage)) (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
     (when-not (and (= 1 (count parent-ids))
                    (not-any? some? (vals (apply dissoc (fns owner) declaration-keys)))
                    (not-any? #(contains? % :default) (tree-seq :fields :fields contract)))
@@ -120,17 +120,17 @@
 (defn- list-use
   [{:keys [owner contract fields] :as ctx} {:keys [id target-path ref-fn-id] :as edge} origin]
   (let [{:keys [owner-id builder-id binding-id target-id return-id list-type append-only? nominal-element? element-id]} origin
-        declaration (descriptor/node-at contract target-path)]
+        local-declaration (descriptor/node-at contract target-path)]
     (when-not (and append-only? (not (types/contains-secret? list-type))
                    (not (types/contains-hide-result-marker? list-type)) (= owner owner-id) (= ref-fn-id builder-id)
                    (= [target-id] target-path) (= id binding-id (ids/binding-id owner target-id))
-                   (= return-id (:type-id declaration)))
+                   (= return-id (:type-id local-declaration)))
       (reject! :unsupported-export-list))
     ;; Evaluate disclosure on the resolved type. Materialization needs
     ;; the named element to preserve the installed operand type ID.
     (let [nominal (when nominal-element?
                     (when-not (and (nil? (get-in ctx [:fns element-id :input-type-fn-id]))
-                                   (or (= :sequence (:type declaration)) (= list-type (:type declaration))))
+                                   (or (= :sequence (:type local-declaration)) (= list-type (:type local-declaration))))
                       (reject! :unsupported-export-list))
                     (qualified-name ctx element-id))
           type-names (if nominal {nominal element-id} {})
@@ -273,7 +273,7 @@
         refs (into refs (mapcat :refs) (vals uses))
         bind (reduce (fn [result row]
                        (assoc-in result (field-path contract (:target-path row)) (local-value ctx row))) {} local)
-        bind (reduce-kv (fn [result path use] (assoc-in result (field-path contract path) (:form use))) bind uses)
+        bind (reduce-kv (fn [result path usage] (assoc-in result (field-path contract path) (:form usage))) bind uses)
         pins (projection-types ctx local)
         types (into {} (map (juxt :type identity)) (vals pins))
         definition (cond-> (assoc (declaration ctx uses) :bind (scoped/emit-bindings bind routes refs))
@@ -312,8 +312,8 @@
   "Each bounded view must independently verify its full closure. A shared
    dependency has one declaration in the final graph, even across batches."
   [catalog views]
-  (let [add (fn [seen {:keys [namespace name] :as body}]
-              (let [key [namespace name]]
+  (let [add (fn [seen {:keys [name] ns-label :namespace :as body}]
+              (let [key [ns-label name]]
                 (when-let [prior (get seen key)]
                   (when-not (migration/same-edn? prior body)
                     (reject! :stock-body-mismatch)))

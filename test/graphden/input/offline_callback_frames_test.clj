@@ -27,9 +27,9 @@
         stamp (zipmap (concat (keys (:fn-map graph)) (vals (ids/primitive-fn-ids))) (repeat 1))
         proof #(get (frames/evidence graph owner %1 (delay %2) {writer 2}) writer)
         tamper (fn [key value]
-                 (update index :reads #(into #{} (map (fn [read]
-                                                        (if (= nested (peek (get-in read [:origin :edge])))
-                                                          (assoc-in read key value) read))) %)))]
+                 (update index :reads #(into #{} (map (fn [input-read]
+                                                        (if (= nested (peek (get-in input-read [:origin :edge])))
+                                                          (assoc-in input-read key value) input-read))) %)))]
     (is (:complete? index))
     (is (= #{writer nested} (set (map peek (proof index stamp)))))
     (is (nil? (proof (tamper [:reader :slot-id] (ids/slot-id (id :invoke-inner) :request)) stamp)))

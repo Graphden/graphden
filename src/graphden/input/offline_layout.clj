@@ -249,14 +249,14 @@
                 (filter #(and (empty? (:scope-path %))
                               (or (empty? (:target-path %)) (= slot (first (:target-path %))))) node))
         [emitted & competitors] (ports bindings field)
-        read-row (fn [selector native]
-                   (let [{:keys [fn-id slot-id] :as reader} (readers selector)
+        read-row (fn [selection native]
+                   (let [{:keys [fn-id slot-id] :as reader} (readers selection)
                          [scope path] (scoped/replay-address uses [(:uses reader) [slot-id]])
                          node (node-at declaration supplier scope)
-                         [alias & duplicates] (ports (:local node) native)]
-                     (when (and alias (empty? duplicates)
-                                (= ["projection" [] [slot-id] [native]] (mapv alias [:expression-kind :projection-scope-path :projection-path :target-path]))
-                                (not-any? alias [:type-override-fn-id :resolver-fn-id :terminal :value-present])
+                         [input-alias & duplicates] (ports (:local node) native)]
+                     (when (and input-alias (empty? duplicates)
+                                (= ["projection" [] [slot-id] [native]] (mapv input-alias [:expression-kind :projection-scope-path :projection-path :target-path]))
+                                (not-any? input-alias [:type-override-fn-id :resolver-fn-id :terminal :value-present])
                                 (some #{fn-id} (:declaration-order node))
                                 (some #(= slot-id (:id %)) (get-in node [:contract :fields]))
                                 (empty? (ports (:local node) slot-id)))
@@ -441,9 +441,9 @@
         (when (revisions/same-readers? history owner writer sites selector-readers)
           (let [items (into #{} (comp (filter :list-append) (map :id)) (:binding source))
                 uses (scoped/list-uses source (:by-id indexed) items branch)
-                build #(dispatch-claim % owner writer sites uses trusted)
-                claim (build indexed)]
-            (when (and claim (all-targets? owner target indexed stamp #(= claim (build %))))
+                local-build #(dispatch-claim % owner writer sites uses trusted)
+                claim (local-build indexed)]
+            (when (and claim (all-targets? owner target indexed stamp #(= claim (local-build %))))
               (ordinary/install-group
                 source plan [(assoc claim :stamp stamp)]
                 (fn [after]
@@ -536,26 +536,26 @@
        (if trusted
          (let [selected (checked-plan parsed #(selector-plan source parsed history target indexed trusted))
                actual (migration/target-snapshot (select-keys source kinds)
-                                                 (update-vals (select-keys selected [:changes :additions]) #(select-keys % kinds)))]
-           (let [index (target-index actual)
-                 guarded (checked-plan selected #(parser-success-plan source selected history actual index trusted))]
-             (if prepared
-               (let [current (migration/target-snapshot (select-keys source kinds)
-                                                        (update-vals (select-keys guarded [:changes :additions]) #(select-keys % kinds)))
-                     current-index (target-index current)
-                     with-groups (checked-plan guarded #(group-domains/replay source guarded current current-index trusted all-targets?))
-                     typed (checked-plan with-groups #(layout-domains/replay source with-groups current current-index trusted prepared all-targets?))
-                     restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))
-                     methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))
-                     pages (checked-plan methods #(rendered-page/replay source methods history trusted))
-                     preview (form-captures/replay-reference-group source pages history trusted
-                                                                   (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})
-                     confirmed (checked-plan preview #(preview-request/replay source preview history trusted))
-                     gallery (checked-plan confirmed #(preview-cards/replay source confirmed history trusted))
-                     outcome (checked-plan gallery #(execution-inputs/replay-preview-row-return source gallery trusted prepared))]
-                 (form-captures/replay-reference-group source outcome history trusted
-                                                       (ids/fn-id "app.execution" :_partial-service-popover-body)
-                                                       #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
-               guarded)))
+                                                 (update-vals (select-keys selected [:changes :additions]) #(select-keys % kinds)))
+               index (target-index actual)
+               guarded (checked-plan selected #(parser-success-plan source selected history actual index trusted))]
+           (if prepared
+             (let [current (migration/target-snapshot (select-keys source kinds)
+                                                      (update-vals (select-keys guarded [:changes :additions]) #(select-keys % kinds)))
+                   current-index (target-index current)
+                   with-groups (checked-plan guarded #(group-domains/replay source guarded current current-index trusted all-targets?))
+                   typed (checked-plan with-groups #(layout-domains/replay source with-groups current current-index trusted prepared all-targets?))
+                   restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))
+                   method-entries (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))
+                   pages (checked-plan method-entries #(rendered-page/replay source method-entries history trusted))
+                   preview (form-captures/replay-reference-group source pages history trusted
+                                                                 (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})
+                   confirmed (checked-plan preview #(preview-request/replay source preview history trusted))
+                   gallery (checked-plan confirmed #(preview-cards/replay source confirmed history trusted))
+                   outcome (checked-plan gallery #(execution-inputs/replay-preview-row-return source gallery trusted prepared))]
+               (form-captures/replay-reference-group source outcome history trusted
+                                                     (ids/fn-id "app.execution" :_partial-service-popover-body)
+                                                     #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
+             guarded))
          parsed))
      plan)))

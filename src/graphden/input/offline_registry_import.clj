@@ -193,8 +193,8 @@
 (defn- native-signature?
   [trusted id fields]
   (let [{:keys [signature impl]} (trusted id)
-        definitions [:list [:map :keyword :any]]
-        args (select-keys {:branch-id :uuid :fn-defs definitions :source-fn-defs definitions} fields)
+        local-definitions [:list [:map :keyword :any]]
+        args (select-keys {:branch-id :uuid :fn-defs local-definitions :source-fn-defs local-definitions} fields)
         abi (into {} (map (fn [field]
                             [field {:field-id (ids/slot-id id field) :required true
                                     :type-id (ids/primitive-fn-id (if (= field :branch-id) :uuid :sequence))}]))

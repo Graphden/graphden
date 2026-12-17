@@ -20,7 +20,7 @@
 
 
 (defn- sort-reader
-  [idx writer {:keys [target-path scope-path] :as read}]
+  [idx writer {:keys [target-path scope-path] :as input-read}]
   (if (= target-path [field])
     (let [[pos] (keep-indexed #(when (= key-edge %2) %1) scope-path)]
       (paths/prove! (and (pos-int? pos) (= 1 (count (filter #{key-edge} scope-path)))
@@ -28,8 +28,8 @@
       ;; Project to the declaring sort input. The original callback reads it
       ;; across the frame boundary through the same physical field.
       (let [path (subvec scope-path 0 pos)]
-        (assoc read :scope-path path :id (migration/derived-id :archived-ordinary-lexical-reader writer path target-path))))
-    read))
+        (assoc input-read :scope-path path :id (migration/derived-id :archived-ordinary-lexical-reader writer path target-path))))
+    input-read))
 
 
 (defn- checked?
@@ -57,12 +57,12 @@
                 :functions (group-by :fn-id (:fn-version source))}
         relay (ordinary/empty-port idx (graph latest) stamps port)
         trace (partial ordinary/stable-list-readers idx)
-        claims (ordinary/inherited-capture-claims source idx history trace writers)]
+        writer-claims (ordinary/inherited-capture-claims source idx history trace writers)]
     (paths/prove! (and relay (= field (:slot-id port)) (nil? (:override relay))
                        (= #{(branch :_partial-branch-popover-current-name) (branch :_list-branches-rows)}
                           (set (map :ref-fn-id writers)))
-                       (= 2 (count writers)) (= #{"branches" "current-name"} (set (map :name claims)))
-                       (every? #(empty? (:heirs %)) claims)
+                       (= 2 (count writers)) (= #{"branches" "current-name"} (set (map :name writer-claims)))
+                       (every? #(empty? (:heirs %)) writer-claims)
                        (every? (fn [cut]
                                  (let [g (graph cut)]
                                    (and (= (:id port) (get-in g [:binding-by-fn-slot [sorter field] :id]))
@@ -70,7 +70,7 @@
                                         (empty? (get-in g [:children-by-fn sorter])))))
                                (subseq cuts >= (births owner)))))
     (conj (mapv (fn [{:keys [writer] :as claim}]
-                  (update claim :reads #(mapv (partial sort-reader idx writer) %))) claims) relay)))
+                  (update claim :reads #(mapv (partial sort-reader idx writer) %))) writer-claims) relay)))
 
 
 (defn replay

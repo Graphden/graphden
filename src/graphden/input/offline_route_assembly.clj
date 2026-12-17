@@ -109,7 +109,7 @@
             lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
             branch (get-in source [:branch 0 :id])
             uses (scoped/list-uses source emitted lists branch)]
-        (loop [current plan, indexed (context-index target), [spec & rest] specs]
+        (loop [current plan, indexed (context-index target), [spec & remaining] specs]
           (if spec
             (let [proof (positional/positional-receipt source history graph branch uses spec)
                   rows (when proof
@@ -120,7 +120,7 @@
                   updated (if (seq rows) (positional/install-projections current target rows [(:stamp proof)]) current)]
               (recur updated
                      (if (= current updated) indexed (update-in indexed [:bindings (:fn-id spec)] into rows))
-                     rest))
+                     remaining))
             current)))
       plan)
     plan))
@@ -159,9 +159,9 @@
 
 (defn- default-response-claim
   [source history graph indexed emitted [preset body field]]
-  (let [namespace "web.reitit.text"
-        owner (ids/fn-id namespace preset)
-        target (ids/fn-id namespace body)
+  (let [ns-label "web.reitit.text"
+        owner (ids/fn-id ns-label preset)
+        target (ids/fn-id ns-label body)
         outer (ids/fn-id "web.reitit" :ring-handler)
         default-binding (ids/binding-id router (ids/slot-id outer :default-handler))
         native (ids/fn-id "web.reitit" :ring-create-default-handler)
@@ -208,7 +208,7 @@
           emitted (into {} (map (juxt :id identity)) (:input-binding target))
           claims (mapv (partial default-response-claim source history graph indexed emitted) default-responses)]
       (if (every? some? claims)
-        (let [candidate (reduce (fn [plan {:keys [member alias stamp]}]
+        (let [candidate (reduce (fn [plan {:keys [member stamp] input-alias :alias}]
                                   (let [version (when member
                                                   (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision
                                                                                    :created-at :author-id :author-label]) member)
@@ -217,7 +217,7 @@
                                     (cond-> plan
                                       member (update-in [:additions :fn-slot] conj member)
                                       version (update-in [:additions :fn-slot-version] conj version)
-                                      alias (positional/install-projections target [alias] [stamp]))))
+                                      input-alias (positional/install-projections target [input-alias] [stamp]))))
                                 plan claims)
               checked (context-index (migration/target-snapshot source candidate))]
           (try
@@ -237,41 +237,41 @@
 
 
 (defn- mount-writer
-  [source history router owner router-parent]
+  [source history local-router owner router-parent]
   (when-let [graph (when (:graph history) ((:graph history) (:latest history)))]
     (let [field (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes)
-          writer (get-in graph [:binding-by-fn-slot [router field]])
-          members (when writer (reference-readers graph router writer))
+          writer (get-in graph [:binding-by-fn-slot [local-router field]])
+          members (when writer (reference-readers graph local-router writer))
           [reader & others] members
           scope (:uses reader)
           leaf (:slot-id reader)
           stamp (ordinary/archived-writer-stamp (immutable-writer-stamps source) writer)]
       (when (and stamp (= owner (:ref-fn-id writer))
-                 (= [router-parent] (get-in graph [:fn-map router :parent-ids]))
+                 (= [router-parent] (get-in graph [:fn-map local-router :parent-ids]))
                  (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
                  reader (empty? others) (empty? (:callbacks reader)) (nil? (:item-id reader))
                  (seq scope) (= (ids/fn-id "web.reitit" :_router-non-nil-routes) (:fn-id reader))
                  (= (ids/slot-id (:fn-id reader) :routes) leaf)
-                 (revisions/same-readers? history router writer members reference-readers))
+                 (revisions/same-readers? history local-router writer members reference-readers))
         {:writer writer :stamp stamp :scope scope :leaf leaf}))))
 
 
 (defn- replay-one-route-mount
-  [source plan history trusted [router root router-parent]]
-  (if-let [{:keys [writer stamp scope leaf]} (mount-writer source history router root router-parent)]
+  [source plan history trusted [local-router root router-parent]]
+  (if-let [{:keys [writer stamp scope leaf]} (mount-writer source history local-router root router-parent)]
     (let [{writer-id :id field :slot-id} writer
           target (migration/target-snapshot source plan)
           indexed (context-index target)
-          rows (get-in indexed [:bindings router])
+          rows (get-in indexed [:bindings local-router])
           existing (some #(when (= writer-id (:id %)) %) rows)
-          input (get-in indexed [:fns router :input-type-fn-id])
+          input (get-in indexed [:fns local-router :input-type-fn-id])
           members (get-in indexed [:members input])]
       (if (and (uuid? input) (contains? (:fns indexed) input)
-               (= [router [] [field] "ref" root]
+               (= [local-router [] [field] "ref" root]
                   (mapv existing [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
                (not-any? #(= field (:slot-id %)) members))
         (let [projection {:id (migration/derived-id :archived-route-mount-reader writer-id)
-                          :fn-id router :scope-path scope :target-path [leaf] :expression-kind "projection"
+                          :fn-id local-router :scope-path scope :target-path [leaf] :expression-kind "projection"
                           :value-present false :projection-scope-path [] :projection-path [field]}
               declared (append-member plan target input field stamp :archived-route-mount-member-version)
               candidate (positional/install-projections declared target [projection] [stamp])]
@@ -281,10 +281,10 @@
               (let [member (peek (get-in candidate [:additions :fn-slot]))
                     region (-> indexed
                                (update-in [:members input] into [member])
-                               (assoc-in [:bindings router] (conj (filterv #(not= writer-id (:id %)) rows) projection)))
-                    result (compile/compile-stored (view/collect-frozen router region) router trusted)
+                               (assoc-in [:bindings local-router] (conj (filterv #(not= writer-id (:id %)) rows) projection)))
+                    result (compile/compile-stored (view/collect-frozen local-router region) local-router trusted)
                     public (get-in result [:analysis :public-input :routes [:routes]])]
-                (if (= [:input-field true [[router []] [field]]]
+                (if (= [:input-field true [[local-router []] [field]]]
                        ((juxt :kind :whole-bindable? :address) public))
                   (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
                                                              (not (and (= :cross-reference-input code) (= writer-id id)))) %))
@@ -314,13 +314,13 @@
         readers (reference-readers graph owner writer)
         [reader & others] readers
         [call & other-uses] (:uses reader)
-        [allocation & other-allocations] (:callbacks reader)
+        [local-allocation & other-allocations] (:callbacks reader)
         callback-port (ids/slot-id (ids/fn-id "core.collections" :update-in) :f)]
     (when (and stamp (= [merge-in] (get-in graph [:fn-map owner :parent-ids]))
                (= target (:ref-fn-id writer))
                (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
                reader (empty? others) call (empty? other-uses) (empty? other-allocations)
-               (= [owner callback-port merger call] allocation)
+               (= [owner callback-port merger call] local-allocation)
                (= call (ids/binding-id merge-in callback-port))
                (= [merger port] ((juxt :fn-id :slot-id) reader))
                (uuid? (:item-id reader))

@@ -59,9 +59,9 @@
   (let [cells (filter (comp ::declaration val) (:scopes plan))
         groups (vals (group-by (comp :target-id val) cells))]
     (doseq [[[_ first-use] & others] groups
-            [scope use] others]
-      (when-not (and (identical? (::declaration first-use) (::declaration use))
-                     (identical? (:impl first-use) (:impl use)))
+            [scope usage] others]
+      (when-not (and (identical? (::declaration first-use) (::declaration usage))
+                     (identical? (:impl first-use) (:impl usage)))
         (throw (ex-info "Inconsistent native cell declaration"
                         {:type :input/compile-rejected :code :conflicting-cell-declaration :scope scope}))))
     (reduce (fn [out uses]

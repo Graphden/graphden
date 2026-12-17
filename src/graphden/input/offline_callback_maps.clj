@@ -1,5 +1,6 @@
 (ns graphden.input.offline-callback-maps
   "Recover the ordered dictionary reads in original multi-argument route callbacks."
+  (:refer-clojure :exclude [selector])
   (:require
     [clojure.set :as set]
     [graphden.executor.compile.bindings :as bindings]
@@ -24,10 +25,10 @@
 
 
 (defn- observed
-  [graph owner writer abi keys]
+  [graph owner writer abi field-keys]
   (let [{:keys [id slot-id ref-fn-id]} (:row abi)
         edge [owner slot-id ref-fn-id id]
-        values (into {} (map #(vector % {:kind :supplied :envelope-key %})) keys)
+        values (into {} (map #(vector % {:kind :supplied :envelope-key %})) field-keys)
         {:keys [complete? callback-map-probes reads]} (routes/callback-map-origin-index graph owner writer abi values)]
     (when (and complete? (= 1 callback-map-probes))
       (into {} (map (fn [[reader events]] [reader (into #{} (map :origin) events)]))
@@ -56,15 +57,15 @@
         exposed (if (::routes/cleanup? abi) (filter #(declared (:name %)) readers) readers)
         named (into declared (keep :name) exposed)
         physical (into (set (keys (:positional abi))) (map :slot-id) exposed)
-        keys (into named physical)
+        field-keys (into named physical)
         same-readers? #(and (map? %) (= readers (set (clojure.core/keys %))))]
-    (when (and (seq readers) (every? #(same-readers? (sample %)) [keys named physical]))
+    (when (and (seq readers) (every? #(same-readers? (sample %)) [field-keys named physical]))
       (when-let [samples (reduce (fn [proven key]
                                    (let [events (sample #{key})]
                                      (if (same-readers? events)
                                        (assoc proven key events)
-                                       (reduced nil)))) {} keys)]
-        (let [all (sample keys)
+                                       (reduced nil)))) {} field-keys)]
+        (let [all (sample field-keys)
               domains (key-domains absent samples)
               reads (into []
                           (map (fn [[reader origins]]
@@ -122,8 +123,8 @@
                   (let [prefix (subvec scope 0 length)
                         relative (subvec scope length)
                         frame (frame-at context owner prefix)
-                        ancestors (lookups/inheritance-chain* frame graph)]
-                    (for [ancestor ancestors
+                        ancestor-ids (lookups/inheritance-chain* frame graph)]
+                    (for [ancestor ancestor-ids
                           binding (by-port [ancestor relative field])
                           :when (some? (:expression-kind binding))]
                       [prefix binding]))))
@@ -237,10 +238,10 @@
 (defn- plain-dictionary-projections
   [context writer owner envelope reads]
   (let [raw (filter :keys reads)
-        rows (mapv (fn [{:keys [reader keys fallback]}]
+        rows (mapv (fn [{:keys [reader fallback] field-keys :keys}]
                      (when-let [address (some->> (reader-address context writer owner reader) (open-address context owner))]
                        (when-let [default (dictionary-fallback context writer owner address fallback)]
-                         (ordered-lookup owner envelope address keys default))))
+                         (ordered-lookup owner envelope address field-keys default))))
                    raw)]
     (when (and (seq rows) (every? seq rows))
       (let [combined (into [] cat rows)]
@@ -367,9 +368,9 @@
 
 (defn- forwarded-dictionary-projections
   [context writer owner envelope reads & [group-handler]]
-  (let [claims (mapv (fn [{:keys [reader keys fallback]}]
+  (let [claims (mapv (fn [{:keys [reader fallback] field-keys :keys}]
                        (when-let [physical (reader-address context writer owner reader)]
-                         (if keys
+                         (if field-keys
                            (when-let [trace (forwarding-path context owner physical)]
                              (let [original fallback
                                    fallback (dictionary-fallback context writer owner physical original)]
@@ -377,7 +378,7 @@
                                  (when (or (nil? (:writer trace))
                                            (and (= (:writer trace) (:binding-id original))
                                                 (= (select-keys trace [:address :writer]) (:logical-fallback claim))))
-                                   (assoc (merge trace claim) :physical physical :keys keys :fallback fallback)))))
+                                   (assoc (merge trace claim) :physical physical :keys field-keys :fallback fallback)))))
                            (when-let [trace (writer-trace context owner physical)]
                              {:protected (:visited trace)}))))
                      reads)
@@ -396,13 +397,13 @@
 
 (defn- item-dictionary-projections
   [context writer owner envelope reads]
-  (let [claims (mapv (fn [{:keys [reader keys fallback]}]
+  (let [claims (mapv (fn [{:keys [reader fallback] field-keys :keys}]
                        (let [physical (reader-address context writer owner reader)
                              address (some->> physical (open-address context owner))
-                             reaches (when (and physical (nil? keys))
+                             reaches (when (and physical (nil? field-keys))
                                        (:address (existing-origin context owner physical)))]
-                         {:address address :reaches reaches :keys keys :item? (some? (:item-id reader))
-                          :fallback (when (and keys address)
+                         {:address address :reaches reaches :keys field-keys :item? (some? (:item-id reader))
+                          :fallback (when (and field-keys address)
                                       (dictionary-fallback context writer owner address fallback))}))
                      reads)
         raw (filter :keys claims)
@@ -476,7 +477,7 @@
 
 
 (defn- isolated-item-copy?
-  [context writer owner frequencies address fallback copies]
+  [context writer owner counts address fallback copies]
   (let [source (original-writer-address context writer owner fallback)
         [scope _] address
         [parent _] source
@@ -485,7 +486,7 @@
          (< (count parent) (count scope)) (= parent (subvec scope 0 (count parent)))
          (= {:address address} (existing-origin context owner address))
          (= (:binding-id fallback) (:writer (existing-origin context owner source)))
-         (= 1 (get frequencies address)) (nil? (get-in context [:rows (:id copy)]))
+         (= 1 (get counts address)) (nil? (get-in context [:rows (:id copy)]))
          (= copy (copy-capture owner address source)))))
 
 
@@ -588,16 +589,16 @@
 
 
 (defn- compact-selector
-  [{:keys [view operand-versions source-ids]} target receipt stamp selector]
-  (when-let [encoded (callback-storage/encode-selector view target receipt selector)]
-    (let [ids (mapv #(callback-storage/operand-id (:id selector) %) callback-storage/ports)
+  [{:keys [view operand-versions source-ids]} target receipt stamp selection]
+  (when-let [encoded (callback-storage/encode-selector view target receipt selection)]
+    (let [ids (mapv #(callback-storage/operand-id (:id selection) %) callback-storage/ports)
           same-birth? (fn [id]
                         (let [[version & later] (operand-versions id)
                               expected (copy-version :input-binding :input-binding-id
                                                      (get-in view [:bindings id]) stamp)]
                           (and (empty? later) (= expected version)
                                (not (source-ids id)) (not (source-ids (:id version))))))]
-      (when (and (same-birth? (:id selector)) (every? same-birth? ids))
+      (when (and (same-birth? (:id selection)) (every? same-birth? ids))
         {:encoded encoded :operands ids}))))
 
 
@@ -684,10 +685,10 @@
 (defn- selector-additions
   [{:keys [functions selector-declaration]}]
   (when-not (functions selector)
-    (let [namespace (:namespace selector-declaration)
+    (let [ns-label (:namespace selector-declaration)
           definition (assoc selector-declaration :name :_callback-envelope-value)
           records (group-by :kind (parse/base-declaration-records definition (:args definition) {}))
-          ns-id (:namespace-id (functions (ids/fn-id namespace :get)))
+          ns-id (:namespace-id (functions (ids/fn-id ns-label :get)))
           descriptor (migration/input-type-record {:id selector})
           callable (-> (:fn records) first (dissoc :kind)
                        (assoc :namespace-id ns-id :input-type-fn-id (:id descriptor)))]
@@ -903,7 +904,7 @@
 
 
 (defn- usage-selection
-  [{:keys [rows] :as context} writer owner envelope {:keys [reader keys fallback]}]
+  [{:keys [rows] :as context} writer owner envelope {:keys [reader fallback] field-keys :keys}]
   (let [physical (reader-address context writer owner reader)
         {:keys [steps address] occupied :writer} (forwarding-path context owner physical)
         [[scope path :as local] projection] (peek steps)
@@ -912,13 +913,13 @@
     ;; Both aliases share a lexical fallback, but the UUID wins on only
     ;; one side. Select at the final forwarding edge before they converge.
     (when (and (not occupied) projection (= path [(:slot-id reader)])
-               (= #{:target-fn-id (:slot-id reader)} (set keys))
+               (= #{:target-fn-id (:slot-id reader)} (set field-keys))
                (= (ids/fn-id "app.secrets" :_delete-secret-usages) (:fn-id fallback))
                (callback-map/branch-reader? original)
                (= source (callback-map/forwarding-source original))
                (= scope (into prefix (:scope-path original))))
       (when-let [value (read-fallback context writer owner fallback)]
-        (let [choice (ordered-lookup owner envelope local keys
+        (let [choice (ordered-lookup owner envelope local field-keys
                                      {:expression-kind "projection" :value-present false
                                       :projection-scope-path prefix :projection-path source})]
           {:rows choice :forwarded {(:id (first choice)) projection}
@@ -969,15 +970,15 @@
             (when (= 1 (count scope-support))
               (let [absent (observed graph caller entry abi #{})]
                 (when-let [{:keys [context relocated borrowed]} (available-readers context writer target version absent)]
-                  (let [observed (map-reads graph caller entry abi absent)
+                  (let [local-observed (map-reads graph caller entry abi absent)
                         {:keys [field record additions]} (private-input target writer)
-                        generated (when (seq observed)
+                        generated (when (seq local-observed)
                                     (if cleanup?
-                                      (cleanup-projections context writer target field observed)
-                                      (or (when-let [rows (dictionary-projections context writer target field observed)]
+                                      (cleanup-projections context writer target field local-observed)
+                                      (or (when-let [rows (dictionary-projections context writer target field local-observed)]
                                             {:rows rows})
-                                          (forwarded-dictionary-projections context writer target field observed))))
-                        fixed (when generated (if cleanup? [] (fixed-projections context writer target observed)))]
+                                          (forwarded-dictionary-projections context writer target field local-observed))))
+                        fixed (when generated (if cleanup? [] (fixed-projections context writer target local-observed)))]
                     (when (some? fixed)
                       (when-let [claimed (installed-route context source (first scope-support) record generated fixed)]
                         (assoc claimed :source source :stamp version :additions additions
@@ -1223,17 +1224,17 @@
     (when-let [fallback (late-physical-fallback rows reader :branch-row)]
       (let [source (:projection-path fallback)
             target (:projection-path projection)
-            [[alias-prefix alias] & duplicate] (local-writers context owner [prefix target])
-            original (source-rows (:id alias))
+            [[alias-prefix input-alias] & duplicate] (local-writers context owner [prefix target])
+            original (source-rows (:id input-alias))
             [version & later] (input-versions (:id fallback))
             [owner-version & earlier] (function-versions owner)
-            [alias-version & alias-history] (function-versions (:fn-id alias))
+            [alias-version & alias-history] (function-versions (:fn-id input-alias))
             replacement (assoc fallback :projection-path target)]
         (when (and (= prefix alias-prefix (:projection-scope-path fallback)) (empty? duplicate)
-                   (= (ids/fn-id "app.branches" :_list-branches-as-json-item) (:fn-id alias) (:fn-id original))
-                   (= [target [] []] (mapv alias [:target-path :scope-path :projection-scope-path]))
+                   (= (ids/fn-id "app.branches" :_list-branches-as-json-item) (:fn-id input-alias) (:fn-id original))
+                   (= [target [] []] (mapv input-alias [:target-path :scope-path :projection-scope-path]))
                    (= target [(:slot-id original)] [(get-in stored-fields [(peek source) :source-slot-id])])
-                   (= source (callback-map/forwarding-source alias))
+                   (= source (callback-map/forwarding-source input-alias))
                    (stable-binding context original)
                    version (empty? later) (nil? (:deleted-at version))
                    owner-version (empty? earlier) (nil? (:deleted-at owner-version))
@@ -1251,19 +1252,19 @@
   (when (and fallback (= (ids/fn-id "app.branches" :as-json-branch) (:fn-id projection)))
     (let [source ((juxt :projection-scope-path :projection-path) fallback)
           read-path (:projection-path projection)
-          [[alias-prefix alias] & duplicate] (local-writers context owner [prefix read-path])
-          dest (:projection-path alias)
+          [[alias-prefix input-alias] & duplicate] (local-writers context owner [prefix read-path])
+          dest (:projection-path input-alias)
           old (when (vector? (first source)) (existing-origin context owner source))
           writer (rows (:writer old))
           [version & later] (input-versions (:id fallback))
           [owner-version & earlier] (function-versions owner)
           stamp (stable-binding context (source-rows (:id writer)))
-          alias-stamp (stable-binding context (source-rows (:id alias)))
+          alias-stamp (stable-binding context (source-rows (:id input-alias)))
           revision (juxt :branch-id :change-id :change-revision)
           replacement (assoc fallback :projection-scope-path prefix :projection-path read-path)]
       (when (and (= prefix alias-prefix) (empty? duplicate)
-                 (= [read-path [] []] (mapv alias [:target-path :scope-path :projection-scope-path]))
-                 (= dest (callback-map/forwarding-source alias))
+                 (= [read-path [] []] (mapv input-alias [:target-path :scope-path :projection-scope-path]))
+                 (= dest (callback-map/forwarding-source input-alias))
                  (= read-path [(get-in stored-fields [(peek dest) :source-slot-id])])
                  (= {:address [prefix dest]} (existing-origin context owner [prefix read-path]))
                  (vector? (first source)) (< (count (first source)) (count prefix))
@@ -1289,11 +1290,11 @@
   (let [origins (get-in plan [:mapping :binding-origins])
         by-port (group-by (juxt (comp :fn-id :row) (comp :scope-path :row) (comp :target-path :row)) relays)
         accepted (keep (fn [[[owner scope field] claims]]
-                         (let [[candidate & other] (distinct (map #(dissoc % :move :claim) claims))
+                         (let [[local-candidate & other] (distinct (map #(dissoc % :move :claim) claims))
                                address [[owner scope] field]]
                            (when (and (empty? other) (not (contains? origins address))
-                                      (not (contains? (:rows context) (get-in candidate [:row :id]))))
-                             [address candidate claims])))
+                                      (not (contains? (:rows context) (get-in local-candidate [:row :id]))))
+                             [address local-candidate claims])))
                        by-port)]
     (reduce (fn [[updated installed] [address {:keys [row stamp]} claims]]
               [(-> updated
@@ -1374,8 +1375,8 @@
   (let [[edge _ carrier locals] receipt
         extractor (ids/fn-id "web.crud" :_delete-parsed-extracted)
         field (ids/slot-id (ids/fn-id "web.crud" :extract-entity-params) :request)
-        alias (stored-fields field)
-        original (:source-slot-id alias)
+        input-alias (stored-fields field)
+        original (:source-slot-id input-alias)
         original-field (stored-fields original)
         arg (get-in members [carrier 0 :slot-id])
         refs (into #{} (comp (filter #(= extractor (:ref-fn-id %))) (map :id)) (vals rows))
@@ -1390,9 +1391,9 @@
         preferred [:request original]
         encoded [["keyword" "request"] ["uuid" (str original)] nil]]
     (when (and edge (uuid? arg) (uuid? original) (seq groups)
-               (= "request" (:name alias) (:name original-field))
-               (true? (:required alias)) (false? (:required original-field))
-               (= (:type-fn-id alias) (:type-fn-id original-field))
+               (= "request" (:name input-alias) (:name original-field))
+               (true? (:required input-alias)) (false? (:required original-field))
+               (= (:type-fn-id input-alias) (:type-fn-id original-field))
                (= refs (into #{} (map peek) (keys groups)))
                (every? (fn [[scope readers]]
                          (and (empty? (local-writers context target [scope [field]]))
@@ -1744,13 +1745,13 @@
             nullaries (exclusive-nullary-targets source targets)
             scope-of #(get-in targets [% :scope])
             move (fn [id-key row] (if-let [scope (scope-of (id-key row))] (assoc row :scope-path scope) row))
-            declare (fn [id-key items]
+            declaration-row (fn [id-key items]
                       (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
         (-> plan
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= :cross-reference-input code) (targets id)))) %))
-            (cond-> (seq nullaries) (update-in [:changes :fn] (partial declare :id))
-                    (seq nullaries) (update-in [:changes :fn-version] (partial declare :fn-id))
+            (cond-> (seq nullaries) (update-in [:changes :fn] (partial declaration-row :id))
+                    (seq nullaries) (update-in [:changes :fn-version] (partial declaration-row :fn-id))
                     (seq nullaries) (update-in [:mapping :inferred-nullary-handlers] (fnil into #{}) nullaries))
             (update-in [:additions :input-binding] #(mapv (partial move :id) %))
             (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
@@ -1761,8 +1762,8 @@
 
 
 (defn- preview-selection
-  [owner envelope address keys fallback projection]
-  (let [rows (ordered-lookup owner envelope address keys fallback)]
+  [owner envelope address field-keys fallback projection]
+  (let [rows (ordered-lookup owner envelope address field-keys fallback)]
     {:rows rows :forwarded {(:id (first rows)) projection}}))
 
 
@@ -1792,15 +1793,15 @@
 
 
 (defn- preview-default
-  [context writer owner envelope {:keys [reader fallback keys]}]
+  [context writer owner envelope {:keys [reader fallback] field-keys :keys}]
   (let [address (reader-address context writer owner reader)
         field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
         root (ids/fn-id "app.lookups" :fn-ns-path)
-        [[_ row] & extra] (when (= [field :default] keys) (local-writers context owner address))]
+        [[_ row] & extra] (when (= [field :default] field-keys) (local-writers context owner address))]
     (when (and row (empty? extra) (= :absent (:kind fallback))
                (= [root [field] "value" true nil] (mapv row [:fn-id :target-path :expression-kind :value-present :value]))
                (= (:id row) (migration/derived-id :archived-ns-path-default root (:scope-path row) field)))
-      (preview-selection owner envelope address keys (read-fallback context writer owner fallback) (:id row)))))
+      (preview-selection owner envelope address field-keys (read-fallback context writer owner fallback) (:id row)))))
 
 
 (defn replay-preview

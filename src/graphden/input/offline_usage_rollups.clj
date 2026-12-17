@@ -63,11 +63,11 @@
 
 
 (defn- selected-readers
-  [graph owner name]
+  [graph owner-id name]
   (let [marker (Object.)
-        entries (surface/surface-entries owner graph)
+        entries (surface/surface-entries owner-id graph)
         trace (fn [args]
-                (routes/forwarding-origin-index graph owner (surface/translate-arguments entries args)))
+                (routes/forwarding-origin-index graph owner-id (surface/translate-arguments entries args)))
         [supplied absent explicit-nil :as observations] (mapv trace [{name marker} {} {name nil}])
         sites (fn [run token]
                 (into #{}
@@ -83,9 +83,9 @@
 
 
 (defn- archived-sites
-  [graph owner name uses-index]
+  [graph owner-id name uses-index]
   (into #{} (map (fn [{:keys [uses slot-id]}] (scoped/replay-address uses-index [uses [slot-id]])))
-        (selected-readers graph owner name)))
+        (selected-readers graph owner-id name)))
 
 
 (defn- public-rows
@@ -111,19 +111,19 @@
 
 
 (defn- scoped-name
-  [index graph with-original uses owner name]
-  (let [input (get-in index [:fns owner :input-type-fn-id])
+  [index graph with-original uses owner-id name]
+  (let [input (get-in index [:fns owner-id :input-type-fn-id])
         local (only (filter #(= (clojure.core/name name) (get-in index [:fields (:slot-id %) :name]))
                             (get-in index [:members input])))
-        sites (with-original #(archived-sites graph owner name uses))
+        sites (with-original #(archived-sites graph owner-id name uses))
         [scope field :as site] (only sites)
         value (get-in index [:by-id (peek scope)])
-        native (producers owner)]
+        native (producers owner-id)]
     (prove! (and (= 1 (count scope) (count field)) (= native (:ref-fn-id value))
                  (= name (keyword (get-in index [:fields (first field) :name])))
                  (= (ids/primitive-fn-id :int) (get-in index [:fields (:slot-id local) :type-fn-id])
                     (get-in index [:fields (first field) :type-fn-id]))))
-    (projection owner (:slot-id local) site)))
+    (projection owner-id (:slot-id local) site)))
 
 
 (defn- archive-writer
@@ -186,8 +186,8 @@
 (defn- usage-plan
   [source plan {:keys [graph latest cuts births]} with-original trusted]
   (let [original (graph latest)
-        resolve (fn [plan cut] (ordinary/index-target ((revisions/structured-target-at source plan) cut) {}))
-        index (resolve plan latest)
+        resolve-target (fn [plan cut] (ordinary/index-target ((revisions/structured-target-at source plan) cut) {}))
+        index (resolve-target plan latest)
         branch (:id (only (:branch source)))
         fns (:fns index)
         declared (get-in fns [owner :input-type-fn-id])
@@ -212,11 +212,11 @@
         expected-owners (set (keys producers))
         sequence-id (ids/primitive-fn-id :sequence)
         return-origins (into {} (map (fn [id]
-                                       (let [version (stamp id)]
-                                         (prove! (= sequence-id (:return-type-fn-id version)
+                                       (let [local-version (stamp id)]
+                                         (prove! (= sequence-id (:return-type-fn-id local-version)
                                                     (get-in fns [id :return-type-fn-id])))
                                          [id {:source-type-fn-id sequence-id :target-type-fn-id nullable-list-id
-                                              :source-versions {(:id version) sequence-id}}])))
+                                              :source-versions {(:id local-version) sequence-id}}])))
                              expected-owners)
         originals (into #{} (map (partial archive-writer source index)) heirs)
         original-ids (into #{} (map :id) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
@@ -278,8 +278,8 @@
                                    (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) rows))]
       (doseq [cut (subseq cuts >= birth)]
         (let [historical (graph cut)
-              before (resolve plan cut)
-              after (resolve candidate cut)
+              before (resolve-target plan cut)
+              after (resolve-target candidate cut)
               use-sites (scoped/list-uses source (:by-id before) lists branch)]
           (verify-retargeted! before after originals rows-port)
           (prove! (= sites (with-original #(archived-sites historical owner :rows use-sites))))
@@ -294,7 +294,7 @@
 
 
 (defn- failure-input
-  [index graph with-original uses stamps [fn-id [name site-count]]]
+  [index graph with-original uses revision-stamps [fn-id [name site-count]]]
   (let [sites (with-original #(archived-sites graph fn-id name uses))
         [id normalized] (mapv (partial ids/slot-id fn-id) [name (keyword (str "present-" (clojure.core/name name)))])
         input (get-in index [:fns fn-id :input-type-fn-id])
@@ -306,7 +306,7 @@
                                      physical (only path)]
                                  (prove! (= (ids/slot-id native :coll) (get-in index [:fields physical :source-slot-id])))
                                  native)) sites)
-        stamp (stamps fn-id)
+        stamp (revision-stamps fn-id)
         fields [{:id id :name (clojure.core/name name) :type-fn-id nullable-list-id :required false}
                 {:id normalized :name (str "present-" (clojure.core/name name)) :type-fn-id qualified-list-id :required true}]
         memberships (mapv (fn [slot offset]
@@ -343,11 +343,11 @@
                      (= [fn-id scope [field] kind] (mapv stored [:fn-id :scope-path :target-path :expression-kind]))
                      (migration/same-edn? [value-present value ref-fn-id] (mapv stored content))
                      (not-any? row [:resolver-fn-id :required :terminal :type-override-fn-id :list-append :list-closed])))
-        (doseq [stamp versions :let [version (migrated (:id stamp))]]
+        (doseq [stamp versions :let [local-version (migrated (:id stamp))]]
           (prove! (and (nil? (:deleted-at stamp)) (= [fn-id field] (mapv stamp [:fn-id :slot-id]))
-                       (= [fn-id scope [field] kind] (mapv version [:fn-id :scope-path :target-path :expression-kind]))
-                       (migration/same-edn? (select-keys stamp stamps) (select-keys version stamps))
-                       (migration/same-edn? (mapv stamp content) (mapv version content)))))))
+                       (= [fn-id scope [field] kind] (mapv local-version [:fn-id :scope-path :target-path :expression-kind]))
+                       (migration/same-edn? (select-keys stamp stamps) (select-keys local-version stamps))
+                       (migration/same-edn? (mapv stamp content) (mapv local-version content)))))))
     writers))
 
 
@@ -399,8 +399,8 @@
 
 (defn- failure-plan
   [source plan {:keys [graph latest cuts births]} with-original trusted]
-  (let [resolve (fn [p cut] (ordinary/index-target ((revisions/structured-target-at source p) cut) {}))
-        index (resolve plan latest)
+  (let [resolve-target (fn [p cut] (ordinary/index-target ((revisions/structured-target-at source p) cut) {}))
+        index (resolve-target plan latest)
         branch (:id (only (:branch source)))
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
         scope-uses #(scoped/list-uses source (:by-id %) lists branch)
@@ -428,8 +428,8 @@
                         (update :additions #(merge-with into % additions)))]
       (doseq [cut (subseq cuts >= birth)]
         (let [historical (graph cut)
-              after (resolve candidate cut)
-              before (resolve plan cut)
+              after (resolve-target candidate cut)
+              before (resolve-target plan cut)
               at-cut (scope-uses before)]
           (verify-retargeted! before after (map :id writers) (ids/slot-id failure-selector :rows))
           (doseq [[id [name]] failure-inputs]
@@ -463,6 +463,6 @@
 (defn replay
   "Restore the archived usage and failure inputs and check their mounted reports."
   [source plan history with-original trusted]
-  (let [run (fn [replay plan] (checked-replay replay source plan history with-original trusted))
+  (let [run (fn [local-replay plan] (checked-replay local-replay source plan history with-original trusted))
         usage (if (get-in history [:births owner]) (run usage-plan plan) plan)]
     (if (get-in history [:births failure-selector]) (run failure-plan usage) usage)))

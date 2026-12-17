@@ -50,7 +50,7 @@
   "Pin the authorized detached method and its middleware's executable data.
    An authorized primitive identity denotes the shipped primitive row."
   [{:keys [fns fields members bindings]} owner]
-  (let [columns (fn [keys rows] (map #(select-keys % keys) rows))
+  (let [columns (fn [field-keys rows] (map #(select-keys % field-keys) rows))
         canonical-fn (fn [{:keys [id] :as row}]
                        (if (= {:id id} row) (get primitive-rows id row) row))]
     (migration/fingerprint
@@ -69,11 +69,11 @@
    Explicit overrides and changes to the set of physical reads fail closed."
   [analysis {:keys [handler decoder field reads]}]
   (let [routes (get-in analysis [:public-input :routes])
-        whole (into {} (keep (fn [[path r]]
+        whole (into {} (keep (fn [[local-path r]]
                                (when (and (= :input-field (:kind r)) (:whole-bindable? r)
                                           (= field (:origin-field-id r)) (= [field] (second (:address r)))
                                           (map? (:type r)) (= request-keys (set (keys (:type r)))))
-                                 [(:address r) path]))) routes)
+                                 [(:address r) local-path]))) routes)
         nodes (get analysis :scopes)
         uses (into #{} (keep (fn [[scope node]]
                                (when (= decoder (get-in node [:signature-source :base-fn-id])

@@ -549,12 +549,12 @@
                          auth-page (login/replay source explorer original with-schema trusted)
                          editor (editor-page/replay source auth-page original with-schema trusted)
                          preview (preview-pages/replay source editor original with-schema trusted)
-                         catalog (catalog-rows/replay source preview original with-schema trusted)]
-                     (let [usage (usage-targets/replay source catalog original with-schema trusted)
-                           listing (shared-readers/replay-listing source usage original with-schema trusted)
-                           cards (marketplace-cards/replay-item source listing)
-                           children (public-aliases/replay-closed-children source cards original with-schema trusted)]
-                       (component-entries/replay source children original with-schema trusted (:prepared field-domains)))))
+                         catalog (catalog-rows/replay source preview original with-schema trusted)
+                         usage (usage-targets/replay source catalog original with-schema trusted)
+                         listing (shared-readers/replay-listing source usage original with-schema trusted)
+                         cards (marketplace-cards/replay-item source listing)
+                         children (public-aliases/replay-closed-children source cards original with-schema trusted)]
+                     (component-entries/replay source children original with-schema trusted (:prepared field-domains))))
                  plan)
           plan (scoped/relay-shared-reads plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
@@ -694,9 +694,9 @@
    generated plan reaches the writer. Keep the returned artifact for recovery
    and the receipt and its independent digest for subsequent boots."
   [storage source admission]
-  (let [{:keys [artifact receipt] :as installation} (stock/prepare-installation source admission)
+  (let [{:keys [receipt] local-artifact :artifact :as installation} (stock/prepare-installation source admission)
         digest (stock/installation-digest receipt)]
-    (assoc installation :digest digest :status (:status (apply-generated! storage artifact)))))
+    (assoc installation :digest digest :status (:status (apply-generated! storage local-artifact)))))
 
 
 (defn restore!

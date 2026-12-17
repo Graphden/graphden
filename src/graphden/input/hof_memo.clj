@@ -91,7 +91,7 @@
                       (vswap! outside conj source)
                       [:external index])))
         entries (sort-by (comp local-address key) (mapcat by-scope local))
-        methods (into {} (map (fn [at]
+        method-entries (into {} (map (fn [at]
                                 [(relative at) (select-keys (scopes at) [:base-fn-id :target-id :argument-paths :root-entry
                                                                          :record-constructor? :delayed-list?])])) local)]
     (when (and (every? (fn [at]
@@ -117,7 +117,7 @@
                           (value-obligations at) (container-obligations at)]) entries)]
         {:body [(:target-id expression) type (mapv #(update % :address local-address) call-sites)
                 (select-keys closure [:detachable? :invocation-local-memo? :original-mapped-callback?])
-                (into #{} (map local-address) required) methods body]
+                (into #{} (map local-address) required) method-entries body]
          :external @outside}))))
 
 

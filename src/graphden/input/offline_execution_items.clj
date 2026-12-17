@@ -67,7 +67,7 @@
 
 
 (defn- captures
-  [source index history {:keys [container producer callback argument type readers]}]
+  [source index history {:keys [container producer argument type readers] local-callback :callback}]
   (let [{:keys [by-id bindings fns fields]} index
         owner (:ref-fn-id (by-id (ids/binding-id (execution container)
                                                  (ids/slot-id (ids/fn-id "core.collections" :vec) :coll))))
@@ -95,7 +95,7 @@
                                 (= (:scope-path row) (into prefix uses))
                                 (= reader (:fn-id original)) (= argument (:name original))
                                 (= [[owner (ids/slot-id (ids/fn-id "core.hof" :map) :func)
-                                     (execution callback) (first (:uses original))]] (:callbacks original))
+                                     (execution local-callback) (first (:uses original))]] (:callbacks original))
                                 (not-any? #(= [uses path] ((juxt :scope-path :target-path) %)) (bindings owner))
                                 (= type (:type (descriptor/find-node (descriptor/resolve-contract (view/collect-frozen reader index) reader)
                                                                      path))))
@@ -255,26 +255,26 @@
   (let [hiccup (ids/fn-id "web.html" :hiccup)
         tag (ids/slot-id hiccup :tag)
         attrs (ids/slot-id hiccup :attrs)
-        item (first (sort-by :position (get-in graph [:items-by-binding (:id writer)])))
-        child (:ref-fn-id item)
+        local-item (first (sort-by :position (get-in graph [:items-by-binding (:id writer)])))
+        child (:ref-fn-id local-item)
         entries (surface/surface-entries owner graph)
         marker (Object.)
         child-tag (get-in graph [:binding-by-fn-slot [child tag]])
         read? (fn [sample]
                 (let [args (surface/translate-arguments entries sample)
                       trace (routes/forwarding-origin-index graph owner args)
-                      [read & other] (filter #(= [child attrs] ((juxt :fn-id :slot-id) (:reader %))) (:reads trace))]
+                      [input-read & other] (filter #(= [child attrs] ((juxt :fn-id :slot-id) (:reader %))) (:reads trace))]
                   (and (:complete? trace) (empty? other)
-                       (= [(:id item)] (get-in read [:reader :uses]))
-                       (= :absent (get-in read [:origin :kind]))
-                       (= #{attrs} (routes/native-reader-slots graph (:reader read))))))]
+                       (= [(:id local-item)] (get-in input-read [:reader :uses]))
+                       (= :absent (get-in input-read [:origin :kind]))
+                       (= #{attrs} (routes/native-reader-slots graph (:reader input-read))))))]
     (when (and (= [hiccup] (get-in graph [:fn-map child :parent-ids]))
                (= [true "code"] ((juxt :value-present :value) child-tag))
                (nil? (get-in graph [:binding-by-fn-slot [child attrs]]))
                (= #{:item} (:accepted (surface/surface-names owner graph)))
-               (= 0 (:position item)) (uuid? (:id item))
+               (= 0 (:position local-item)) (uuid? (:id local-item))
                (every? read? [{} {:item nil} {:item false} {:item marker}]))
-      {:child child :item (:id item) :attrs attrs})))
+      {:child child :item (:id local-item) :attrs attrs})))
 
 
 (defn replay-code-attrs
@@ -289,13 +289,13 @@
           stamp (when writer (ordinary/archived-writer-stamp provenance writer))
           proof (when (and stamp (:list-append writer)) (omitted-code-attrs graph owner writer))]
       (if (and proof (revisions/same-readers? history owner writer proof omitted-code-attrs))
-        (let [{:keys [child item attrs]} proof
+        (let [{:keys [child attrs] local-item :item} proof
               index (ordinary/index-target source plan)
               uses (scoped/list-uses source (:by-id index) #{(:id writer)} (:branch provenance))
-              [scope path] (scoped/replay-address uses [[item] [attrs]])]
+              [scope path] (scoped/replay-address uses [[local-item] [attrs]])]
           (if (= child (get-in index [:by-id (peek scope) :ref-fn-id]))
             (ordinary/append-archived-projection plan index stamp
-                                                 {:id (migration/derived-id :archived-child-code-attrs item)
+                                                 {:id (migration/derived-id :archived-child-code-attrs local-item)
                                                   :fn-id owner :scope-path scope :target-path path
                                                   :expression-kind "value" :value-present true :value nil})
             plan))

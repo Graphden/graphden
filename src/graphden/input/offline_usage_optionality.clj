@@ -73,7 +73,7 @@
         stamp (only versions)
         members (filter #(= field (:slot-id %)) (get-in plan [:additions :fn-slot]))
         memberships (into #{} (map :id) members)
-        descendants (into #{} (map :fn-id) members)
+        descendant-ids (into #{} (map :fn-id) members)
         versioned-members (filter #(memberships (:fn-slot-id %)) (get-in plan [:additions :fn-slot-version]))
         shape [:fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path :value-present]
         inner {:fn-id owner :scope-path (conj scope id)}
@@ -88,7 +88,7 @@
                  (nil? (get-in index [:fields optional-field]))
                  (some #(= field (:id %)) (:slot source))
                  (seq members) (memberships (:id member)) (every? #(nil? (:input-default %)) members)
-                 (not-any? #(and (= field (:slot-id %)) (descendants (:fn-id %))) (:fn-slot source))
+                 (not-any? #(and (= field (:slot-id %)) (descendant-ids (:fn-id %))) (:fn-slot source))
                  (= memberships (into #{} (map :fn-slot-id) versioned-members))
                  (every? #(and (= field (:slot-id %)) (nil? (:input-default %))) versioned-members)
                  (= ["projection" [] [field] false] (mapv original [:expression-kind :projection-scope-path :projection-path :value-present]))
@@ -131,8 +131,8 @@
 
 (defn- usage-default-plan
   [source plan {:keys [graph latest cuts births] :as history} with-original trusted]
-  (let [resolve (fn [p cut] (ordinary/index-target ((revisions/structured-target-at source p) cut) {}))
-        before (resolve plan latest)
+  (let [resolve-target (fn [p cut] (ordinary/index-target ((revisions/structured-target-at source p) cut) {}))
+        before (resolve-target plan latest)
         owners (set (keys argument-defaults))
         birth (apply min (map births owners))
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
@@ -145,10 +145,10 @@
         candidate (attach-defaults plan claims)]
     (prove! (and (= 5 (count claims)) (every? #(= birth (births %)) owners)))
     (doseq [cut (subseq cuts >= birth)]
-      (let [after (resolve candidate cut)
+      (let [after (resolve-target candidate cut)
             original (graph cut)
             validate (assoc after :bindings (:by-id after))
-            readers (uses (resolve plan cut))]
+            readers (uses (resolve-target plan cut))]
         (doseq [{:keys [owner name site rows]} claims]
           (prove! (= site (with-original #(reader-site original owner name readers))))
           (doseq [row rows] (inputs/validate-row! validate row)))

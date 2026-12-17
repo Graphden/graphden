@@ -29,7 +29,7 @@
           supplied (trace {:revision marker})
           readers (fn [trace accepts?]
                     (when (:complete? trace)
-                      (into #{} (keep (fn [{:keys [reader origin]}] (when (accepts? origin) reader))) (:reads trace))))
+                      (into #{} (keep (fn [{:keys [origin] local-reader :reader}] (when (accepts? origin) local-reader))) (:reads trace))))
           marked (readers supplied #(and (= :supplied (:kind %)) (identical? marker (:value %))))
           input-key (:input-key (:origin (some #(when (contains? marked (:reader %)) %) (:reads supplied))))]
       (when (and (= 2 (count marked)) (some? input-key)

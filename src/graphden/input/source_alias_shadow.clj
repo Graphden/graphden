@@ -33,12 +33,12 @@
   "Read an optional input through the native lookup's lazy default."
   [row scope path field]
   (let [get-id (ids/fn-id "core.collections" :get)
-        read (row scope path {:expression-kind "ref" :ref-fn-id get-id})
-        use (conj scope (:id read))]
-    [read
-     (row use [(ids/slot-id get-id :coll)] {:expression-kind "value" :value-present true :value {}})
-     (row use [(ids/slot-id get-id :key)] {:expression-kind "value" :value-present true :value :missing})
-     (row use [(ids/slot-id get-id :default)] {:expression-kind "projection"
+        input-read (row scope path {:expression-kind "ref" :ref-fn-id get-id})
+        usage (conj scope (:id input-read))]
+    [input-read
+     (row usage [(ids/slot-id get-id :coll)] {:expression-kind "value" :value-present true :value {}})
+     (row usage [(ids/slot-id get-id :key)] {:expression-kind "value" :value-present true :value :missing})
+     (row usage [(ids/slot-id get-id :default)] {:expression-kind "projection"
                                                :projection-scope-path [] :projection-path [field]})]))
 
 
@@ -47,11 +47,11 @@
   [row scope path field]
   (let [coalesce (ids/fn-id "core.logic" :coalesce)
         input (row scope path {:expression-kind "ref" :ref-fn-id coalesce})
-        use (conj scope (:id input))]
+        usage (conj scope (:id input))]
     [input
-     (row use [(ids/slot-id coalesce :value)] {:expression-kind "projection"
+     (row usage [(ids/slot-id coalesce :value)] {:expression-kind "projection"
                                                :projection-scope-path [] :projection-path [field]})
-     (row use [(ids/slot-id coalesce :default)] {:expression-kind "value" :value-present true :value []})]))
+     (row usage [(ids/slot-id coalesce :default)] {:expression-kind "value" :value-present true :value []})]))
 
 
 (defn presence-selection-rows
@@ -62,13 +62,13 @@
         picker (row [] [destination] {:expression-kind "ref" :ref-fn-id iff})
         parent [(:id picker)]
         probe (row parent [(ids/slot-id iff :test)] {:expression-kind "ref" :ref-fn-id has})
-        use (conj parent (:id probe))
+        usage (conj parent (:id probe))
         project (fn [id] {:expression-kind "projection" :projection-scope-path [] :projection-path [id]})]
     (into [picker probe
            (row parent [(ids/slot-id iff :then)] (project preferred))
            (row parent [(ids/slot-id iff :else)] (project fallback))
-           (row use [(ids/slot-id has :key)] {:expression-kind "value" :value-present true :value key})]
-          (optional-value-rows row use [(ids/slot-id has :coll)] record))))
+           (row usage [(ids/slot-id has :key)] {:expression-kind "value" :value-present true :value key})]
+          (optional-value-rows row usage [(ids/slot-id has :coll)] record))))
 
 
 (defn- child-snapshot

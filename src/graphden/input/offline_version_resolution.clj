@@ -154,9 +154,9 @@
                           [stamp (projection uses :archived-version-resolver-input resolver []
                                              (descriptor-field index resolver name) (first (readers name)))])
                         fields)
-                  (map (fn [{:keys [outer alias]}]
+                  (map (fn [{:keys [outer] input-alias :alias}]
                          [stamp (projection uses :archived-version-resolver-input resolver [] outer
-                                            {:uses [(:id edge)] :slot-id alias})]))
+                                            {:uses [(:id edge)] :slot-id input-alias})]))
                   claims)))))))
 
 
@@ -220,8 +220,8 @@
                   (when-let [declared (ordinary/install-group source plan claims (constantly true))]
                     (let [target (ordinary/index-target source declared)
                           candidate (reduce (fn [out [stamp row]]
-                                              (let [next (ordinary/append-archived-projection out target stamp row)]
-                                                (if (identical? next out) (reduced nil) next)))
+                                              (let [following (ordinary/append-archived-projection out target stamp row)]
+                                                (if (identical? following out) (reduced nil) following)))
                                             declared (mapcat identity read-groups))]
                       (when (and candidate (checked-owners? (ordinary/index-target source candidate) trusted wrappers))
                         candidate))))))

@@ -113,20 +113,20 @@
                                         (when (and (= 1 (count path)) (known (:reference-binding-id route)))
                                           [(first path) (:reference-binding-id route)]))) input-routes)
         accepted (:accepted (surface/surface-names owner graph))
-        markers (markers accepted)
+        local-markers (markers accepted)
         entries (surface/surface-entries owner graph)
         projections (into {} (map (juxt :from :source)) (:projections analysis))
         supplied (for [writer writers :when (:ref-fn-id writer)
                        :let [trace #(routes/reference-initializer-index graph owner writer
                                                                         (surface/translate-arguments entries %))
-                             present (trace markers)
+                             present (trace local-markers)
                              absent (trace {})
                              omitted (into #{} (keep #(when (= :absent (get-in % [:origin :kind])) (:reader %)))
                                            (:reads absent))]
                        :when (and (:complete? present) (:complete? absent))
                        {:keys [reader origin]} (:reads present)
                        :when (and (= :supplied (:kind origin)) (omitted reader))
-                       [name marker] markers
+                       [name marker] local-markers
                        :when (and (identical? marker (:value origin)) (root-fields name))
                        :let [[scope field] (scoped/replay-address list-uses [(:uses reader) [(:slot-id reader)]])]
                        target (conj (into #{} (map #(vector [owner scope] [%]))

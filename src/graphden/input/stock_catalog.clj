@@ -164,8 +164,8 @@
 
 (defn installed-catalog
   "Read a deployment-pinned catalog for the current package set and branch."
-  [{:keys [format package-names catalog] :as receipt} expected-digest packages branch]
-  (when-not (and (= :graphden/stock-installation-v1 format)
+  [{:keys [package-names catalog] representation :format :as receipt} expected-digest packages branch]
+  (when-not (and (= :graphden/stock-installation-v1 representation)
                  (= packages package-names)
                  (uuid? branch) (= branch (:branch catalog))
                  (string? expected-digest) (= expected-digest (installation-digest receipt)))

@@ -142,15 +142,15 @@
     (when (and (= #{field} (:accepted (surface/surface-names owner graph))) (= 1 (count slots)))
       (let [marker (Object.)
             trace (routes/origin-cell-index graph owner (surface/translate-arguments entries {field marker}))
-            readers (into #{} (keep #(when (identical? marker (get-in % [:origin :value])) (:reader %)))
+            reader-rows (into #{} (keep #(when (identical? marker (get-in % [:origin :value])) (:reader %)))
                           (:reads trace))]
-        (when (and (:complete? trace) (seq readers)
+        (when (and (:complete? trace) (seq reader-rows)
                    (every? (fn [reader]
                              (and (seq (:uses reader)) (empty? (:callbacks reader)) (nil? (:item-id reader))
                                   (= field (:name reader))
                                   (= (first slots) (:slot-id reader) (ids/slot-id (:fn-id reader) field))))
-                           readers))
-          readers)))))
+                           reader-rows))
+          reader-rows)))))
 
 
 (defn- archived-callback-binding
@@ -167,7 +167,7 @@
    checking the effective writer of the captured value."
   [trace graph owner writer]
   (when (= writer (lookups/closest-binding-for-slot owner (:slot-id writer) graph))
-    (when-let [readers (trace graph owner writer)]
+    (when-let [reader-rows (trace graph owner writer)]
       (into #{}
             (map (fn [reader]
                    (update reader :callbacks
@@ -177,7 +177,7 @@
                                        (assoc callback 0 (:fn-id row))
                                        callback))
                                    callbacks)))))
-            readers))))
+            reader-rows))))
 
 
 (defn inherited-capture-claims
@@ -186,7 +186,7 @@
   (when (and graph (seq writers))
     (let [original (graph latest)
           branch (get-in source [:branch 0 :id])
-          stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+          revision-stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                   :functions (group-by :fn-id (:fn-version source))}
           lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
           occupied (into #{} (map address) (vals (:by-id target)))
@@ -197,7 +197,7 @@
                                   (filter owners (rest (lookups/inheritance-chain* id original)))))
                         {} (:fn source))]
       (mapv (fn [{:keys [fn-id slot-id] :as writer}]
-              (when-let [claim (recovered target history original stamps list-uses occupied trace writer initializer-proof?)]
+              (when-let [claim (recovered target history original revision-stamps list-uses occupied trace writer initializer-proof?)]
                 (let [children (get heirs fn-id #{})
                       effective (lookups/closest-binding-for-slot fn-id slot-id original)
                       inherited-trace (partial inherited-reader-trace trace)
@@ -228,12 +228,12 @@
           stamp (first (get-in provenance [:functions owner]))
           birth (get-in history [:births owner])
           read-at #(supplied-readers ((:graph history) %) owner field)
-          readers (read-at (:latest history))
-          slot (:slot-id (first readers))
+          reader-rows (read-at (:latest history))
+          slot (:slot-id (first reader-rows))
           ports (mapv (fn [{:keys [slot-id fn-id] :as reader}]
                         (conj (scoped/replay-address uses [(:uses reader) [slot-id]]) fn-id))
-                      (sort-by :uses readers))]
-      (when (and (seq readers) (some #(= writer (ffirst %)) ports)
+                      (sort-by :uses reader-rows))]
+      (when (and (seq reader-rows) (some #(= writer (ffirst %)) ports)
                  (every? (fn [[scope path reader]]
                            (and (contains? trusted reader)
                                 (= reader (:ref-fn-id (by-id (peek scope))))
@@ -243,7 +243,7 @@
                  (= (name field) (:name (fields slot)))
                  (not-any? #(= (name field) (:name (fields (:slot-id %)))) (members input))
                  (= birth (:change-revision stamp))
-                 (every? #(= readers (read-at %)) (subseq (:cuts history) >= birth < (:latest history))))
+                 (every? #(= reader-rows (read-at %)) (subseq (:cuts history) >= birth < (:latest history))))
         {:owner owner :public field :inputs inputs :stamp stamp :name (name field) :position position
          :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot}
          :reads (mapv (fn [[scope path]]
@@ -298,9 +298,9 @@
 (defn append-archived-projection
   "Add a validated, unoccupied projection with the original writer's stamp."
   [plan target stamp {:keys [id fn-id scope-path target-path] :as row}]
-  (let [address [[fn-id scope-path] target-path]]
+  (let [input-address [[fn-id scope-path] target-path]]
     (if (or (get-in target [:by-id id])
-            (contains? (get-in plan [:mapping :binding-origins]) address)
+            (contains? (get-in plan [:mapping :binding-origins]) input-address)
             (some #(= [scope-path target-path] ((juxt :scope-path :target-path) %))
                   (get-in target [:bindings fn-id])))
       plan
@@ -309,7 +309,7 @@
         (-> plan
             (update-in [:additions :input-binding] conj row)
             (update-in [:additions :input-binding-version] conj (projection-version stamp row))
-            (assoc-in [:mapping :binding-origins address] id))
+            (assoc-in [:mapping :binding-origins input-address] id))
         (catch clojure.lang.ExceptionInfo error
           (if (= "input" (some-> error ex-data :type namespace)) plan (throw error)))))))
 
@@ -490,10 +490,10 @@
 (defn relay-readers
   "Route all reads of the same captured writer through an existing named port
    only when supplying that port reaches exactly those original readers."
-  [target graph readers]
+  [target graph reader-rows]
   (let [read-id (juxt :fn-id :slot-id :uses :item-id :item-owner :list-slot-id :item-position)
         sites (into #{} (mapcat (fn [{:keys [uses slot-id]}]
-                                  (map #(vector (subvec uses 0 %) slot-id) (range 1 (count uses))))) readers)]
+                                  (map #(vector (subvec uses 0 %) slot-id) (range 1 (count uses))))) reader-rows)]
     (reduce
       (fn [current [prefix slot-id]]
         (let [callee (get-in target [:by-id (peek prefix) :ref-fn-id])
@@ -510,7 +510,7 @@
                                                      :callbacks (:callbacks (first matches))})
                 current))
             current)))
-      readers (sort-by (juxt (comp count first) first second) sites))))
+      reader-rows (sort-by (juxt (comp count first) first second) sites))))
 
 
 (defn- supplied-profile-matches?
@@ -692,7 +692,7 @@
         candidates (filter #(and (= fallback (:slot-id %)) (owners (:ref-fn-id %))) (:binding source))]
     (if (and (:graph history) (= 1 (count (:branch source))) (seq candidates))
       (let [idx (index-target source plan)
-            stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+            revision-stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
                     :functions (group-by :fn-id (:fn-version source))}]
         (reduce
           (fn [result {:keys [id fn-id ref-fn-id] :as writer}]
@@ -700,7 +700,7 @@
                   leaf (ids/slot-id identity-id :value)
                   row (get-in idx [:by-id id])
                   [port & more] (filter #(= [(ids/slot-id lookup :key)] (:target-path %)) (get-in idx [:bindings fn-id]))
-                  stamp (archived-writer-stamp stamps writer)]
+                  stamp (archived-writer-stamp revision-stamps writer)]
               (if (and stamp row port (= [lookup] (get-in idx [:fns fn-id :parent-ids]))
                        (= [identity-id] (get-in idx [:fns ref-fn-id :parent-ids]))
                        (= [fn-id [] [fallback] "ref" ref-fn-id] (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
@@ -786,10 +786,10 @@
 (defn- unary-hof-reader?
   [graph {:keys [callbacks]}]
   (or (empty? callbacks)
-      (let [[[owner field target :as callback] & rest] callbacks
+      (let [[[owner field target :as callback] & bound-rest] callbacks
             root (:id (lookups/root-fn owner (:fn-map graph) graph))
             row (archived-callback-binding graph callback)]
-        (when (and row (empty? rest) (= field (unary-hof-fields root)))
+        (when (and row (empty? bound-rest) (= field (unary-hof-fields root)))
           (let [[edge & others] (filter #(= row (::bindings/origin (meta %)))
                                         (bindings/collect-bindings owner graph))]
             (and edge (empty? others) (:is-fn edge) (not (:produces-callable? edge))
@@ -799,8 +799,8 @@
 (defn unary-hof-claim
   "Recover an archived writer whose readers are ordinary reads or inside a
    single verified unary map/filter callback."
-  [target history original stamps uses occupied writer]
-  (recovered target history original stamps uses occupied (partial readers unary-hof-reader?) writer))
+  [target history original revision-stamps uses occupied writer]
+  (recovered target history original revision-stamps uses occupied (partial readers unary-hof-reader?) writer))
 
 
 (defn unary-capture-reader
@@ -815,10 +815,10 @@
     (fn [graph {:keys [callbacks slot-id name] :as reader}]
       (and (unary-hof-reader? graph reader)
            (or (empty? callbacks)
-               (when-let [{:keys [parameter readers] ports :positional} (positional graph (first callbacks))]
+               (when-let [{:keys [parameter] reader-rows :readers ports :positional} (positional graph (first callbacks))]
                  (and (or (not= parameter name)
-                          (every? #(= parameter (:name %) (ports (:slot-id %))) readers))
-                      (not-any? #(= slot-id (:slot-id %)) readers))))))))
+                          (every? #(= parameter (:name %) (ports (:slot-id %))) reader-rows))
+                      (not-any? #(= slot-id (:slot-id %)) reader-rows))))))))
 
 
 (defn inherited-unary-capture-claims
@@ -961,13 +961,13 @@
       (let [target (index-target source plan)
             [claim] (inherited-capture-claims source target history (partial mcp-result-reader target envelope field) [writer])
             rows (filterv #(= [field] (:target-path %)) (get-in target [:bindings dispatch]))
-            bases (fn [{:keys [scope-path projection-scope-path projection-path expression-kind]}]
+            local-bases (fn [{:keys [scope-path projection-scope-path projection-path expression-kind]}]
                     (when (and (>= (count scope-path) 2) (= "projection" expression-kind)
                                (= (pop scope-path) projection-scope-path) (= [field] projection-path)
                                (= envelope (get-in target [:by-id (peek scope-path) :ref-fn-id])))
                       (get-in target [:by-id (peek projection-scope-path) :ref-fn-id])))]
         (if (and claim (= 12 (count rows) (count (:heirs claim)))
-                 (= (:heirs claim) (into #{} (map bases) rows)))
+                 (= (:heirs claim) (into #{} (map local-bases) rows)))
           (or (install-group
                 source plan [(assoc claim :reads [])]
                 (fn [candidate]
@@ -1000,9 +1000,9 @@
             evidence (parsed-captures/list-entry-readers schema route owner caller original)]
         (if evidence
           (let [trace (fn [graph enclosing writer]
-                        (let [readers (parsed-captures/stable-list-writer-readers evidence graph enclosing writer)]
-                          (when (every? (partial exact-list-reader? target graph) readers)
-                            readers)))
+                        (let [reader-rows (parsed-captures/stable-list-writer-readers evidence graph enclosing writer)]
+                          (when (every? (partial exact-list-reader? target graph) reader-rows)
+                            reader-rows)))
                 claims (inherited-capture-claims source target history trace writers)
                 expected (set (:names (surface/surface-names route original)))
                 verify (fn [candidate]
@@ -1062,13 +1062,13 @@
           entries (surface/surface-entries owner graph)
           trace (routes/reference-initializer-index graph owner writer
                                                     (surface/translate-arguments entries {:fn-id marker}))
-          readers (into #{} (keep (fn [{:keys [reader origin]}]
+          reader-rows (into #{} (keep (fn [{:keys [reader origin]}]
                                     (when (identical? marker (:value origin)) reader))) (:reads trace))
           facts (ids/fn-id "web.crud" :_free-arg-facts)
           field (ids/slot-id facts :fn-id)]
-      (when (and (:complete? trace) (= 2 (count readers))
-                 (every? #(= [facts field []] ((juxt :fn-id :slot-id :callbacks) %)) readers))
-        readers))))
+      (when (and (:complete? trace) (= 2 (count reader-rows))
+                 (every? #(= [facts field []] ((juxt :fn-id :slot-id :callbacks) %)) reader-rows))
+        reader-rows))))
 
 
 (defn- relay-argument
@@ -1079,7 +1079,7 @@
         output (ids/slot-id (ids/fn-id "web.crud" :_free-arg-facts) :fn-id)
         writer (get-in original [:binding-by-fn-slot [owner coll]])
         stamp (archived-writer-stamp provenance writer)
-        readers (argument-readers original owner writer)
+        reader-rows (argument-readers original owner writer)
         index (index-target source plan)
         child (:ref-fn-id writer)
         child-input (get-in index [:fns child :input-type-fn-id])
@@ -1094,7 +1094,7 @@
              (not-any? #(= [scope path] ((juxt :scope-path :target-path) %)) (get-in index [:bindings owner]))
              (= [owner [] [coll] "ref" child]
                 (mapv (get-in index [:by-id (:id writer)]) [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
-             readers (revisions/same-readers? history owner writer readers argument-readers))
+             reader-rows (revisions/same-readers? history owner writer reader-rows argument-readers))
       (let [id (migration/derived-id :archived-argument-name-relay (:id writer))
             binding {:id id :fn-id owner :scope-path scope :target-path path
                      :expression-kind "projection" :value-present false
@@ -1165,9 +1165,9 @@
                (= (:ref-id edge) (:ref-fn-id writer))
                (= (:id writer) (ids/binding-id owner (:slot-id edge)))
                (empty? (get-in graph [:children-by-fn owner])))
-      (let [readers #(routes/callback-readers graph owner edge {% (Object.)})
-            named (readers field)
-            physical (readers slot)
+      (let [reader-rows #(routes/callback-readers graph owner edge {% (Object.)})
+            named (reader-rows field)
+            physical (reader-rows slot)
             expected {:fn-id (:ref-id edge) :slot-id slot :name field :callbacks [] :uses []}
             parameter (:parameter (routes/callback-parameter-readers graph owner edge))]
         (when (and parameter (not= field parameter) (seq (:positional named))
@@ -1177,11 +1177,11 @@
 
 (defn empty-port
   "Recover an unoccupied declaration. The caller must prove its archived readers before installation."
-  [idx _graph stamps {:keys [fn-id slot-id id] :as row}]
+  [idx _graph revision-stamps {:keys [fn-id slot-id id] :as row}]
   (let [name (get-in idx [:fields slot-id :name])
         input (get-in idx [:fns fn-id :input-type-fn-id])
         members (get-in idx [:members input])
-        stamp (archived-writer-stamp stamps row)]
+        stamp (archived-writer-stamp revision-stamps row)]
     (when (and name input stamp (false? (:value-present row))
                (not-any? some? (map row [:org-id :ref-fn-id :value :required
                                          :terminal :resolver-fn-id :list-append :list-closed]))
@@ -1196,8 +1196,8 @@
 
 
 (defn- empty-capture
-  [idx graph stamps {:keys [fn-id slot-id] :as row}]
-  (when-let [port (empty-port idx graph stamps row)]
+  [idx graph revision-stamps {:keys [fn-id slot-id] :as row}]
+  (when-let [port (empty-port idx graph revision-stamps row)]
     (when-let [reader (direct-callback-reader graph fn-id slot-id (keyword (:name port)))]
       (assoc port :reader reader))))
 
@@ -1206,9 +1206,9 @@
   [analysis {:keys [owner member reader override writer]}]
   (let [{:keys [edge parameter port]} reader
         slot (:slot-id member)
-        address [[owner []] [port]]
+        input-address [[owner []] [port]]
         policy (get-in analysis [:scopes [] :metadata-proofs writer])
-        closure (get-in analysis [:closures address])
+        closure (get-in analysis [:closures input-address])
         [capture :as captures] (:captures closure)]
     (and (= :checked (:status analysis))
          (= (:callback reader) (get-in analysis [:scopes [edge] :fn-id]))
@@ -1235,11 +1235,11 @@
   [source plan {:keys [graph latest cuts]} original trusted]
   (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
     (if (and graph (seq pending) (= 1 (count (:branch source))))
-      (let [stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+      (let [revision-stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
                     :functions (group-by :fn-id (:fn-version source))}
             idx (index-target source plan)
             g (graph latest)
-            claims (original #(into [] (comp (filter (comp pending :id)) (keep (partial empty-capture idx g stamps)))
+            claims (original #(into [] (comp (filter (comp pending :id)) (keep (partial empty-capture idx g revision-stamps)))
                                     (:binding source)))]
         (or (when-let [candidate (install-group source plan claims (constantly true))]
               (let [after (revisions/structured-target-at source candidate)]

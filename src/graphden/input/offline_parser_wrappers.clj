@@ -83,9 +83,9 @@
                           (group-by :ref-fn-id (:binding source))
                           (group-by :ref-fn-id (map #(assoc % :fn-id (writer-owners (:binding-id %)))
                                                     (:binding-list-item source))))]
-    (loop [seen seeds next seeds]
-      (if (seq next)
-        (let [parents (into #{} (keep :fn-id) (mapcat edges next))
+    (loop [seen seeds following seeds]
+      (if (seq following)
+        (let [parents (into #{} (keep :fn-id) (mapcat edges following))
               pending (reduce disj parents seen)]
           (recur (into seen pending) pending))
         (reduce disj seen seeds)))))
@@ -427,18 +427,18 @@
 (defn- dispatch-projection
   [index graph list-uses form-port [[body clause :as path] _]]
   (let [wrapper (get-in index [:by-id clause :ref-fn-id])
-        [parser & others] (get-in graph [:fn-map wrapper :parent-ids])
+        [local-parser & others] (get-in graph [:fn-map wrapper :parent-ids])
         input (get-in index [:fns wrapper :input-type-fn-id])
         [member & duplicate] (filter #(= "form-data" (get-in index [:fields (:slot-id %) :name])) (get-in index [:members input]))
         field (:slot-id member)
         original (get-in graph [:binding-by-fn-slot [wrapper field]])]
     (when (and (= form-attempt (get-in index [:by-id body :ref-fn-id]))
-               (form-parsers parser) (empty? others) (empty? duplicate) (uuid? field)
+               (form-parsers local-parser) (empty? others) (empty? duplicate) (uuid? field)
                (= (:id original) (ids/binding-id wrapper field))
                (not-any? some? (map original [:ref-fn-id :type-override-fn-id :resolver-fn-id :value :required :terminal]))
                (not (:value-present original)))
       (let [[scope target] (scoped/replay-address list-uses [path [field]])]
-        [parser {:id (migration/derived-id :archived-form-dispatch-input form-dispatch scope target)
+        [local-parser {:id (migration/derived-id :archived-form-dispatch-input form-dispatch scope target)
                  :fn-id form-dispatch :scope-path scope :target-path target
                  :expression-kind "projection" :value-present false
                  :projection-scope-path [] :projection-path [form-port]}]))))

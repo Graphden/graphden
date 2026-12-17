@@ -55,8 +55,8 @@
 (defn- restore-url
   [source plan history with-original]
   (let [target (ordinary/index-target source plan)
-        alias (ids/slot-id base :hub-url)
-        field (get-in target [:fields alias])
+        input-alias (ids/slot-id base :hub-url)
+        field (get-in target [:fields input-alias])
         slot (:source-slot-id field)
         id (when slot (ids/binding-id base slot))
         writer (only (filter #(= id (:id %)) (:binding source)))
@@ -69,7 +69,7 @@
              (not-any? some? (map writer [:ref-fn-id :value :resolver-fn-id :terminal :required :description
                                           :list-closed :list-append]))
              (= [base [] [slot] nil false] (mapv stored [:fn-id :scope-path :target-path :expression-kind :value-present]))
-             (= [alias] (into [] (comp (map :slot-id) (filter #{alias})) (get-in target [:members input])))
+             (= [input-alias] (into [] (comp (map :slot-id) (filter #{input-alias})) (get-in target [:members input])))
              (= (:type-fn-id field) (get-in target [:fields slot :type-fn-id])
                 (:type-override-fn-id writer) (:type-override-fn-id stamp) (:type-override-fn-id stored))
              (false? (:required field))
@@ -77,8 +77,8 @@
       (or (with-original
             #(when-let [reader (base-reader graph base writer)]
                (when (revisions/same-readers? history base writer reader base-reader)
-                 (let [row (projection id base (:uses reader) [slot] alias)]
-                   (when-let [candidate (form-aliases/install plan target stored alias stamp {:input-binding [row]})]
+                 (let [row (projection id base (:uses reader) [slot] input-alias)]
+                   (when-let [candidate (form-aliases/install plan target stored input-alias stamp {:input-binding [row]})]
                      (when (valid-reader? row (ordinary/index-target source candidate))
                        candidate))))))
           plan)
@@ -209,8 +209,8 @@
         graph ((:graph history) cut)
         names (with-original #(:accepted (surface/surface-names owner graph)))
         paths (when (seq names) (named-paths analysis names))
-        alias (ids/slot-id base :hub-url)
-        source-slot (get-in index [:fields alias :source-slot-id])
+        input-alias (ids/slot-id base :hub-url)
+        source-slot (get-in index [:fields input-alias :source-slot-id])
         writer (get-in graph [:binding-by-fn-slot [base source-slot]])
         appended (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
         lists (scoped/list-uses source (:by-id index) appended (get-in source [:branch 0 :id]))
@@ -266,10 +266,10 @@
 
 (defn- restore-names
   [source plan history with-original trusted owner]
-  (or (when-let [{:keys [claims cuts fields]} (historical-claims source plan history with-original trusted owner)]
+  (or (when-let [{:keys [cuts fields] writer-claims :claims} (historical-claims source plan history with-original trusted owner)]
         (when-let [candidate (ordinary/install-group
-                               source plan claims
-                               (fn [target] (every? #(valid-reader? % target) (mapcat :reads claims))))]
+                               source plan writer-claims
+                               (fn [target] (every? #(valid-reader? % target) (mapcat :reads writer-claims))))]
           (let [target-at (revisions/structured-target-at source candidate)]
             (when (every? #(closed-surface? owner fields trusted (ordinary/index-target (target-at %) {})) cuts)
               candidate))))

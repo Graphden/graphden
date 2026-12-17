@@ -278,22 +278,22 @@
         external (fn [id] (into {} (map (juxt :slot-id :ext-name)) (surface/surface-entries id graph)))
         capture (fn [owner ports]
                   (let [names (external owner)]
-                    (for [{:keys [slot-id] :as read} (:readers (routes/absent-reader-ownership graph owner))
+                    (for [{:keys [slot-id] :as input-read} (:readers (routes/absent-reader-ownership graph owner))
                           :let [field (ports (names slot-id))] :when field]
-                      [owner read field])))
-        sites (concat (capture shape {:item item :fn-row row-field :storage-query backend})
+                      [owner input-read field])))
+        call-sites (concat (capture shape {:item item :fn-row row-field :storage-query backend})
                       (capture predicate {:item pred-row})
                       (map #(vector predicate % leaf) refs))
-        items (filter #(= item (last %)) sites)]
+        items (filter #(= item (last %)) call-sites)]
     (prove! (and (= leaf-writer (:id source)) (:complete? trace)
                  (#{3 4} (count items))
                  (every? (fn [[owner {:keys [fn-id slot-id]}]]
                            (and (= shape owner) (= (secret :_shape-secret-fn-id) fn-id) (= alias-field slot-id))) items)
-                 (= {item (count items) row-field 4 backend 1 pred-row 1 leaf 1} (frequencies (map last sites)))))
+                 (= {item (count items) row-field 4 backend 1 pred-row 1 leaf 1} (frequencies (map last call-sites)))))
     (mapv (fn [[owner {:keys [uses slot-id]} field]]
             (let [[scope path] (scoped/replay-address list-uses [uses [slot-id]])]
               (projection owner scope path field)))
-          (sort-by (comp :uses second) sites))))
+          (sort-by (comp :uses second) call-sites))))
 
 
 (defn- list-shape?
@@ -465,7 +465,7 @@
 (defn- same-cleanup?
   [a slot {:keys [body failure log]} writer]
   (let [root (:fn-id a)
-        address [[root []] [slot]]
+        input-address [[root []] [slot]]
         call #(get-in a [:closures [[root []] [(:slot-id %)]]])
         capture (:captures (call body))
         node (get-in a [:scopes (:scope-path log) :bindings [[root (:scope-path log)] (:target-path log)]])
@@ -473,11 +473,11 @@
     (and (= :checked (:status a))
          (empty? (:parameters (call body))) (= [:exception] (:parameters (call failure)))
          (= 1 (count capture))
-         (= [:capture address [[root [(:id body)]] [slot]]] (mapv (first capture) [:role :source :from]))
-         (= (:id log) (:binding-id node)) (= address (get-in node [:reference :source]))
+         (= [:capture input-address [[root [(:id body)]] [slot]]] (mapv (first capture) [:role :source :from]))
+         (= (:id log) (:binding-id node)) (= input-address (get-in node [:reference :source]))
          (if (= cleanup root)
-           (= [address] (mapv :address inputs))
-           (and (= applied root) (= writer (get-in a [:scopes [] :bindings address :binding-id]))
+           (= [input-address] (mapv :address inputs))
+           (and (= applied root) (= writer (get-in a [:scopes [] :bindings input-address :binding-id]))
                 (= #{:fn-row :parsed :storage-query} (set (map :name inputs))))))))
 
 
@@ -490,14 +490,14 @@
       (try
         (let [base (ordinary/index-target source plan)
               branch (get-in source [:branch 0 :id])
-              stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+              revision-stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                       :functions (group-by :fn-id (:fn-version source))}
               uses (scoped/list-uses source (:by-id base) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
               declaration (paths/one (filter #(= cleanup (:fn-id %)) rows))
               writer (paths/one (filter #(= applied (:fn-id %)) rows))
               slot (:slot-id declaration)
-              port (ordinary/empty-port base (graph latest) stamps declaration)
-              stamp (ordinary/archived-writer-stamp stamps writer)
+              port (ordinary/empty-port base (graph latest) revision-stamps declaration)
+              stamp (ordinary/archived-writer-stamp revision-stamps writer)
               input (get-in base [:fns applied :input-type-fn-id])
               members (get-in base [:members input])
               reads (original #(cleanup-reads (graph latest) uses slot))
@@ -544,32 +544,32 @@
         observe (fn [args]
                   (let [trace (routes/reference-reader-index graph usages writer args)
                         selected #(= (:id writer) (:binding-id (key %)))
-                        sites (into #{} (comp (filter selected) (mapcat val) (filter #(targets (:fn-id %))))
+                        call-sites (into #{} (comp (filter selected) (mapcat val) (filter #(targets (:fn-id %))))
                                     (:readers-by-origin trace))]
-                    (prove! (and (:complete? trace) (= targets (frequencies (map :fn-id sites)))
+                    (prove! (and (:complete? trace) (= targets (frequencies (map :fn-id call-sites)))
                                  (= #{:value} (into #{} (comp (filter selected) (mapcat val) (map :mode)) (:initializers trace)))
-                                 (every? #(and (= :fn-id (:name %)) (empty? (:callbacks %)) (nil? (:item-id %))) sites)))
-                    sites))
-        sites (observe {})]
-    (prove! (= sites (observe supplied) (observe (update-vals supplied (constantly nil)))))
+                                 (every? #(and (= :fn-id (:name %)) (empty? (:callbacks %)) (nil? (:item-id %))) call-sites)))
+                    call-sites))
+        call-sites (observe {})]
+    (prove! (= call-sites (observe supplied) (observe (update-vals supplied (constantly nil)))))
     (mapv #(paths/project usages (:slot-id writer) (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
-          (sort-by :uses sites))))
+          (sort-by :uses call-sites))))
 
 
 (defn- usage-item-reads
   [idx graph uses]
-  (let [sites (:readers (routes/supplied-reader-ownership graph usage-row :item))
-        item (only (filter #(empty? (:uses %)) sites))
+  (let [call-sites (:readers (routes/supplied-reader-ownership graph usage-row :item))
+        local-item (only (filter #(empty? (:uses %)) call-sites))
         binding (only (get-in graph [:bindings-by-fn usage-row]))
         first-item (only (filter #(zero? (:position %)) (get-in graph [:items-by-binding (:id binding)])))]
     (prove! (and (= {usage-row 1 (secret :_find-fn-usages-row-name) 1 (secret :_find-fn-usages-row-reason) 1}
-                    (frequencies (map :fn-id sites)))
+                    (frequencies (map :fn-id call-sites)))
                  (= {:as :item} (:value first-item))
-                 (ordinary/exact-list-reader? idx graph (assoc item :item-id (:id first-item) :item-owner usage-row
+                 (ordinary/exact-list-reader? idx graph (assoc local-item :item-id (:id first-item) :item-owner usage-row
                                                               :item-position 0 :list-slot-id (:slot-id binding)))
-                 (every? #(and (empty? (:callbacks %)) (ordinary/exact-list-reader? idx graph %)) sites)))
-    (mapv #(paths/project usage-row (:slot-id item) (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
-          (sort-by :uses (disj (set sites) item)))))
+                 (every? #(and (empty? (:callbacks %)) (ordinary/exact-list-reader? idx graph %)) call-sites)))
+    (mapv #(paths/project usage-row (:slot-id local-item) (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
+          (sort-by :uses (disj (set call-sites) local-item)))))
 
 
 (defn- delete-reads
@@ -578,9 +578,9 @@
         rows (secret :_find-fn-usages-rows)
         branch (ids/fn-id "core.logic" :if)
         arm #(get-in graph [:binding-by-fn-slot [lookup (ids/slot-id branch %)]])
-        leaf (get-in graph [:binding-by-fn-slot [delete-data (:slot-id writer)]])
-        reader (only (ordinary/stable-list-readers idx graph delete-data leaf))]
-    (prove! (and (= (:id writer) (:id leaf)) (= (secret :_secret-leaf-fn-id) (:ref-fn-id leaf))
+        local-leaf (get-in graph [:binding-by-fn-slot [delete-data (:slot-id writer)]])
+        reader (only (ordinary/stable-list-readers idx graph delete-data local-leaf))]
+    (prove! (and (= (:id writer) (:id local-leaf)) (= (secret :_secret-leaf-fn-id) (:ref-fn-id local-leaf))
                  (:item-id reader) (empty? (:callbacks reader)) (= :secret-leaf-id (:name reader))
                  (= [lookup] (get-in graph [:fn-map usages :parent-ids]))
                  (= [branch] (get-in graph [:fn-map lookup :parent-ids]))
@@ -614,19 +614,19 @@
         parts (partitions/cleanup-partitions ctx delete-data)
         _ (prove! (seq parts))
         a (:analysis (compile/compile-stored (assoc ctx ::partitions/partitions parts) delete-data trusted))
-        address [[delete-data []] [(:slot-id writer)]]
+        input-address [[delete-data []] [(:slot-id writer)]]
         fields (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes])))]
     (prove! (and (= :checked (:status a))
-                 (= (:id writer) (get-in a [:scopes [] :bindings address :binding-id]))
+                 (= (:id writer) (get-in a [:scopes [] :bindings input-address :binding-id]))
                  (not-any? #(#{:secret-leaf-id :fn-id :fn-row :item :usages} (:name %)) fields)))))
 
 
 (defn- delete-plan
   [source plan {:keys [graph latest cuts births]} original trusted writer]
   (let [branch (get-in source [:branch 0 :id])
-        stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+        revision-stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                 :functions (group-by :fn-id (:fn-version source))}
-        stamp (ordinary/archived-writer-stamp stamps writer)
+        stamp (ordinary/archived-writer-stamp revision-stamps writer)
         base (ordinary/index-target source plan)
         uses (scoped/list-uses source (:by-id base) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
         input (get-in base [:fns delete-data :input-type-fn-id])
@@ -645,7 +645,7 @@
       (prove! candidate)
       (let [target (ordinary/index-target source candidate)
             result (reduce (fn [p row]
-                             (let [version (only (get-in stamps [:functions (:fn-id row)]))]
+                             (let [version (only (get-in revision-stamps [:functions (:fn-id row)]))]
                                (prove! (and (= branch (:branch-id version)) (= born (:change-revision version))
                                             (nil? (:deleted-at version))))
                                (ordinary/append-archived-projection p target version row))) candidate rows)

@@ -83,7 +83,7 @@
 
 (deftest ^:serial repeated-version-lookups-keep-the-effect-check-and-frame-boundary
   (let [query (get-in (loader/load-packages ["web"]) [:base-fn-defs :query-entities :impl])
-        read {:entity-type "package-version" :where {:name "example" :version "1.0.0"}}
+        input-read {:entity-type "package-version" :where {:name "example" :version "1.0.0"}}
         calls (atom [])
         effects (atom [])
         one {::executor/registry-version-reads (volatile! {})}
@@ -92,15 +92,15 @@
                                            (swap! calls conj [type where])
                                            [{:version (:version where)}])]
       (binding [executor/*allowed-effects* #{:db} executor/*effect-trace* effects]
-        (is (= [{:version "1.0.0"}] (query read one) (query read one)))
-        (is (= [[:db] [["package-version" (:where read)]]] [@effects @calls]))
-        (is (= [{:version "1.0.0"}] (query read two)))
+        (is (= [{:version "1.0.0"}] (query input-read one) (query input-read one)))
+        (is (= [[:db] [["package-version" (:where input-read)]]] [@effects @calls]))
+        (is (= [{:version "1.0.0"}] (query input-read two)))
         (is (= [:db :db] @effects))
-        (is (= [{:version "1.1.0"}] (query (assoc-in read [:where :version] "1.1.0") one)))
+        (is (= [{:version "1.1.0"}] (query (assoc-in input-read [:where :version] "1.1.0") one)))
         (is (= [:db :db :db] @effects)))
       (binding [executor/*allowed-effects* #{} executor/*effect-trace* effects]
         (is (= :execution/forbidden-effect
-               (try (query read one) (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
+               (try (query input-read one) (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
         (is (= [:db :db :db] @effects)))
       (is (= 3 (count @calls))))))
 
@@ -144,9 +144,9 @@
             :let [response (ids/fn-id "app.registry" response-name)
                   request (-> plan (assoc-in [:scopes try-scope :target-id] response)
                               (assoc-in [:expressions method :value] verb))
-                  sync (ids/fn-id "app.registry" name)
-                  checked (assoc analysis :fn-id sync)]]
-      (with-redefs [owned/owned-fn-id? #{sync response root}]
+                  synchronize (ids/fn-id "app.registry" name)
+                  checked (assoc analysis :fn-id synchronize)]]
+      (with-redefs [owned/owned-fn-id? #{synchronize response root}]
         (is (= [source] (get-in (hof-memo/profiles request checked) [body :external])))
         (is (empty? (hof-memo/profiles (assoc-in request [:expressions method :value] "delete") checked)))
         (is (empty? (hof-memo/profiles request (assoc checked :fn-id root))))))))
@@ -229,7 +229,7 @@
       (is (not= key (memo/invocation-input-key (assoc-in frame [:cells cell] (untouched)) first-lookup))))
     (is (not= key (memo/invocation-input-key
                     (assoc-in frame [:ir ::execution-lookup/reads first-lookup :checks] [:jsonb]) first-lookup)))
-    (is (= :ordinary (memo/invocation-input-key (update-in frame [:cells] dissoc envelope) first-lookup)))))
+    (is (= :ordinary (memo/invocation-input-key (update frame :cells dissoc envelope) first-lookup)))))
 
 
 (deftest history-rollups-share-only-the-same-request-function-and-window

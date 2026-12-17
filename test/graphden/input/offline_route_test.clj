@@ -30,9 +30,9 @@
 
 (defn- calls-after-route-returns
   [run]
-  (let [[path methods] (run)
-        handler (get-in methods ["get" "handler"])]
-    [path (set (keys methods)) (mapv (fn [request] @(future (handler request))) [nil false {:unrelated false}])]))
+  (let [[path method-entries] (run)
+        handler (get-in method-entries ["get" "handler"])]
+    [path (set (keys method-entries)) (mapv (fn [request] @(future (handler request))) [nil false {:unrelated false}])]))
 
 
 (deftest generated-owners-require-an-exact-public-source
@@ -71,8 +71,8 @@
               method-map (ids/fn-id "app.common" :method-map)
               route (ids/fn-id "app.common" :route)
               bare-type (ids/primitive-fn-id :any)
-              alias (ids/slot-id method-map :handler)
-              member (ids/fn-slot-id method-map alias)
+              input-alias (ids/slot-id method-map :handler)
+              member (ids/fn-slot-id method-map input-alias)
               new-ctx #(context/create-context {:storage storage :base-fns implementations})]
           (is (= "any" (get-in (sp/read-entities storage :fn [bare-type]) [bare-type :name])))
           (composition/write-records! storage records (loader/sync-namespaces! storage (set (map :namespace forms))))
@@ -92,7 +92,7 @@
                     artifact (migrate original)
                     plan (:plan artifact)
                     proof (get-in plan [:mapping :occupied-reference-aliases member])
-                    use (ids/binding-id method-map (ids/slot-id (ids/fn-id "core.collections" :assoc) :value))
+                    usage (ids/binding-id method-map (ids/slot-id (ids/fn-id "core.collections" :assoc) :value))
                     inner (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)
                     [item] (filter #(= method-map (:ref-fn-id %)) (:binding-list-item original))
                     [history] (filter #(= (:id item) (:item-id %)) (:binding-list-item-version original))
@@ -101,13 +101,13 @@
                                                (= [(:binding-id item) (:id item)] (:scope-path %))
                                                (= [(ids/slot-id method-map :method)] (:target-path %)))
                                          (get-in plan [:additions :input-binding]))]
-                (is (= [[method-map [use]] [inner]] (:reader-address proof)))
+                (is (= [[method-map [usage]] [inner]] (:reader-address proof)))
                 (is (= [(ids/slot-id route :method)] (:projection-path projection)))
-                (is (not-any? #(= alias (:slot-id %)) (get-in plan [:additions :fn-slot])))
-                (is (not-any? #(= alias (:slot-id %)) (get-in plan [:additions :fn-slot-version])))
+                (is (not-any? #(= input-alias (:slot-id %)) (get-in plan [:additions :fn-slot])))
+                (is (not-any? #(= input-alias (:slot-id %)) (get-in plan [:additions :fn-slot-version])))
                 (is (some #(= :list-item-structure-history-required (:code %))
                           (get-in (migrate (update original :binding-list-item-version conj changed)) [:plan :exceptions])))
-                (let [write (assoc (first (:binding-version original)) :id (random-uuid) :slot-id alias)
+                (let [write (assoc (first (:binding-version original)) :id (random-uuid) :slot-id input-alias)
                       altered (:plan (migrate (update original :binding-version conj write)))]
                   (is (nil? (get-in altered [:mapping :occupied-reference-aliases member])))
                   (is (some #(= [:rename-projection-required method-map] ((juxt :code :id) %)) (:exceptions altered))))
@@ -145,7 +145,7 @@
                             :digest (:expected-digest boot) :status :applied}
                            (offline/install-stock! base original admission)))
                     (is (= {:status :already-applied} (offline/apply! base artifact)))
-                    (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
+                    (is (= input-alias (:slot-id (sp/read-entity storage :fn-slot member))))
                     (let [reopened (vs/->VersionedStorage base branch)
                           config (assoc boot :storage reopened)
                           installed (ig/init-key :exec/stock-catalog config)
@@ -166,8 +166,8 @@
                       (is (= before-open (calls-after-route-returns (constantly result))))
                       (is (= [nil false {:unrelated false}] @requests))
                       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"host callable contract"
-                            (let [[_ methods] (run (assoc-in args [:items :item-1 :value :handler] {:value "map-IFn"}) cold)]
-                              (get-in methods ["get" "handler"])))))))))))
+                            (let [[_ method-entries] (run (assoc-in args [:items :item-1 :value :handler] {:value "map-IFn"}) cold)]
+                              (get-in method-entries ["get" "handler"])))))))))))
         (finally (sp/close storage))))))
 
 

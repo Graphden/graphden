@@ -1,5 +1,6 @@
 (ns graphden.input.offline-registry-relays
   "Restore a public argument consumed by a bound Registry lookup."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
@@ -33,10 +34,10 @@
           matches? (fn [[args translated]]
                      (let [trace (routes/forwarding-origin-index graph owner translated)
                            supplied? (contains? args field)
-                           selected (fn [{:keys [reader origin]}]
-                                      (when (or (= site reader)
+                           selected (fn [{:keys [origin] local-reader :reader}]
+                                      (when (or (= site local-reader)
                                                 (and (= :supplied (:kind origin)) (keys-in (:input-key origin))))
-                                        [reader origin]))
+                                        [local-reader origin]))
                            [actual origin] (only (keep selected (:reads trace)))]
                        (and (:complete? trace) (= site actual)
                             (if supplied?

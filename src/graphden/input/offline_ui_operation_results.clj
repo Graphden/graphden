@@ -35,15 +35,15 @@
   (let [[edge & other] scope-path
         writer (by-id edge)
         producer (:ref-fn-id writer)
-        dissoc (ids/fn-id "core.collections" :dissoc)
-        assoc (ids/fn-id "core.collections" :assoc)
-        operand (ids/slot-id dissoc :map)
+        removal (ids/fn-id "core.collections" :dissoc)
+        assignment (ids/fn-id "core.collections" :assoc)
+        operand (ids/slot-id removal :map)
         rename (when (uuid? producer) (by-id (ids/binding-id producer operand)))]
     (and edge (empty? other)
          (= ["result" operand result-type] (port-shape (fields field)))
-         (= [assoc] (:parent-ids (fns fn-id)))
+         (= [assignment] (:parent-ids (fns fn-id)))
          (= [fn-id [] "ref"] ((juxt :fn-id :scope-path :expression-kind) writer))
-         rename (= [dissoc] (:parent-ids (fns producer)))
+         rename (= [removal] (:parent-ids (fns producer)))
          (= field (ids/slot-id producer :result))
          (= [producer [] [operand] "projection" [] [field] result-type]
             (mapv rename [:fn-id :scope-path :target-path :expression-kind
@@ -75,13 +75,13 @@
 
 (defn- upstream-projections
   [{:keys [bindings by-id]} forwarded {:keys [owner writer reads] :as claim}]
-  (let [overlap (for [{:keys [scope-path target-path] :as read} reads
+  (let [overlap (for [{:keys [scope-path target-path] :as input-read} reads
                       depth (range 1 (count scope-path))
                       :let [callee (:ref-fn-id (by-id (nth scope-path (dec depth))))
                             suffix (subvec scope-path depth)]
                       row (forwarded callee)
                       :when (= [suffix target-path] (input-address row))]
-                  {:read read :existing row :prefix (subvec scope-path 0 depth)})
+                  {:read input-read :existing row :prefix (subvec scope-path 0 depth)})
         groups (group-by (juxt :prefix (comp :fn-id :existing) (comp :projection-path :existing)) overlap)
         replacement
         (keep (fn [[[prefix callee field] matches]]

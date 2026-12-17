@@ -129,7 +129,7 @@
 
 
 (defn- owner-proof
-  [{:keys [graph descendants] :as context} {:keys [fn-id ref-fn-id id] :as writer}]
+  [{:keys [graph] descendant-ids :descendants :as context} {:keys [fn-id ref-fn-id id] :as writer}]
   (let [label (get-in graph [:binding-by-fn-slot [ref-fn-id name-slot]])
         writer-version (stable-version context writer)
         name-version (when label (stable-version context label))]
@@ -142,7 +142,7 @@
             input (initializer-request-reads graph fn-id writer)
             cutoff (:change-revision writer-version)
             named (name-reads graph ref-fn-id label)
-            heirs (disj (descendants fn-id #{}) fn-id)
+            heirs (disj (descendant-ids fn-id #{}) fn-id)
             inherited (when input (mapv #(inherited-request context % writer (:readers input) cutoff) heirs))]
         (when (and port input named (<= (:change-revision name-version) cutoff)
                    (stable-frames? context (into (conj (:frames input) fn-id ref-fn-id) heirs) cutoff)
@@ -157,9 +157,9 @@
 
 
 (defn- stamped
-  [row identity version]
+  [row entity-id version]
   (assoc (merge row (select-keys version [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
-         identity (:id row) :id (migration/derived-id :query-input-version (:id row) (:id version))))
+         entity-id (:id row) :id (migration/derived-id :query-input-version (:id row) (:id version))))
 
 
 (defn- projection
@@ -268,7 +268,7 @@
 
 
 (defn- open-wrapper-claim
-  [{:keys [graph root function-versions] :as context} owner descendants]
+  [{:keys [graph root function-versions] :as context} owner descendant-ids]
   (let [[stamp & later] (function-versions owner)
         cutoff (:change-revision stamp)
         request (Object.)
@@ -283,7 +283,7 @@
                (= #{:request :param-name} (:accepted (surface/surface-names owner graph)))
                (= 3 (count requests) (count labels))
                (stable-frames? context (map first (:original-frames trace)) cutoff)
-               (every? #(template-child? context % requests labels cutoff) descendants))
+               (every? #(template-child? context % requests labels cutoff) descendant-ids))
       (when-let [path (open-query-path context owner (concat requests labels) cutoff)]
         (when (and (same-template-readers? path requests (marker-readers template request))
                    (same-template-readers? path labels (marker-readers template label)))
@@ -323,7 +323,7 @@
 
 
 (defn- form-wrapper-claim
-  [{:keys [graph root function-versions] :as context} owner descendants]
+  [{:keys [graph root function-versions] :as context} owner descendant-ids]
   (let [[stamp & later] (function-versions owner)
         cutoff (:change-revision stamp)
         request (Object.)
@@ -352,7 +352,7 @@
                (= [[string->key]] (mapv #(get-in graph [:fn-map (:fn-id %) :parent-ids]) form-labels))
                (every? #(empty? (:callbacks %)) (concat requests labels))
                (stable-frames? context (map first (:original-frames trace)) cutoff)
-               (every? #(template-child? context % requests labels cutoff) descendants))
+               (every? #(template-child? context % requests labels cutoff) descendant-ids))
       (when-let [path (open-query-path context owner (concat query-request-reads query-label-reads) cutoff)]
         (when (and (same-template-readers? path query-request-reads query-requests)
                    (same-template-readers? path query-label-reads query-labels))
@@ -373,9 +373,9 @@
         existing (filterv #(= input (:fn-id %)) (:fn-slot additions))]
     (if (and declared (some #(= request-record (:id %)) (:fn additions))
              (not-any? #(#{name-slot field} (:slot-id %)) existing))
-      (let [descendants (filterv #(and (not= owner %) (some #{owner} (lookups/inheritance-chain* % graph)))
+      (let [descendant-ids (filterv #(and (not= owner %) (some #{owner} (lookups/inheritance-chain* % graph)))
                                  (keys (:fn-map graph)))]
-        (if-let [{:keys [path stamp request-paths name-paths pin]} (when (seq descendants) (prove context owner descendants))]
+        (if-let [{:keys [path stamp request-paths name-paths pin]} (when (seq descendant-ids) (prove context owner descendant-ids))]
           (let [position (inc (reduce max -1 (map :position existing)))
                 slot {:id field :name "request" :type-fn-id request-record :required false}
                 members [{:id (ids/fn-slot-id input field) :fn-id input :slot-id field
@@ -386,7 +386,7 @@
                                   (concat (map (partial projection owner [[] field]) (sort request-paths))
                                           (map (partial projection owner [[] name-slot]) (sort name-paths))))
                 addressed (set (map (juxt :fn-id :scope-path :target-path) projections))
-                writers (mapv #(get-in graph [:binding-by-fn-slot [% name-slot]]) descendants)
+                writers (mapv #(get-in graph [:binding-by-fn-slot [% name-slot]]) descendant-ids)
                 originals (set (map :id writers))
                 [pin-id pin-type] pin
                 annotate (fn [key rows]
@@ -462,7 +462,7 @@
             candidates (filter #(and (cross (:id %)) (= [query] (get-in graph [:fn-map (:ref-fn-id %) :parent-ids])))
                                (:binding source))
             owners (into #{query} (map :fn-id) candidates)
-            descendants (reduce (fn [result {:keys [id]}]
+            descendant-ids (reduce (fn [result {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj #{}) id)
                                           result (filter owners (lookups/inheritance-chain* id graph))))
                                 {} (:fn source))
@@ -471,7 +471,7 @@
             root (:id (first (:branch source)))
             lists (into #{} (keep #(when (and (:list-append %) (= "ref" (:expression-kind (emitted (:id %))))) (:id %)))
                         (:binding source))
-            context {:graph graph :root root :history @history :descendants descendants :emitted emitted
+            context {:graph graph :root root :history @history :descendants descendant-ids :emitted emitted
                      :versions (group-by :binding-id (:binding-version source))
                      :function-versions (group-by :fn-id (:fn-version source))
                      :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
@@ -479,7 +479,7 @@
                      :members (group-by :fn-id (get-in plan [:additions :fn-slot]))
                      :fields (into {} (map (juxt :id identity)) (into (:slot source) (get-in plan [:additions :slot])))
                      :addresses (group-by (juxt :fn-id :scope-path :target-path) rows)}
-            query-owners (descendants query #{})
+            query-owners (descendant-ids query #{})
             template (with-schema #(template-rows context (disj query-owners query)))
             context (assoc context :template? (boolean template))
             plan (if template
@@ -497,32 +497,32 @@
                                         (when-let [proof (owner-proof context writer)]
                                           (when-let [claim (query-rows context writer proof)]
                                             [(:id writer) claim])))))
-                              (group-by :fn-id candidates))))]
-        (let [finished
-              (if (seq claims)
-                (let [ordered (map val (sort-by key claims))
-                      {:keys [input-type writer-version]} (apply min-key (comp :change-revision :writer-version) ordered)
-                      additions (apply merge-with into (map :rows ordered))
-                      relocations (into {} (mapcat :relocations) ordered)
-                      relocate (fn [id-key row]
-                                 (if-let [port (relocations (id-key row))]
-                                   (assoc row :target-path port) row))]
-                  (-> plan
-                      (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                      (not (and (= :cross-reference-input code) (relocations id)))) %))
-                      (update-in [:additions :input-binding] #(mapv (partial relocate :id) %))
-                      (update-in [:additions :input-binding-version] #(mapv (partial relocate :input-binding-id) %))
-                      (update-in [:additions :fn] conj (assoc input-type :parent-ids []))
-                      (update-in [:additions :fn-version] conj (stamped input-type :fn-id writer-version))
-                      (update :additions #(merge-with into % additions))
-                      (update-in [:mapping :binding-origins]
-                                 #(into {} (map (fn [[[scope _ :as address] id]]
-                                                  [(if-let [port (relocations id)] [scope port] address) id])) %))))
-                plan)]
-          (if template
-            (with-schema
-              #(-> finished
-                   (replay-open-query-wrapper context (ids/fn-id "app.marketplace" :_mkq-param) open-wrapper-claim)
-                   (replay-open-query-wrapper context (ids/fn-id "app.marketplace" :_mka-param) form-wrapper-claim)))
-            finished)))
+                              (group-by :fn-id candidates))))
+            finished
+            (if (seq claims)
+              (let [ordered (map val (sort-by key claims))
+                    {:keys [input-type writer-version]} (apply min-key (comp :change-revision :writer-version) ordered)
+                    additions (apply merge-with into (map :rows ordered))
+                    relocations (into {} (mapcat :relocations) ordered)
+                    relocate (fn [id-key row]
+                               (if-let [port (relocations (id-key row))]
+                                 (assoc row :target-path port) row))]
+                (-> plan
+                    (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                    (not (and (= :cross-reference-input code) (relocations id)))) %))
+                    (update-in [:additions :input-binding] #(mapv (partial relocate :id) %))
+                    (update-in [:additions :input-binding-version] #(mapv (partial relocate :input-binding-id) %))
+                    (update-in [:additions :fn] conj (assoc input-type :parent-ids []))
+                    (update-in [:additions :fn-version] conj (stamped input-type :fn-id writer-version))
+                    (update :additions #(merge-with into % additions))
+                    (update-in [:mapping :binding-origins]
+                               #(into {} (map (fn [[[scope _ :as address] id]]
+                                                [(if-let [port (relocations id)] [scope port] address) id])) %))))
+              plan)]
+        (if template
+          (with-schema
+            #(-> finished
+                 (replay-open-query-wrapper context (ids/fn-id "app.marketplace" :_mkq-param) open-wrapper-claim)
+                 (replay-open-query-wrapper context (ids/fn-id "app.marketplace" :_mka-param) form-wrapper-claim)))
+          finished))
       plan)))

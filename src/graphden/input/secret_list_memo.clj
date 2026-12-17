@@ -80,7 +80,7 @@
         (when (and root (empty? more) (= handler (get-in scopes [(first anchor) :target-id]))
                    candidate (empty? others))
           (let [boundary (:scope (val candidate))
-                checked (fn [[target [n reads]]]
+                checked (fn [[target [n local-reads]]]
                           (let [entries (for [[address {:keys [scope]}] (by-target target)
                                               :when (and (scoped/inside? root scope)
                                                          (not (and (= leaf target) (scoped/inside? boundary scope))))]
@@ -88,7 +88,7 @@
                                 program (fn [scope]
                                           (when-let [inputs (if (= target slot) (slot-input expressions scopes scope) #{})]
                                             (scoped/program analysis plan scope inputs creators
-                                                            (partial leaf-read-program? analysis scopes reads))))]
+                                                            (partial leaf-read-program? analysis scopes local-reads))))]
                             (when (and (= n (count entries)) (every? some? entries))
                               (when-let [first-program (program (first entries))]
                                 (when (every? #(= first-program (program %)) (rest entries)) entries)))))]

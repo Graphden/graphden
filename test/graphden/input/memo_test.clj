@@ -40,9 +40,9 @@
                                      [[scope (:default paths)] {:op :literal :value nil :type :null}]]))
                           (map vector scopes '[a$first a$second :text]))
         fixture (assoc-in (frame expressions {}) [:ir :scopes] (zipmap scopes (repeat primitive)))
-        keys (memo/scope-keys fixture)]
-    (is (= (keys left) (keys right)))
-    (is (not= (keys left) (keys different)))))
+        field-keys (memo/scope-keys fixture)]
+    (is (= (field-keys left) (field-keys right)))
+    (is (not= (field-keys left) (field-keys different)))))
 
 
 (deftest projected-empty-lookups-share-the-proved-fallback-without-forcing-it
@@ -69,7 +69,7 @@
         f (-> (frame expressions {left {:x [:x]} right {:x [:x]}})
               (assoc :supplied {source "same" other "other"})
               (update-in [:ir :scopes] assoc (get-scope left) get-abi (get-scope right) get-abi))
-        matches? (fn [fixture] (let [keys (memo/scope-keys fixture)] (= (keys left) (keys right))))
+        matches? (fn [fixture] (let [field-keys (memo/scope-keys fixture)] (= (field-keys left) (field-keys right))))
         fallback [(get-scope right) (:default paths)]]
     (is (matches? f))
     (is (not (matches? (assoc-in f [:ir :expressions fallback :source] other))))

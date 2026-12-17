@@ -1,5 +1,6 @@
 (ns graphden.input.branch-diff-memo
   "Keep repeated stock compare reads on their original request frame."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.variables :as variables]
@@ -80,6 +81,6 @@
                                        [[root-entry impl programs] scope])))) scopes)]
           (into {} (mapcat (fn [[_ pairs]]
                              (when (next pairs)
-                               (let [identity (Object.)]
-                                 (map (fn [[_ scope]] [scope [request identity]]) pairs)))))
+                               (let [entity-id (Object.)]
+                                 (map (fn [[_ scope]] [scope [request entity-id]]) pairs)))))
                 (group-by first candidates)))))))

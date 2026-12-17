@@ -121,14 +121,14 @@
   (let [node (get-in graph [:scopes via])
         source (:signature-source node)
         operation (get-in source [:root-entry :name])
-        [use & more] (filter #(= address (:source %)) (:projections graph))
-        [consumer field] (:from use)
+        [usage & more] (filter #(= address (:source %)) (:projections graph))
+        [consumer field] (:from usage)
         reader (get-in graph [:scopes (second consumer)])
         input (descriptor/find-node (:configured-contract node) path)]
     (and (= :input (:name input)) (= type (:type input))
          (= path [(ids/slot-id (:fn-id node) :input)])
          (not (contains? (:bindings node) address))
-         use (empty? more) (reads-parameter? reader consumer field address)
+         usage (empty? more) (reads-parameter? reader consumer field address)
          (case operation
            :equal?
            (let [id (ids/fn-id "core.logic" :equal?)

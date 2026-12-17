@@ -126,25 +126,25 @@
         address [consumer [field]]
         edge (get expressions address)
         child (:scope edge)
-        producer (get scopes child)
+        local-producer (get scopes child)
         return-type (get-in analysis [:scopes (second consumer) :signature :return])
-        tail (get expressions [child (get-in producer [:argument-paths :tail])])]
+        tail (get expressions [child (get-in local-producer [:argument-paths :tail])])]
     (when (and field (checked-scope? analysis consumer native)
                (= :invoke (:op edge)) (= [:list :any] (:type edge))
                (not (contains? reads address)) (not (contains? reads [consumer []]))
-               (fn? (:compile-delayed-list producer)) (checked-scope? analysis child producer)
-               (generated-operands? field producer edge tail)
+               (fn? (:compile-delayed-list local-producer)) (checked-scope? analysis child local-producer)
+               (generated-operands? field local-producer edge tail)
                (cond
                  check-map?
-                 (let [last-step (peek (get-in producer [:generated-list :operands]))]
+                 (let [last-step (peek (get-in local-producer [:generated-list :operands]))]
                    (and (= :do name)
                         (let [actual (get-in analysis [:scopes (second child) :signature :resolved-bindings last-step :type])]
                           (or (and (= [:map :keyword :any] return-type) (= [:map :any :any] actual))
-                              (and (= :any actual) (supplied-record? expressions consumer child producer return-type))))
+                              (and (= :any actual) (supplied-record? expressions consumer child local-producer return-type))))
                         (= {:op :literal :value []} (select-keys tail [:op :value]))
-                        (steps-covered? analysis child producer tail :any)))
-                 (= :do name) (steps-covered? analysis child producer tail return-type)
-                 :else (results-covered? expressions edge producer tail return-type)))
+                        (steps-covered? analysis child local-producer tail :any)))
+                 (= :do name) (steps-covered? analysis child local-producer tail return-type)
+                 :else (results-covered? expressions edge local-producer tail return-type)))
       child)))
 
 
@@ -171,17 +171,17 @@
                (not (contains? reads [consumer []])))
       (loop [[scope :as address] [consumer [field]] delayed []]
         (let [{child :scope :as edge} (get expressions address)
-              producer (get scopes child)
-              operands (get-in producer [:generated-list :operands])
-              tail-address [child (get-in producer [:argument-paths :tail])]
+              local-producer (get scopes child)
+              operands (get-in local-producer [:generated-list :operands])
+              tail-address [child (get-in local-producer [:argument-paths :tail])]
               tail (get expressions tail-address)]
           (when (and (= :invoke (:op edge)) (= [:list :any] (:type edge))
                      (not (contains? reads address)) (not (contains? reads [child []]))
                      (= child [(first scope) (conj (second scope) (:binding-id edge))])
-                     (fn? (:compile-delayed-list producer)) (checked-scope? analysis child producer)
-                     (generated-operands? field producer edge tail)
+                     (fn? (:compile-delayed-list local-producer)) (checked-scope? analysis child local-producer)
+                     (generated-operands? field local-producer edge tail)
                      (seq operands) (even? (count operands)))
             (if (= :invoke (:op tail))
               (recur tail-address (conj delayed [child true]))
-              (when (and (seq delayed) (results-covered? expressions edge producer tail return-type))
+              (when (and (seq delayed) (results-covered? expressions edge local-producer tail return-type))
                 (conj delayed [child false])))))))))

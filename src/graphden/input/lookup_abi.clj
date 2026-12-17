@@ -264,16 +264,16 @@
 (defn- nullable-keyword-dictionary-source?
   [graph {:keys [scope node collection]}]
   (let [domain [:union :null [:map :keyword :any]]
-        alias (get-in collection [:reference :source])
-        forwarded (get-in node [:bindings alias])
+        input-alias (get-in collection [:reference :source])
+        forwarded (get-in node [:bindings input-alias])
         [source-scope source-path :as source] (get-in forwarded [:reference :source])
         source-node (get-in graph [:scopes (second source-scope)])
         bound (get-in source-node [:bindings source])]
-    (and (= scope (first alias)) (= 1 (count (second alias)) (count source-path))
+    (and (= scope (first input-alias)) (= 1 (count (second input-alias)) (count source-path))
          (= (first scope) (first source-scope))
          (empty? (:metadata-proofs node)) (empty? (:metadata-proofs source-node))
-         (= {:kind :projection :scope scope :path (second alias)} (:expression collection))
-         (= {:mode :projection :source alias :actual-type :any :nil-when-absent? true}
+         (= {:kind :projection :scope scope :path (second input-alias)} (:expression collection))
+         (= {:mode :projection :source input-alias :actual-type :any :nil-when-absent? true}
             (:reference collection))
          (= {:kind :projection :scope source-scope :path source-path} (:expression forwarded))
          (= {:mode :projection :source source :actual-type domain} (:reference forwarded))
@@ -768,9 +768,9 @@
                (= (set (types/union-members expected))
                   (set (types/union-members (types/resolve {'a :any} (:coll args)))))
                (domain/native? analysis scopes scope fn-id args :any #{}))
-      (when-let [[local :as alias] (project address :any)]
-        (when (and (= local scope) (not= alias address))
-          (when-let [[[root source-scope] source-path :as source] (project alias dictionary)]
+      (when-let [[local :as input-alias] (project address :any)]
+        (when (and (= local scope) (not= input-alias address))
+          (when-let [[[root source-scope] source-path :as source] (project input-alias dictionary)]
             (let [[owner at] scope
                   contract (get-in analysis [:scopes source-scope :configured-contract])]
               (when (and (= root owner) (< (count source-scope) (count at))
@@ -921,13 +921,13 @@
 (defn- vector-assoc-record?
   [analysis expressions scopes child expected]
   (when-let [{:keys [argument-paths]} (verified-assoc analysis scopes child)]
-    (let [{:keys [added keys]} (literal-assoc-keys analysis child)
+    (let [{:keys [added] field-keys :keys} (literal-assoc-keys analysis child)
           field (get-in added [:expression :value])
           value-type (get expected field)
           element (when (types/list-type? value-type) (types/list-elem value-type))
           value [child (:value argument-paths)]]
       (and (= expected (get-in analysis [:scopes (second child) :signature :return]))
-           (= keys (set (clojure.core/keys expected)))
+           (= field-keys (set (clojure.core/keys expected)))
            (or (= :any element) (domain/shallow-element-type? element))
            (domain/vector-result-type analysis expressions scopes value value-type :any)))))
 

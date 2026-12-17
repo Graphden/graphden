@@ -56,11 +56,11 @@
           original ["/run" {"POST" {"handler" handler} "middleware" middleware}]]
       (with-redefs [owned/owned-fn-id? #{owner target}]
         (let [abis (#'mounts/method-handler-abis analysis)
-              [path methods] (#'mounts/attach-method-envelope owner abis backend original)
-              mounted (get-in methods ["POST" "handler"])]
+              [path method-entries] (#'mounts/attach-method-envelope owner abis backend original)
+              mounted (get-in method-entries ["POST" "handler"])]
           (is (= [[target parameters]] abis))
           (is (= "/run" path))
-          (is (identical? middleware (get methods "middleware")))
+          (is (identical? middleware (get method-entries "middleware")))
           (is (= (meta handler) (meta mounted)))
           (is (thrown? clojure.lang.ExceptionInfo (mounted method-request)))
           (with-bindings {#'mounts/*application-request* application-request}
@@ -104,11 +104,11 @@
         (is (nil? (#'mounts/method-handler-abis (checked-handler owner other parameters))))
         (is (nil? (#'mounts/method-handler-abis (checked-handler other target parameters))))
         (let [abis (#'mounts/method-handler-abis (checked-handler owner target parameters))
-              [_ methods] (#'mounts/attach-method-envelope owner abis nil ["/:ref" {:get {:handler handler}}])]
+              [_ method-entries] (#'mounts/attach-method-envelope owner abis nil ["/:ref" {:get {:handler handler}}])]
           (is (= [[target parameters]] abis))
           (with-bindings {#'mounts/*application-request* request}
             (is (= {:request request}
-                   ((get-in methods [:get :handler]) {:branch-row :untrusted :default :untrusted})))))))))
+                   ((get-in method-entries [:get :handler]) {:branch-row :untrusted :default :untrusted})))))))))
 
 
 (deftest secret-delete-derives-the-target-from-the-application-request
@@ -122,8 +122,8 @@
       (is (nil? (#'mounts/method-handler-abis (checked-handler owner other parameters))))
       (is (nil? (#'mounts/method-handler-abis (checked-handler other target parameters))))
       (let [abis (#'mounts/method-handler-abis (checked-handler owner target parameters))
-            [_ methods] (#'mounts/attach-method-envelope owner abis nil ["/:id" {"delete" {"handler" handler}}])
-            run (get-in methods ["delete" "handler"])]
+            [_ method-entries] (#'mounts/attach-method-envelope owner abis nil ["/:id" {"delete" {"handler" handler}}])
+            run (get-in method-entries ["delete" "handler"])]
         (is (= [[target parameters]] abis))
         (is (thrown? clojure.lang.ExceptionInfo (run {})))
         (with-bindings {#'mounts/*application-request* request}
@@ -132,28 +132,28 @@
 
 
 (deftest each-authenticated-handler-in-a-merged-route-receives-its-own-envelope
-  (let [[owner update delete] (repeatedly 3 random-uuid)
+  (let [[owner bound-update delete] (repeatedly 3 random-uuid)
         put-parameters [:request :default]
         delete-parameters [:storage-query :request]
         analysis (assoc (merge-with merge
-                                    (dissoc (checked-handler owner update put-parameters) :fn-id)
+                                    (dissoc (checked-handler owner bound-update put-parameters) :fn-id)
                                     (dissoc (checked-handler owner delete delete-parameters) :fn-id))
                         :fn-id owner)
-        put-handler (with-meta identity #:graphden.executor{:fn-id update :lambda-params put-parameters})
+        put-handler (with-meta identity #:graphden.executor{:fn-id bound-update :lambda-params put-parameters})
         delete-handler (with-meta identity #:graphden.executor{:fn-id delete :lambda-params delete-parameters})
         route ["/:type/:id" {:get {:handler identity} :put {:handler put-handler} :delete {"handler" delete-handler}}]
         request {:uri "/ns/42"}
         backend (constantly :branch)]
-    (with-redefs [owned/owned-fn-id? #{owner update delete}]
+    (with-redefs [owned/owned-fn-id? #{owner bound-update delete}]
       (let [abis (#'mounts/method-handler-abis analysis)
-            [_ methods] (#'mounts/attach-method-envelope owner abis backend route)]
-        (is (= #{[update put-parameters] [delete delete-parameters]} (set abis)))
-        (is (identical? identity (get-in methods [:get :handler])))
+            [_ method-entries] (#'mounts/attach-method-envelope owner abis backend route)]
+        (is (= #{[bound-update put-parameters] [delete delete-parameters]} (set abis)))
+        (is (identical? identity (get-in method-entries [:get :handler])))
         (with-bindings {#'mounts/*application-request* request}
-          (is (= {:request request} ((get-in methods [:put :handler]) {})))
-          (is (= {:request request :storage-query backend} ((get-in methods [:delete "handler"]) {}))))
+          (is (= {:request request} ((get-in method-entries [:put :handler]) {})))
+          (is (= {:request request :storage-query backend} ((get-in method-entries [:delete "handler"]) {}))))
         (is (thrown? clojure.lang.ExceptionInfo
-              (#'mounts/attach-method-envelope owner abis backend (update-in route [1] dissoc :put))))))))
+              (#'mounts/attach-method-envelope owner abis backend (update route 1 dissoc :put))))))))
 
 
 (deftest stock-factories-share-only-authorized-code

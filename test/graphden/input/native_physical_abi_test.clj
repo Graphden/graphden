@@ -87,17 +87,17 @@
 
 
 (deftest exact-nested-native-fields-retain-their-authored-domain
-  (let [namespace "nested-native-fixture"
-        alias {:namespace namespace :name :nullable-count :union [:null :int]}
+  (let [ns-label "nested-native-fixture"
+        input-alias {:namespace ns-label :name :nullable-count :union [:null :int]}
         payload {:count :nullable-count :input [:union :null :text]}
-        base {:namespace namespace :name :size :args {:payload {:type payload}} :return-type :int}
-        id (ids/fn-id namespace :size)
+        base {:namespace ns-label :name :size :args {:payload {:type payload}} :return-type :int}
+        id (ids/fn-id ns-label :size)
         input-id (ids/slot-id id :payload)
         implementation (fn [args _]
-                         (let [payload (runtime/resolve-arg args :payload)]
-                           (get payload :input)
+                         (let [payload (runtime/resolve-arg args :payload)
+                               _ (get payload :input)]
                            (count payload)))
-        definitions [alias base]
+        definitions [input-alias base]
         _ (types/register-type-alias! :nullable-count [:union :null :int])
         _ (registry/record-rich-types! id :size (assoc base :impl implementation))
         signatures (:by-id @registry/*rich-types-override*)
@@ -109,8 +109,8 @@
         rows (select-keys (:context (snapshot/freeze-invocation package id signatures)) [:fns :fields :members :bindings])
         input-type (get-in rows [:fields input-id :type-fn-id])
         changed (assoc-in rows [:fields (ids/slot-id input-type :count) :type-fn-id] (ids/primitive-fn-id :any))
-        compile #(input/compile-stored (context/build-context %) id trusted)
-        compiled (compile rows)]
+        compile-entry #(input/compile-stored (context/build-context %) id trusted)
+        compiled (compile-entry rows)]
     (is (= 2 ((:invoke compiled) {:payload {:count nil :input "text"}} {})))
     (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:payload {:count 2 :input false}} {})))
-    (is (= :implementation-signature-mismatch (rejection #(compile changed))))))
+    (is (= :implementation-signature-mismatch (rejection #(compile-entry changed))))))

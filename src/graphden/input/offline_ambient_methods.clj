@@ -12,8 +12,8 @@
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as field-history]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.types :as types]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as types]))
 
 
 (def ^:private app (ids/fn-id "app.server" :_app-ring-response))

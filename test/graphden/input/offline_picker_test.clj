@@ -37,19 +37,19 @@
   (let [owner (random-uuid)
         native (ids/fn-id "core.hof" :every?)
         port (ids/slot-id native :pred)
-        alias (ids/slot-id owner :accept-item)
+        input-alias (ids/slot-id owner :accept-item)
         allocation (ids/binding-id owner port)
         type-id (random-uuid)
         graph {:fn-map {owner {:parent-ids [native]}}
-               :slot-map {alias {:name "accept-item" :source-slot-id port :type-fn-id type-id}
+               :slot-map {input-alias {:name "accept-item" :source-slot-id port :type-fn-id type-id}
                           port {:type-fn-id type-id}}
                :binding-by-fn-slot {[owner port] {:id allocation :value-present false}}
-               :fn-slots-by-fn {owner [{:slot-id alias}]}}
-        witness #(#'picker/predicate-witness % owner alias allocation)]
+               :fn-slots-by-fn {owner [{:slot-id input-alias}]}}
+        witness #(#'picker/predicate-witness % owner input-alias allocation)]
     (with-redefs [surface/surface-names (constantly {:accepted #{:accept-item}})]
-      (is (= [owner alias :accept-item port allocation type-id] (witness graph)))
-      (is (nil? (witness (assoc-in graph [:slot-map alias :name] "stale-name"))))
-      (is (nil? (witness (assoc-in graph [:slot-map alias :source-slot-id] (random-uuid)))))
+      (is (= [owner input-alias :accept-item port allocation type-id] (witness graph)))
+      (is (nil? (witness (assoc-in graph [:slot-map input-alias :name] "stale-name"))))
+      (is (nil? (witness (assoc-in graph [:slot-map input-alias :source-slot-id] (random-uuid)))))
       (is (nil? (witness (assoc-in graph [:binding-by-fn-slot [owner port] :value-present] true)))))
     (with-redefs [surface/surface-names (constantly {:accepted #{}})]
       (is (nil? (witness graph))))))

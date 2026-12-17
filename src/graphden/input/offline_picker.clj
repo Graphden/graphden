@@ -136,19 +136,19 @@
 
 (defn- predicate-witness
   [graph owner alias-id allocation]
-  (let [alias (get-in graph [:slot-map alias-id])
-        name (some-> (:name alias) keyword)
+  (let [input-alias (get-in graph [:slot-map alias-id])
+        name (some-> (:name input-alias) keyword)
         port (get-in graph [:slot-map pred-port])
         writer (get-in graph [:binding-by-fn-slot [owner pred-port]])]
     (when (and (= [every-id] (get-in graph [:fn-map owner :parent-ids]))
-               name (= alias-id (ids/slot-id owner name)) (= pred-port (:source-slot-id alias))
-               (uuid? (:type-fn-id port)) (= (:type-fn-id port) (:type-fn-id alias))
+               name (= alias-id (ids/slot-id owner name)) (= pred-port (:source-slot-id input-alias))
+               (uuid? (:type-fn-id port)) (= (:type-fn-id port) (:type-fn-id input-alias))
                (= allocation (:id writer)) (false? (:value-present writer))
                (not-any? some? (map writer [:ref-fn-id :resolver-fn-id :type-override-fn-id :org-id
                                             :required :terminal :list-append :list-closed]))
                (some #(= alias-id (:slot-id %)) (get-in graph [:fn-slots-by-fn owner]))
                (contains? (:accepted (surface/surface-names owner graph)) name))
-      [owner alias-id name pred-port allocation (:type-fn-id alias)])))
+      [owner alias-id name pred-port allocation (:type-fn-id input-alias)])))
 
 
 (defn- predicate-plan
@@ -157,30 +157,30 @@
         (for [owner owners
               :when (= [every-id] (get-in original [:fn-map owner :parent-ids]))
               member (get-in original [:fn-slots-by-fn owner])
-              :let [alias (:slot-id member) slot (get-in original [:slot-map alias])]
+              :let [input-alias (:slot-id member) slot (get-in original [:slot-map input-alias])]
               :when (= pred-port (:source-slot-id slot))]
-          [owner alias])
-        [owner alias] candidate
+          [owner input-alias])
+        [owner input-alias] candidate
         id (when owner (ids/binding-id owner pred-port))
         raw (some #(when (= id (:id %)) %) (:binding source))
         stamp (when raw (ordinary/archived-writer-stamp stamps raw))
-        witness (when stamp (predicate-witness original owner alias id))
+        witness (when stamp (predicate-witness original owner input-alias id))
         row (get-in index [:by-id id])
         kind :input-binding-version
         [version & more] (filter #(= id (:input-binding-id %)) (get-in plan [:additions kind]))
         fields [:fn-id :scope-path :target-path :expression-kind :value :value-present :ref-fn-id
                 :projection-scope-path :projection-path :resolver-fn-id :required :terminal :type-override-fn-id]
         expected [owner [] [pred-port] nil nil false nil nil nil nil nil nil nil]
-        restore #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [alias])]
+        restore #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [input-alias])]
     (when (and (empty? others) witness
                (revisions/same-readers? history owner raw witness
-                                        (fn [g _ _] (predicate-witness g owner alias id)))
+                                        (fn [g _ _] (predicate-witness g owner input-alias id)))
                (= expected (mapv (or row {}) fields) (mapv (or version {}) fields))
                (= (mapv stamp [:id :branch-id :change-id :change-revision])
                   (mapv version [:id :branch-id :change-id :change-revision]))
                (empty? more) (not-any? version [:merge-edge-id :merge-source-version-id :merge-selected-version-id :deleted-at])
                (some #(= id (:id %)) (get-in plan [:additions :input-binding]))
-               (some #(= alias (:slot-id %)) (get-in index [:members (get-in index [:fns owner :input-type-fn-id])])))
+               (some #(= input-alias (:slot-id %)) (get-in index [:members (get-in index [:fns owner :input-type-fn-id])])))
       (inputs/validate-row! (assoc index :bindings (:by-id index)) (restore row))
       (-> plan
           (update-in [:additions :input-binding] #(mapv (fn [r] (if (= id (:id r)) (restore r) r)) %))

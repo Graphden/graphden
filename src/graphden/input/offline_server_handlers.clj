@@ -90,14 +90,14 @@
 
 
 (defn- wrapper-ports
-  [owner request-reader handler-reader graph]
+  [owner request-reader local-handler-reader graph]
   (let [{:keys [requests handlers] :as proof} (supplied-ports graph owner)
         [request & extra-requests] (seq requests)
         [handler & extra-handlers] (seq handlers)
         request-slot (if (= secure owner) ring-request (:slot-id request))]
     (when (and request handler (empty? extra-requests) (empty? extra-handlers)
                (= request-reader (:fn-id request)) (= 1 (count (:uses request)))
-               (= [handler-reader (if (= secure owner) 1 0)] [(:fn-id handler) (count (:uses handler))])
+               (= [local-handler-reader (if (= secure owner) 1 0)] [(:fn-id handler) (count (:uses handler))])
                (= #{call-slot} (routes/native-reader-slots graph handler))
                (= ring-shape (get-in graph [:slot-map request-slot :type-fn-id])))
       (assoc proof :request request-slot :base-handler (:slot-id handler)))))

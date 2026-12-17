@@ -80,10 +80,10 @@
   (when (and (types/list-type? expected) (not (types/type-any? types/type-var? expected)))
     (when-let [{:keys [operands tail-address consumer-node] :as builder}
                (generated-argument-list analysis expressions scopes address :vals 'v expected)]
-      (let [keys (fixed-keys consumer-node expressions (first address))]
+      (let [field-keys (fixed-keys consumer-node expressions (first address))]
         (when (and (= {:op :literal :value [] :type [:list :never]} (get expressions tail-address))
-                   (some? keys) (= (count operands) (count keys)))
-          (assoc builder :keys keys))))))
+                   (some? field-keys) (= (count operands) (count field-keys)))
+          (assoc builder :keys field-keys))))))
 
 
 (defn closed-values-read-type

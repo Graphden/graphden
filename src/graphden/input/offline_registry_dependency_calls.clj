@@ -63,7 +63,7 @@
         type-version (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
                                    (dissoc type-row :parent-ids))
                             :fn-id id :id (migration/derived-id :archived-registry-dependency-list-version id (:id stamp)))
-        replace (fn [ids id-key k rows]
+        replacement (fn [ids id-key k rows]
                   (mapv #(cond-> % (ids (id-key %)) (assoc k id)) rows))
         unique (fn [rows key ids]
                  (= (zipmap ids (repeat 1)) (frequencies (filter ids (map key rows)))))]
@@ -74,11 +74,11 @@
                (unique (get-in plan [:additions :input-binding]) :id bindings)
                (unique (get-in plan [:additions :input-binding-version]) :input-binding-id bindings))
       (-> plan
-          (update-in [:changes :fn] (partial replace getters :id :return-type-fn-id))
-          (update-in [:changes :fn-version] (partial replace versions :id :return-type-fn-id))
+          (update-in [:changes :fn] (partial replacement getters :id :return-type-fn-id))
+          (update-in [:changes :fn-version] (partial replacement versions :id :return-type-fn-id))
           (update-in [:mapping :return-type-origins] merge origins)
-          (update-in [:additions :input-binding] (partial replace bindings :id :type-override-fn-id))
-          (update-in [:additions :input-binding-version] (partial replace bindings :input-binding-id :type-override-fn-id))
+          (update-in [:additions :input-binding] (partial replacement bindings :id :type-override-fn-id))
+          (update-in [:additions :input-binding-version] (partial replacement bindings :input-binding-id :type-override-fn-id))
           (update-in [:additions :fn] conj type-row)
           (update-in [:additions :fn-version] conj type-version)))))
 

@@ -61,7 +61,7 @@
 
 
 (deftest positional-reader-follows-its-projection-to-a-port-inside-the-callback
-  (let [[root callback nested callee fn-id item alias] (repeatedly 7 random-uuid)
+  (let [[root callback nested callee fn-id item input-alias] (repeatedly 7 random-uuid)
         path [callback nested callee]
         reader [[root path] [item]]
         parent [[root [callback nested]] [item]]
@@ -73,11 +73,11 @@
                 (#'positional/scoped-reader
                  (assoc-in analysis [:scopes path :bindings reader :reference :source] from)
                  #{} {} [root [callback]] source fields))
-        renamed [[root [callback nested]] [alias]]]
+        renamed [[root [callback nested]] [input-alias]]]
     (is (= #{reader parent} (prove parent {})))
     (is (= #{reader} (prove [[root []] [item]] {})))
     (is (= #{reader} (prove [[root [callback callee]] [item]] {})))
-    (is (= #{reader renamed} (prove renamed {alias {:source-slot-id item}})))
+    (is (= #{reader renamed} (prove renamed {input-alias {:source-slot-id item}})))
     (is (= #{reader} (prove renamed {})))))
 
 

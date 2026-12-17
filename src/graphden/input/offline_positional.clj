@@ -23,13 +23,13 @@
 (defn- alias-reader
   [graph owner native argument parameter type-id]
   (let [input (ids/slot-id native argument)
-        alias (ids/slot-id owner parameter)
+        input-alias (ids/slot-id owner parameter)
         [slot & others] (filter (fn [id]
                                   (let [field (get-in graph [:slot-map id])]
                                     (and (= [(name parameter) type-id nil] ((juxt :name :type-fn-id :org-id) field))
                                          (= input (or (:source-slot-id field) id))
                                          (= #{input} (routes/native-reader-slots graph {:fn-id owner :slot-id id})))))
-                                (distinct [alias input]))]
+                                (distinct [input-alias input]))]
     (when (empty? others) slot)))
 
 
@@ -105,7 +105,7 @@
   [graph last-birth versions {:keys [id]} layout]
   (let [stamps (versions id)
         floor (when (and (seq stamps) (every? (comp pos-int? :change-revision) stamps))
-                (reduce min (map :change-revision stamps)))
+                (apply min (map :change-revision stamps)))
         shapes (set (map (juxt :fn-id :slot-id) layout))
         lineage (into #{} (mapcat #(lookups/inheritance-chain* (:fn-id %) graph)) layout)]
     (and floor
@@ -129,11 +129,11 @@
 
 (defn- list-readers
   [natives]
-  (into #{} (keep (fn [{:keys [namespace name args effects]}]
+  (into #{} (keep (fn [{:keys [name args effects] ns-label :namespace}]
                     (let [type (get-in args [:coll :type])]
                       (when (and (= #{:coll} (set (keys args))) (= #{} (set effects))
                                  (vector? type) (= :list (first type)) (= 2 (count type)) (symbol? (second type)))
-                        (ids/fn-id namespace name)))))
+                        (ids/fn-id ns-label name)))))
         natives))
 
 

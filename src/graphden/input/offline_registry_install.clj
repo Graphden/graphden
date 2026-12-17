@@ -1,6 +1,7 @@
 (ns graphden.input.offline-registry-install
   "Recover the archived request handler's lexical reads, including state
    forwarded from a recursive call to a nested unary callback."
+  (:refer-clojure :exclude [selector])
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
@@ -99,14 +100,14 @@
 
 (defn- selector-origin
   [{:keys [graph lists reads]} path]
-  (let [alias (get-in graph [:slot-map version-alias])
+  (let [input-alias (get-in graph [:slot-map version-alias])
         selected (:readers (routes/supplied-reader-ownership graph selector :spec))
         matches (mapv (fn [reader]
                         (let [address (update (read-key lists reader) 0 #(into path %))
                               entries (get reads address)]
                           (prove! (= 1 (count entries)))
                           (:origin (first entries)))) selected)]
-    (prove! (and (= spec (:source-slot-id alias)) (= "pkg-version" (:name alias))
+    (prove! (and (= spec (:source-slot-id input-alias)) (= "pkg-version" (:name input-alias))
                  (= 4 (count selected)) (= selected (:readers (routes/supplied-reader-ownership graph selector :pkg-version)))
                  (every? #(= :writer (:kind %)) matches)))
     (unique! matches)))
@@ -218,15 +219,15 @@
         source (unique! (map (partial parameter-source context owner-path field) hits))
         input (get-in index [:fns owner :input-type-fn-id])
         members (get-in index [:members input])
-        alias (ids/slot-id input :captured-state)
+        input-alias (ids/slot-id input :captured-state)
         slot (assoc (select-keys (get-in index [:fields field]) [:type-fn-id :required])
-                    :id alias :name "captured-state")
-        member {:id (ids/fn-slot-id input alias) :fn-id input :slot-id alias
+                    :id input-alias :name "captured-state")
+        member {:id (ids/fn-slot-id input input-alias) :fn-id input :slot-id input-alias
                 :position (inc (reduce max -1 (map :position members)))}
-        local {:id (migration/derived-id :archived-callback-state id alias)
-               :fn-id owner :scope-path [] :target-path [alias] :expression-kind "projection"
+        local {:id (migration/derived-id :archived-callback-state id input-alias)
+               :fn-id owner :scope-path [] :target-path [input-alias] :expression-kind "projection"
                :projection-scope-path source :projection-path [field] :value-present false}
-        existing (get-in index [:fields alias])
+        existing (get-in index [:fields input-alias])
         same-name (filter #(= (:name slot) (get-in index [:fields (:slot-id %) :name])) members)]
     (prove! (and (= owner (:fn-id writer)) (uuid? input) (uuid? (:type-fn-id slot))))
     (if existing
@@ -239,7 +240,7 @@
       (prove! (empty? same-name)))
     {:slot slot :member member :stamp stamp :local local :existing? (some? existing)
      :rows (mapv #(assoc (dissoc % ::positional) :expression-kind "projection"
-                         :projection-scope-path owner-path :projection-path [alias]) rows)}))
+                         :projection-scope-path owner-path :projection-path [input-alias]) rows)}))
 
 
 (defn- analyze

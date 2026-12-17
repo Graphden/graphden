@@ -410,7 +410,7 @@
 
 
 (deftest structured-input-literals-preserve-map-keys-and-legacy-values
-  (let [field (get-in input-schema/binding-fields [:value])
+  (let [field (:value input-schema/binding-fields)
         version-field (assoc field :uuid (get-in input-schema/mirror-config [:uuids :value]))
         uuid (random-uuid)
         value {:headers {"content-type" "application/json" :content-type "different"}

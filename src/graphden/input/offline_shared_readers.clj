@@ -120,9 +120,9 @@
 
 
 (defn- install
-  [source plan idx owner {:keys [drop move claim rows]}]
-  (let [edited (set (concat (map :id drop) (map (comp :id first) move)))]
-    (prove! (and (= (count edited) (+ (count drop) (count move)))
+  [source plan idx owner {:keys [move rows] removals :drop writer-claim :claim}]
+  (let [edited (set (concat (map :id removals) (map (comp :id first) move)))]
+    (prove! (and (= (count edited) (+ (count removals) (count move)))
                  (not-any? (comp edited :id) (:binding source))
                  (not-any? #(some edited (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
     (reduce (fn [p [id reader dest]]
@@ -130,17 +130,17 @@
                 (-> p
                     (update-in [:changes :fn] changes/revise :id id attach)
                     (update-in [:changes :fn-version] changes/revise :fn-id id attach))))
-            (changes/install source (reduce public/relocate (prune plan drop) move) idx
+            (changes/install source (reduce public/relocate (prune plan removals) move) idx
                              [{:rows rows}] [owner] :shared-reader-version)
-            claim)))
+            writer-claim)))
 
 
 (defn- restore
   [source plan {:keys [births latest graph cuts]} original trusted family owner]
   (let [idx (ordinary/index-target source plan)
         observe (fn [index cut] (original #(proposal index (graph cut) family owner)))
-        {:keys [members names rows drop move claim] :as edits} (observe idx latest)
-        birth (one (set (map births (concat family (map :fn-id drop) (map (comp :fn-id first) move) (map first claim)))))
+        {:keys [members names rows move] removals :drop writer-claim :claim :as edits} (observe idx latest)
+        birth (one (set (map births (concat family (map :fn-id removals) (map (comp :fn-id first) move) (map first writer-claim)))))
         candidate (install source plan idx owner edits)
         before (revisions/structured-target-at source plan)
         after (revisions/structured-target-at source candidate)]
@@ -152,7 +152,7 @@
           (let [stored (get-in current [:by-id (:id row)])]
             (prove! (= row (select-keys stored (keys row))))
             (inputs/validate-row! (assoc current :bindings (:by-id current)) stored)))
-        (prove! (not-any? (comp (:by-id current) :id) drop))
+        (prove! (not-any? (comp (:by-id current) :id) removals))
         (doseq [id family]
           (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
             (prove! (and (= :checked (:status a))
@@ -247,8 +247,8 @@
 
 
 (defn- returned-port
-  [idx graph uses handler selector]
-  (let [{:keys [id target-path scope-path ref-fn-id]} selector
+  [idx graph uses handler selection]
+  (let [{:keys [id target-path scope-path ref-fn-id]} selection
         [entry _ _ locals claims] (one (callback/entries (get-in idx [:fns handler])))
         [_ preferred secondary fallback] (one (filter #(= (str id) (first %)) (get-in idx [:fns handler :constraint 2])))
         [_ field] fallback

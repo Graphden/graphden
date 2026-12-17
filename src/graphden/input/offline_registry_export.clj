@@ -6,14 +6,14 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-input-changes :as changes]
-    [graphden.input.offline-public-aliases :as public]
-    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
-    [graphden.input.offline-shared-readers :as shared]
-    [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-positional-callbacks :as positional]
+    [graphden.input.offline-public-aliases :as public]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-shared-readers :as shared]
+    [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -30,8 +30,8 @@
 
 
 (defn- only
-  [[one & more]]
-  (when (empty? more) one))
+  [[local-one & more]]
+  (when (empty? more) local-one))
 
 
 (defn- analyze
@@ -451,12 +451,12 @@
   "The apparent fn-defs input is a bound reference. Only its nested root reads remain open."
   [idx graph uses original trusted owner]
   (let [a (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted))
-        alias (one (aliases/aliases graph owner))
-        field (get-in graph [:slot-map (:slot-id alias)])
+        input-alias (one (aliases/aliases graph owner))
+        field (get-in graph [:slot-map (:slot-id input-alias)])
         row (paths/local-row idx owner (paths/slot idx owner "fn-defs"))
         target (one (:target-path row))
-        trace (original #(one (paths/original-reads graph (assoc row :target-path [(:slot-id alias)]))))
-        [via address] (scoped/replay-address uses [(:uses trace) [(:slot-id trace)]])
+        local-trace (original #(one (paths/original-reads graph (assoc row :target-path [(:slot-id input-alias)]))))
+        [via address] (scoped/replay-address uses [(:uses local-trace) [(:slot-id local-trace)]])
         relay (one (filter #(= [[owner []] [target]] (:source %)) (:projections a)))
         [[id path] _] (:from relay)
         link (get-in idx [:by-id (peek path)])
@@ -468,7 +468,7 @@
                  (= address (:target-path link) [(:source-slot-id field)]
                     [(get-in idx [:fields target :source-slot-id])])
                  (seq reads) (every? (fn [[[i edges] _]] (and (= i owner) (= (:id row) (first edges)))) reads)))
-    {:member (:id alias) :reads (set (map (fn [[[_ edges] slots]] [edges slots]) reads))}))
+    {:member (:id input-alias) :reads (set (map (fn [[[_ edges] slots]] [edges slots]) reads))}))
 
 
 (defn- covered-sites?

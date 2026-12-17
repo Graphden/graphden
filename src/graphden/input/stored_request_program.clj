@@ -33,8 +33,8 @@
     (when (and (= 12 (count selectors)) (= 60 (count row-ids))
                (= row-ids (into (set (map :id selectors)) operand-ids)))
       (let [entries
-            (mapv (fn [{:keys [id scope-path target-path] :as selector}]
-                    (when-let [encoded (callback-storage/encode-selector ctx owner receipt selector)]
+            (mapv (fn [{:keys [id scope-path target-path] :as selection}]
+                    (when-let [encoded (callback-storage/encode-selector ctx owner receipt selection)]
                       (let [[envelope primary secondary fallback]
                             (map #(bindings (callback-storage/operand-id id %)) [:envelope :preferred :secondary :fallback])
                             [port] target-path]

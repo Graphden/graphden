@@ -2,8 +2,8 @@
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.structured-run :as structured-run]
-    [graphden.executor.composition.core :as composition]
     [graphden.executor.compile.surface :as surface]
+    [graphden.executor.composition.core :as composition]
     [graphden.executor.context :as context]
     [graphden.executor.interface :as executor]
     [graphden.executor.runtime :as runtime]
@@ -25,7 +25,7 @@
 
 
 (deftest historical-forwarding-checks-every-visible-reader
-  (let [[owner alias source alternate] (repeatedly 4 random-uuid)
+  (let [[owner input-alias source alternate] (repeatedly 4 random-uuid)
         reader {:fn-id owner :slot-id source :uses [(random-uuid)] :callbacks []}
         current {:readers #{reader}}
         changed {:readers #{(assoc reader :slot-id alternate)}}
@@ -36,14 +36,14 @@
         witness (fn [ctx & _] [(:graph ctx)])
         proven? (fn [history cutoff]
                   (with-redefs-fn {#'paths/reader-observations witness}
-                    #(boolean (#'paths/same-readers-at-cutoffs? history owner alias source :method true cutoff current))))]
+                    #(boolean (#'paths/same-readers-at-cutoffs? history owner input-alias source :method true cutoff current))))]
     (is (proven? (proof current) 10))
     (is (false? (proven? (proof changed) 10)))
     (is (false? (proven? (proof current) 30)))))
 
 
 (deftest nested-forwarding-can-follow-one-renamed-public-parameter
-  (let [[owner alias source native] (repeatedly 4 random-uuid)
+  (let [[owner input-alias source native] (repeatedly 4 random-uuid)
         input {:ext-name :outcome :slot-id source}
         reader {:fn-id owner :slot-id source :uses [(random-uuid)] :callbacks []}
         observe (fn [_ _ _ _ args _ _]
@@ -57,22 +57,22 @@
                                     #'paths/observations observe}
                      #(seq (#'paths/reader-observations
                              {:graph {} :nested-receiver {:source source :native native}}
-                             owner alias source :envelope true))))]
+                             owner input-alias source :envelope true))))]
     (is (checked? [input]))
     (is (nil? (checked? [(assoc input :slot-id (random-uuid))])))
     (is (nil? (checked? [input (assoc input :ext-name :other)])))))
 
 
 (deftest late-forwarding-keeps-the-rename-diagnostic-when-the-address-is-occupied
-  (let [[owner membership alias source use] (repeatedly 5 random-uuid)
-        snapshot {:slot [{:id alias :source-slot-id source}]
-                  :fn-slot [{:id membership :fn-id owner :slot-id alias}]}
+  (let [[owner membership input-alias source usage] (repeatedly 5 random-uuid)
+        snapshot {:slot [{:id input-alias :source-slot-id source}]
+                  :fn-slot [{:id membership :fn-id owner :slot-id input-alias}]}
         issue {:code :rename-projection-required :entity :fn :id owner}
         plan {:exceptions [issue]
               :additions {:input-binding [] :input-binding-version []}
               :mapping {:binding-origins {}}}
-        row {:id (random-uuid) :fn-id owner :scope-path [use] :target-path [source]
-             :expression-kind "projection" :projection-scope-path [] :projection-path [alias]}
+        row {:id (random-uuid) :fn-id owner :scope-path [usage] :target-path [source]
+             :expression-kind "projection" :projection-scope-path [] :projection-path [input-alias]}
         version (assoc row :id (random-uuid) :input-binding-id (:id row))
         claim {:membership membership :row row :versions [version] :owners #{owner}}
         replay #(forward/replay-native-reader-paths snapshot % identity {:owners #{owner}})]
@@ -82,7 +82,7 @@
         (is (= [] (:exceptions updated)))
         (is (= [row] (get-in updated [:additions :input-binding])))
         (is (= [version] (get-in updated [:additions :input-binding-version])))
-        (is (= (:id row) (get-in updated [:mapping :binding-origins [[owner [use]] [source]]])))
+        (is (= (:id row) (get-in updated [:mapping :binding-origins [[owner [usage]] [source]]])))
         (is (= updated (replay updated)))
         (is (= occupied (replay occupied)))))))
 

@@ -95,7 +95,7 @@
   [source fns published]
   (let [slots (into {} (map (juxt :id identity)) (:slot source))
         members (into {} (map (juxt :id identity)) (:fn-slot source))]
-    (for [{:keys [fn-id namespace type return-type]} published
+    (for [{:keys [fn-id type return-type] ns-label :namespace} published
           [field form] (cons [nil return-type] (when (map? type) type))
           :when (types/fn-type? form)
           :let [slot (when field (ids/slot-id fn-id field))
@@ -107,7 +107,7 @@
                          (:return-type-fn-id (fns fn-id)))]
           inline (record-types/inline-fn-type-rows-from-form form)
           :when (= target (:id inline))]
-      [inline namespace])))
+      [inline ns-label])))
 
 
 (defn- published-nominal-rows
@@ -116,9 +116,9 @@
                         (filter #(= (:namespace %) (paths (:namespace-id (fns (:fn-id %))))) declarations))]
     (concat
       (published-callables source fns (vals published))
-      (keep (fn [{:keys [namespace] :as declaration}]
+      (keep (fn [{ns-label :namespace :as declaration}]
               (when (some declaration [:union :map :tuple :variant :fn-type])
-                [(first (parse/parse-fn-def declaration names)) namespace]))
+                [(first (parse/parse-fn-def declaration names)) ns-label]))
             (vals published))
       (mapcat (fn [{:keys [id type type-id canonical? module row membership]}]
                 (let [owner (:fn-id membership)
@@ -169,20 +169,20 @@
 (defn- published-record-rows
   [{:keys [declarations names native-definitions]} fns paths]
   (concat
-    (keep (fn [{:keys [fn-id namespace type] :as definition}]
+    (keep (fn [{:keys [fn-id type] ns-label :namespace :as definition}]
             (when (and (map? type) (seq type) (not-any? definition [:parent :parents :return-type])
-                       (= namespace (paths (:namespace-id (fns fn-id)))))
+                       (= ns-label (paths (:namespace-id (fns fn-id)))))
               [definition (parse/parse-fn-def definition names)]))
           declarations)
-    (keep (fn [{:keys [name namespace return-type] :as native}]
+    (keep (fn [{:keys [name return-type] ns-label :namespace :as native}]
             (when (and (map? return-type) (seq return-type))
               (let [[base & rows] (parse/parse-fn-def native names)
                     return-id (:return-type-fn-id base)
-                    stored-base (fns (ids/fn-id namespace name))
+                    stored-base (fns (ids/fn-id ns-label name))
                     return-row (some #(when (and (= :fn (:kind %)) (= return-id (:id %))) %) rows)]
                 (when (and return-row (= return-id (:return-type-fn-id stored-base))
-                           (= namespace (paths (:namespace-id stored-base))))
-                  [{:namespace namespace :type return-type} (into [return-row] (remove #(= return-row %)) rows)]))))
+                           (= ns-label (paths (:namespace-id stored-base))))
+                  [{:namespace ns-label :type return-type} (into [return-row] (remove #(= return-row %)) rows)]))))
           native-definitions)))
 
 
@@ -242,7 +242,7 @@
         paths (ns-path/path-map (:ns source))
         aliases (nominal-names (:fn source) paths)
         shape [:name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
-        rewrite (fn [[original namespace]]
+        rewrite (fn [[original ns-label]]
                   (let [id (:id original)
                         row (fns id)
                         history (versions id)
@@ -253,7 +253,7 @@
                                              (migration/same-edn? (mapv row shape) (mapv % shape)))
                                        history))
                       (try
-                        (let [encoded (first (persisted/encode-rows [original] names namespace))
+                        (let [encoded (first (persisted/encode-rows [original] names ns-label))
                               body (:constraint encoded)
                               references (persisted/references encoded)]
                           (when (and (not (migration/same-edn? (:constraint original) body))
@@ -272,11 +272,11 @@
 
 
 (defn- immutable-born-row?
-  [row versions branch cutoff keys]
+  [row versions branch cutoff field-keys]
   (and row (seq versions) (pos-int? cutoff) (uuid? branch)
        (every? #(and (= branch (:branch-id %)) (uuid? (:change-id %))
                      (pos-int? (:change-revision %)) (nil? (:deleted-at %))
-                     (migration/same-edn? (mapv row keys) (mapv % keys))) versions)
+                     (migration/same-edn? (mapv row field-keys) (mapv % field-keys))) versions)
        (some #(<= (:change-revision %) cutoff) versions)))
 
 
@@ -749,7 +749,7 @@
                                        (seq versions)
                                        (every? #(and (= branch (:branch-id %)) (pos-int? (:change-revision %))
                                                      (= existing (:constraint %))) versions)
-                                       (let [cutoff (reduce min (map :change-revision versions))]
+                                       (let [cutoff (apply min (map :change-revision versions))]
                                          (and (immutable-born-row? original (source-versions origin) branch cutoff member-shape)
                                               (immutable-born-row? member (copy-versions id) branch cutoff member-shape)
                                               (let [stamp (juxt :branch-id :change-id :change-revision :created-at

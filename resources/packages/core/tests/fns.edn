@@ -545,7 +545,7 @@
    :parent :assert-eq
    :args {:actual {:parent :postwalk
                    :args {:f {:parent :get
-                              :args {:coll {:value {1 100}}
+                              :args {:coll {:parent :zipmap :args {:keys [1] :vals [100]}}
                                      :key {:as :value}
                                      :default {:parent :const :args {:value {:as :value}}}}}
                           :coll [1 [1 2]]}}

@@ -658,11 +658,73 @@
       plan)))
 
 
+(defn- lookup-readers
+  "Match both consumers of a supplied lookup key, including a nested
+   identity default. An unrelated input with the same name is insufficient."
+  [graph owner {:keys [id ref-fn-id]}]
+  (let [entries (surface/surface-entries owner graph)
+        value (ids/slot-id owner :value)
+        leaf (ids/slot-id (ids/fn-id "core.logic" :const) :value)
+        expected #{{:fn-id owner :slot-id value :name :value :callbacks [] :uses []}
+                   {:fn-id ref-fn-id :slot-id leaf :name :value :callbacks [] :uses [id]}}
+        trace (fn [args] (routes/forwarding-origin-index graph owner (surface/translate-arguments entries args)))
+        marker (Object.)
+        check (fn [args kind v]
+                (let [{:keys [complete? reads]} (trace args)
+                      hits (filter #(expected (:reader %)) reads)]
+                  (and complete? (= (frequencies expected) (frequencies (map :reader hits)))
+                       (every? #(and (= kind (get-in % [:origin :kind]))
+                                     (identical? v (get-in % [:origin :value]))) hits)
+                       (or (nil? v) (= 2 (count (filter #(identical? v (get-in % [:origin :value])) reads)))))))]
+    (when (and (= [:value :value] (mapv :ext-name entries))
+               (check {:value marker} :supplied marker)
+               (check {:value nil} :supplied nil)
+               (check {} :absent nil))
+      expected)))
+
+
+(defn- replay-lookup-defaults
+  [source plan history]
+  (let [lookup (ids/fn-id "core.collections" :get)
+        fallback (ids/slot-id lookup :default)
+        identity-id (ids/fn-id "core.logic" :const)
+        owners (into #{} (keep #(when (= [identity-id] (:parent-ids %)) (:id %))) (:fn source))
+        candidates (filter #(and (= fallback (:slot-id %)) (owners (:ref-fn-id %))) (:binding source))]
+    (if (and (:graph history) (= 1 (count (:branch source))) (seq candidates))
+      (let [idx (index-target source plan)
+            stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+                    :functions (group-by :fn-id (:fn-version source))}]
+        (reduce
+          (fn [result {:keys [id fn-id ref-fn-id] :as writer}]
+            (let [value (ids/slot-id fn-id :value)
+                  leaf (ids/slot-id identity-id :value)
+                  row (get-in idx [:by-id id])
+                  [port & more] (filter #(= [(ids/slot-id lookup :key)] (:target-path %)) (get-in idx [:bindings fn-id]))
+                  stamp (archived-writer-stamp stamps writer)]
+              (if (and stamp row port (= [lookup] (get-in idx [:fns fn-id :parent-ids]))
+                       (= [identity-id] (get-in idx [:fns ref-fn-id :parent-ids]))
+                       (= [fn-id [] [fallback] "ref" ref-fn-id] (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                       (empty? more) (= [[] "projection" [] [value]]
+                                        (mapv port [:scope-path :expression-kind :projection-scope-path :projection-path]))
+                       (= (ids/slot-id lookup :key) (get-in idx [:fields value :source-slot-id]))
+                       (not-any? :expression-kind (get-in idx [:bindings ref-fn-id]))
+                       (when-let [expected (lookup-readers ((:graph history) (:latest history)) fn-id writer)]
+                         (revisions/same-readers? history fn-id writer expected lookup-readers)))
+                (append-archived-projection result idx stamp
+                                            {:id (migration/derived-id :archived-lookup-default fn-id id leaf)
+                                             :fn-id fn-id :scope-path [id] :target-path [leaf] :expression-kind "projection"
+                                             :projection-scope-path [] :projection-path [value] :value-present false})
+                result)))
+          plan candidates))
+      plan)))
+
+
 (defn replay
   "Install complete archived lexical projections for independent, compilable owners."
   [source plan history trusted]
-  (replay-writers source plan history trusted #(nil? (:type-override-fn-id %)) (fn [_ reader] (empty? (:callbacks reader)))
-                  compile/compile-stored public-claim))
+  (let [ordinary (replay-writers source plan history trusted #(nil? (:type-override-fn-id %)) (fn [_ reader] (empty? (:callbacks reader)))
+                                 compile/compile-stored public-claim)]
+    (replay-lookup-defaults source ordinary history)))
 
 
 (defn replay-sort-captures

@@ -37,13 +37,13 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.record-write :as record-write]
     [graphden.input.recursion-abi :as recursion]
-    [graphden.input.stack-frames :as stack-frames]
-    [graphden.input.text-record :as text-record]
     [graphden.input.registry-bundle-reads :as registry-bundle]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
+    [graphden.input.stack-frames :as stack-frames]
     [graphden.input.surface :as surface]
     [graphden.input.test-selection-abi :as test-selection]
+    [graphden.input.text-record :as text-record]
     [graphden.input.try-result :as try-result]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.variables :as variables]
@@ -499,8 +499,9 @@
                (= type (literals/classify-literal value) (get-in binding [:reference :actual-type]))
                (or (= type declared)
                    (and (validatable-record? declared)
-                        (some (fn [[k t]] (and (= [:list :any] t) (not= t (declared k))
-                                               (vector? (value k)) (empty? (value k)))) type)
+                        (some (fn [[k t]]
+                                (and (= [:list :any] t) (not= t (declared k))
+                                     (vector? (value k)) (empty? (value k)))) type)
                         (empty-vector-fields? value type declared))))
       type)))
 
@@ -1341,6 +1342,7 @@
         (when (lookup-with-empty-list-default? analysis expressions scopes source)
           (mapped-records/->ComputedElements element))))))
 
+
 (defn- captured-reference-index?
   [analysis [[root reader] field :as address] [scope source-field :as source] expected]
   (let [{:keys [binding-id origin-fn-id expected-type expression reference]}
@@ -1365,6 +1367,7 @@
              (some #(and (= [address source actual] ((juxt :from :source :actual-type) %))
                          (not (:nil-when-absent? %)))
                    (:projections analysis)))))))
+
 
 (defn- routed-reference-index-read
   [analysis expressions address expected]
@@ -2451,7 +2454,7 @@
             ;; Native callbacks supply computed record values. Preserve additional keys
             ;; under width subtyping while the declared leaves keep their own checks.
             {:value-obligations {} :container-obligations {} :whole-record-inputs (into (projected-lookup-inputs analysis expressions scopes whole)
-                                         (zipmap callback-records (repeat :any)))
+                                                                                        (zipmap callback-records (repeat :any)))
              ::raw-ring/dictionary-carriers dictionary-carriers
              ::raw-ring/dictionary-selections dictionary-selections
              :host-input-domains (update-vals host-inputs :domain)}
@@ -3331,7 +3334,7 @@
   [analysis scopes [scope path] callable-type]
   (let [id (ids/fn-id "web.crud" :_project-graph-cohort)
         input {:cohort {:rows [:list {:id :uuid :name [:union :null :text]
-                                     :namespace-id [:union :null :uuid] :description [:union :null :text]}]
+                                      :namespace-id [:union :null :uuid] :description [:union :null :text]}]
                         :paths [:map :uuid :text] :limit [:refine :int [:>= 0]]}}
         result {:ids [:list :uuid] :truncated? :bool}]
     (and (= [(ids/slot-id id :selector)] path)

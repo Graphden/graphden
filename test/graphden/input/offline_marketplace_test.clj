@@ -98,8 +98,9 @@
 (deftest item-dictionaries-require-distinct-writers-on-the-card-input
   (let [market-id (partial ids/fn-id "app.marketplace")
         [input item installs reviews] (repeatedly 4 random-uuid)
-        writer (fn [id slot] {:ref-fn-id (market-id id) :expression-kind "ref"
-                              :scope-path [] :target-path [slot]})
+        writer (fn [id slot]
+                 {:ref-fn-id (market-id id) :expression-kind "ref"
+                  :scope-path [] :target-path [slot]})
         dictionary {:type-fn-id (ids/primitive-fn-id :jsonb)}]
     (doseq [[card rows] [[:_sfi-card :_sfi-rows] [:_mki-card :_mki-rows]]]
       (let [owner (market-id card)

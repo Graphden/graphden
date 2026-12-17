@@ -83,6 +83,8 @@
 
 
 (def ^:private item-card (market :_mki-card))
+
+
 (def ^:private item-sources
   (sorted-map item-card (market :_mki-rows) (market :_sfi-card) (market :_sfi-rows)))
 

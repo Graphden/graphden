@@ -7,7 +7,7 @@ Type expressions, compatibility, inference, and secret markings.
 
 after: executor
 
-[[file:index.org][index]] · ~144 min
+[[file:index.org][index]] · ~146 min
 
 * 1. bind-input
 :PROPERTIES:
@@ -41,13 +41,13 @@ Describes locally missing fields and occupancy while retaining original rich typ
 :PROPERTIES:
 :CUSTOM_ID: types/parse-expression
 :FILE: src/graphden/input/syntax.clj
-:LINE: 78
+:LINE: 82
 :MINS: 1.4
 :END:
 
 Normalizes partial record maps and explicit value/ref expressions against a supplied resolved descriptor. Literal payloads stay opaque and references remain unevaluated. The caller supplies stable binding identities and namespace-resolved reference names; this offline API is not yet connected to the production package loader.
 
-- source :: [[file:../../../src/graphden/input/syntax.clj::(defn parse-expression][src/graphden/input/syntax.clj:78]]
+- source :: [[file:../../../src/graphden/input/syntax.clj::(defn parse-expression][src/graphden/input/syntax.clj:82]]
 
 * 4. plan-module
 :PROPERTIES:
@@ -207,52 +207,52 @@ Freezes both endpoints of an authored field passed to a value-producing referenc
 :PROPERTIES:
 :CUSTOM_ID: types/plan-verified-module
 :FILE: scripts/structured_input_cst.clj
-:LINE: 1401
-:MINS: 2.2
+:LINE: 1402
+:MINS: 2.6
 :END:
 
 Builds replacement text only when every definition in a module has a verified source plan. Edits retain comments and literal payloads, and repeat verification on the patched text. The artifact records the original and replacement byte digests.
 
-- source :: [[file:../../../scripts/structured_input_cst.clj::(defn plan-verified-module][scripts/structured_input_cst.clj:1401]]
+- source :: [[file:../../../scripts/structured_input_cst.clj::(defn plan-verified-module][scripts/structured_input_cst.clj:1402]]
 - see also :: [[file:types.org::#types/stage!][stage!]]
 
 * 16. stage!
 :PROPERTIES:
 :CUSTOM_ID: types/stage!
 :FILE: scripts/structured_input_stage.clj
-:LINE: 116
+:LINE: 121
 :MINS: 2.7
 :END:
 
 Checks a repository's module digests against the migration artifact, validates the replacement EDN, then publishes it with a receipt in a new staging directory. The source checkout is read-only and the artifact alone cannot enable format 2.
 
-- source :: [[file:../../../scripts/structured_input_stage.clj::(defn stage!][scripts/structured_input_stage.clj:116]]
+- source :: [[file:../../../scripts/structured_input_stage.clj::(defn stage!][scripts/structured_input_stage.clj:121]]
 - referenced from :: [[file:types.org::#types/plan-verified-module][plan-verified-module]]
 
 * 17. parse-module-v2
 :PROPERTIES:
 :CUSTOM_ID: types/parse-module-v2
 :FILE: src/graphden/input/module.clj
-:LINE: 373
+:LINE: 463
 :MINS: 2.1
 :END:
 
 Reads an explicitly versioned source module with caller-resolved declarations and namespace contexts. It retains authored input metadata and origin ledgers, returning validated input-binding rows without registry or storage writes. Partial required fields are legal; structural validation does not prove types or graph readiness.
 
-- source :: [[file:../../../src/graphden/input/module.clj::(defn parse-module-v2][src/graphden/input/module.clj:373]]
+- source :: [[file:../../../src/graphden/input/module.clj::(defn parse-module-v2][src/graphden/input/module.clj:463]]
 - same file :: [[file:types.org::#types/emit-module-v2][emit-module-v2]]
 
 * 18. emit-module-v2
 :PROPERTIES:
 :CUSTOM_ID: types/emit-module-v2
 :FILE: src/graphden/input/module.clj
-:LINE: 423
-:MINS: 1.5
+:LINE: 514
+:MINS: 1.7
 :END:
 
 Exports offline definitions using the same declared descriptors and identity callbacks. Re-parsing detects changed binding origins or declaration context. Rich declarations remain intact; source formatting and comments belong to the separate CST writer.
 
-- source :: [[file:../../../src/graphden/input/module.clj::(defn emit-module-v2][src/graphden/input/module.clj:423]]
+- source :: [[file:../../../src/graphden/input/module.clj::(defn emit-module-v2][src/graphden/input/module.clj:514]]
 - same file :: [[file:types.org::#types/parse-module-v2][parse-module-v2]]
 
 * 19. require-legacy!
@@ -284,13 +284,13 @@ Resolves an authored input declaration inside a frozen type snapshot. Stable fie
 :PROPERTIES:
 :CUSTOM_ID: types/analyze-effective-input
 :FILE: src/graphden/input/analysis.clj
-:LINE: 265
+:LINE: 271
 :MINS: 3.2
 :END:
 
 Builds a graph of evaluated reference uses. Each use has a binding-ID scope. Scoped overlays must fit its target's unoccupied fields. Identity refs do not import target inputs, and callable producers expose constructor inputs. Required addresses and typed projections expose their source inputs. Metadata narrows contracts; value cycles reject. Callable plans separate invocation parameters and captures by origin. Deferred field/container obligations remain explicit. Stored-value resolvers consume their own literal argument without capturing ambient caller fields.
 
-- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:265]]
+- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:271]]
 - referenced from :: [[file:types.org::#types/verify-bindings][verify-bindings]], [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]], [[file:types.org::#types/compile-stored][compile-stored]], [[file:crud.org::#crud/read-input][read-input]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
 
 * 22. export-closed
@@ -367,13 +367,13 @@ Runs the structured-input checker on an authorized stored snapshot and prepares 
 :PROPERTIES:
 :CUSTOM_ID: types/compile-boot-stored
 :FILE: src/graphden/input/compile.clj
-:LINE: 192
-:MINS: 1.8
+:LINE: 204
+:MINS: 2.3
 :END:
 
 Compiles one authorized root with the native signatures registered at boot. Repeated catalog reads can share a checked program. Each selected call still runs against its own execution context. A private field escaping into the public surface forces compilation of the original graph.
 
-- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-boot-stored][src/graphden/input/compile.clj:192]]
+- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-boot-stored][src/graphden/input/compile.clj:204]]
 - see also :: [[file:types.org::#types/compile-stored][compile-stored]]
 - same file :: [[file:types.org::#types/compile-stored][compile-stored]]
 
@@ -456,39 +456,39 @@ A real JVM implementation proves JVM [[file:glossary.org::#term/execution-profil
 :PROPERTIES:
 :CUSTOM_ID: types/make-union
 :FILE: src/graphden/types/core.clj
-:LINE: 376
+:LINE: 381
 :MINS: 2.0
 :END:
 
 Normalizes a union type: flattens nested unions, removes duplicates and ~:never~, and removes alternatives already covered by another member. A union means that a value may have any one of its member types.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn make-union][src/graphden/types/core.clj:376]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn make-union][src/graphden/types/core.clj:381]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
 * 35. desugar-variant
 :PROPERTIES:
 :CUSTOM_ID: types/desugar-variant
 :FILE: src/graphden/types/core.clj
-:LINE: 424
+:LINE: 429
 :MINS: 2.5
 :END:
 
 Converts a variant declaration into a union of records whose tag field has a fixed value. This lets the checker use existing record, union, and [[file:glossary.org::#term/subtype][refinement]] rules instead of a separate runtime representation for variants.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn desugar-variant][src/graphden/types/core.clj:424]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn desugar-variant][src/graphden/types/core.clj:429]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
 * 36. subtype?
 :PROPERTIES:
 :CUSTOM_ID: types/subtype?
 :FILE: src/graphden/types/core.clj
-:LINE: 1318
+:LINE: 1323
 :MINS: 13.4
 :END:
 
 Tests whether every value allowed by ~actual~ is also allowed by ~expected~. Its ordered cases handle special types, unions, primitives, refinements, structural types, and [[file:glossary.org::#term/secret][secret markers]]. For unions, every actual alternative must fit, while an expected union needs at least one matching alternative. Read the case for the two shapes being compared.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn subtype?][src/graphden/types/core.clj:1318]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn subtype?][src/graphden/types/core.clj:1323]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 - referenced from :: [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
@@ -496,13 +496,13 @@ Tests whether every value allowed by ~actual~ is also allowed by ~expected~. Its
 :PROPERTIES:
 :CUSTOM_ID: types/constraint-implies?
 :FILE: src/graphden/types/core.clj
-:LINE: 1267
+:LINE: 1272
 :MINS: 2.6
 :END:
 
 Checks whether one [[file:glossary.org::#term/subtype][refinement condition]] implies another, including numeric bounds and set membership. [[file:glossary.org::#term/subtype][Subtype]] checking uses it to compare types such as positive and non-negative integers.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn constraint-implies?][src/graphden/types/core.clj:1267]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn constraint-implies?][src/graphden/types/core.clj:1272]]
 - see also :: [[file:types.org::#types/subtype?][subtype?]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
@@ -510,26 +510,26 @@ Checks whether one [[file:glossary.org::#term/subtype][refinement condition]] im
 :PROPERTIES:
 :CUSTOM_ID: types/unify
 :FILE: src/graphden/types/core.clj
-:LINE: 1820
+:LINE: 1830
 :MINS: 10.7
 :END:
 
 [[file:glossary.org::#term/unification][Unification]] finds substitutions for [[file:glossary.org::#term/unification][type variables]] that make two type expressions compatible. The [[file:glossary.org::#term/unification][occurs check]] prevents a variable from being defined recursively through itself. Structural cases recurse into function, collection, and record types; the result is a substitution map or ~::fail~. Directional assignability is checked separately.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn unify][src/graphden/types/core.clj:1820]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn unify][src/graphden/types/core.clj:1830]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/strip-null][strip-null]]
 
 * 39. strip-null
 :PROPERTIES:
 :CUSTOM_ID: types/strip-null
 :FILE: src/graphden/types/core.clj
-:LINE: 401
+:LINE: 406
 :MINS: 1.8
 :END:
 
 Removes null from a top-level union; a type containing only null becomes ~:never~. Secret wrappers remain intact. Control-flow checks and ~:coalesce~ use this shared narrowing operation.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn strip-null][src/graphden/types/core.clj:401]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn strip-null][src/graphden/types/core.clj:406]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]]
 
 * 40. taint-with-secret-if-tainted

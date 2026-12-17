@@ -67,8 +67,8 @@
 
 (defn- installed-base-fns
   [storage packages extra-base-fns path digest]
-  (when-not (and (seq path) (seq digest) (empty? extra-base-fns))
-    (throw (ex-info "Stock boot requires a pinned installation and unmodified package implementations"
+  (when-not (and (seq path) (seq digest) (map? (:structured-graph packages)) (empty? extra-base-fns))
+    (throw (ex-info "Stock boot requires a pinned installation, a linked graph and unmodified implementations"
                     {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
   (let [receipt (artifact-edn/read-one (io/reader (io/file path) :encoding "UTF-8"))
         catalog (stock-catalog/installed-catalog receipt digest (mapv :name (:packages packages))
@@ -76,8 +76,7 @@
         _ (when-not (= (:module-digest receipt) (lessons/module-digest packages))
             (throw (ex-info "Installed structured modules differ from loaded packages"
                             {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
-        _ (when (contains? packages :structured-graph)
-            (stock-catalog/verify-linked! catalog (:structured-graph packages)))
+        _ (stock-catalog/verify-linked! catalog (:structured-graph packages))
         prepared (sync/prepare-base-fns-from-packages! packages)]
     ;; Anonymous functions and generated descriptors have no package name
     ;; entry. Their identities come from the verified installer receipt.
@@ -116,9 +115,7 @@
     ;; The installer already published the versioned graph. Replaying package
     ;; declarations here would replace the installed bindings on restart.
     (do
-      (if (contains? packages :structured-graph)
-        (sync/register-linked-types! packages)
-        (sync/check-installed-compositions! storage packages base-fns skip-allowlist-gate?))
+      (sync/register-linked-types! packages)
       (:fn catalog))
     (do
       (log/info "Creating fn entities...")

@@ -492,7 +492,7 @@
            the stopped database with the approved source under lock. A retry against the exact
            target leaves the graph unchanged. Keep the receipt and pin its digest independently
            for restart. Save the original artifact for recovery."
-     :see [[:storage "prepare-installation"] [:packages "check-installed-compositions!"]]}
+     :see [[:storage "prepare-installation"] [:packages "register-linked-types!"]]}
     {:ns graphden.input.offline :defn apply!
      :say "Rehearses an additive migration on a stopped database copy. The artifact preserves raw
            history, shared binding origins and exact timestamps. Apply verifies its plan and source
@@ -1282,17 +1282,17 @@
            pre-existing namespaces by name."
      :see [[:executor "sync-fns-to-storage!"]]}
 
-    {:ns graphden.packages.sync :defn check-installed-compositions!
-     :say "Restores the type registry without writing graph rows on a pinned restart. The checker
-           resolves package declarations, generated input IDs and recovered list elements. The
-           editor compares structural fingerprints before exporting a browser component."
+    {:ns graphden.packages.sync :defn register-linked-types!
+     :say "Restores the type registry without writing graph rows on a pinned restart. The loader
+           links the V2 graph against the installation receipt. The registry checks signature
+           coverage before recording public and private types from the offline sweep."
      :see [[:storage "install-stock!"]]}
     {:ns graphden.input.route-mounts :defn prepare-stock-application
      :say "Selects the installed application's router and its mount binding. The prepared
            route factories can be reused across branches that share the same verified
            installation. Each mounted handler keeps its own branch storage and each
            request gets its own invocation cache."
-     :see [[:packages "check-installed-compositions!"] [:crud "operations-for-request"]]}
+     :see [[:packages "register-linked-types!"] [:crud "operations-for-request"]]}
     {:ns graphden.packages.sync :defn sync-fn-entities-from-packages!
      :say "Synchronizes packaged definitions into storage, repairs moved identities, removes unused
            retired definitions, and checks types in [dependency order](#term/topological-order).

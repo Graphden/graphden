@@ -24,7 +24,10 @@
         branch (random-uuid)
         catalog {:branch branch :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}
         receipt {:format :graphden/stock-installation-v1 :catalog catalog :package-names ["core"]}
-        config {:storage (vs/->VersionedStorage nil branch) :packages {:packages [{:name "core"}]}
+        row (first (:fn catalog))
+        config {:storage (vs/->VersionedStorage nil branch)
+                :packages {:packages [{:name "core"}] :structured-signatures {}
+                           :structured-graph {:fns {(:id row) row} :fields {} :members {} :bindings {}}}
                 :stock-receipt (File/.getPath file) :stock-digest (stock/installation-digest receipt)}
         calls (atom [])
         owners (atom #{})
@@ -40,6 +43,7 @@
         (doseq [invalid [(dissoc config :stock-digest)
                          (dissoc config :stock-receipt)
                          (assoc config :stock-digest "wrong")
+                         (update config :packages dissoc :structured-graph)
                          (assoc-in config [:packages :structured-graph] {})
                          (assoc-in (dissoc config :stock-receipt :stock-digest) [:packages :structured-graph] {})
                          (assoc config :extra-base-fns {:other identity})
@@ -126,8 +130,7 @@
         calls (atom {})]
     (is (not (contains? signature :resolved-bindings)))
     (is (not (contains? signature :args)))
-    (with-redefs [registry/record-rich-types-raw! (fn [owner label info] (swap! calls assoc owner [label info]))
-                  sync/check-installed-compositions! (fn [& _] (throw (AssertionError. "Unexpected parser")))]
+    (with-redefs [registry/record-rich-types-raw! (fn [owner label info] (swap! calls assoc owner [label info]))]
       (doseq [changed [(dissoc signatures id) (dissoc signatures helper)
                        (assoc-in signatures [id :resolved-bindings] {})
                        (assoc-in signatures [id :namespace] "other")

@@ -6,7 +6,6 @@
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
-    [graphden.packages.records.parse :as parse]
     [graphden.packages.structured-lessons :as lessons]
     [graphden.packages.sync :as sync]
     [graphden.storage.protocol.core :as sp]
@@ -61,7 +60,7 @@
       (is (= initial (versions)))
       (let [{extended :receipt digest :digest} (install original)
             installed (versions)
-            boot #(ig/init-key :exec/base-fns {:storage storage :packages packages
+            boot #(ig/init-key :exec/base-fns {:storage storage :packages linked
                                                :stock-receipt (File/.getPath file) :stock-digest %})]
         (is (= initial (core-history)))
         (is (= catalog (:catalog extended)))
@@ -71,14 +70,11 @@
         (spit file (pr-str extended))
         (is (thrown? clojure.lang.ExceptionInfo (boot original)))
         (let [registered (boot digest)
-              prepare parse/prepare-module
-              calls (atom 0)]
+              calls (atom [])]
           (is (= roots (set (keys (::owned/primitive-input-types (meta (:base-fns registered)))))))
-          (with-redefs [parse/prepare-module (fn [& args]
-                                               (swap! calls inc)
-                                               (apply prepare args))]
-            (is (= [root] (ig/init-key :exec/fn-entities {:storage storage :packages packages :base-fns registered})))
-            (is (= 1 @calls))))
+          (with-redefs [sync/register-linked-types! #(swap! calls conj %)]
+            (is (= [root] (ig/init-key :exec/fn-entities {:storage storage :packages linked :base-fns registered})))
+            (is (= [linked] @calls))))
         (let [altered (assoc extended :module-digest "wrong")]
           (spit file (pr-str altered))
           (is (thrown? clojure.lang.ExceptionInfo (boot (stock/installation-digest altered)))))

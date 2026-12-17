@@ -155,6 +155,32 @@
           (is (thrown? clojure.lang.ExceptionInfo (codec/checked-body changed paths source))))))))
 
 
+(deftest inherited-list-fragments-retain-their-own-items-and-seal
+  (let [form (fn [value tail] [:list-builder {:tail tail :items [[:value value]]}])
+        fragment (fn [owner spec]
+                   (merge (builder/origin owner field)
+                          (builder/parse-fragment (ids/binding-id owner field) spec {})
+                          {:resolved-identity? true}))
+        first-form (form "Ada" :open)
+        last-form (form "Bea" :closed)
+        fragments [(fragment source first-form) (fragment consumer last-form)]
+        list-type {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        records (lists/materialize-chain fragments list-type {})
+        data (-> (graph)
+                 (assoc-in [:slot 0 :type-fn-id] (:type-id list-type))
+                 (assoc-in [:fn 2 :parent-ids] [source])
+                 (assoc :input-binding []))
+        data (reduce (fn [g row] (update g (:kind row) conj (dissoc row :kind))) data records)
+        snapshot (frozen data)
+        bodies (mapv #(codec/checked-body snapshot paths %) [source consumer])]
+    (is (= [first-form last-form] (mapv #(get-in % [:bind :value]) bodies)))
+    (is (true? (codec/verify-stock! (catalog data) snapshot paths bodies)))
+    (doseq [changed [(assoc-in snapshot [:bindings link :scope-path] [])
+                     (assoc-in snapshot [:fns consumer :parent-ids] [root])
+                     (assoc-in snapshot [:bindings link :target-path] [field])]]
+      (is (thrown? clojure.lang.ExceptionInfo (codec/checked-body changed paths consumer))))))
+
+
 (defn- export-installed
   [data installed]
   (let [storage (remote/from-bundle data)
@@ -933,6 +959,26 @@
     (is (thrown? clojure.lang.ExceptionInfo (load-source (assoc-in dependencies [:bindings link] {:id link :fn-id root}))))
     (is (thrown? clojure.lang.ExceptionInfo
           ((:resolve (load-source (update dependencies :fns dissoc primitive))) :consumer)))))
+
+
+(deftest fresh-list-contributions-use-the-parent-chain
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :sequence))
+                                 (assoc :input-binding [])))
+        contribution (fn [label parent tail n]
+                       {:name label :parent parent :input {:value {:type :sequence :required true}}
+                        :bind {:value [:list-builder {:tail tail :items [[:value n]]}]}})
+        definitions [(contribution :consumer :source :closed 2) (contribution :source :root :append-only 1)]
+        parse (fn [defs]
+                (let [text (pr-str {:input-format 2 :namespace module-path :fns defs})]
+                  (installed-module/parse-derived dependencies {:root root}
+                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
+        rows (into {} (map (juxt :id identity)) (:records (parse definitions)))]
+    (is (= [source-binding] (get-in rows [link :scope-path])))
+    (is (= [(:tail-id (builder/origin source field))] (get-in rows [link :target-path])))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (conj definitions (contribution :late :consumer :open 3)))))))
 
 
 (deftest derived-sequence-declares-its-own-list-constructor

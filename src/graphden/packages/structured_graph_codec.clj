@@ -113,28 +113,49 @@
 
 
 (defn- list-rows
-  [{:keys [fns fields members by-owner]} owner edge builder]
-  (let [input (get-in fns [builder :input-type-fn-id])
+  [{:keys [fns fields members by-owner]} {:keys [fn-id id scope-path ref-fn-id] :as edge}]
+  (let [builder ref-fn-id
+        input (get-in fns [builder :input-type-fn-id])
         positions (members input)
         slots (mapv #(fields (:slot-id %)) positions)
         targets (set (map :id slots))
-        operands (filter #(and (= [edge] (:scope-path %)) (targets (first (:target-path %))))
-                         (by-owner owner))]
+        operands (filter #(and (= (conj scope-path id) (:scope-path %)) (targets (first (:target-path %))))
+                         (by-owner fn-id))]
     ;; input-type-record explicitly includes a nil name and platform org.
-    (concat [(structural :fn (fns builder))
+    (concat [(binding-record edge)
+             (structural :fn (fns builder))
              (merge {:name nil :org-id nil} (structural :fn (fns input)))]
             (map #(structural :fn-slot %) positions)
             (map #(structural :slot %) slots)
             (map binding-record (concat (by-owner builder) operands)))))
 
 
+(defn- list-chain
+  "Each continuation belongs to an ancestor in the same single-parent
+   lineage. Replaying all rows proves the tail addresses and any seal."
+  [{:keys [bindings owner fns] :as ctx} {:keys [scope-path] :as edge} target field type-names]
+  (let [edges (conj (mapv bindings scope-path) edge)
+        contributors (mapv :fn-id edges)
+        lineage (inheritance/declaration-order ctx owner)]
+    (when-not (and (= owner (peek contributors))
+                   (= contributors (filterv (set contributors) lineage))
+                   (not-any? #(next (:parent-ids (fns %))) (when (seq scope-path) lineage))
+                   (every? (fn [entry]
+                             (let [receipt (get-in fns [(:ref-fn-id entry) :constraint])]
+                               (and (vector? receipt) (= 8 (count receipt))))) edges))
+      (reject! :unsupported-export-list))
+    (let [records (vec (mapcat (partial list-rows ctx) edges))
+          chain (lists/recover-chain contributors target field type-names records)]
+      (assoc chain :records records))))
+
+
 (defn- list-use
-  [{:keys [owner contract fields] :as ctx} {:keys [id target-path ref-fn-id] :as edge} origin]
-  (let [{:keys [owner-id builder-id binding-id target-id return-id list-type append-only? nominal-element? element-id]} origin
-        local-declaration (descriptor/node-at contract target-path)]
-    (when-not (and append-only? (not (types/contains-secret? list-type))
+  [{:keys [owner contract fields] :as ctx} {:keys [id ref-fn-id] :as edge} origin]
+  (let [{:keys [owner-id builder-id binding-id target-id return-id list-type nominal-element? element-id]} origin
+        local-declaration (descriptor/node-at contract [target-id])]
+    (when-not (and (not (types/contains-secret? list-type))
                    (not (types/contains-hide-result-marker? list-type)) (= owner owner-id) (= ref-fn-id builder-id)
-                   (= [target-id] target-path) (= id binding-id (ids/binding-id owner target-id))
+                   (= id binding-id (ids/binding-id owner target-id))
                    (= return-id (:type-id local-declaration)))
       (reject! :unsupported-export-list))
     ;; Evaluate disclosure on the resolved type. Materialization needs
@@ -146,23 +167,27 @@
                     (qualified-name ctx element-id))
           type-names (if nominal {nominal element-id} {})
           field {:type (if nominal [:list nominal] list-type) :type-id return-id}
-          rows (list-rows ctx owner id builder-id)
-          fragment (lists/recover (assoc (builder/origin owner target-id) :resolved-identity? true :tail :append-only)
-                                  field type-names rows)
+          chain (list-chain ctx edge target-id field type-names)
+          fragment (peek (:fragments chain))
           refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :fn-id (:items fragment)))
           labels (into {} (map (fn [id] [id (keyword (:name (fields id)))])) (keep :source-id (:items fragment)))]
-      {:records (conj (vec rows) (binding-record edge)) :field field :type-names type-names
+      {:records (:records chain) :history (pop (:fragments chain)) :field field :type-names type-names
        :form (builder/emit-fragment fragment refs labels) :refs refs})))
 
 
 (defn- list-uses
   [{:keys [fns] :as ctx} owned]
-  (into {}
-        (keep (fn [{:keys [ref-fn-id target-path scope-path] :as row}]
-                (when (and ref-fn-id (empty? scope-path))
-                  (when-let [origin (receipt/parsed-origin ctx (get-in fns [ref-fn-id :constraint]))]
-                    [target-path (list-use ctx row origin)]))))
-        owned))
+  (reduce
+    (fn [uses {:keys [ref-fn-id scope-path target-path] :as row}]
+      (if-let [origin (and ref-fn-id (receipt/parsed-origin ctx (get-in fns [ref-fn-id :constraint])))]
+        (let [path [(:target-id origin)]]
+          (if (or (empty? scope-path) (not= path target-path))
+            (do
+              (when (contains? uses path) (reject! :unsupported-export-list))
+              (assoc uses path (list-use ctx row origin)))
+            uses))
+        uses))
+    {} owned))
 
 
 (defn- verify-lists!
@@ -172,8 +197,8 @@
   (when-not (= (set (keys uses)) (set (keys (:list-builders parsed))))
     (reject! :export-list-drift))
   (doseq [[path {:keys [records field type-names]}] uses]
-    (let [[fragment] (get-in parsed [:list-builders path :fragments])
-          regenerated (lists/materialize-chain [(assoc fragment :resolved-identity? true)] field type-names)
+    (let [fragments (get-in parsed [:list-builders path :fragments])
+          regenerated (lists/materialize-chain fragments field type-names)
           ordered #(sort-by (juxt :kind :id) %)]
       (when-not (migration/same-edn? (ordered records) (ordered regenerated))
         (reject! :export-list-drift)))))
@@ -391,7 +416,7 @@
      :declaration-records [(assoc row :kind :fn)] :origin-ledger {}
      :name->id (into {} (map (fn [[id ref]] [ref id])) references)
      :list-type-names (into {} (mapcat :type-names) (vals uses))
-     :list-history (update-vals uses (constantly [])) :scoped-inputs routes
+     :list-history (update-vals uses :history) :explicit-list-binding? true :scoped-inputs routes
      ;; An archived UUID can differ from a newly derived one. Reconstruct
      ;; its full prefix independently, including each unique visible writer.
      ;; A synthetic list owner has no named identity and always requires

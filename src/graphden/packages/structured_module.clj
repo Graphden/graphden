@@ -6,6 +6,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.list-records :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
@@ -413,6 +414,28 @@
         (update :members merge (group-by :fn-id (:fn-slot groups))))))
 
 
+(defn- list-ancestry
+  "Reuse the closest local contributor's checked fragments. A descendant
+   can extend only the same physical field through a single lineage."
+  [graph contexts definitions source ctx]
+  (reduce
+    (fn [result {:keys [id name]}]
+      (if (= :list-builder (get-in source [:bind name 0]))
+        (let [order (inheritance/declaration-order graph (:fn-id ctx))
+              prior (some (fn [ancestor]
+                            (let [form (get-in definitions [ancestor :bind name])
+                                  inherited (contexts ancestor)
+                                  node (some #(when (= id (:id %)) %) (get-in inherited [:contract :fields]))]
+                              (when (and node (= :list-builder (get form 0)))
+                                (:fragments (lists/parse-contribution inherited node form)))))
+                          (rest (rseq order)))]
+          (when (and prior (some #(next (get-in graph [:fns % :parent-ids])) order))
+            (reject! :incompatible-derived-parents))
+          (cond-> result prior (assoc-in [:list-history [id]] prior)))
+        result))
+    ctx (get-in ctx [:contract :fields])))
+
+
 (defn- derived-contexts
   "Resolve same-module parents in dependency order, independent of file order.
    Only declarations are inherited here. Occupancy is checked after parsing."
@@ -433,9 +456,11 @@
               ctx (if (seq labels)
                     (derived-context graph namespace-id targets source)
                     (declaration-context graph namespace-id targets source))
+              graph (attach-input graph ctx)
+              ctx (list-ancestry graph contexts by-id source ctx)
               ready (assoc contexts id ctx)
               unlocked (filter #(every? ready (parents %)) (children id))]
-          (recur (into (pop pending) unlocked) (attach-input graph ctx) ready))
+          (recur (into (pop pending) unlocked) graph ready))
         (do
           (when-not (= (count contexts) (count definitions)) (reject! :cyclic-derived-parent))
           {:contexts contexts :graph graph})))))

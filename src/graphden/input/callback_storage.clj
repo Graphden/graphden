@@ -173,6 +173,52 @@
     view (:fns view)))
 
 
+(defn- source-selector
+  [expanded owner claim [text preferred secondary fallback :as encoded]]
+  (let [id (canonical-id text)
+        selection (get-in expanded [:bindings id])]
+    (when-not (and selection (= encoded (encode-selector expanded owner claim selection)))
+      (context/reject! :invalid-callback-envelope {:fn-id owner}))
+    (cond-> {:binding id :preferred (decode-key preferred)}
+      secondary (assoc :secondary (decode-key secondary))
+      fallback (assoc :fallback [(first fallback) (canonical-id (second fallback))]))))
+
+
+(defn- selector-form
+  [{:keys [binding preferred secondary fallback]}]
+  [(str binding) (encode-key preferred) (encode-key secondary)
+   (when fallback [(first fallback) (str (second fallback))])])
+
+
+(defn- operand-ids
+  [selectors]
+  (for [{:keys [binding]} selectors port ports] (operand-id binding port)))
+
+
+(defn installed-source
+  "Recover the single-caller input policy from a pinned, unexpanded graph.
+   All selector operands must exist at this revision and encode exactly.
+   This policy cannot authorize a different occurrence or an independent
+   installation. Carrier and operand identities are derived, never supplied."
+  [view owner]
+  (let [row (get-in view [:fns owner])]
+    (when (callback-map/packed? row)
+      (let [expanded (expand (assoc view :fns {owner row}))
+            [[writer caller carrier locals forwarded :as claim] & more] (callback-map/entries row)
+            incoming (get-in view [:bindings writer])]
+        (when-not (and claim (empty? more)
+                       (= [writer caller "ref" owner] ((juxt :id :fn-id :expression-kind :ref-fn-id) incoming))
+                       (= carrier (migration/derived-id :callback-envelope-input owner writer)))
+          (context/reject! :invalid-callback-envelope {:fn-id owner}))
+        (let [selectors (mapv (partial source-selector expanded owner claim) (get-in row [:constraint 2]))
+              local (vec (sort (reduce disj locals (operand-ids selectors))))
+              recovered (callback-map/declaration writer caller carrier (into (set local) (operand-ids selectors)) forwarded)
+              packed (callback-map/pack {:constraint recovered} (mapv selector-form selectors))]
+          (when-not (migration/same-edn? (:constraint row) (:constraint packed))
+            (context/reject! :invalid-callback-envelope {:fn-id owner}))
+          {:writer writer :caller caller :local-bindings local :forwarded forwarded :selectors selectors})))))
+
+
 (defn- translate-fallback
   [view owner receipt item field]
   (let [selection (canonical-id (first item))

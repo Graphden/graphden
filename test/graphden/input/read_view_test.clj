@@ -110,6 +110,16 @@
         collect #(dissoc (view/collect-frozen owner %) :snapshot-id)]
     (is (= [(str selector-id) ["uuid" (str (first path))] ["keyword" "query"] [1 (str fallback-field)]]
            encoded))
+    (let [view (assoc packed :bindings {writer {:id writer :fn-id caller :expression-kind "ref" :ref-fn-id owner}
+                                        selector-id scoped-binding})
+          policy (callback-storage/installed-source view owner)]
+      (is (= [selector-id] (:local-bindings policy)))
+      (is (= [{:binding selector-id :preferred (first path) :secondary :query :fallback [1 fallback-field]}] (:selectors policy)))
+      (doseq [changed [(update view :bindings dissoc selector-id)
+                       (assoc-in view [:bindings writer :fn-id] (random-uuid))
+                       (assoc-in view [:bindings writer :ref-fn-id] (random-uuid))
+                       (assoc-in view [:fns owner :constraint 2 0 3 0] (count scope))]]
+        (is (thrown? clojure.lang.ExceptionInfo (callback-storage/installed-source changed owner)))))
     (is (= (collect unpacked) (collect packed)))
     (let [catalog (stock/bind-catalog nil {:branch (random-uuid) :fn (vec (vals (:fns packed)))
                                            :slot (vec (vals (:fields packed))) :fn-slot (get-in packed [:members carrier])

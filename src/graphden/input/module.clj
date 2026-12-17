@@ -117,6 +117,9 @@
   (let [ctx (context-for definition)
         owner (ids/fn-id (:namespace definition) (:name definition))
         declarations (:declaration-records ctx)]
+    (when (and (contains? definition :callback-input)
+               (not (and (map? (:callback-input ctx)) (= (:callback-input ctx) (:callback-input definition)))))
+      (reject! :unverified-callback-input))
     (when-not (and (map? ctx) (= owner (:fn-id ctx))
                    (or (not (contains? ctx :scope)) (= [owner []] (:scope ctx)))
                    (vector? declarations) (map? (:origin-ledger ctx)))

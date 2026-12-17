@@ -3,6 +3,7 @@
    supplies field identities. Nothing in an incoming definition can establish
    an origin, register a native function or authorize a read."
   (:require
+    [graphden.input.callback-storage :as callback-storage]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
@@ -430,6 +431,7 @@
 (defn- replay-body
   [frozen paths by-owner owner source]
   (let [owned (by-owner owner)
+        callback (callback-storage/installed-source frozen owner)
         contract (authored-contract frozen owner owned)
         ctx (assoc frozen :owner owner :contract contract :paths paths :by-owner by-owner)
         _ (rows/state owned)
@@ -448,9 +450,11 @@
         descriptions (binding-descriptions contract local)
         policies (merge-with merge pins annotations descriptions)
         types (into {} (map (juxt :type identity)) (vals pins))
-        definition (cond-> (assoc (declaration ctx uses) :bind (scoped/emit-bindings bind routes refs))
+        declaration-ctx (cond-> ctx callback (update-in [:fns owner] dissoc :constraint))
+        definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind routes refs))
+                     callback (assoc :callback-input callback)
                      (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description :default]))))
-        surface [:input :bind :configure]
+        surface [:input :bind :configure :callback-input]
         parsed (if source
                  (do
                    (when-not (migration/same-edn? (select-keys definition surface) (select-keys source surface))
@@ -458,7 +462,7 @@
                    (merge (apply dissoc definition surface) (select-keys source surface)))
                  definition)
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
-                       :binding-descriptions descriptions)
+                       :binding-descriptions descriptions :callback-input callback)
         records (verify-module! parsed options uses owned)]
     {:definition parsed :records records :covered (into operands (map :id) owned)}))
 

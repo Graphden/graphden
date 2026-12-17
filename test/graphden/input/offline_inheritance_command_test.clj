@@ -84,20 +84,19 @@
 (deftest standalone-parser-accepts-only-an-owned-independent-call
   (let [owner (ids/fn-id "app.editor" :fragment)
         command (ids/fn-id "app.editor" :_inheritance-intent-command)
-        label "_anon-0123456789abcdef"
-        inline (ids/fn-id "app.editor" (keyword label))
+        inline (random-uuid)
         [module parent edge] (repeatedly 3 random-uuid)
         row {:id parent :fn-id owner :expression-kind "ref" :scope-path [] :ref-fn-id inline}
         ctx {:fns {owner {:namespace-id module} command {:namespace-id module}
-                   inline {:namespace-id module :name label}}
+                   inline {:namespace-id module}}
              :bindings {parent row edge (assoc row :id edge :fn-id inline :ref-fn-id command)}}
         independent? (fn [graph] (#'program/independent? graph owner))]
     (with-redefs [owned/owned-fn-id? #{owner command}]
+      (is (not (independent? ctx))))
+    (with-redefs [owned/owned-fn-id? #{owner command inline}]
       (is (independent? ctx))
       (is (independent? (-> ctx (update :bindings dissoc parent) (assoc-in [:bindings edge :fn-id] owner))))
-      (doseq [changed [(update ctx :bindings dissoc parent)
-                       (assoc-in ctx [:bindings (random-uuid)] (assoc row :id (random-uuid)))
-                       (assoc-in ctx [:fns inline :name] "_anon-0123456789abcdee")
+      (doseq [changed [(assoc-in ctx [:fns inline :namespace-id] (random-uuid))
                        (assoc-in ctx [:fns inline :org-id] (random-uuid))
                        (assoc-in ctx [:fns owner :namespace-id] (random-uuid))
                        (assoc-in ctx [:bindings parent :scope-path] [edge])

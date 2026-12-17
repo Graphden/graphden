@@ -196,15 +196,20 @@
 (def ^:private usage-roots (set (map secret [:find-fn-usages :_delete-secret-usages])))
 
 
-(defn- exact-partitions
-  "Bound the reverse walk and require the complete expected occurrence counts."
-  [{:keys [bindings fns]} owner expected]
+(defn- reference-index
+  [{:keys [bindings fns]}]
   (let [refs (filter #(= "ref" (:expression-kind %)) (vals bindings))
         rows (group-by :fn-id refs)
         parents (reduce (fn [m {:keys [fn-id ref-fn-id]}] (update m ref-fn-id (fnil conj #{}) fn-id))
                         (reduce-kv (fn [m id f] (reduce #(update %1 %2 (fnil conj #{}) id) m (:parent-ids f))) {} fns)
-                        refs)
-        relevant (loop [todo (vec (keys expected)) seen #{}]
+                        refs)]
+    {:rows rows :parents parents}))
+
+
+(defn- indexed-partitions
+  "Bound the reverse walk and require the complete expected occurrence counts."
+  [{:keys [bindings fns]} {:keys [rows parents]} owner expected]
+  (let [relevant (loop [todo (vec (keys expected)) seen #{}]
                    (if-let [id (peek todo)]
                      (recur (into (pop todo) (remove seen) (parents id)) (conj seen id))
                      seen))
@@ -224,6 +229,11 @@
       (when (and (pos? @budget) (= expected (frequencies (vals @found)))
                  (every? (fn [[path id]] (= id (get-in bindings [(peek path) :ref-fn-id]))) @found))
         (set (keys @found))))))
+
+
+(defn- exact-partitions
+  [ctx owner expected]
+  (indexed-partitions ctx (reference-index ctx) owner expected))
 
 
 (defn cleanup-partitions
@@ -307,6 +317,41 @@
           (map #(vector (market %) item))
           [:partial-marketplace-item :api-marketplace-install :api-marketplace-apply
            :api-marketplace-review :api-marketplace-review-delete :api-marketplace-listing])))
+
+
+(defn- fragment-paths
+  [bindings paths]
+  (for [[prefix suffixes]
+        (group-by first (for [path paths n (range 1 (count path))]
+                          [(subvec path 0 n) (subvec path n)]))
+        :let [owner (get-in bindings [(peek prefix) :ref-fn-id])]
+        :when owner]
+    [owner (into {} (map (fn [[_ path]] [path (get-in bindings [(peek path) :ref-fn-id])])) suffixes)]))
+
+
+(defn installed-fragments
+  "Derive standalone bounds only from complete, verified installed routes.
+   Every occurrence of a fragment must agree on every remaining edge."
+  [{:keys [bindings] :as graph}]
+  (when (seq graph)
+    (let [index (reference-index graph)
+          fragments (mapcat (fn [[root expected]]
+                              (fragment-paths bindings (indexed-partitions graph index root expected))) market-paths)]
+      (into {} (keep (fn [[owner entries]]
+                       (let [paths (map second entries)]
+                         (when (and (not (market-paths owner)) (apply = paths))
+                           [owner (first paths)]))))
+            (group-by first fragments)))))
+
+
+(defn fragment-partitions
+  "Check the live closure against the independently installed path set."
+  [ctx owner installed]
+  (when-let [expected (get installed owner)]
+    (when (and (seq expected) (every? package/known? (cons owner (vals expected)))
+               (every? (fn [[path target]] (= target (get-in ctx [:bindings (peek path) :ref-fn-id]))) expected))
+      (let [paths (exact-partitions ctx owner (frequencies (vals expected)))]
+        (when (= paths (set (keys expected))) paths)))))
 
 
 (defn- market-partitions

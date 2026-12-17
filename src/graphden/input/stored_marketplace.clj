@@ -51,9 +51,9 @@
         context/build-context)))
 
 
-(defn prepare
-  [frozen owner trusted compile-stored]
-  (when-let [[cards expected] (catalogs owner)]
+(defn- prepare-catalog
+  [frozen owner trusted compile-stored [cards expected]]
+  (when cards
     (when (and (every? package/known? [owner cards])
                (not (contains? trusted cards)) (independent? frozen cards expected))
       (let [index (update frozen :bindings #(group-by :fn-id (vals %)))
@@ -70,3 +70,20 @@
                            {:signature (merge {:fn-id cards :name (keyword (get-in frozen [:fns cards :name])) :args {}}
                                               (select-keys signature [:return :effects :call-time-effects :execution]))
                             :impl (fn [_ ctx] (invoke {} ctx))})})))))
+
+
+(defn prepare
+  [frozen owner trusted compile-stored]
+  (prepare-catalog frozen owner trusted compile-stored (catalogs owner)))
+
+
+(defn prepare-fragment
+  "Reuse the same closed catalog for a standalone section of its route.
+   Only a single matching catalog may participate in this compilation."
+  [frozen owner trusted compile-stored]
+  (let [[candidate & others] (filter (fn [[cards _]] (get-in frozen [:fns cards])) (set (vals catalogs)))]
+    (when (and candidate (empty? others) (not (catalogs owner))
+               (not= owner (first candidate))
+               (uuid? (get-in frozen [:fns owner :namespace-id]))
+               (= (get-in frozen [:fns owner :namespace-id]) (get-in frozen [:fns (first candidate) :namespace-id])))
+      (prepare-catalog frozen owner trusted compile-stored candidate))))

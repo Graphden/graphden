@@ -161,3 +161,28 @@
                                                    {:scope-path [(:id (first edges))]})
                                          owner {} compile!)))
           (is (= [cards] @calls)))))))
+
+
+(deftest standalone-fragments-must-retain-the-installed-route-edges
+  (let [root (ids/fn-id "app.marketplace" :marketplace-listing)
+        target (ids/fn-id "app.marketplace" :_mkf-by-q)
+        fragment (random-uuid)
+        edge (fn [from to] {:id (random-uuid) :fn-id from :expression-kind "ref" :scope-path [] :ref-fn-id to})
+        entry (edge root fragment)
+        calls (repeatedly 4 #(edge fragment target))
+        snapshot {:fns (zipmap [root fragment target] (repeat {:parent-ids []}))
+                  :bindings (into {} (map (juxt :id identity)) (cons entry calls))}
+        paths (set (map (comp vector :id) calls))
+        installed (scopes/installed-fragments snapshot)
+        ctx (update snapshot :bindings dissoc (:id entry))
+        changed (update ctx :bindings dissoc (:id (first calls)))
+        extra (edge fragment target)]
+    (with-redefs [owned/owned-fn-id? #{root fragment target}]
+      (is (= paths (scopes/fragment-partitions ctx fragment installed)))
+      (is (nil? (scopes/fragment-partitions ctx fragment {})))
+      (is (nil? (scopes/fragment-partitions changed fragment installed)))
+      (is (nil? (scopes/fragment-partitions (assoc-in changed [:bindings (:id extra)] extra) fragment installed)))
+      (is (nil? (scopes/fragment-partitions (assoc-in ctx [:bindings (:id extra)] extra) fragment installed)))
+      (is (empty? (scopes/installed-fragments (update snapshot :bindings dissoc (:id (first calls)))))))
+    (with-redefs [owned/owned-fn-id? #{root fragment}]
+      (is (nil? (scopes/fragment-partitions ctx fragment installed))))))

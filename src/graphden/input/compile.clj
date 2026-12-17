@@ -189,6 +189,18 @@
                            compile-stored)))
 
 
+(defn- compile-fragment
+  [base-implementations frozen owner trusted]
+  (let [installed (::route-scopes/fragments (meta base-implementations))
+        paths (route-scopes/fragment-partitions frozen owner installed)
+        prepared (or (when (and (seq installed) (or paths (not (contains? installed owner))))
+                       (marketplace/prepare-fragment frozen owner trusted compile-stored))
+                     (inheritance-program/prepare-fragment frozen owner trusted base-implementations compile-stored))]
+    (when (or paths prepared)
+      (compile-stored (cond-> (:context prepared frozen) paths (assoc ::route-scopes/partitions paths))
+                      owner (:trusted prepared trusted)))))
+
+
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
@@ -209,8 +221,8 @@
                    (catch clojure.lang.ExceptionInfo error
                      (if-let [fragment (when (and (= :reference-analysis-budget (:code (ex-data error)))
                                                   (identical? frozen (:context prepared)))
-                                         (inheritance-program/prepare-fragment frozen owner trusted base-implementations compile-stored))]
-                       (compile-stored (:context fragment) owner (:trusted fragment))
+                                         (compile-fragment base-implementations frozen owner trusted))]
+                       fragment
                        (throw error))))
         leaked? (some #(private-fields (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes])))]
     (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))

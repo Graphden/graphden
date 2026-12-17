@@ -11,6 +11,7 @@
     [clojure.tools.logging :as log]
     [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.stock-catalog :as stock-catalog]
+    [graphden.input.stored-route-scopes :as route-scopes]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
@@ -91,6 +92,8 @@
     (owned/record-owned-ids! (map :id (:fn catalog)))
     (-> prepared
         (update :base-fns installed-inputs catalog)
+        (update :base-fns vary-meta assoc ::route-scopes/fragments
+                (route-scopes/installed-fragments (:structured-graph packages)))
         (assoc :stock-catalog catalog))))
 
 

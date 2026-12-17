@@ -17,23 +17,6 @@
 (def ^:private dictionary [:map :keyword :any])
 
 
-(defn- editor-reference?
-  [fns bindings id]
-  (let [{:keys [name org-id namespace-id]} (fns id)]
-    (and (nil? org-id) (= namespace-id (get-in fns [command :namespace-id]))
-         (or (owned/owned-fn-id? id)
-             ;; Generated inline declarations have no registry entry. Require a
-             ;; single direct edge from an owned declaration in the same module.
-             (and (string? name) (re-matches #"_anon-[0-9a-f]{16}" name)
-                  (= id (ids/fn-id "app.editor" (keyword name)))
-                  (let [[edge & others] (filter #(= id (:ref-fn-id %)) (vals bindings))
-                        caller (:fn-id edge)]
-                    (and edge (empty? others) (= "ref" (:expression-kind edge))
-                         (empty? (:scope-path edge)) (owned/owned-fn-id? caller)
-                         (= namespace-id (get-in fns [caller :namespace-id]))
-                         (nil? (get-in fns [caller :org-id])))))))))
-
-
 (defn- independent?
   [{:keys [fns bindings]} owner]
   (let [mounted? (= owner route)
@@ -50,7 +33,10 @@
                 (<= 1 (get counts command 0) 4)
                 (<= (get counts preview 0) 7)
                 (= preview? (contains? fns preview))
-                (every? #(editor-reference? fns bindings (:fn-id %)) refs)))
+                (every? (fn [{:keys [fn-id]}]
+                          (and (owned/owned-fn-id? fn-id)
+                               (= (get-in fns [command :namespace-id]) (get-in fns [fn-id :namespace-id]))
+                               (nil? (get-in fns [fn-id :org-id])))) refs)))
          (every? #(= "ref" (:expression-kind %)) refs)
          (every? #(and (owned/owned-fn-id? %) (get fns %) (nil? (get-in fns [% :org-id]))) (cond-> [owner command] preview? (conj preview model)))
          (not-any? #(some targets (:parent-ids %)) (vals fns))

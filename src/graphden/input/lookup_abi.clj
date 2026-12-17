@@ -173,6 +173,36 @@
       expected)))
 
 
+(defn optional-dictionary-read
+  "A shared optional source can carry a nil default. Require a concrete
+   dictionary on the local alias read, only when this lookup consumes it."
+  [graph {[[owner path :as scope] field :as address] :address :keys [expression reference expected-type]}]
+  (when (and (= :projection (:mode reference))
+             (= [:map :keyword :any] expected-type)
+             (= [:union :null expected-type] (:actual-type reference))
+             (not-any? reference [:nil-when-absent? :presence-source]))
+    (let [[[root parent :as origin] route] (:source reference)
+          node (get-in graph [:scopes path])
+          {:keys [root-entry argument-paths base-fn-id]} (:signature-source node)
+          lookup (collection-argument root-entry 'a)
+          input (get-in node [:bindings [scope (:path lookup)]])
+          source (descriptor/find-node (get-in graph [:scopes parent :configured-contract]) route)
+          local (descriptor/find-node (:configured-contract node) field)]
+      (when (and (= owner root (:fn-id graph)) (= 1 (count route) (count field))
+                 (< (count parent) (count path)) (= parent (subvec path 0 (count parent)))
+                 (= {:kind :projection :scope origin :path route} expression)
+                 (= false (:required source) (:required local))
+                 (contains? source :default) (nil? (:default source))
+                 (= (:type source) (:actual-type reference)) (= expected-type (:type local))
+                 (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+                 (= :coll (:argument lookup)) (= (:path lookup) (:coll argument-paths))
+                 (= {:kind :projection :scope scope :path field} (:expression input))
+                 (= :projection (get-in input [:reference :mode]))
+                 (= address (get-in input [:reference :source]))
+                 (= expected-type (get-in input [:reference :actual-type])))
+        expected-type))))
+
+
 (defn dictionary-projection-type
   "Recognize a checked dictionary from a JSONB-typed lookup result.
    The checker still requires a validator at the projected read."

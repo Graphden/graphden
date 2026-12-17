@@ -606,3 +606,35 @@
                        [:union :null [:map a :any] [:set :any]]
                        [:union :null [:list :any] [:map a :any] [:set :any] :text]]]
     (is (not (lookup/jsonb-get-collection-type? unexpected)))))
+
+
+(deftest optional-dictionary-alias-checks-the-value-at-the-consuming-lookup
+  (let [[owner source field edge] (repeatedly 4 random-uuid)
+        path [edge]
+        scope [owner path]
+        id (ids/fn-id "core.collections" :get)
+        coll [(ids/slot-id id :coll)]
+        expected [:map :keyword :any]
+        nullable [:union :null expected]
+        address [scope [field]]
+        local-entry {:address address :expected-type expected
+                     :expression {:kind :projection :scope [owner []] :path [source]}
+                     :reference {:mode :projection :source [[owner []] [source]] :actual-type nullable}}
+        entry {:fn-id id :name :get :namespace "core.collections" :effects #{} :return :any
+               :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}
+        reader {:reference {:mode :projection :source address :actual-type expected}
+                :expression {:kind :projection :scope scope :path [field]}}
+        parent {:id source :type nullable :required false :default nil}
+        graph {:fn-id owner
+               :scopes {[] {:configured-contract {:fields [parent]}}
+                        path {:signature-source {:base-fn-id id :root-entry entry :argument-paths {:coll coll}}
+                              :configured-contract {:fields [{:id field :type expected :required false}]}
+                              :bindings {address local-entry [scope coll] reader}}}}
+        proof #(lookup/optional-dictionary-read % local-entry)]
+    (is (= expected (proof graph)))
+    (doseq [changed [(update-in graph [:scopes [] :configured-contract :fields 0] dissoc :default)
+                     (assoc-in graph [:scopes path :signature-source :root-entry :effects] #{:db})
+                     (assoc-in graph [:scopes path :bindings [scope coll] :reference :source] [[owner []] [source]])
+                     (assoc-in graph [:scopes path :configured-contract :fields 0 :required] true)]]
+      (is (nil? (proof changed))))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! (proof graph) nil)))))

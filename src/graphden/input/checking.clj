@@ -342,7 +342,8 @@
                                 (map (fn [[address entry]]
                                        (let [field (descriptor/node-at (:configured-contract node) (second address))
                                              typed (assoc entry :expected-type (:type field))
-                                             dictionary (or (lookup/dictionary-projection-type graph typed)
+                                             dictionary (or (lookup/optional-dictionary-read graph typed)
+                                                            (lookup/dictionary-projection-type graph typed)
                                                             (when (= :projection (get-in typed [:reference :mode]))
                                                               (lookup/projected-map-arm graph address)))]
                                          (cond-> typed dictionary (assoc :dictionary-read-type dictionary))))

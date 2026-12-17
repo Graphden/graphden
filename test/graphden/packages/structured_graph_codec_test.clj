@@ -17,6 +17,7 @@
     [graphden.packages.records.wire :as wire]
     [graphden.packages.structured-bundle :as structured]
     [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-module :as installed-module]
     [graphden.storage.remote.core :as remote]))
 
 
@@ -283,6 +284,32 @@
     (is (= [:project [:prefix]] (get-in exported [:bind [:value :value :value]])))
     (is (true? (codec/verify-stock! (catalog data) snapshot paths
                                     (round-trip [exported (codec/checked-body snapshot paths source)]))))
+    (let [archived (random-uuid)
+          archived-data (-> data (assoc-in [:input-binding 0 :id] archived)
+                            (assoc-in [:input-binding 2 :scope-path] [link archived]))]
+      (is (= exported (body (frozen archived-data))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (body (frozen (assoc-in archived-data [:input-binding 0 :fn-id] consumer))))))
+    (let [cross (-> data (assoc-in [:fn 1 :input-type-fn-id] (:id input))
+                    (assoc-in [:input-binding 2 :projection-scope-path] [link]))]
+      (is (= [:project [:value :prefix]] (get-in (body (frozen cross)) [:bind [:value :value :value]])))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (body (frozen (assoc-in cross [:input-binding 2 :projection-scope-path] [source-binding]))))))
+    (let [nested-id (ids/binding-id consumer prefix)
+          nested (-> data
+                     (assoc-in [:fn 1 :input-type-fn-id] (:id input))
+                     (assoc-in [:input-binding 0] {:id nested-id :fn-id consumer :scope-path [link] :target-path [prefix]
+                                                   :expression-kind "ref" :value-present false :ref-fn-id root})
+                     (assoc-in [:input-binding 2 :scope-path] [link nested-id]))
+          result (body (frozen nested))]
+      (is (= [:ref (keyword module-path "root")] (get-in result [:bind [:value :prefix]])))
+      (is (= [:project [:prefix]] (get-in result [:bind [:value :prefix :value]])))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (body (frozen (assoc-in nested [:input-binding 0 :scope-path] [(random-uuid)])))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (body (frozen (update nested :input-binding conj
+                                  {:id (ids/binding-id source prefix) :fn-id source :scope-path [] :target-path [prefix]
+                                   :expression-kind "ref" :value-present false :ref-fn-id root}))))))
     (doseq [changed [(assoc-in snapshot [:bindings link :ref-fn-id] root)
                      (assoc-in snapshot [:bindings source-binding :fn-id] consumer)
                      (assoc-in snapshot [:bindings (:id route) :scope-path] [link link])
@@ -496,6 +523,11 @@
     (is (= [:ref (keyword module-path "root")] (get-in (body reference) [:bind path])))
     (is (= {:type :text} (get-in (body (assoc reference :type-override-fn-id (ids/primitive-fn-id :text)))
                                  [:configure path])))
+    (let [other (assoc literal :target-path [field] :value "inner")
+          snapshot (frozen (assoc (graph) :input-binding [(second (:input-binding (graph))) other]))]
+      (is (= [:value "inner"] (get-in (codec/checked-body snapshot paths consumer) [:bind [:value :value]])))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (codec/checked-body (assoc-in snapshot [:bindings (:id other) :id] (random-uuid)) paths consumer))))
     (let [hidden (random-uuid)
           snapshot (-> (frozen (update base :input-binding conj literal))
                        (assoc-in [:type-bodies hidden] [:secret :text])
@@ -522,3 +554,49 @@
       (is (true? (verify (body policy))))
       (is (thrown? clojure.lang.ExceptionInfo (verify (dissoc (body policy) :configure)))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc typed :terminal true))))))
+
+
+(deftest pinned-module-loads-stored-interfaces-and-rejects-body-substitution
+  (let [snapshot (frozen (graph))
+        load-module (installed-module/reader snapshot paths)
+        body (codec/checked-body snapshot paths consumer)
+        module {:namespace module-path :input-format 2
+                :fns [(assoc (dissoc body :namespace) :parent :root)]}
+        encode #(pr-str (wire/encode-unreadable-kws %))
+        payload #(String/.getBytes (encode %) java.nio.charset.StandardCharsets/UTF_8)
+        pin {:sha256 (ids/digest-hex "SHA-256" (encode module)) :generated-ids [source]}
+        check (fn [form]
+                (load-module (payload form) (assoc pin :sha256 (ids/digest-hex "SHA-256" (encode form)))))
+        loaded (check module)]
+    (is (= {:id consumer :definition body} (get-in loaded [:declarations :consumer])))
+    (is (= (codec/checked-body snapshot paths source) (get-in loaded [:generated source])))
+    (is (= source (get-in loaded [:bindings link :ref-fn-id])))
+    (is (= "Ada" (get-in loaded [:bindings source-binding :value])))
+    (is (thrown? clojure.lang.ExceptionInfo (load-module (payload (assoc module :description "changed")) pin)))
+    (doseq [changed [(assoc-in module [:fns 0 :parent] :other)
+                     (assoc-in module [:fns 0 :bind :value] [:value nil])
+                     (assoc-in module [:fns 0 :input] {})
+                     (assoc-in module [:fns 0 :args] {})
+                     (update module :fns conj (first (:fns module)))]]
+      (is (thrown? clojure.lang.ExceptionInfo (check changed))))
+    (is (thrown? clojure.lang.ExceptionInfo (load-module (payload module) (assoc pin :generated-ids [consumer]))))))
+
+
+(deftest installed-parent-order-survives-export
+  (let [other (ids/fn-id module-path :other)
+        data (-> (graph)
+                 (update :fn conj (assoc (first (:fn (graph))) :name "other" :id other))
+                 (assoc-in [:fn 2 :parent-ids] [other root]))
+        snapshot (frozen data)
+        body (codec/checked-body snapshot paths consumer)
+        check (fn [definition]
+                (let [text (pr-str (wire/encode-unreadable-kws
+                                     {:input-format 2 :namespace module-path :fns [definition]}))]
+                  ((installed-module/reader snapshot paths)
+                   (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                   {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []})))]
+    (is (= [(keyword module-path "other") (keyword module-path "root")] (:parents body)))
+    (is (= body (get-in (check body) [:declarations :consumer :definition])))
+    (is (thrown? clojure.lang.ExceptionInfo (check (update body :parents (comp vec reverse)))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/checked-body (assoc-in snapshot [:fns consumer :parent-ids] [other other]) paths consumer)))))

@@ -65,7 +65,8 @@
 
 
 (defn- root-link?
-  [{:keys [contract scope inherited-scoped-refs verified-initializer] binding-origin :binding-id} state {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot]}]
+  [{:keys [contract scope inherited-scoped-refs verified-initializer] binding-origin :binding-id installed-edge? ::installed-edge?} state
+   {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot] :as edge}]
   (let [[owner] scope
         slot (:path (input/resolve-address contract scope [name]))
         local (get state from)
@@ -75,7 +76,8 @@
                                       (= source-legacy-slot (:slot-id verified-initializer))
                                       (= binding-id (get-in verified-initializer [:row :id]) (ids/binding-id origin-fn-id source-legacy-slot))
                                       (= target-fn-id (get-in verified-initializer [:row :ref-fn-id])))
-                                 (= binding-id (if (and (= owner origin-fn-id) binding-origin) (binding-origin scope slot) (ids/binding-id origin-fn-id (first slot)))))
+                                 (or (= binding-id (if (and (= owner origin-fn-id) binding-origin) (binding-origin scope slot) (ids/binding-id origin-fn-id (first slot))))
+                                     (and installed-edge? (installed-edge? edge))))
          (if (= owner origin-fn-id)
            (and (= binding-id (:binding-id local)) (= {:kind :ref :fn-id target-fn-id} (:expression local)))
            (and (nil? local) (= origin-fn-id (:fn-id inherited)) (= target-fn-id (:ref-fn-id inherited))
@@ -83,7 +85,7 @@
 
 
 (defn- edge-path?
-  [owner edges lexical binding-origin]
+  [owner edges lexical binding-origin installed-edge?]
   (let [uses (mapv :binding-id edges)]
     (every? true?
             (map-indexed
@@ -97,6 +99,7 @@
                          (:source-legacy-slot edge) (and (or (zero? index) (contains? lexical edge))
                                                          (= binding-id (ids/binding-id origin-fn-id (:source-legacy-slot edge))))
                          :else (or (= binding-id (ids/binding-id origin-fn-id slot))
+                                   (and installed-edge? (installed-edge? edge))
                                    (and (zero? index) (= owner origin-fn-id) binding-origin
                                         (= binding-id (binding-origin [owner []] path))))))))
               edges))))
@@ -110,7 +113,8 @@
     (when-not (and certificate (uuid? snapshot-id) (= (:public-path certificate) public-path)
                    (seq edges) (= (count public-path) (inc (count edges))) (every? simple-keyword? public-path)
                    (= (pop public-path) (mapv :name edges)) (uuid? field-owner)
-                   (= owner-parents parents) (edge-path? owner edges (:verified-lexical-edges ctx) (:binding-id ctx)) (root-link? ctx local-state (first edges)))
+                   (= owner-parents parents) (edge-path? owner edges (:verified-lexical-edges ctx) (:binding-id ctx) (::installed-edge? ctx))
+                   (root-link? ctx local-state (first edges)))
       (reject! :unverified-scoped-input public-path))
     (let [use-path (mapv :binding-id edges)
           ;; Installed graphs can share a physical slot across unrelated
@@ -159,6 +163,18 @@
            (and (= p anchor-path) (= (:address anchor) (:address configured)) (= (:row anchor) (:row configured)))))))
 
 
+(defn- checked-leaf
+  [ctx local-state {:keys [installed-donor] :as certificate} path form]
+  (if-not installed-donor
+    (read-leaf ctx certificate path form)
+    (let [source (:public-path installed-donor)]
+      (when-not (and (::installed-contract ctx) (= source (:source-names certificate))
+                     (= :project (first form)) (not= path source))
+        (reject! :unverified-forwarded-source path))
+      (let [donor (checked-route (assoc-in ctx [:scoped-inputs source] installed-donor) local-state source)]
+        (read-leaf ctx (assoc certificate :shared-source donor) path form)))))
+
+
 (defn- parse-route
   [ctx local-state public-path form]
   (let [{:keys [address row owner use-path field-id copy-of configuration shared-source list-terminal] :as certificate} (checked-route ctx local-state public-path)
@@ -167,9 +183,10 @@
                   (uuid? (:type-override-fn-id row))
                   (migration/same-edn? configuration (get-in ctx [:authored-configurations public-path])))]
     (when (and configuration (not pin?)) (reject! :unsupported-scoped-expression public-path))
-    (let [expression (read-leaf ctx certificate public-path form)
+    (let [expression (checked-leaf ctx local-state certificate public-path form)
           projection? (= :projection (:kind expression))
           id (cond
+               (::installed-contract ctx) ((:binding-id ctx) [owner use-path] [field-id])
                list-terminal (do (when-not (and (= {:kind :value :value []} expression) (list-signature/source-terminal? certificate))
                                    (reject! :scoped-origin-mismatch public-path))
                                  (migration/derived-id :scoped-literal-read owner use-path field-id))
@@ -276,7 +293,10 @@
   (let [{:keys [address row owner use-path field-id field-owner configuration]} (checked-route ctx state path)
         pin (:type-override-fn-id row)
         bound (get-in ctx [:parsed-scoped-bindings path :row])
-        expected (cond-> {:kind :input-binding :id (ids/binding-id owner field-id) :fn-id owner
+        id (if (::installed-contract ctx)
+             ((:binding-id ctx) [owner use-path] [field-id])
+             (ids/binding-id owner field-id))
+        expected (cond-> {:kind :input-binding :id id :fn-id owner
                           :scope-path use-path :target-path [field-id] :expression-kind nil :value-present false}
                    (and (:lexical-rename (get-in ctx [:scoped-inputs path])) (= "projection" (:expression-kind bound)))
                    (merge (select-keys bound [:expression-kind :projection-path :projection-scope-path]))

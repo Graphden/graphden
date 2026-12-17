@@ -8,10 +8,14 @@
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-module :as structured-module]
     [graphden.util.ns-path :as ns-path]
     [structured-input-cst :as cst]
     [structured-input-dry-run :as dry]
-    [structured-input-inventory :as inventory]))
+    [structured-input-inventory :as inventory])
+  (:import
+    (java.nio.charset
+      StandardCharsets)))
 
 
 (defn- reject!
@@ -89,13 +93,16 @@
         (assoc entry :code (or (:code (ex-data e)) :unsupported-installed-body))))))
 
 
+(defn- frozen-graph
+  [catalog]
+  (context/build-context {:fns (by-id (:fn catalog)) :fields (by-id (:slot catalog))
+                          :members (group-by :fn-id (:fn-slot catalog))
+                          :bindings (by-id (:input-binding catalog))}))
+
+
 (defn- candidates
-  [source catalog groups]
-  (let [paths (ns-path/path-map (:ns source) "?")
-        installed (original-index source)
-        frozen (context/build-context {:fns (by-id (:fn catalog)) :fields (by-id (:slot catalog))
-                                       :members (group-by :fn-id (:fn-slot catalog))
-                                       :bindings (by-id (:input-binding catalog))})
+  [source frozen paths groups]
+  (let [installed (original-index source)
         read-body (codec/checked-body-reader frozen paths)
         lifted (into {} (map (juxt #(get-in % [:source :fn-id]) :rows)) (remove :authored? groups))
         owners (filter (fn [{:keys [authored? source]}] (and authored? (or (:parent source) (:parents source)))) groups)
@@ -105,24 +112,29 @@
 
 
 (defn- preview
-  [roots by-file [repository path checksum]]
+  [roots by-file load-module [repository path checksum]]
   (let [location {:repository repository :path path}
         entries (by-file [repository path])
         text (dry/checked-text (roots repository) path checksum)]
     (try
       (let [patch (cst/preview-installed-module text entries)
-            target (:text (cst/apply-text patch text))]
+            target (:text (cst/apply-text patch text))
+            generated (vec (distinct (mapcat :generated entries)))
+            admission {:sha256 (:target-sha256 patch) :generated-ids (mapv :id generated)}
+            loaded (load-module (String/.getBytes target StandardCharsets/UTF_8) admission)]
+        (when-not (migration/same-edn? (into {} (map (juxt :id :body)) generated) (:generated loaded))
+          (reject! :generated-body-drift))
         (when-not (= :already-applied (:status (cst/apply-text patch target)))
           (reject! :unstable-preview))
         (assoc location :status (if (= text target) :unchanged :preview) :patch patch
-               :generated (vec (distinct (mapcat :generated entries)))))
+               :admission admission :generated generated))
       (catch clojure.lang.ExceptionInfo error
         (assoc location :status :blocked
                :reason (or (:reason (ex-data error)) (:code (ex-data error)) :unsupported-source))))))
 
 
 (defn- previews
-  [repositories pinned names declarations]
+  [repositories pinned names declarations load-module]
   (let [roots (into {} (map (juxt :label :root)) repositories)
         files (for [{:keys [label source-identity packages]} (:repositories pinned)
                     package packages :when (names (:name package))
@@ -133,7 +145,7 @@
                   (let [[match & others] (by-path file)]
                     (when (or (nil? match) (seq others)) (reject! :ambiguous-source-path))
                     (subvec match 0 2)))
-        results (mapv (partial preview roots (group-by address declarations)) files)]
+        results (mapv (partial preview roots (group-by address declarations) load-module) files)]
     (when-not (= pinned (inventory/inventory repositories)) (reject! :source-drift))
     results))
 
@@ -148,10 +160,12 @@
     (when-not (and (= (count names) (count package-names)) (every? packages names))
       (reject! :source-package-mismatch))
     (let [{:keys [receipt]} (stock/prepare-installation source admission)
-          declarations (candidates source (:catalog receipt) (mapcat packages package-names))]
+          frozen (frozen-graph (:catalog receipt))
+          paths (ns-path/path-map (:ns source) "?")
+          declarations (candidates source frozen paths (mapcat packages package-names))]
       {:uninstalled-packages (vec (sort uninstalled))
        :source-identities (mapv #(select-keys % [:label :source-identity]) (:repositories pinned))
        :source-fingerprint (:source-fingerprint admission)
        :installation-digest (stock/installation-digest receipt)
        :declarations declarations
-       :previews (previews repositories pinned names declarations)})))
+       :previews (previews repositories pinned names declarations (structured-module/reader frozen paths))})))

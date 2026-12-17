@@ -1,6 +1,8 @@
 (ns structured-input-stock-replay-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.context :as context]
+    [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
     [structured-input-stock-replay :as replay]))
 
@@ -29,3 +31,35 @@
                      (update original :binding pop)
                      (update original :binding conj (assoc literal :id (random-uuid)))]]
       (is (= :original-declaration-drift (:code (check changed)))))))
+
+
+(deftest standalone-proof-requires-complete-membership-and-binding-parity
+  (let [ns-id (random-uuid)
+        root (ids/fn-id "demo" :root)
+        child (ids/fn-id "demo" :child)
+        slot (ids/slot-id root :value)
+        origin {:id (ids/fn-slot-id root slot) :fn-id root :slot-id slot :position 0}
+        member (fn [id] (migration/input-membership-record {:id id} origin))
+        owner (fn [id label parents]
+                {:id id :name label :parent-ids parents :namespace-id ns-id
+                 :input-type-fn-id (:id (migration/input-type-record {:id id}))})
+        edge (ids/binding-id child slot)
+        graph (context/build-context
+                {:fns (into {} (map (juxt :id identity))
+                            [(owner root "root" []) (owner child "child" [root])
+                             {:id (ids/primitive-fn-id :text) :name "text" :parent-ids []}
+                             (migration/input-type-record {:id root}) (migration/input-type-record {:id child})])
+                 :fields {slot {:id slot :name "value" :type-fn-id (ids/primitive-fn-id :text) :required true}}
+                 :members (group-by :fn-id [(member root) (member child)])
+                 :bindings {edge {:id edge :fn-id child :scope-path [] :target-path [slot]
+                                  :expression-kind "value" :value-present true :value "Ada"}}})
+        text (pr-str {:input-format 2 :namespace "demo"
+                      :fns [{:name :child :parent :root :input {:value {:type :text :required true}}
+                             :bind {:value [:value "Ada"]}}]})
+        preview {:status :preview :admission {:sha256 (ids/digest-hex "SHA-256" text)} :patch {:target-text text}}
+        check #(get-in (replay/check-derived % {ns-id "demo"} [preview]) [0 :derived])
+        extra (random-uuid)]
+    (is (= {:status :matched :counts {:fn 2 :fn-slot 1 :input-binding 1}} (check graph)))
+    (is (= :derived-record-drift (:reason (check (assoc-in graph [:bindings edge :value] "Bea")))))
+    (is (= :derived-record-coverage (:reason (check (assoc-in graph [:bindings extra] {:id extra :fn-id child})))))
+    (is (= :derived-record-coverage (:reason (check (update graph :members dissoc (:fn-id (member child)))))))))

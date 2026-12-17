@@ -83,7 +83,9 @@
         input (into {} (map (fn [{:keys [name] :as field}]
                               (let [usage (uses [(:id field)])]
                                 [name (cond-> (select-keys field [:type :description :required :default])
-                                        (seq (:type-names usage)) (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
+                                        (or (seq (:type-names usage))
+                                            (and usage (= :sequence (:type field)) (not= [:list :any] (get-in usage [:field :type]))))
+                                        (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
     (when-not (and (vector? parent-ids) (seq parent-ids) (= (count parent-ids) (count (set parent-ids)))
                    (not (some #{owner} parent-ids))
                    (not-any? some? (vals (apply dissoc (fns owner) declaration-keys)))

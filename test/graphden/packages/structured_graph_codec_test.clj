@@ -679,22 +679,24 @@
 
 
 (deftest derived-sequence-declares-its-own-list-constructor
-  (let [dependencies (frozen (-> (graph)
-                                 (update :fn #(vector (first %) (last %)))
-                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :sequence))
-                                 (assoc :input-binding [])))
-        text (pr-str {:input-format 2 :namespace module-path
-                      :fns [{:name :source :parent :root :input {:value {:type :sequence :required true}}
-                             :bind {:value [:list-builder {:tail :append-only :items [[:value 1] [:value 2]]}]}}]})
-        parsed (installed-module/parse-derived dependencies {:root root}
-                                               (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
-                                               {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
-        rows (into {} (map (juxt :id identity)) (:records parsed))
-        builder-id (:builder-id (builder/origin source field))]
-    (is (= builder-id (get-in rows [source-binding :ref-fn-id])))
-    (is (= "[:list :any]" (get-in rows [builder-id :constraint 6])))
-    (is (= (str source-binding) (get-in rows [builder-id :constraint 7])))
-    (is (= [1 2] (mapv #(get-in rows [(ids/binding-list-item-id source-binding %) :value]) [0 1])))))
+  (doseq [[schema element] [[:sequence :any] [[:list :numeric] :numeric]]]
+    (let [dependencies (frozen (-> (graph)
+                                   (update :fn #(vector (first %) (last %)))
+                                   (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :sequence))
+                                   (assoc :input-binding [])))
+          text (pr-str {:input-format 2 :namespace module-path
+                        :fns [{:name :source :parent :root :input {:value {:type schema :required true}}
+                               :bind {:value [:list-builder {:tail :append-only :items [[:value 1] [:value 2]]}]}}]})
+          parsed (installed-module/parse-derived dependencies {:root root}
+                                                 (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                 {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
+          rows (into {} (map (juxt :id identity)) (:records parsed))
+          builder-id (:builder-id (builder/origin source field))]
+      (is (= builder-id (get-in rows [source-binding :ref-fn-id])))
+      (is (= (pr-str [:list element]) (get-in rows [builder-id :constraint 6])))
+      (is (= (ids/primitive-fn-id element) (get-in rows [(ids/slot-id builder-id :item-0) :type-fn-id])))
+      (is (= (str source-binding) (get-in rows [builder-id :constraint 7])))
+      (is (= [1 2] (mapv #(get-in rows [(ids/binding-list-item-id source-binding %) :value]) [0 1]))))))
 
 
 (deftest derived-alias-preserves-field-origin-and-explicit-purity

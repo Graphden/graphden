@@ -84,11 +84,14 @@
 (defn- constructor-input
   "The sequence primitive stores no element restriction. Its positional
    constructor needs a concrete list schema for the generated receipt."
-  [bind field]
-  (if (and (= :sequence (:type field)) (= (ids/primitive-fn-id :sequence) (:type-id field))
-           (= :list-builder (get-in bind [(:name field) 0])))
-    (assoc field :type [:list :any])
-    field))
+  [source field]
+  (let [label (:name field)
+        schema (get-in source [:input label :type])]
+    (if (and (= :sequence (:type field)) (= (ids/primitive-fn-id :sequence) (:type-id field))
+             (= :list-builder (get-in source [:bind label 0]))
+             (vector? schema) (= :list (first schema)) (format/projection-input-type? schema))
+      (assoc field :type schema)
+      field)))
 
 
 (defn- alias-fields
@@ -174,14 +177,20 @@
                          (assoc-in [:fns (:id record)] record)
                          (assoc-in [:members (:id record)] members)
                          (update :fields into (map (juxt :id identity) aliases))) id)
+          contract (update contract :fields #(mapv (partial constructor-input source) %))
           declared (into {} (map (fn [field] [(:name field) (select-keys field [:type :description :required :default])])) (:fields contract))]
       (when-not (and (migration/same-edn? declared input)
                      (= (count declared) (count (:fields contract)) (count members))
                      (not (get-in dependencies [:fns (:id record)])))
         (reject! :derived-input-mismatch))
       {:fn-id id :scope [id []] :input-type-id (:id record)
-       :contract (-> contract (assoc :type-id (:id record))
-                     (update :fields #(mapv (partial constructor-input (:bind source)) %)))
+       :contract (update contract :fields
+                         (fn [fields]
+                           (mapv (fn [field]
+                                   (if (and (= :sequence (:type field))
+                                            (= :list-builder (get-in source [:bind (:name field) 0])))
+                                     (assoc field :type [:list :any])
+                                     field)) fields)))
        :name->id names :origin-ledger {} :explicit-list-binding? true
        :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
        :binding-id (fn [scope path]

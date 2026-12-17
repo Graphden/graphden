@@ -5,6 +5,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
+    [graphden.input.read-view :as view]
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
@@ -150,6 +151,83 @@
     results))
 
 
+(defn- dependency-names
+  [{:keys [fns]} paths]
+  (let [qualified (into {}
+                        (keep (fn [[id {:keys [namespace-id name]}]]
+                                (when-let [path (paths namespace-id)]
+                                  (when (and (seq name) (= id (ids/fn-id path (keyword name))))
+                                    [(keyword path name) id])))) fns)
+        groups (group-by #(keyword (name (key %))) qualified)]
+    (into qualified (keep (fn [[label matches]]
+                            (when (= 1 (count matches)) [label (val (first matches))]))) groups)))
+
+
+(defn- fresh-environment
+  [dependency-for names ns-name definitions]
+  (let [owners (into #{} (map #(ids/fn-id ns-name (:name %))) definitions)
+        private-ids (into owners (map #(:id (migration/input-type-record {:id %}))) owners)
+        refs (into {} (remove (comp owners val)) names)
+        parents (into #{} (map (fn [definition]
+                                 (or (refs (:parent definition)) (reject! :external-parent-required)))) definitions)
+        deps (reduce (partial merge-with merge) {} (map dependency-for parents))]
+    (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))
+    [(context/build-context deps) refs]))
+
+
+(defn- authored-row
+  [record]
+  ;; Provenance is supplied by the installer. Compare every authored
+  ;; column, including the IDs of constructor operands and memberships.
+  (into {} (remove (comp nil? val)) (dissoc record :kind :author-id :author-label)))
+
+
+(defn- compare-derived!
+  [{:keys [members bindings] :as expected} records]
+  (let [actual (update-vals (group-by :kind records) by-id)
+        owners (keys (:fn actual))
+        ids-of (fn [by-owner] (into #{} (map :id) (mapcat by-owner owners)))]
+    (when-not (and (= (ids-of members) (set (keys (:fn-slot actual))))
+                   (= (ids-of bindings) (set (keys (:input-binding actual)))))
+      (reject! :derived-record-coverage))
+    (doseq [{:keys [kind id] :as row} records]
+      (when-not (migration/same-edn? (authored-row row) (authored-row (get-in expected [kind id])))
+        (reject! :derived-record-drift)))
+    (update-vals actual count)))
+
+
+(defn- fresh-check
+  [dependency-for names ns-ids expected {:keys [patch admission generated]}]
+  (try
+    (when (seq generated) (reject! :private-declarations-required))
+    (let [text (:target-text patch)
+          {ns-name :namespace defs :fns} (inventory/read-edn "<derived target>" text)
+          [dependencies refs] (fresh-environment dependency-for names ns-name defs)
+          pin (assoc admission :namespace ns-name :namespace-id (ns-ids ns-name))
+          parsed (structured-module/parse-derived dependencies refs (String/.getBytes text StandardCharsets/UTF_8) pin)]
+      {:status :matched :counts (compare-derived! expected (:records parsed))})
+    (catch clojure.lang.ExceptionInfo error
+      {:status :blocked :reason (or (:code (ex-data error)) :unsupported-derived-declaration)})))
+
+
+(defn check-derived
+  "Try each complete preview without its stored owners or their
+   bindings. Report exact record parity separately from installed readback."
+  [frozen paths candidates-to-check]
+  (let [names (dependency-names frozen paths)
+        ns-ids (into {} (map (fn [[id path]] [path id])) paths)
+        expected {:fn (:fns frozen) :slot (:fields frozen)
+                  :fn-slot (by-id (mapcat val (:members frozen))) :input-binding (:bindings frozen)
+                  :members (:members frozen) :bindings (group-by :fn-id (vals (:bindings frozen)))}
+        graph (assoc frozen :bindings (:bindings expected))
+        dependency-for (memoize (fn [parent]
+                                  (select-keys (view/collect-frozen parent graph) [:fns :fields :members :bindings])))
+        check (partial fresh-check dependency-for names ns-ids expected)]
+    (mapv (fn [candidate]
+            (cond-> candidate
+              (= :preview (:status candidate)) (assoc :derived (check candidate)))) candidates-to-check)))
+
+
 (defn plan
   "Derive both the verified V2 catalog and the original rows from the same
    approved snapshot. Keep every rejection in the result. No files change."
@@ -168,4 +246,4 @@
        :source-fingerprint (:source-fingerprint admission)
        :installation-digest (stock/installation-digest receipt)
        :declarations declarations
-       :previews (previews repositories pinned names declarations (structured-module/reader frozen paths))})))
+       :previews (check-derived frozen paths (previews repositories pinned names declarations (structured-module/reader frozen paths)))})))

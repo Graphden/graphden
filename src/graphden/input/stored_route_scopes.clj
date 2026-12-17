@@ -236,16 +236,20 @@
   (indexed-partitions ctx (reference-index ctx) owner expected))
 
 
+(def ^:private cleanup-paths
+  (let [lookup {(secret :_find-fn-usages-li-bindings) 4}
+        cleanup (assoc lookup (secret :_delete-secret-apply) 1
+                       (secret :_delete-secret-apply-do-storage-cleanup) 1)]
+    (merge (zipmap usage-roots (repeat lookup))
+           (zipmap [secret-data secret-handler secret-route] (repeat cleanup)))))
+
+
 (defn cleanup-partitions
   "Bound each reverse list lookup and each cleanup phase independently.
    Only follow paths to these three declarations, including inherited uses."
   [ctx owner]
-  (when (or (usage-roots owner) (#{secret-data secret-handler secret-route} owner))
-    (let [lookup (secret :_find-fn-usages-li-bindings)
-          apply-id (secret :_delete-secret-apply)
-          storage (secret :_delete-secret-apply-do-storage-cleanup)
-          expected (if (usage-roots owner) {lookup 4} {lookup 4 apply-id 1 storage 1})]
-      (exact-partitions ctx owner expected))))
+  (when-let [expected (cleanup-paths owner)]
+    (exact-partitions ctx owner expected)))
 
 
 (defn- owned-cleanup-partitions
@@ -335,11 +339,14 @@
   [{:keys [bindings] :as graph}]
   (when (seq graph)
     (let [index (reference-index graph)
+          roots (cond-> (merge market-paths cleanup-paths)
+                  (= ["body"] (get-in graph [:fns single-command :lambda-params]))
+                  (into (zipmap command-roots (repeat {single-command 7}))))
           fragments (mapcat (fn [[root expected]]
-                              (fragment-paths bindings (indexed-partitions graph index root expected))) market-paths)]
+                              (fragment-paths bindings (indexed-partitions graph index root expected))) roots)]
       (into {} (keep (fn [[owner entries]]
                        (let [paths (map second entries)]
-                         (when (and (not (market-paths owner)) (apply = paths))
+                         (when (and (not (roots owner)) (apply = paths))
                            [owner (first paths)]))))
             (group-by first fragments)))))
 

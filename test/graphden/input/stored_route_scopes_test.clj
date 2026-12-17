@@ -186,3 +186,25 @@
       (is (empty? (scopes/installed-fragments (update snapshot :bindings dissoc (:id (first calls)))))))
     (with-redefs [owned/owned-fn-id? #{root fragment}]
       (is (nil? (scopes/fragment-partitions ctx fragment installed))))))
+
+
+(deftest standalone-command-and-cleanup-subtrees-require-complete-callers
+  (doseq [[root leaf occurrences params]
+          [[(ids/fn-id "app.inheritance" :parse-inheritance-command)
+            (ids/fn-id "app.inheritance" :_inheritance-wire-single) 7 ["body"]]
+           [(ids/fn-id "app.secrets" :find-fn-usages)
+            (ids/fn-id "app.secrets" :_find-fn-usages-li-bindings) 4 nil]]]
+    (let [fragment (random-uuid)
+          edge (fn [from to] {:id (random-uuid) :fn-id from :expression-kind "ref" :scope-path [] :ref-fn-id to})
+          calls (repeatedly (dec occurrences) #(edge fragment leaf))
+          direct (edge root leaf)
+          rows (into [direct (edge root fragment)] calls)
+          graph {:fns {root {} fragment {} leaf {:lambda-params params}}
+                 :bindings (into {} (map (juxt :id identity)) rows)}
+          installed (scopes/installed-fragments graph)]
+      (with-redefs [owned/owned-fn-id? #{root fragment leaf}]
+        (is (= (set (map (comp vector :id) calls)) (scopes/fragment-partitions graph fragment installed)))
+        (is (empty? (scopes/installed-fragments (update graph :bindings dissoc (:id direct)))))
+        (is (nil? (scopes/fragment-partitions (update graph :bindings dissoc (:id (first calls))) fragment installed)))
+        (when params
+          (is (empty? (scopes/installed-fragments (assoc-in graph [:fns leaf :lambda-params] ["changed"])))))))))

@@ -66,6 +66,8 @@
         _ (when-not (= (:module-digest receipt) (lessons/module-digest packages))
             (throw (ex-info "Installed structured modules differ from loaded packages"
                             {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
+        _ (when (contains? packages :structured-graph)
+            (stock-catalog/verify-linked! catalog (:structured-graph packages)))
         prepared (sync/prepare-base-fns-from-packages! packages)]
     ;; Anonymous functions and generated descriptors have no package name
     ;; entry. Their identities come from the verified installer receipt.
@@ -78,7 +80,7 @@
 (defmethod ig/init-key :exec/base-fns
   [_ {:keys [storage packages extra-base-fns stock-receipt stock-digest]}]
   (log/info "Registering base functions...")
-  (let [result (if (or stock-receipt stock-digest)
+  (let [result (if (or stock-receipt stock-digest (contains? packages :structured-graph))
                  (installed-base-fns storage packages extra-base-fns stock-receipt stock-digest)
                  (sync/register-base-fns-from-packages! storage packages extra-base-fns))
         base-fn-defs (:base-fn-defs packages)]

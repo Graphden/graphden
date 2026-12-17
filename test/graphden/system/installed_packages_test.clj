@@ -34,6 +34,8 @@
         (doseq [invalid [(dissoc config :stock-digest)
                          (dissoc config :stock-receipt)
                          (assoc config :stock-digest "wrong")
+                         (assoc-in config [:packages :structured-graph] {})
+                         (assoc-in (dissoc config :stock-receipt :stock-digest) [:packages :structured-graph] {})
                          (assoc config :extra-base-fns {:other identity})
                          (assoc-in config [:storage :branch-id] (random-uuid))
                          (assoc-in config [:packages :packages 0 :name] "other")]]
@@ -65,3 +67,20 @@
         (is (= {root input} (::owned/primitive-input-types (meta result))))
         (is (= base result))
         (is (= (::owned/native-signatures (meta base)) (::owned/native-signatures (meta result))))))))
+
+
+(deftest linked-closure-is-bound-to-the-independent-installation
+  (let [[owner input field row-id] (repeatedly 4 random-uuid)
+        function {:id owner :input-type-fn-id input}
+        row {:id row-id :fn-id owner :value [1 2]}
+        catalog {:fn [function] :fn-slot [] :slot [{:id field}] :input-binding [row]}
+        graph {:fns {owner function} :fields {field {:id field}} :bindings {row-id row}
+               :members {input []}}]
+    (is (true? (stock/verify-linked! catalog graph)))
+    (doseq [changed [(assoc graph :members {})
+                     (assoc-in graph [:bindings row-id :value] '(1 2))
+                     (assoc-in graph [:bindings row-id :value] [1.0 2])
+                     (assoc-in graph [:fields field :name] "stale")
+                     (assoc-in graph [:fns (random-uuid)] function)]]
+      (is (thrown? clojure.lang.ExceptionInfo (stock/verify-linked! catalog changed))))
+    (is (thrown? clojure.lang.ExceptionInfo (stock/verify-linked! (update catalog :fn conj function) graph)))))

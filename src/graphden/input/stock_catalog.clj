@@ -174,3 +174,29 @@
   ;; Carry it only on the in-process result of deployment pin verification.
   (with-meta catalog {::graph-fingerprint (migration/fingerprint
                                             (select-keys catalog [:fn :slot :fn-slot :input-binding]))}))
+
+
+(defn verify-linked!
+  "Compare a cold package link to the independently pinned stock catalog,
+   including empty input types and physical row identity. Never consult the
+   current editable storage graph for the expected declarations."
+  [catalog graph]
+  (let [index (fn [rows]
+                (let [result (into {} (map (juxt :id identity)) rows)]
+                  (when-not (and (= (count rows) (count result)) (every? uuid? (keys result)))
+                    (reject! :stock-relationship-mismatch))
+                  result))
+        functions (:fn catalog)
+        members (:fn-slot catalog)
+        _ (index members)
+        expected {:fns (index functions) :fields (index (:slot catalog))
+                  :members (view/input-members functions (group-by :fn-id members))
+                  :bindings (index (:input-binding catalog))}]
+    (when-not (and (seq functions)
+                   (every? (fn [[key rows]]
+                             (let [actual (get graph key)]
+                               (and (map? actual) (= (count actual) (count rows))
+                                    (every? (fn [[id row]] (migration/same-edn? row (get actual id))) rows))))
+                           expected))
+      (reject! :stock-relationship-mismatch))
+    true))

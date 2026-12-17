@@ -359,6 +359,28 @@ because the last vector replaces earlier values. On a pinned installation
 the receipt must cover the exact package list. Adding this fragment to
 an existing eight-package receipt will fail startup.
 
+To extend a pinned local installation, stop the application and back up the
+database and receipt first. Use the same classpath and the versioned storage
+for the installed main branch. Supply the original digest from deployment
+configuration independently of the receipt file.
+
+```clojure
+(require '[graphden.packages.structured-lessons :as lessons])
+(def original (artifact/read-one (io/reader "/private/graphden-stock.edn" :encoding "UTF-8")))
+(def extended (lessons/install! main-storage original approved-digest))
+(save-artifact! "/private/graphden-lessons.edn" (:receipt extended))
+(:digest extended)
+```
+
+Set `GRAPHDEN_STOCK_RECEIPT` to the new file and `GRAPHDEN_STOCK_DIGEST`
+to the returned digest. Enable the fragment above and start the application.
+The installer adds only the lesson namespaces and definitions in one
+transaction. Startup verifies the checked modules and reuses the original
+routing catalog. An existing lesson namespace or function ID blocks a
+second installation. To roll back, restore the pre-installation database
+backup and the original deployment settings together. The original migration
+artifact's exact target fingerprint no longer matches after the addition.
+
 ### Checking the installed editor in Chromium
 
 Use a disposable local installation with the lessons package and an empty

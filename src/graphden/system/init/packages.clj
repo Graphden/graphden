@@ -15,6 +15,7 @@
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
     [graphden.packages.owned :as owned]
+    [graphden.packages.structured-lessons :as lessons]
     [graphden.packages.sync :as sync]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig]))
@@ -45,7 +46,7 @@
    Child creation still checks the live fields, signature, effects and permissions."
   [base-fns catalog]
   (let [signatures (::owned/native-signatures (meta base-fns))
-        types (into {}
+        types (into (or (::owned/primitive-input-types (meta base-fns)) {})
                     (keep (fn [{:keys [id name input-type-fn-id return-type-fn-id parent-ids]}]
                             (when (and (uuid? input-type-fn-id) return-type-fn-id (empty? parent-ids)
                                        (get signatures id) (owned/owned-impl? id (get base-fns (keyword name))))
@@ -62,6 +63,9 @@
   (let [receipt (artifact-edn/read-one (io/reader (io/file path) :encoding "UTF-8"))
         catalog (stock-catalog/installed-catalog receipt digest (mapv :name (:packages packages))
                                                  (vs/current-branch-id storage))
+        _ (when-not (= (:module-digest receipt) (lessons/module-digest packages))
+            (throw (ex-info "Installed structured modules differ from loaded packages"
+                            {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
         prepared (sync/prepare-base-fns-from-packages! packages)]
     ;; Anonymous functions and generated descriptors have no package name
     ;; entry. Their identities come from the verified installer receipt.

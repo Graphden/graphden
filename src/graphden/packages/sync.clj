@@ -403,6 +403,34 @@
     (with-package-native-metadata info packages primitives native-signatures)))
 
 
+(defn- publish-base-fns!
+  [storage packages extra-base-fns seed-primitives?]
+  ;; Check the declarations before inserting namespace entities.
+  (let [primitives (check-package-base-declarations! packages)
+        base-fn-defs (:base-fn-defs packages)]
+    ;; The bundled sync writes namespace and base rows in trusted batches.
+    (binding [sp-config/*max-batch-size* (max sp-config/*max-batch-size* 100000)]
+      (when (seq primitives)
+        (when-not (and (vs/versioned-storage? storage) (uuid? (vs/current-branch-id storage)))
+          (throw (ex-info "Package primitive requires versioned storage" {:type :package-error/primitive-admission})))
+        (primitive/check-implementations! primitives base-fn-defs extra-base-fns))
+      (let [ns-id-map (pkg/sync-namespaces! storage (:namespaces packages) (:ns-descriptions packages))
+            _ (when seed-primitives? (registry/sync-primitives! storage))
+            {:keys [all-name->id base-fns] :as info} (register-package-base-runtime! packages extra-base-fns)
+            written (sync-package-bases! storage base-fn-defs ns-id-map all-name->id base-fns primitives)]
+        ;; A writer can remap anonymous type identities to an existing row.
+        (owned/record-owned-ids! (::fn-core/written-fn-ids (meta written)))
+        (with-package-native-metadata (assoc info :ns-id-map ns-id-map) packages primitives
+          (::registry-core/registered-signatures (meta written)))))))
+
+
+(defn publish-addition!
+  "Publish a preflighted standalone addition to an initialized graph.
+   Its dependencies and primitive rows are already installed."
+  [storage packages]
+  (publish-base-fns! storage packages nil false))
+
+
 (defn register-base-fns-from-packages!
   "Pure side-effects: sync namespaces, register type-aliases, register
    base-fn impls in the global registry, sync base-fn rows to storage.
@@ -417,23 +445,7 @@
   ([storage packages]
    (register-base-fns-from-packages! storage packages nil))
   ([storage packages extra-base-fns]
-   ;; Check the declarations before inserting namespace entities.
-   (let [primitives (check-package-base-declarations! packages)
-         base-fn-defs (:base-fn-defs packages)]
-     ;; The bundled sync writes namespace and base rows in trusted batches.
-     (binding [sp-config/*max-batch-size* (max sp-config/*max-batch-size* 100000)]
-       (when (seq primitives)
-         (when-not (and (vs/versioned-storage? storage) (uuid? (vs/current-branch-id storage)))
-           (throw (ex-info "Package primitive requires versioned storage" {:type :package-error/primitive-admission})))
-         (primitive/check-implementations! primitives base-fn-defs extra-base-fns))
-       (let [ns-id-map (pkg/sync-namespaces! storage (:namespaces packages) (:ns-descriptions packages))
-             _ (registry/sync-primitives! storage)
-             {:keys [all-name->id base-fns] :as info} (register-package-base-runtime! packages extra-base-fns)
-             written (sync-package-bases! storage base-fn-defs ns-id-map all-name->id base-fns primitives)]
-         ;; A writer can remap anonymous type identities to an existing row.
-         (owned/record-owned-ids! (::fn-core/written-fn-ids (meta written)))
-         (with-package-native-metadata (assoc info :ns-id-map ns-id-map) packages primitives
-           (::registry-core/registered-signatures (meta written))))))))
+   (publish-base-fns! storage packages extra-base-fns true)))
 
 
 (defn- ancestor-parents

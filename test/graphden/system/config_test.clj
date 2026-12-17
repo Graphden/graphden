@@ -72,11 +72,13 @@
 (deftest structured-lesson-config-loads-the-pinned-modules
   (let [base (:app/packages (config/read-config :dev []))
         configured (:app/packages (config/read-config :dev ["system-structured-lessons.edn"]))
-        minimal (assoc configured :package-names ["core"])
+        fixture (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
+        minimal (assoc fixture :package-names ["core"])
         packages (ig/init-key :app/packages minimal)
         admitted (primitive/declarations (:base-fn-defs packages))]
     (is (= (:package-names base) (:package-names configured)))
     (is (nil? (:primitive-inputs base)))
+    (is (= fixture (select-keys configured (keys fixture))))
     (is (= #{:lesson-profile :lesson-contact-route :optional-label
              :lesson-computed-greeting :build-greeting-profile :decorate-greeting-input}
            (set (keys admitted))))

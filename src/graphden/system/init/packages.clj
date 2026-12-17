@@ -24,9 +24,11 @@
 
 
 (defn- load-package-set
-  [names {:keys [structured-directory structured-sha256] :as config} opts]
+  [names config opts]
+  ;; Dev and prod always declare both keys. An unset environment value
+  ;; must fail admission before any classpath package implementation runs.
   (cond
-    (or (some? structured-directory) (some? structured-sha256))
+    (or (contains? config :structured-directory) (contains? config :structured-sha256))
     (pkg/load-structured-directory names config opts)
     (seq opts) (pkg/load-packages names opts)
     :else (pkg/load-packages names)))
@@ -99,9 +101,10 @@
 
 
 (defmethod ig/init-key :exec/base-fns
-  [_ {:keys [storage packages extra-base-fns stock-receipt stock-digest]}]
+  [_ {:keys [storage packages extra-base-fns stock-receipt stock-digest] :as config}]
   (log/info "Registering base functions...")
-  (let [result (if (or stock-receipt stock-digest (contains? packages :structured-graph))
+  (let [result (if (or (contains? config :stock-receipt) (contains? config :stock-digest)
+                       (contains? packages :structured-graph))
                  (installed-base-fns storage packages extra-base-fns stock-receipt stock-digest)
                  (sync/register-base-fns-from-packages! storage packages extra-base-fns))
         base-fn-defs (:base-fn-defs packages)]

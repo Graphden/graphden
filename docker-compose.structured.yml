@@ -1,0 +1,20 @@
+# Use with docker-compose.yml after provisioning the database.
+services:
+  executor:
+    environment:
+      GRAPHDEN_STRUCTURED_DIRECTORY: /opt/graphden/release/modules
+      GRAPHDEN_STRUCTURED_SHA256: ${GRAPHDEN_STRUCTURED_SHA256:?Set the independent layout SHA-256}
+      GRAPHDEN_STOCK_RECEIPT: /opt/graphden/release/receipt.edn
+      GRAPHDEN_STOCK_DIGEST: ${GRAPHDEN_STOCK_DIGEST:?Set the independent installation digest}
+    volumes:
+      - type: bind
+        source: ${GRAPHDEN_RELEASE_DIR:?Set the absolute release path}/modules
+        target: /opt/graphden/release/modules
+        read_only: true
+      - type: bind
+        source: ${GRAPHDEN_RELEASE_DIR:?Set the absolute release path}/receipt.edn
+        target: /opt/graphden/release/receipt.edn
+        read_only: true
+    mem_limit: ${GD_MEM_LIMIT:-8g}
+    healthcheck:
+      start_period: 20m

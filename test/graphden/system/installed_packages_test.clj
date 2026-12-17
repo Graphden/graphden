@@ -184,3 +184,19 @@
                   loader/load-structured-directory (fn [names _ _] {:packages names})]
       (is (= ["core" "app" "mathx" "lessons"]
              (:packages (ig/init-key :app/packages release)))))))
+
+
+(deftest application-profiles-never-bootstrap-unpinned-packages
+  (let [called (atom [])
+        record (fn [& _] (swap! called conj :legacy))]
+    (with-redefs [loader/load-packages record
+                  sync/register-base-fns-from-packages! record]
+      (doseq [profile [:dev :prod]
+              :let [system (config/read-config profile [])
+                    unpinned #(reduce (fn [m k] (if (contains? m k) (assoc m k nil) m))
+                                      % [:structured-directory :structured-sha256 :stock-receipt :stock-digest])]]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (ig/init-key :app/packages (unpinned (:app/packages system)))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (ig/init-key :exec/base-fns (unpinned (:exec/base-fns system))))))
+      (is (empty? @called)))))

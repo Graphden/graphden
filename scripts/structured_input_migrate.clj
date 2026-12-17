@@ -84,6 +84,7 @@
                      (binding [*out* *err*]
                        (case (first args)
                          "stage-stock" ((requiring-resolve 'structured-input-stock-replay/stage-command!) (next args))
+                         "provision-empty" ((requiring-resolve 'graphden.input.provision/provision-command!) (next args))
                          "stage-fresh" ((requiring-resolve 'structured-input-stock-replay/stage-fresh-command!) (next args))
                          (migrate! (cli-options args))))
                      (finally (System/setOut stdout)))]

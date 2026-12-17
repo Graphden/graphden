@@ -34,6 +34,7 @@
     [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.clients.vault :as vault]
+    [graphden.test-infra.installed-release :as release]
     [graphden.test-infra.openbao :as openbao]
     [org.httpkit.client :as http])
   (:import
@@ -279,6 +280,7 @@
    `host-port` is pre-picked by the caller and survives restart."
   [^Network network auth-token host-port]
   (doto (GenericContainer. ^String executor-image)
+    (release/mount!)
     (GenericContainer/.withEnv "PORT" "8080")
     (GenericContainer/.withEnv "JDBC_URL"
                                "jdbc:postgresql://postgres:5432/graphden")
@@ -306,19 +308,10 @@
     (GenericContainer/.waitingFor
       (-> (Wait/forHttp "/health")
           (HttpWaitStrategy/.forStatusCode 200)
-          ;; Cold-boot creates ALL fn-entities from scratch against a
-          ;; fresh (empty) testcontainers Postgres — sync + boot
-          ;; type-check sweep measured ~150s at 4665 entities (round-3)
-          ;; — THEN eager-compiles the registry before /health flips
-          ;; 200. That's inherently slower than a demo restart (which
-          ;; reuses persisted rows) and GROWS with the graph: 240s was
-          ;; sized at ~3313 entities and the round-3 graph blew past it
-          ;; (gate run 20260814-120135 timed out mid registry-compile
-          ;; on an otherwise quiet host). 420s = the measured boot plus
-          ;; the same ~contention margin the old bound carried; the
-          ;; wait polls, so a healthy boot still returns early.
+          ;; Linked installation verification and cold route compilation
+          ;; can take more than ten minutes before the first healthy response.
           (HttpWaitStrategy/.withStartupTimeout
-            (java.time.Duration/ofSeconds 420))))
+            (java.time.Duration/ofSeconds 1200))))
     (GenericContainer/.start)))
 
 
@@ -502,6 +495,7 @@
       (println "↑ booting isolated e2e stack via testcontainers...")
       (let [pg (start-postgres! network)
             _ (swap! containers conj pg)
+            _ (release/seed! pg)
             user-pg (start-user-postgres! network)
             _ (swap! containers conj user-pg)
             openbao (start-openbao! network)

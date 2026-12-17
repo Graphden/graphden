@@ -108,14 +108,20 @@
     (write-batches! sp/create-entities storage entity (snapshot entity))))
 
 
+(defn verify-image!
+  "Check the complete approved image before connecting to an empty database."
+  [snapshot fingerprint]
+  (when-not (and (string? fingerprint) (= tables (set (keys snapshot)))
+                 (= fingerprint (migration/fingerprint snapshot)))
+    (reject! :image-mismatch))
+  (pristine! snapshot tables versions))
+
+
 (defn install!
   "Provision stopped raw storage. The fingerprint must come from the trusted
    builder separately from the image. Never update or clear an existing graph."
   [storage snapshot fingerprint]
-  (when-not (and (string? fingerprint) (= tables (set (keys snapshot)))
-                 (= fingerprint (migration/fingerprint snapshot)))
-    (reject! :image-mismatch))
-  (pristine! snapshot tables versions)
+  (verify-image! snapshot fingerprint)
   (when-not (and (nil? (:base-storage storage)) (tx/datasource storage))
     (reject! :raw-database-required))
   (binding [access/*offline?* true]

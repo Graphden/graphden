@@ -1,8 +1,9 @@
 # Structured input source transition tools
 
-The source migration tools leave installed graphs untouched. The package
-loader accepts a pinned structured directory when explicitly configured.
-The default checkout still contains unconverted package sources.
+Source staging leaves installed graphs untouched. Both application profiles
+require a pinned structured directory. The default checkout retains original
+package sources for offline conversion. See [database provisioning](STRUCTURED_INPUT_STORAGE.md#provisioning-a-new-database-directly-from-v2)
+for the separate command that installs an approved image.
 
 ## Staging an installed package set
 
@@ -621,7 +622,7 @@ and reparses to verify declaration and binding-origin stability. Formatting
 and comments remain the responsibility of the CST writer. Parsed output and
 origin ledgers can contain literal payloads; do not print them in summary logs.
 
-The production loader accepts only absent or explicit version 1 headers.
+The offline legacy source reader accepts only absent or explicit version 1 headers.
 It rejects version 2, unknown headers and top-level definition `:input`, `:bind`
 or `:configure` keys before any implementation in the resolved package closure
 is evaluated. Legacy arguments and literal maps may still use those names.

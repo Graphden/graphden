@@ -11,6 +11,46 @@ This guide covers deploying the Graphden executor server.
 - Optionally: an OpenBao / Vault KV v2 server (for the `:vault-get`
   secrets base-fn)
 
+## Structured package release
+
+Both application profiles require the four [package release settings](STRUCTURED_INPUT_SOURCE.md#staging-an-installed-package-set).
+For the bundled production manifest prepare a release with
+`core storage web app-base app registry mcp mathx`. Development also loads
+`examples` immediately before `mathx`. Keep the layout pin and installation
+digest separate from the release directory.
+
+For a new local Compose installation, start PostgreSQL with
+`docker-compose up -d postgres` and follow the
+[empty database provisioning procedure](STRUCTURED_INPUT_STORAGE.md#provisioning-a-new-database-directly-from-v2).
+For an existing database, back it up and use the history-preserving installer.
+The executor must stay stopped during installation. A database reset requires
+provisioning again before starting the executor.
+
+For Compose, point the following variables at the approved release and
+export them in the shell that runs `bb rebuild` or `docker-compose`.
+The directory must contain `modules/` and `receipt.edn`. The latter
+must be the receipt for the active database. Allow the container's
+`graphden` user to read both. The overlay mounts only these two paths
+read-only and leaves the database image on the host.
+
+```sh
+export COMPOSE_FILE=docker-compose.yml:docker-compose.structured.yml
+export GRAPHDEN_RELEASE_DIR=/private/new-release
+export GRAPHDEN_STRUCTURED_SHA256="$LAYOUT_SHA256"
+export GRAPHDEN_STOCK_DIGEST="$INSTALLATION_DIGEST"
+docker-compose config -q
+```
+
+For isolated browser and fleet container tests, also export
+`GRAPHDEN_STOCK_IMAGE_FINGERPRINT="$IMAGE_FINGERPRINT"`. Each test stack
+installs the approved production image into its disposable database before
+starting its executors. The release directory must be visible to the Docker
+daemon. These tests use `image.edn` on the host.
+
+The overlay allows 8 GiB for the executor by default, configurable via
+`GD_MEM_LIMIT`. With `GRAPHDEN_RELEASE_DIR` exported, the local startup
+check allows twenty minutes for package verification and route compilation.
+
 ## Building
 
 ### Build Uberjar

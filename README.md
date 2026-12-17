@@ -136,8 +136,9 @@ for more on editing, importing and versioning inputs.
 The whole stack runs in Docker (Graphden + its Postgres + a tenant
 Postgres + OpenBao secrets). Building the image needs the Clojure
 toolchain on the host — **Java 21+, Clojure 1.12+,
-[Babashka](https://github.com/babashka/babashka), Docker**. One command
-builds the uberjar + image and brings the stack up:
+[Babashka](https://github.com/babashka/babashka), Docker**. First
+[provision the database and configure the structured package release](docs/DEPLOYMENT.md#structured-package-release).
+Then build the uberjar and image and start the stack with
 
 ```bash
 bb rebuild

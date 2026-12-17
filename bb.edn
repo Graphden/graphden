@@ -117,7 +117,10 @@
              fn-defs, and a FRESH-DB boot (which creates every fn entity) went
              past 360s on a loaded dev host."
             []
-            (loop [attempts 0]
+            (loop [attempts 0
+                   ;; Linked package admission and route compilation can exceed
+                   ;; ten minutes on a cold development host.
+                   limit (if (seq (System/getenv "GRAPHDEN_RELEASE_DIR")) 600 300)]
               (Thread/sleep 2000)
               (let [health (p/shell {:continue true :out :string :err :string}
                                     (str "docker exec " gd-executor
@@ -129,11 +132,11 @@
                         (let [{:keys [exit]} (p/shell {:continue true} "bb" check gd-url)]
                           (when-not (zero? exit) (System/exit exit)))))
 
-                  (< attempts 300)
-                  (do (print ".") (flush) (recur (inc attempts)))
+                  (< attempts limit)
+                  (do (print ".") (flush) (recur (inc attempts) limit))
 
                   :else
-                  (do (println (str red "✗ Server failed to start (600s timeout — check `docker logs "
+                  (do (println (str red "✗ Server failed to start (" (* 2 limit) "s timeout — check `docker logs "
                                     gd-executor "`)" reset))
                       (System/exit 1))))))
 

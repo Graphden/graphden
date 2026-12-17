@@ -31,6 +31,7 @@
   (:require
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing]]
+    [graphden.test-infra.installed-release :as release]
     [org.httpkit.client :as http])
   (:import
     (java.time
@@ -73,6 +74,7 @@
    = `alias` so a peer can dial it. Waits for /health (240s cold-boot budget)."
   [^Network network net-alias peers]
   (doto (GenericContainer. ^String (or (System/getenv "GD_IMAGE") "graphden-executor:latest"))
+    (release/mount!)
     (GenericContainer/.withEnv "PORT" "8080")
     (GenericContainer/.withEnv "GRAPHDEN_PORT" "8080")
     (GenericContainer/.withEnv "JDBC_URL" "jdbc:postgresql://postgres:5432/graphden")
@@ -90,7 +92,7 @@
     (GenericContainer/.waitingFor
       (-> (Wait/forHttp "/health")
           (HttpWaitStrategy/.forStatusCode 200)
-          (HttpWaitStrategy/.withStartupTimeout (Duration/ofSeconds 240))))
+          (HttpWaitStrategy/.withStartupTimeout (Duration/ofSeconds 1200))))
     (GenericContainer/.start)))
 
 
@@ -120,6 +122,7 @@
     (try
       (let [pg (start-postgres! network)
             _ (swap! containers conj pg)
+            _ (release/seed! pg)
             ;; Boot SEQUENTIALLY: exec-a does the first-init (creates the graph),
             ;; exec-b then boots against an already-populated PG (no init race).
             a (start-executor! network "exec-a" "exec-a,exec-b")

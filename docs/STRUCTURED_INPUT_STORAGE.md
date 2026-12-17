@@ -176,8 +176,8 @@ implementations. The installed graph supplies the function rows, so startup
 skips both package publication steps. The dev package list includes
 `examples` and needs its own matching installation. A partial configuration
 fails before loading package implementations. An extra base function override
-also fails startup. With all four settings absent,
-startup uses the ordinary package bootstrap.
+also fails startup. Both application profiles require all four settings.
+Unset pins stop package initialization before any legacy package source runs.
 
 ## Provisioning a new database directly from V2
 
@@ -194,6 +194,11 @@ with Docker available. The destination directory must be new.
 clojure -J-Xmx6g -M:dev -m graphden.packages.structured-stock-capture \
   /private/capture core storage web app-base app registry mcp examples mathx
 ```
+
+For the default production manifest, omit `examples` from the package
+list and omit `--external-package graphden examples` from staging. Keep
+`mathx` last in both profiles. Match the native implementation checkout
+to the version bundled in the server.
 
 The capture uses `:package-capture? true` so string keys in package literals
 survive the database round trip. Keep the compressed snapshot intact.
@@ -224,8 +229,26 @@ Store the returned pins independently of that directory.
 | `receipt.edn` | `:installation-digest` | Installed public catalog without archived bindings |
 | `modules/` | `:sha256` | Linked V2 package sources |
 
-Provision the stopped database before creating a main branch. Supply
-`approved-image-fingerprint` from the saved report.
+For a **new empty PostgreSQL schema**, stop the executor and set
+`GRAPHDEN_JDBC_URL`, `GRAPHDEN_DB_USER` and `GRAPHDEN_DB_PASSWORD`
+in the command environment. The command has no connection defaults.
+The local Compose database uses port `GD_PORT_PG` (default 5435)
+on the host. Supply `IMAGE_FINGERPRINT` from the independent report.
+
+```sh
+clojure -J-Xmx6g -M:dev:input-source-migration provision-empty \
+  /private/new-release/image.edn "$IMAGE_FINGERPRINT"
+```
+
+This checks the image before connecting, initializes the schema and
+installs the image before the server creates any branches or traits.
+If the initial schema creation succeeded but a later step failed, inspect
+the database before retrying. The command refuses an existing schema with
+tables, views or sequences.
+
+For an already initialized empty graph, call the installer directly
+before creating a main branch. Supply `approved-image-fingerprint` from
+the saved report.
 
 ```clojure
 (require '[graphden.input.fresh-stock :as fresh])
@@ -449,6 +472,25 @@ backup and the original deployment settings together. The original migration
 artifact's exact target fingerprint no longer matches after the addition.
 
 ### Checking the installed editor in Chromium
+
+For a complete development release, run the following command in a fresh
+JVM. Supply the three independent pins returned by `stage-fresh`. Docker,
+the Node dependencies in `tools/browser-test` and Chromium are required.
+Set `GD_LESSON_CHROMIUM` if you use a system Chromium executable.
+
+```sh
+clojure -J-Xmx6g -M:dev -m graphden.packages.structured-editor-smoke \
+  /private/new-release "$LAYOUT_SHA256" "$IMAGE_FINGERPRINT" "$INSTALLATION_DIGEST"
+```
+
+The runner creates a disposable PostgreSQL database, installs the image
+and four lesson packages, starts a loopback server with a random token
+and imports the sample below. It runs the Chromium scenario, reads back
+the stored bindings and exercises MCP preview and apply on another branch.
+A successful run ends with `:status :passed`. The original release files
+remain unchanged.
+
+### Running the browser fixture against an existing disposable server
 
 Use a disposable local installation with the lessons package and an empty
 `people.records` namespace. The scenario changes bindings and writes execution

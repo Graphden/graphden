@@ -545,10 +545,12 @@
 
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
-  (when (= binding (some-> snapshot :source-callable-allocations deref (get (:id binding))))
-    (reject! :original-callable-writer-required))
   (let [addresses (occurrences before slot-id)
         field (peek (:source-path arg))
+        _ (when (and (= binding (some-> snapshot :source-callable-allocations deref (get (:id binding))))
+                     (not (writer-cells/single-callback-reader?
+                            (some-> snapshot :source-origin-cells deref) before binding field addresses)))
+            (reject! :original-callable-writer-required))
         shared (shared-value-readers snapshot before origin addresses)
         overridable (when (and (not shared) (next addresses) (empty? (:policy arg))
                                (or (uuid? ref-fn-id) (and value-present (string? (:value binding)))))
@@ -1327,6 +1329,15 @@
                      (w field binding edge)))
         literal-defaults? (and (true? (:value-present binding)) (string? (:value binding))
                                (empty? copies) (seq routes) (empty? (:policy arg)))
+        ;; A default cannot silently consume another capture of this
+        ;; callback. It needs its own proven reader at that occurrence.
+        _ (when (and literal-defaults?
+                     (some (fn [{:keys [from captured-input]}]
+                             (and captured-input
+                                  (some (set (map :address routes))
+                                        (map :target (get-in seed [:closures from :external-captures])))))
+                           (:edges primary)))
+            (reject! :unsupported-reference-use))
         proof (or returned repeated (when (and witness (or (uuid? (:ref-fn-id binding)) literal-defaults?)
                                                (empty? copies) (seq routes) (empty? (:policy arg)))
                                       (witness field binding)))

@@ -102,6 +102,41 @@
         (own-declarations index owner)))
 
 
+(defn- leaf-callback?
+  [{:keys [fn-map bindings-by-fn items-by-binding]} target]
+  (let [{:keys [parent-ids lambda-params]} (get fn-map target)
+        inputs (get bindings-by-fn target)]
+    (and (uuid? target) (vector? parent-ids)
+         (or (and (empty? parent-ids) (empty? inputs))
+             (and (= [] lambda-params) (= 1 (count parent-ids))
+                  (= [] (get-in fn-map [(first parent-ids) :parent-ids]))
+                  (seq inputs)
+                  (every? (fn [{:keys [id ref-fn-id resolver-fn-id value-present]}]
+                            (let [items (get items-by-binding id)]
+                              (and (nil? ref-fn-id) (nil? resolver-fn-id)
+                                   (or (true? value-present) (seq items))
+                                   (not-any? :ref-fn-id items)))) inputs))))))
+
+
+(defn single-callback-reader?
+  "A closed callback read exactly once by an immediate value child can stay
+   at that use. Never move a captured cell or cross a callback boundary."
+  [index before {:keys [id fn-id slot-id] :as row} field addresses]
+  (let [[origin {:keys [binding mode callable]}] (get (own-declarations index fn-id) id)
+        [reader & more] (get-in index [:readers-by-origin origin])
+        [use & nested :as path] (:uses reader)
+        address [[fn-id path] [slot-id]]]
+    (and (:complete? index) (= fn-id (:owner index))
+         (leaf-callback? (:graph index) (:ref-fn-id row))
+         (= row binding (:row callable)) (= :callback mode) (= {} (:captured callable))
+         reader (empty? more) (empty? (:callbacks reader)) (uuid? use) (empty? nested)
+         (= field (:name reader)) (= slot-id (:slot-id reader))
+         (= [address] (vec addresses))
+         (some #(and (= use (:binding-id %)) (= :value (:mode %))
+                     (= [fn-id []] (first (:from %))) (= [fn-id path] (:to %))
+                     (= (:fn-id reader) (:target-fn-id %))) (:dependencies before)))))
+
+
 (defn value-readers
   [index owner row]
   (let [[origin declaration] (get (own-declarations index owner) (:id row))

@@ -83,3 +83,25 @@
     (is (= :incomplete (:status (writers/projections plan (constantly nil) identity))))
     (is (= :incomplete (:status (writers/projections plan #(assoc (resolve-reader %) 0 [owner []]) identity))))
     (is (= :incomplete (:status (writers/projections plan resolve-reader (constantly nil)))))))
+
+
+(deftest only-one-immediate-value-use-can-own-a-closed-callback
+  (let [owner (random-uuid)
+        child (random-uuid)
+        slot (random-uuid)
+        edge (random-uuid)
+        row {:id (random-uuid) :fn-id owner :slot-id slot :ref-fn-id (random-uuid)}
+        origin {:kind :writer :fn-id owner :binding-id (:id row) :uses [] :callbacks []}
+        declaration {:mode :callback :binding row :callable {:row row :captured {}}}
+        reader {:fn-id child :slot-id slot :name :handler :uses [edge] :callbacks []}
+        index {:complete? true :owner owner :graph {:fn-map {(:ref-fn-id row) {:parent-ids []}}}
+               :initializers {origin [declaration]} :readers-by-origin {origin #{reader}}}
+        dependency {:binding-id edge :mode :value :from [[owner []] [(random-uuid)]]
+                    :to [owner [edge]] :target-fn-id child}
+        accepted? #(writers/single-callback-reader? %1 {:dependencies [%2]} row :handler [[[owner [edge]] [slot]]])]
+    (is (accepted? index dependency))
+    (is (not (accepted? (assoc index :complete? false) dependency)))
+    (is (not (accepted? (assoc-in index [:initializers origin 0 :callable :captured] {slot :item}) dependency)))
+    (is (not (accepted? (update-in index [:readers-by-origin origin] conj (assoc reader :uses [(random-uuid)])) dependency)))
+    (is (not (accepted? index (assoc dependency :mode :callback))))
+    (is (not (accepted? index (assoc dependency :target-fn-id (random-uuid)))))))

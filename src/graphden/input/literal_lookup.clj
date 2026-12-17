@@ -77,8 +77,14 @@
         source (get-in old [:reference :source])
         certificate (some #(when (= source (:address %)) %) certificates)]
     (when (and certificate (uuid? (:binding-id old))
-               (= (select-keys old [:binding-id :origin-fn-id :expression :reference])
-                  (select-keys new [:binding-id :origin-fn-id :expression :reference]))
+               (= (select-keys old [:binding-id :origin-fn-id :expression])
+                  (select-keys new [:binding-id :origin-fn-id :expression]))
+               (or (= (:reference old) (:reference new))
+                   (let [value (get-in certificate [:row :value])]
+                     (and (= [:map :keyword :any] (get-in old [:reference :actual-type]))
+                          (map? value) (every? keyword? (keys value))
+                          (= (:reference new)
+                             (assoc (:reference old) :actual-type (literals/classify-input-literal value))))))
                (= :projection (get-in new [:reference :mode]) (get-in new [:expression :kind]))
                (= source ((juxt :scope :path) (:expression new))
                   (get-in before [:public-input :routes (:public-path certificate) :address]))

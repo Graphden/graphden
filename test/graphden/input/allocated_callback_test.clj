@@ -72,8 +72,10 @@
           optional {:type :bool :required false}
           observed (atom [])
           seen (atom [])
+          ;; Recording a call mutates state. A clock read must be fresh,
+          ;; whereas these fixtures require one effect per shared input.
           forms (mapv #(assoc % :namespace n)
-                      (cond-> [{:name :observe :args {:x public :arg :text} :return-type (if (= variant :incompatible) :int :text) :effects #{:time}}
+                      (cond-> [{:name :observe :args {:x public :arg :text} :return-type (if (= variant :incompatible) :int :text) :effects #{:state}}
                                {:name :call :args {input ft :x :text} :return-type :text}
                                {:name :pair :args {:left :text :right :text :x public :demand optional} :return-type [:list :text]}
                                (cond-> {:name :cb :parent :observe :lambda-params [:arg]}
@@ -84,7 +86,7 @@
                                                                          :right (case variant :one {:value "right"} :distinct :other :read)}
                                                                   (= :sibling variant) (assoc :ticket :produce))}]
                         (= :sibling variant)
-                        (conj {:name :produce :args {} :return-type :text :effects #{:time}})
+                        (conj {:name :produce :args {} :return-type :text :effects #{:state}})
                         (#{:incoming :conflict} variant)
                         (into [{:name :pass :args (cond-> {:body :any :x public :demand optional}
                                                     (= :conflict variant) (assoc :extra {:type :any :required false})) :return-type :any}
@@ -340,7 +342,7 @@
           ft [:fn {:arg :text} :text]
           forms (mapv #(assoc % :namespace n)
                       [{:name :consume :args {:xs {:type [:list :any]} :argument :text} :return-type :text}
-                       {:name :mark :args {} :return-type :text :effects #{:time}}
+                       {:name :mark :args {} :return-type :text :effects #{:state}}
                        {:name :holder :args {:function ft :tag :text} :return-type :any}
                        {:name :pass :args {:body :any} :return-type :any}
                        {:name :callback :parent :consume :lambda-params [:argument]

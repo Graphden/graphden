@@ -2456,8 +2456,8 @@
       (reset! calls [])
       (is (= expected (execute {:paths paths})))
       (is (= paths @calls)))
-    (let [readers legacy-readers/env-callback-readers]
-      (with-redefs [legacy-readers/env-callback-readers
+    (let [readers @#'legacy-readers/env-callback-readers*]
+      (with-redefs [legacy-readers/env-callback-readers*
                     (fn [& args]
                       (let [original (apply readers args)]
                         (fn [& site] (assoc (apply original site) :positional {(random-uuid) :string}))))]

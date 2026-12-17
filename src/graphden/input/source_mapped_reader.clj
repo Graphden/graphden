@@ -73,7 +73,11 @@
                (= (select-keys prior kept) (select-keys current kept))
                (= original (get-in before [:public-input :routes public-path :completion-type]) (get-in prior [:reference :actual-type]))
                (= original [:fn {:item item} :any :any :unknown]) (= required [:fn {:item item} result :any :unknown])
-               (= [:list item] (:expected-type (reads/binding-at after coll)))
+               (let [operand (reads/binding-at after coll)]
+                 (or (= [:list item] (:expected-type operand))
+                     (and (= [:union :null [:list item]] (:expected-type operand))
+                          (= :projection (get-in operand [:reference :mode]))
+                          (= [:list item] (get-in operand [:reference :actual-type])))))
                (= [item] (vec (vals (types/fn-args (get-in after [:closures address :callable-type])))))
                (= result (types/fn-ret (get-in after [:closures address :callable-type])))
                (not (types/type-any? types/type-var? required))

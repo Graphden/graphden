@@ -214,7 +214,8 @@
         [certificate & more] (filter #(= source (:address %)) certificates)
         value (get-in certificate [:row :value])
         actual (get-in new [:reference :actual-type])
-        facts [:binding-id :origin-fn-id :expression :expected-type :dispatch-type]]
+        domain (:expected-type new)
+        facts [:binding-id :origin-fn-id :expression :dispatch-type]]
     (and (plain-read? check) (uuid? (:binding-id old))
          (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
          (= :checked (get-in after [:proofs address :status]))
@@ -222,12 +223,17 @@
          (= :projection (get-in old [:reference :mode]) (get-in new [:reference :mode]))
          (= source (get-in old [:reference :source]))
          (= {:kind :projection :scope (first source) :path (second source)} (:expression new))
-         (= expected-type (:expected-type new)) certificate (empty? more)
+         certificate (empty? more)
+         (or (= expected-type domain (:expected-type old))
+             (and (= :any (get-in old [:reference :actual-type]))
+                  (= (:expected-type old) (:dispatch-type old))
+                  (= [:union :null [:map :keyword :any]] domain expected-type)
+                  (= domain (types/resolve (:substitution after) (:expected-type old)))))
          (installed-literal? after certificate)
          (= actual (literals/classify-input-literal value))
          (context/call-with-types snapshot
-                                  #(and (types/subtype? actual expected-type)
-                                        (validates? expected-type value))))))
+                                  #(and (types/subtype? actual domain)
+                                        (validates? domain value))))))
 
 
 (defn- installed-record-field?

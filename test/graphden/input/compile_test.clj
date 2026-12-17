@@ -566,7 +566,7 @@
         wrapper (fixture/id :wrapper)
         left (fixture/id :left-use)
         right (fixture/id :right-use)]
-    (doseq [[effects expected] [[#{:time} [1 2]] [#{:random} [1 2]] [#{} [1 1]]]]
+    (doseq [[effects expected] [[#{:time} [1 2]] [#{:random} [1 2]] [#{:state} [1 1]] [#{} [1 1]]]]
       (let [calls (atom 0)
             implementations (-> (fixture/implementations definitions {:root pair :wrapper echo
                                                                       :source (fn [_ _] (swap! calls inc))})

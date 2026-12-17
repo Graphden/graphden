@@ -1969,6 +1969,16 @@
                     (update (ex-data failure) ::certificate-owners (fnil conj #{}) dependency) failure))))
 
 
+(defn- shared-reference-writer?
+  "Prefer the original owner frame when a reference supplies sibling
+   readers. Otherwise the first reader would own any open producer inputs."
+  [entry]
+  (some (fn [{:keys [scope-certificate scoped-copies]}]
+          (and (= "ref" (get-in scope-certificate [:row :expression-kind]))
+               (some :shared-source scoped-copies)))
+        (get-in entry [:legacy :arguments])))
+
+
 (defn- migrate-all-writers
   [package owner roots]
   (let [primary (try {:result (migrate-binding package owner roots)}
@@ -1976,7 +1986,8 @@
                        (when-not (writer-proof-refusal? (ex-data failure)) (throw failure))
                        {:failure failure}))
         result (:result primary)]
-    (if (or (:failure primary) (retryable-writer-result? result))
+    (if (or (:failure primary) (retryable-writer-result? result)
+            (and (:legacy-graph package) (shared-reference-writer? result)))
       (or (try (joint-writer-result package owner roots)
                (catch clojure.lang.ExceptionInfo failure
                  (let [{:keys [code fn-id]} (ex-data failure)]

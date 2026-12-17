@@ -55,6 +55,7 @@
     [graphden.packages.implementation :as impl]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.primitive-input :as primitive]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.records.wire :as wire]
     [graphden.packages.semver :as semver]
     [graphden.packages.structured-layout :as layout]
@@ -662,6 +663,25 @@
           (if (some? primitive-input) [primitive-input] primitive-inputs)))
 
 
+(defn- admitted-native-source
+  "An extra native module may implement only ABI identities pinned by the
+   same package's primitive admissions. Never consult a legacy declaration."
+  [package module admissions]
+  (let [permitted (into #{} (keep (fn [[[owner _] pin]] (when (= package owner) (:abi-fn-id pin)))) admissions)
+        path (str "packages/" package "/" module "/")
+        resource (str path "fns.edn")
+        raw (when (seq permitted) (read-resource-edn-with-meta resource))
+        definitions (:fns raw)
+        ns-path (:namespace raw)]
+    (when-not (and (seq definitions) (native/module? raw)
+                   (io/resource (str path "impls.clj"))
+                   (every? #(permitted (ids/fn-id ns-path (:name %))) definitions))
+      (throw (ex-info "Native module lacks a matching primitive admission" {:type :package-error/structured-modules})))
+    (validate-fn-def-keys! definitions resource)
+    {:ns-path ns-path :ns-description (:description raw)
+     :fns (attach-source-meta (vec definitions) resource)}))
+
+
 (defn- structured-sources
   [ordered metas modules admissions]
   (let [by-pair (into {} (for [[path source] modules
@@ -670,15 +690,18 @@
                                               :fns (:fns source)}]))
         required (for [package ordered module (:modules (metas package))] [package module])]
     (when-not (and (= (count modules) (count by-pair))
-                   (= (count required) (+ (count modules) (count admissions)))
-                   (= (set required) (into (set (keys by-pair)) (keys admissions)))
+                   (= (count required) (count (set required)))
+                   (every? (set required) (concat (keys by-pair) (keys admissions)))
+                   (not-any? by-pair (keys admissions))
                    (not-any? #(contains? % :in-place-abi) (vals admissions)))
       (throw (ex-info "Structured source set differs from package manifests" {:type :package-error/structured-modules})))
     (mapv (fn [package]
             {:package-name package :meta (metas package)
              :modules (mapv (fn [module]
                               [module (or (by-pair [package module])
-                                          (primitive/read-module package module (admissions [package module])))]) (:modules (metas package)))}) ordered)))
+                                          (if-let [pin (admissions [package module])]
+                                            (primitive/read-module package module pin)
+                                            (admitted-native-source package module admissions)))]) (:modules (metas package)))}) ordered)))
 
 
 (defn- load-packages*

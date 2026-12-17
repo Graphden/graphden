@@ -331,3 +331,22 @@
             (is (empty? @effects))
             (is (= #{:checked-echo} (set (keys (primitive/declarations (:base-fn-defs (run [admission])))))))
             (is (= ["early" "checked"] @effects))))))))
+
+
+(deftest standalone-native-modules-require-local-abi-admissions
+  (let [package "format-fixture-native"
+        pin {:abi-fn-id (ids/fn-id "format.fixture" :echo)}
+        declaration {:name :echo :input {:x :int} :return-type :int}
+        source {:input-format 2 :namespace "format.fixture" :fns [declaration]}
+        read-native (fn [value pins]
+                      (with-sources
+                        {"packages/format-fixture-native/native/fns.edn" (pr-str value)
+                         "packages/format-fixture-native/native/impls.clj" ""}
+                        (fn [_] (#'loader/admitted-native-source package "native" pins))))
+        pins {[package "primitive"] pin}]
+    (is (= :echo (get-in (read-native source pins) [:fns 0 :name])))
+    (doseq [[value admissions] [[source {["format-fixture-other" "primitive"] pin}]
+                                [(dissoc source :input-format) pins]
+                                [(update source :fns conj (assoc declaration :name :unapproved)) pins]]]
+      (is (= :package-error/structured-modules
+             (:type (input-format-error #(read-native value admissions))))))))

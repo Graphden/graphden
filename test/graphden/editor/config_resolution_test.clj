@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.editor.component-config :as component-config]
     [graphden.editor.config-resolution :as resolution]
+    [graphden.executor.browser-source :as source]
     [graphden.graph.metadata :as metadata]
     [graphden.input.migration :as migration]
     [graphden.packages.owned :as owned]
@@ -49,6 +50,18 @@
         owners (into #{} (mapcat (juxt :id :input-type-fn-id)) (:fns graph))]
     (with-redefs [owned/owned-fn-id? (partial contains? owners)]
       (is (nil? (resolution/assert-protected-root-source! snapshot)))
+      (let [proofs (update-vals (resolution/protected-fingerprints owners) #(hash-map :resolver-fingerprint %))]
+        (binding [source/*installed-inputs* {:browser-inputs proofs}]
+          (with-redefs [resolution/fixed-sources (delay (throw (AssertionError. "Unexpected module parse")))]
+            (is (nil? (resolution/assert-protected-root-source! snapshot)))
+            (is (thrown? clojure.lang.ExceptionInfo
+                  (resolution/assert-protected-root-source!
+                    (assoc-in snapshot [:graph :bindings 0 :value] "different"))))
+            (is (thrown? clojure.lang.ExceptionInfo
+                  (resolution/assert-protected-root-source!
+                    (assoc-in snapshot [:graph :fns 0 :input-type-fn-id] (random-uuid)))))))
+        (binding [source/*installed-inputs* {:browser-inputs {}}]
+          (is (thrown? clojure.lang.ExceptionInfo (resolution/assert-protected-root-source! snapshot)))))
       (doseq [bad [nil (random-uuid) (get-in graph [:fns 1 :input-type-fn-id])]]
         (is (thrown? clojure.lang.ExceptionInfo
               (resolution/assert-protected-root-source!

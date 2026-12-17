@@ -29,7 +29,10 @@
   [entry]
   (let [{:keys [fields fingerprint] :as proof} (:browser-input entry)]
     (or (not (contains? entry :browser-input))
-        (and (map? proof) (= #{:fields :fingerprint} (set (keys proof)))
+        (and (map? proof) (every? #{:fields :fingerprint :resolver-fingerprint} (keys proof))
+             (or (not (contains? proof :resolver-fingerprint))
+                 (and (string? (:resolver-fingerprint proof))
+                      (re-matches #"[0-9a-f]{64}" (:resolver-fingerprint proof))))
              (vector? fields) (every? uuid? fields) (= (count fields) (count (set fields)))
              (string? fingerprint) (re-matches #"[0-9a-f]{64}" fingerprint)))))
 

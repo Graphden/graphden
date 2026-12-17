@@ -91,14 +91,32 @@
 (defn- expected-source
   "An installed resolver has a generated input declaration. Derive its
    identity independently and retain the complete structural comparison."
-  [canonical]
+  [canonical installed?]
   (update canonical :fns
           (fn [rows]
             (mapv (fn [{:keys [id] :as row}]
                     (let [input (migration/derived-id :input-type id)]
                       (cond-> row
-                        (owned/owned-fn-id? input) (assoc :input-type-fn-id input))))
+                        (installed? input) (assoc :input-type-fn-id input))))
                   rows))))
+
+
+(defn protected-fingerprints
+  "Offline compilation of the closed discovery contracts. The namespace
+   path is part of each digest, independent of the database namespace UUID."
+  [installed?]
+  (into {} (mapcat #(contract/fingerprints (expected-source % installed?))) (vals @fixed-sources)))
+
+
+(defn- matches-protected?
+  [normalized protected-ids source-kind]
+  (if-let [installed source/*installed-inputs*]
+    (let [actual (contract/fingerprints normalized)]
+      (every? (fn [id]
+                (let [expected (get-in installed [:browser-inputs id :resolver-fingerprint])]
+                  (and (string? expected) (= expected (actual id)))))
+              protected-ids))
+    (contract/matches? (expected-source (get @fixed-sources source-kind) owned/owned-fn-id?) normalized protected-ids)))
 
 
 (defn- assert-protected-source*
@@ -114,7 +132,7 @@
     (when-not (and (= protected-ids (set (map :id protected)))
                    (every? #(and (public-row? %) (owned/owned-fn-id? (:id %))
                                  (= path (complete-public-path by-id (:namespace-id %)))) protected)
-                   (contract/matches? (expected-source (get @fixed-sources source-kind)) normalized protected-ids))
+                   (matches-protected? normalized protected-ids source-kind))
       (throw (ex-info "Editor resolver source is unavailable"
                       {:type :browser-plan/unsupported :reason :resolver-source-mismatch}))))
   nil)

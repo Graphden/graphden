@@ -5,6 +5,7 @@
   (:require
     [babashka.fs :as fs]
     [clojure.java.io :as io]
+    [graphden.editor.config-resolution :as resolution]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.source-contract :as contract]
     [graphden.input.artifact-edn :as artifact]
@@ -353,11 +354,15 @@
         bindings (sp/query-entities storage :binding {:fn-id owners})
         items (sp/query-entities storage :binding-list-item {:binding-id (mapv :id bindings)})
         by-owner (group-by :fn-id bindings)
+        protected (when (contains? signatures resolution/root-resolver-id)
+                    (resolution/protected-fingerprints (set (map :id (:fn catalog)))))
         proofs (contract/fingerprints {:fns functions :slots (:slot catalog) :fn-slots (:fn-slot catalog)
                                        :bindings bindings :list-items items})]
     (reduce-kv (fn [result id fingerprint]
                  (let [fields (vec (sort (map :slot-id (by-owner id))))]
-                   (assoc-in result [id :browser-input] {:fields fields :fingerprint fingerprint})))
+                   (assoc-in result [id :browser-input]
+                             (cond-> {:fields fields :fingerprint fingerprint}
+                               (get protected id) (assoc :resolver-fingerprint (get protected id))))))
                signatures proofs)))
 
 

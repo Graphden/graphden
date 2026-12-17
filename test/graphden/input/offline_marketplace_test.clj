@@ -93,3 +93,26 @@
       (is (= [[new-field] [new-field]] (mapv :projection-path (rest (edited kind))))))
     (is (thrown? clojure.lang.ExceptionInfo
           (#'cards/separate-tag-item plan (assoc-in index [:bindings tags 1 :projection-path] [(random-uuid)]))))))
+
+
+(deftest item-dictionaries-require-distinct-writers-on-the-card-input
+  (let [market-id (partial ids/fn-id "app.marketplace")
+        [input item installs reviews] (repeatedly 4 random-uuid)
+        writer (fn [id slot] {:ref-fn-id (market-id id) :expression-kind "ref"
+                              :scope-path [] :target-path [slot]})
+        dictionary {:type-fn-id (ids/primitive-fn-id :jsonb)}]
+    (doseq [[card rows] [[:_sfi-card :_sfi-rows] [:_mki-card :_mki-rows]]]
+      (let [owner (market-id card)
+            proof #(#'cards/item-aggregates? % owner)
+            index {:fns {owner {:input-type-fn-id input}}
+                   :members {input (mapv #(hash-map :slot-id %) [item installs reviews])}
+                   :fields {installs dictionary reviews dictionary}
+                   :bindings {owner [(writer rows item)
+                                     (writer :marketplace-install-map installs)
+                                     (writer :marketplace-review-map reviews)]}}]
+        (is (proof index))
+        (is (not (proof (update-in index [:members input] pop))))
+        (is (not (proof (assoc-in index [:bindings owner 1 :target-path] [reviews]))))
+        (is (not (proof (assoc-in index [:bindings owner 0 :ref-fn-id] (random-uuid)))))
+        (is (not (proof (assoc-in index [:bindings owner 2 :scope-path] [owner]))))
+        (is (not (proof (update index :fields dissoc installs))))))))

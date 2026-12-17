@@ -83,6 +83,8 @@
 
 
 (def ^:private item-card (market :_mki-card))
+(def ^:private item-sources
+  (sorted-map item-card (market :_mki-rows) (market :_sfi-card) (market :_sfi-rows)))
 
 
 (defn- typed-maps
@@ -97,12 +99,12 @@
                       (sort-by :position (get-in index [:members input])))
         edit (fn [{:keys [constraint] :as row}]
                (prove! (= constraint (get-in index [:fns input :constraint])))
-               (if (= owner item-card)
+               (if (contains? item-sources owner)
                  (do (prove! (nil? constraint))
                      (assoc row :constraint [receipt/tag entries]))
                  (do (prove! (and (= receipt/tag (first constraint)) (= 1 (count (receipt/entries constraint)))))
                      (update-in row [:constraint 1] into entries))))]
-    (prove! (= (if (#{live item-card} owner) 2 1) (count entries)))
+    (prove! (= (if (or (= live owner) (contains? item-sources owner)) 2 1) (count entries)))
     (-> plan
         (update-in [:additions :fn] changes/revise :id input edit)
         (update-in [:additions :fn-version] changes/revise :fn-id input edit))))
@@ -197,14 +199,35 @@
             rows)))
 
 
+(defn- item-aggregates?
+  [index owner]
+  (let [rows (filter :ref-fn-id (get-in index [:bindings owner]))
+        input (get-in index [:fns owner :input-type-fn-id])
+        slots (set (map :slot-id (get-in index [:members input])))
+        maps #{(market :marketplace-install-map) (market :marketplace-review-map)}]
+    (and (contains? item-sources owner)
+         (= 3 (count rows) (count (set (map :target-path rows))))
+         (every? #(contains? slots (first (:target-path %))) rows)
+         (= (conj maps (item-sources owner)) (set (map :ref-fn-id rows)))
+         (every? (fn [{:keys [ref-fn-id scope-path target-path expression-kind]}]
+                   (and (= "ref" expression-kind) (= [] scope-path) (= 1 (count target-path))
+                        (= (contains? maps ref-fn-id)
+                           (= json (get-in index [:fields (first target-path) :type-fn-id])))))
+                 rows))))
+
+
 (defn replay-item
   [source plan]
-  (if (some #(= item-card (:fn-id %)) (:binding source))
-    (let [index (ordinary/index-target source plan)]
-      (try
-        (prove! (= #{(market :marketplace-install-map) (market :marketplace-review-map) (market :_mki-rows)}
-                   (set (keep :ref-fn-id (get-in index [:bindings item-card])))))
-        (separate-tag-item (typed-maps index plan item-card) index)
-        (catch clojure.lang.ExceptionInfo e
-          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))
-    plan))
+  (let [owners (set (map :fn-id (:binding source)))
+        cards (filter owners (keys item-sources))]
+    (if (seq cards)
+      (let [index (ordinary/index-target source plan)]
+        (reduce (fn [current owner]
+                  (try
+                    (prove! (item-aggregates? index owner))
+                    (cond-> (typed-maps index current owner)
+                      (= item-card owner) (separate-tag-item index))
+                    (catch clojure.lang.ExceptionInfo e
+                      (if (= ::paths/unsupported (:type (ex-data e))) current (throw e)))))
+                plan cards))
+      plan)))

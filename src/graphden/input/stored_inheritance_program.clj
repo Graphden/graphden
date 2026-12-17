@@ -17,14 +17,42 @@
 (def ^:private dictionary [:map :keyword :any])
 
 
+(defn- editor-reference?
+  [fns bindings id]
+  (let [{:keys [name org-id namespace-id]} (fns id)]
+    (and (nil? org-id) (= namespace-id (get-in fns [command :namespace-id]))
+         (or (owned/owned-fn-id? id)
+             ;; Generated inline declarations have no registry entry. Require a
+             ;; single direct edge from an owned declaration in the same module.
+             (and (string? name) (re-matches #"_anon-[0-9a-f]{16}" name)
+                  (= id (ids/fn-id "app.editor" (keyword name)))
+                  (let [[edge & others] (filter #(= id (:ref-fn-id %)) (vals bindings))
+                        caller (:fn-id edge)]
+                    (and edge (empty? others) (= "ref" (:expression-kind edge))
+                         (empty? (:scope-path edge)) (owned/owned-fn-id? caller)
+                         (= namespace-id (get-in fns [caller :namespace-id]))
+                         (nil? (get-in fns [caller :org-id])))))))))
+
+
 (defn- independent?
-  [{:keys [fns bindings]}]
-  (let [targets #{command preview}
+  [{:keys [fns bindings]} owner]
+  (let [mounted? (= owner route)
+        targets #{command preview}
         refs (filter #(targets (:ref-fn-id %)) (vals bindings))
-        uses (set (map :id refs))]
-    (and (= {command 4 preview 7} (frequencies (map :ref-fn-id refs)))
+        uses (set (map :id refs))
+        counts (frequencies (map :ref-fn-id refs))
+        preview? (contains? counts preview)]
+    (and (if mounted?
+           (= {command 4 preview 7} counts)
+           (and (not (targets owner))
+                (uuid? (get-in fns [command :namespace-id]))
+                (= (get-in fns [command :namespace-id]) (get-in fns [owner :namespace-id]))
+                (<= 1 (get counts command 0) 4)
+                (<= (get counts preview 0) 7)
+                (= preview? (contains? fns preview))
+                (every? #(editor-reference? fns bindings (:fn-id %)) refs)))
          (every? #(= "ref" (:expression-kind %)) refs)
-         (every? #(and (owned/owned-fn-id? %) (get fns %) (nil? (get-in fns [% :org-id]))) [command preview route model])
+         (every? #(and (owned/owned-fn-id? %) (get fns %) (nil? (get-in fns [% :org-id]))) (cond-> [owner command] preview? (conj preview model)))
          (not-any? #(some targets (:parent-ids %)) (vals fns))
          (not-any? (fn [r]
                      (or (targets (:resolver-fn-id r)) (targets (:type-override-fn-id r))
@@ -49,12 +77,11 @@
 
 
 (defn- compile-request
-  [{:keys [context trusted]} id compile-stored]
+  [{:keys [context trusted]} id compile-stored request]
   (let [parser? (= command id)
         args (if parser? [[:request]] [[:request] [:command :request]])
         result (if parser? dictionary [:union :null dictionary])
         returned (ids/fn-id "core.refinements" (if parser? :keyword-map :nullable-keyword-map))
-        request (get-in trusted [model :signature :args :request])
         partitions (when parser? (routes/partitions context id))
         {:keys [invoke analysis]} (compile-stored (cond-> context partitions (assoc ::routes/partitions partitions)) id trusted)
         signature (get-in analysis [:scopes [] :signature])
@@ -85,7 +112,24 @@
 (defn prepare
   "Do not split any subprogram entered by an enclosing binding or projection."
   [ctx owner trusted compile-stored]
-  (when (and (= owner route) (independent? ctx))
-    (some-> {:context ctx :trusted trusted}
-            (compile-request command compile-stored)
-            (compile-request preview compile-stored))))
+  (when (and (= owner route) (independent? ctx owner))
+    (let [request (get-in trusted [model :signature :args :request])]
+      (some-> {:context ctx :trusted trusted}
+              (compile-request command compile-stored request)
+              (compile-request preview compile-stored request)))))
+
+
+(defn prepare-fragment
+  "An editor fragment can start below the mounted route. Parser-only
+   fragments use the verified boot signature without exposing the preview
+   implementation to a graph which does not contain it."
+  [ctx owner trusted base-implementations compile-stored]
+  (when (and (not= owner route) (get-in ctx [:fns command]) (independent? ctx owner))
+    (let [preview? (contains? (:fns ctx) preview)
+          signature (get-in (meta base-implementations) [::owned/native-signatures model])
+          request (get-in signature [:args :request])]
+      (when (and (= model (:fn-id signature)) (map? request)
+                 (owned/owned-impl? model (get base-implementations (:name signature)))
+                 (or (not preview?) (= signature (get-in trusted [model :signature]))))
+        (when-let [parsed (compile-request {:context ctx :trusted trusted} command compile-stored request)]
+          (if preview? (compile-request parsed preview compile-stored request) parsed))))))

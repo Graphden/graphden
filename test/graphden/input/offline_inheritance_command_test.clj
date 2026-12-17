@@ -49,7 +49,7 @@
         edges (repeatedly 11 random-uuid)
         rows (map (fn [id target] {:id id :expression-kind "ref" :scope-path [] :ref-fn-id target}) edges targets)
         ctx {:bindings (zipmap edges rows) :fns (zipmap [route command preview model] (repeat {}))}
-        independent? #'program/independent?]
+        independent? (fn [view] (#'program/independent? view route))]
     (with-redefs [owned/owned-fn-id? (set (keys (:fns ctx)))]
       (is (independent? ctx))
       (doseq [path [:scope-path :projection-scope-path]]
@@ -79,3 +79,28 @@
     (is (not (valid? (assoc-in a [:scopes [] :bindings address :binding-id] (random-uuid)))))
     (is (not (valid? (assoc-in a [:public-input :root :fields 0 :address] address))))
     (is (not (valid? (update-in a [:public-input :root :fields] pop))))))
+
+
+(deftest standalone-parser-accepts-only-an-owned-independent-call
+  (let [owner (ids/fn-id "app.editor" :fragment)
+        command (ids/fn-id "app.editor" :_inheritance-intent-command)
+        label "_anon-0123456789abcdef"
+        inline (ids/fn-id "app.editor" (keyword label))
+        [module parent edge] (repeatedly 3 random-uuid)
+        row {:id parent :fn-id owner :expression-kind "ref" :scope-path [] :ref-fn-id inline}
+        ctx {:fns {owner {:namespace-id module} command {:namespace-id module}
+                   inline {:namespace-id module :name label}}
+             :bindings {parent row edge (assoc row :id edge :fn-id inline :ref-fn-id command)}}
+        independent? (fn [graph] (#'program/independent? graph owner))]
+    (with-redefs [owned/owned-fn-id? #{owner command}]
+      (is (independent? ctx))
+      (is (independent? (-> ctx (update :bindings dissoc parent) (assoc-in [:bindings edge :fn-id] owner))))
+      (doseq [changed [(update ctx :bindings dissoc parent)
+                       (assoc-in ctx [:bindings (random-uuid)] (assoc row :id (random-uuid)))
+                       (assoc-in ctx [:fns inline :name] "_anon-0123456789abcdee")
+                       (assoc-in ctx [:fns inline :org-id] (random-uuid))
+                       (assoc-in ctx [:fns owner :namespace-id] (random-uuid))
+                       (assoc-in ctx [:bindings parent :scope-path] [edge])
+                       (assoc-in ctx [:bindings parent :projection-scope-path] [edge])]]
+        (is (not (independent? changed))))
+      (is (nil? (program/prepare-fragment ctx owner {} {} (fn [& _] (throw (AssertionError. "Missing boot proof")))))))))

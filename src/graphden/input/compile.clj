@@ -203,7 +203,14 @@
         private-fields (cond-> (:private-fields references #{})
                          (:private-field prepared) (conj (:private-field prepared)))
         prepared (or references prepared)
-        compiled (compile-stored (cond-> (:context prepared) partitions (assoc ::route-scopes/partitions partitions))
-                                 owner (:trusted prepared))
+        compiled (try
+                   (compile-stored (cond-> (:context prepared) partitions (assoc ::route-scopes/partitions partitions))
+                                   owner (:trusted prepared))
+                   (catch clojure.lang.ExceptionInfo error
+                     (if-let [fragment (when (and (= :reference-analysis-budget (:code (ex-data error)))
+                                                  (identical? frozen (:context prepared)))
+                                         (inheritance-program/prepare-fragment frozen owner trusted base-implementations compile-stored))]
+                       (compile-stored (:context fragment) owner (:trusted fragment))
+                       (throw error))))
         leaked? (some #(private-fields (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes])))]
     (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))

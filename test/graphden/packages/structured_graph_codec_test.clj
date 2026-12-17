@@ -475,3 +475,31 @@
                               (assoc-in definitions [0 :installed :graph] "other")
                               (assoc-in definitions [0 :bind] {})]]
               (is (thrown? clojure.lang.ExceptionInfo (verify storage mutation))))))))))
+
+
+(deftest nested-values-and-references-keep-their-occurrence
+  (let [input (migration/input-type-record {:id source})
+        prefix (ids/slot-id source :prefix)
+        base (-> (graph)
+                 (assoc-in [:fn 1 :input-type-fn-id] (:id input))
+                 (update :fn conj input)
+                 (update :slot conj {:id prefix :name "prefix" :type-fn-id (ids/primitive-fn-id :text) :required true})
+                 (update :fn-slot conj (member (:id input) field 0) (member (:id input) prefix 1)))
+        route {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [prefix]}
+        body #(codec/checked-body (frozen (update base :input-binding conj %)) paths consumer)
+        literal (assoc route :expression-kind "value" :value-present true :value "")
+        reference (assoc route :expression-kind "ref" :value-present false :ref-fn-id root)
+        path [:value :prefix]]
+    (is (= [:value ""] (get-in (body literal) [:bind path])))
+    (is (= [:ref (keyword module-path "root")] (get-in (body reference) [:bind path])))
+    (is (= {:type :text} (get-in (body (assoc reference :type-override-fn-id (ids/primitive-fn-id :text)))
+                                 [:configure path])))
+    (let [hidden (random-uuid)
+          snapshot (-> (frozen (update base :input-binding conj literal))
+                       (assoc-in [:type-bodies hidden] [:secret :text])
+                       (assoc-in [:fields prefix :type-fn-id] hidden))]
+      (is (= :concealed-export-binding
+             (try (codec/checked-body snapshot paths consumer)
+                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))
+    (is (thrown? clojure.lang.ExceptionInfo (body (assoc literal :scope-path [source-binding]))))
+    (is (thrown? clojure.lang.ExceptionInfo (body (assoc reference :ref-fn-id (random-uuid)))))))

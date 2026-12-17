@@ -212,26 +212,76 @@
           (recur child (descriptor/resolve-contract ctx child) (conj edges (reference-edge ctx (peek edges) edge)) (conj prefix link)))))))
 
 
-(defn- projection
+(defn- check-disclosure!
+  "The graph's vault-path stripping applies only to legacy :args. No
+   resolver or hidden value may be serialized into a structured binding."
+  [frozen contract owned]
+  (let [protected? (fn [type] (or (types/contains-secret? type) (types/contains-hide-result-marker? type)))]
+    (when (or (some :resolver-fn-id owned)
+              (context/call-with-types frozen #(some (comp protected? :type) (tree-seq :fields :fields contract))))
+      (reject! :concealed-export-binding))))
+
+
+(def ^:private primitive-names
+  (into {} (map (fn [[k id]] [id k])) (ids/primitive-fn-ids)))
+
+
+(defn- binding-types
+  "Resolve type assertions from the frozen declaration only. A projection
+   must additionally match the physical identity of the source field."
+  [{:keys [contract fields fns] :as ctx} local]
+  (into {}
+        (keep (fn [{:keys [expression-kind projection-path target-path projection-scope-path]
+                    id :type-override-fn-id}]
+                (when id
+                  (when-not (and (nil? (get-in fns [id :input-type-fn-id]))
+                                 (or (contains? #{"ref" "value"} expression-kind)
+                                     (and (= "projection" expression-kind) (= [] projection-scope-path)
+                                          (= 1 (count projection-path) (count target-path))
+                                          (= id (:type-id (descriptor/node-at contract projection-path))
+                                             (get-in fields [(first projection-path) :type-fn-id])))))
+                    (reject! :unsupported-export-binding))
+                  (let [type (:type (descriptor/resolve-descriptor ctx id))]
+                    (when (context/call-with-types ctx #(or (types/contains-secret? type)
+                                                            (types/contains-hide-result-marker? type)))
+                      (reject! :concealed-export-binding)))
+                  [(field-path contract target-path)
+                   {:type (or (primitive-names id) (qualified-name ctx id)) :type-override-fn-id id}])))
+        local))
+
+
+(defn- scoped-route
   [{:keys [owner contract fns snapshot-id] :as ctx}
-   {:keys [expression-kind scope-path target-path projection-scope-path projection-path] :as row}]
-  (when-not (and (= "projection" expression-kind) (= [] projection-scope-path)
-                 (seq scope-path) (= 1 (count target-path) (count projection-path)))
+   {:keys [expression-kind scope-path target-path projection-scope-path projection-path ref-fn-id value] :as row}]
+  (when-not (and (seq scope-path) (= 1 (count target-path)))
     (reject! :unsupported-export-scope))
   (let [edges (reference-chain ctx scope-path)
         child (:target-fn-id (peek edges))
+        input (descriptor/resolve-contract ctx child)
         field (first target-path)
-        [leaf] (field-path (descriptor/resolve-contract ctx child) target-path)
+        [leaf] (field-path input target-path)
         [origin & others] (filter #(= field (ids/slot-id % leaf)) (inheritance/declaration-order ctx child))
         path (conj (mapv :name edges) leaf)
-        nested? (boolean (next edges))]
-    (when-not (and origin (empty? others)) (reject! :unsupported-export-scope))
-    [path {:public-path path :source-names (field-path contract projection-path)
-           :edges edges :field-owner origin :owner-parents (:parent-ids (fns owner))
-           :address [[owner scope-path] target-path] :snapshot-id snapshot-id
-           :expression {:kind :projection} :nested-reader? nested?
-           :row (assoc (binding-record row) :id (migration/derived-id :forwarded-field owner
-                                                                      (if nested? scope-path (first scope-path)) field))}]))
+        nested? (boolean (next edges))
+        expression (case expression-kind
+                     "ref" {:kind :ref :fn-id ref-fn-id}
+                     "value" {:kind :value :value value}
+                     "projection" (when (and (= [] projection-scope-path) (= 1 (count projection-path)))
+                                    {:kind :projection})
+                     nil)
+        projection? (= :projection (:kind expression))
+        id (if projection?
+             (migration/derived-id :forwarded-field owner (if nested? scope-path (first scope-path)) field)
+             (ids/binding-id owner field))
+        pin (when (= "ref" expression-kind)
+              (get (binding-types (assoc ctx :contract input) [row]) [leaf]))]
+    (when-not (and expression origin (empty? others)) (reject! :unsupported-export-scope))
+    (check-disclosure! ctx (descriptor/node-at input target-path) [row])
+    [path (cond-> {:public-path path :edges edges :field-owner origin :owner-parents (:parent-ids (fns owner))
+                   :address [[owner scope-path] target-path] :snapshot-id snapshot-id
+                   :expression expression :nested-reader? nested? :row (assoc (binding-record row) :id id)}
+            projection? (assoc :source-names (field-path contract projection-path))
+            pin (assoc :configuration (select-keys pin [:type]) :pin pin))]))
 
 
 (defn- context-for
@@ -271,11 +321,11 @@
         emitted (module/emit-module-v2 parsed options)
         actual (first (:definitions parsed))
         ;; Only the already verified physical occurrence can supply its
-        ;; archived UUID. The portable :project form carries no UUID.
+        ;; archived UUID. Portable expressions carry no binding UUID.
         address (juxt :scope-path :target-path)
         origins (into {} (map (juxt address :id)) owned)
         restore (fn [row]
-                  (if (and (seq (:scope-path row)) (= "projection" (:expression-kind row)))
+                  (if (seq (:scope-path row))
                     (assoc row :id (origins (address row)))
                     row))]
     (when-not (and (= (count origins) (count owned)) (migration/same-edn? source emitted))
@@ -283,44 +333,6 @@
     (verify-lists! uses actual)
     (same-bindings! owned (map restore (filter #(and (= :input-binding (:kind %))
                                                      (= (:fn-id context) (:fn-id %))) (:records parsed))))))
-
-
-(defn- check-disclosure!
-  "The graph's vault-path stripping applies only to legacy :args. No
-   resolver or hidden value may be serialized into a structured binding."
-  [frozen contract owned]
-  (let [protected? (fn [type] (or (types/contains-secret? type) (types/contains-hide-result-marker? type)))]
-    (when (or (some :resolver-fn-id owned)
-              (context/call-with-types frozen #(some (comp protected? :type) (tree-seq :fields :fields contract))))
-      (reject! :concealed-export-binding))))
-
-
-(def ^:private primitive-names
-  (into {} (map (fn [[k id]] [id k])) (ids/primitive-fn-ids)))
-
-
-(defn- binding-types
-  "Resolve type assertions from the frozen declaration only. A projection
-   must additionally match the physical identity of the source field."
-  [{:keys [contract fields fns] :as ctx} local]
-  (into {}
-        (keep (fn [{:keys [expression-kind projection-path target-path projection-scope-path]
-                    id :type-override-fn-id}]
-                (when id
-                  (when-not (and (nil? (get-in fns [id :input-type-fn-id]))
-                                 (or (contains? #{"ref" "value"} expression-kind)
-                                     (and (= "projection" expression-kind) (= [] projection-scope-path)
-                                          (= 1 (count projection-path) (count target-path))
-                                          (= id (:type-id (descriptor/node-at contract projection-path))
-                                             (get-in fields [(first projection-path) :type-fn-id])))))
-                    (reject! :unsupported-export-binding))
-                  (let [type (:type (descriptor/resolve-descriptor ctx id))]
-                    (when (context/call-with-types ctx #(or (types/contains-secret? type)
-                                                            (types/contains-hide-result-marker? type)))
-                      (reject! :concealed-export-binding)))
-                  [(field-path contract target-path)
-                   {:type (or (primitive-names id) (qualified-name ctx id)) :type-override-fn-id id}])))
-        local))
 
 
 (defn- recover-body
@@ -333,13 +345,13 @@
         uses (context/call-with-types frozen #(list-uses ctx owned))
         operands (into #{} (comp (mapcat :records) (filter #(= :input-binding (:kind %))) (map :id)) (vals uses))
         {local true scoped false} (group-by #(empty? (:scope-path %)) (remove (comp operands :id) owned))
-        routes (into {} (map (partial projection ctx)) scoped)
-        refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :ref-fn-id local))
+        routes (into {} (map (partial scoped-route ctx)) scoped)
+        refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :ref-fn-id (concat local scoped)))
         refs (into refs (mapcat :refs) (vals uses))
         bind (reduce (fn [result row]
                        (assoc-in result (field-path contract (:target-path row)) (local-value ctx row))) {} local)
         bind (reduce-kv (fn [result path usage] (assoc-in result (field-path contract path) (:form usage))) bind uses)
-        pins (binding-types ctx local)
+        pins (into (binding-types ctx local) (keep (fn [[path {:keys [pin]}]] (when pin [path pin]))) routes)
         types (into {} (map (juxt :type identity)) (vals pins))
         definition (cond-> (assoc (declaration ctx uses) :bind (scoped/emit-bindings bind routes refs))
                      (seq pins) (assoc :configure (update-vals pins #(select-keys % [:type]))))]

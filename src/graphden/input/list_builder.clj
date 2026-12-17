@@ -103,6 +103,21 @@
       :items (into [] (map-indexed (partial parse-item binding-id name->id owner inline-at contract)) items)})))
 
 
+(defn partial-fragment
+  "A verified list specialization can leave its second required item
+   for the caller. The template supplies the original edge identities."
+  [{:keys [owner-id target-id binding-id item-id]} form names]
+  (let [label (get-in form [1 :items 0 1])
+        target (get names label)]
+    (when-not (and (uuid? item-id) (keyword? label) (uuid? target)
+                   (migration/same-edn? form [:list-builder {:tail :append-only :items [[:ref label] [:input :item-1]]}]))
+      (reject! :list-fragment-mismatch))
+    (assoc (origin owner-id target-id binding-id)
+           :resolved-identity? true :tail :append-only
+           :items [{:id item-id :position 0 :kind :ref :fn-id target}
+                   {:position 1 :kind :input}])))
+
+
 (defn reference-expression
   "Verify a previously lowered occurrence before using its callable as the
    field expression. The caller may have supplied a different expression."
@@ -110,12 +125,14 @@
   ([trace form name->id inline-at] (reference-expression trace form name->id inline-at nil))
   ([trace form name->id inline-at contract]
    (let [fragment (peek (:fragments trace))]
-     (when-not (and fragment
-                    (or (not (contains? fragment :explicit-binding?))
-                        (and (true? (:explicit-binding? fragment))
-                             (= (:binding-id fragment) (ids/binding-id (:owner-id fragment) (:target-id fragment)))))
-                    (migration/same-edn? (dissoc fragment :owner-id :target-id :explicit-binding?)
-                                         (parse-fragment (:binding-id fragment) form name->id (:owner-id fragment) inline-at contract)))
+     (when-not (if-let [template (:template trace)]
+                 (migration/same-edn? fragment (partial-fragment template form name->id))
+                 (and fragment
+                      (or (not (contains? fragment :explicit-binding?))
+                          (and (true? (:explicit-binding? fragment))
+                               (= (:binding-id fragment) (ids/binding-id (:owner-id fragment) (:target-id fragment)))))
+                      (migration/same-edn? (dissoc fragment :owner-id :target-id :explicit-binding?)
+                                           (parse-fragment (:binding-id fragment) form name->id (:owner-id fragment) inline-at contract))))
        (reject! :list-fragment-mismatch))
      {:kind :ref :fn-id (:builder-id fragment)})))
 
@@ -133,6 +150,7 @@
                                           (if (= fn-id (:fn-id child)) (:inline-body child) (reject! :list-item-origin-mismatch))
                                           (or (get id->name fn-id) (reject! :unresolved-list-item-ref)))]
                              (cond-> [:ref target] (contains? item :type) (conj {:type (:type item)})))
+                      :input [:input (keyword (str "item-" position))]
                       :projection (positions/expression (or (get field-names source-id) (reject! :positional-list-field-mismatch)) item)
                       :value [:value value]
                       (reject! :invalid-list-item)))

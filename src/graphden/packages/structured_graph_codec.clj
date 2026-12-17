@@ -225,6 +225,54 @@
                   nominal-element? (= element-id (ids/fn-id "web.html" :hiccup-node)))))))
 
 
+(defn- copied-list
+  "The service index specializes an existing query. Verify the pinned
+   copy against the original constructor and its canonical first operand.
+   The second operand is supplied by the caller."
+  [{:keys [bindings fns] :as ctx} {:keys [owner-id target-id binding-id builder-id required]}]
+  (let [[_ label] (get (::generated-labels ctx) owner-id)
+        source (when label (some-> (re-matches #"_private-service-([0-9a-f-]{36})" (name label)) second parse-uuid))]
+    (when (and source (= owner-id (migration/derived-id :service-index-instance source))
+               (= required [true true]))
+      (let [link (ids/binding-id source target-id)
+            original (bindings link)
+            builder (:ref-fn-id original)
+            constraint (:constraint (fns builder))
+            item-id (ids/binding-list-item-id link 0)
+            item (bindings item-id)
+            copy-id (migration/derived-id :service-index-edge item-id)
+            copy (bindings copy-id)
+            port #(vector (ids/slot-id % :item-0))
+            expected (builder/origin owner-id target-id binding-id)]
+        (when (and (= binding-id (migration/derived-id :service-index-edge link))
+                   (= link (:id original)) (= item-id (:id item)) (= copy-id (:id copy))
+                   (= builder-id (:builder-id expected))
+                   (= builder (:builder-id (builder/origin source target-id)))
+                   (= [source [] [target-id] "ref"] ((juxt :fn-id :scope-path :target-path :expression-kind) original))
+                   (vector? constraint) (= 8 (count constraint)) (= (str link) (peek constraint))
+                   (= (assoc constraint 1 (str owner-id) 7 (str binding-id)) (:constraint (fns builder-id)))
+                   (= [builder [] (port builder) "ref"] ((juxt :fn-id :scope-path :target-path :expression-kind) item))
+                   (= (assoc (binding-record item) :id copy-id :fn-id builder-id :target-path (port builder-id))
+                      (when copy (binding-record copy))))
+          copy)))))
+
+
+(defn- partial-use
+  [ctx edge {:keys [owner-id target-id binding-id list-type return-id]} item]
+  (let [template {:owner-id owner-id :target-id target-id :binding-id binding-id :item-id (:id item) :ref-fn-id (:ref-fn-id item)}
+        label (qualified-name ctx (:ref-fn-id item))
+        form [:list-builder {:tail :append-only :items [[:ref label] [:input :item-1]]}]
+        fragment (builder/partial-fragment template form {label (:ref-fn-id item)})
+        field {:type list-type :type-id return-id}
+        records (vec (list-rows ctx edge))
+        order #(sort-by (juxt :kind :id) %)]
+    (when-not (and (= [] (:scope-path edge)) (= [target-id] (:target-path edge))
+                   (= owner-id (:owner ctx)) (= binding-id (:id edge)) (= (:builder-id fragment) (:ref-fn-id edge))
+                   (migration/same-edn? (order records) (order (lists/materialize-chain [fragment] field {}))))
+      (reject! :unsupported-export-list))
+    {:records records :template template :history [] :field field :form form :refs {(:ref-fn-id item) label}}))
+
+
 (defn- list-use
   [{:keys [owner contract fields] :as ctx} {:keys [id ref-fn-id] :as edge} origin]
   (let [{:keys [owner-id builder-id binding-id target-id return-id list-type nominal-element? element-id]} origin
@@ -276,7 +324,9 @@
           (if (or (empty? scope-path) (not= path target-path))
             (do
               (when (contains? uses path) (reject! :unsupported-export-list))
-              (assoc uses path (list-use ctx row origin)))
+              (assoc uses path (if-let [item (copied-list ctx origin)]
+                                 (partial-use ctx row origin item)
+                                 (list-use ctx row origin))))
             uses))
         uses))
     {} owned))
@@ -299,6 +349,19 @@
         (reject! :export-list-drift)))))
 
 
+(defn- copied-edge?
+  [{:keys [fns bindings] :as ctx} {:keys [from binding-id origin-fn-id target-fn-id]}]
+  (let [prefix (second (first from))
+        prior (peek prefix)
+        direct (receipt/parsed-origin ctx (:constraint (fns target-fn-id)))
+        parent (when prior (receipt/parsed-origin ctx (:constraint (fns origin-fn-id))))]
+    (or (and direct (= binding-id (:binding-id direct)) (= origin-fn-id (:owner-id direct))
+             (= (second from) [(:target-id direct)]) (some? (copied-list ctx direct)))
+        (and parent (= prior (:binding-id parent)) (= origin-fn-id (:ref-fn-id (bindings prior)))
+             (when-let [item (copied-list ctx parent)]
+               (= [binding-id target-fn-id (second from)] ((juxt :id :ref-fn-id :target-path) item)))))))
+
+
 (defn reference-edge
   "List operands keep the original item UUID. Only attach the item proof
    after checking the preceding constructor, its receipt and the position."
@@ -308,8 +371,8 @@
         position (when (and parent (re-matches #"item-[0-9]+" (name label)))
                    (parse-long (subs (name label) 5)))]
     (cond-> edge
-      (and fragment (= [target-fn-id origin-fn-id binding-id (second from)]
-                       [(:builder-id fragment) (:owner-id fragment) (:binding-id fragment) [(:target-id fragment)]]))
+      (and fragment (not (copied-list ctx fragment)) (= [target-fn-id origin-fn-id binding-id (second from)]
+                                                        [(:builder-id fragment) (:owner-id fragment) (:binding-id fragment) [(:target-id fragment)]]))
       (assoc :source-list-fragment (assoc fragment :scope-path [] :target-path (second from)))
       (and position (true? (get (:required parent) position))
            (= binding-id (ids/binding-list-item-id (:binding-id parent) position)))
@@ -336,14 +399,16 @@
         (let [origin [(:writer callback)]
               at (into origin prefix)
               local (some #(when (= link (:id %)) %) writers)
-              template (some #(when (= caller (:fn-id %)) %) writers)]
+              template (some #(when (not= link (:id %)) %) writers)
+              entries [(assoc local :origin-fn-id owner :origin-use-path origin)
+                       (assoc template :origin-fn-id (:fn-id template) :origin-use-path at)]
+              scope [(:caller callback) at]]
           (and (= owner (:fn-id local)) (= prefix (get-in ctx [:bindings link :scope-path]))
                template (not= link (:id template))
                (= [] (get-in ctx [:bindings (:id template) :scope-path]))
-               (= [link] (mapv :id (callback-map/with-query-readers
-                                     ctx [(:caller callback) at]
-                                     [(assoc local :origin-fn-id owner :origin-use-path origin)
-                                      (assoc template :origin-fn-id caller :origin-use-path at)]))))))))
+               (or (and (= caller (:fn-id template))
+                        (= [link] (mapv :id (callback-map/with-query-readers ctx scope entries))))
+                   (= [link] (mapv :id (callback-map/with-forwarding ctx scope entries)))))))))
 
 
 (defn- checked-step
@@ -494,8 +559,13 @@
   [{:keys [contract fields] :as ctx} source target id]
   (and (= 1 (count source) (count target))
        (some (fn [[input path]]
-               (= id (:type-id (descriptor/node-at input path))
-                  (get-in fields [(first path) :type-fn-id])))
+               (let [{:keys [type type-id]} (descriptor/node-at input path)]
+                 (and (= type-id (get-in fields [(first path) :type-fn-id]))
+                      (or (= id type-id)
+                          (and (= type-id (ids/primitive-fn-id :sequence))
+                               (vector? type) (= :set (first type))
+                               (nominal/structural-body? (get-in ctx [:fns id]))
+                               (= type (:type (descriptor/resolve-descriptor ctx id))))))))
              [[(or (::projection-root ctx) contract) source] [contract target]])))
 
 
@@ -644,7 +714,8 @@
      ;; its constructor receipt and positional item proof instead.
      ::scoped/installed-edge? (fn [{:keys [from binding-id origin-fn-id] :as edge}]
                                 (and (= edge (peek (reference-chain ctx (conj (second (first from)) binding-id))))
-                                     (or (continuation-item? ctx edge) (some? (qualified-name ctx origin-fn-id)))))
+                                     (or (continuation-item? ctx edge) (copied-edge? ctx edge)
+                                         (some? (qualified-name ctx origin-fn-id)))))
      ::scoped/snapshot-id snapshot-id
      ::scoped/installed-contract (fn [snapshot child path]
                                    (when-not (= snapshot snapshot-id) (reject! :export-binding-drift))
@@ -695,7 +766,10 @@
   (into {}
         (keep (fn [{:keys [expression-kind target-path id description projection-path projection-scope-path]}]
                 (when-not expression-kind
-                  (when-not (= 1 (count target-path)) (reject! :unsupported-export-binding))
+                  (when-not (or (= 1 (count target-path))
+                                (and (= 2 (count target-path)) (= [] projection-scope-path)
+                                     (= 1 (count projection-path)) (nil? description)))
+                    (reject! :unsupported-export-binding))
                   (let [path (field-path contract target-path)
                         spec (cond-> (get pins path {})
                                description (assoc :description description)
@@ -920,6 +994,7 @@
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
                        :type-name->id (into {} (mapcat ::domain-names) (vals pins))
                        :origin-ledger {:installed-defaults defaults
+                                       :list-templates (into {} (keep (fn [[[slot] usage]] (when-let [a (:template usage)] [slot a]))) uses)
                                        :list-target-origins (into {} (keep (fn [[[slot] usage]] (when-let [a (:archive usage)] [slot a]))) uses)}
                        ::module/public-origins labels :shared-order shared-order :reader-policy policy
                        :binding-descriptions descriptions :callback-input callback :alias-order aliases :alias-sources sources)

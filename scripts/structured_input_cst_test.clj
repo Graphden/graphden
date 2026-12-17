@@ -1373,5 +1373,15 @@
            (reason #(cst/preview-installed-module source [(assoc-in entry [:generated 0 :id] (random-uuid))]))))))
 
 
+(deftest installed-preview-applies-only-the-proved-parent-revision
+  (let [source (pr-str {:namespace "demo" :fns [{:name :child :parent :original :args {}}]})
+        entry {:definition ["demo" :child] :proposed {:namespace "demo" :name :child :input {} :bind {} :parent :demo/base}}
+        preview #(get-in (edn/read-string (:target-text (cst/preview-installed-module source [%]))) [:fns 0 :parent])]
+    (is (= :original (preview entry)))
+    (is (= :demo/base (preview (assoc entry :parent-revision [:original :demo/base]))))
+    (doseq [changed [[:other :demo/base] [:original :demo/other]]]
+      (is (= :parent-revision-drift (reason #(preview (assoc entry :parent-revision changed))))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

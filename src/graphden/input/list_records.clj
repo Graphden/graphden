@@ -69,17 +69,17 @@
 (defn- operand-rows
   [names input-id {:keys [owner-id builder-id]} use-path element-id {:keys [id position kind fn-id value source-id] :as item}]
   (let [[field membership] (field-rows input-id builder-id (str "item-" position) position element-id (not= :projection kind))
-        binding (rows/normalize
-                  (merge {:kind :input-binding :id id :fn-id builder-id :scope-path [] :target-path [(:id field)]}
-                         (case kind
-                           :projection (merge {:fn-id owner-id :scope-path use-path :expression-kind "projection" :value-present false
-                                               :projection-scope-path [] :projection-path [source-id]}
-                                              (positions/occurrence-policy item))
-                           :value {:expression-kind "value" :value-present true :value value}
-                           :ref (cond-> {:expression-kind "ref" :value-present false :ref-fn-id fn-id}
-                                  (:type item) (assoc :type-override-fn-id (reference-type-id names (:type item))))
-                           (reject! :invalid-list-item))))]
-    [field membership binding]))
+        binding (when-not (= :input kind) (rows/normalize
+                                            (merge {:kind :input-binding :id id :fn-id builder-id :scope-path [] :target-path [(:id field)]}
+                                                   (case kind
+                                                     :projection (merge {:fn-id owner-id :scope-path use-path :expression-kind "projection" :value-present false
+                                                                         :projection-scope-path [] :projection-path [source-id]}
+                                                                        (positions/occurrence-policy item))
+                                                     :value {:expression-kind "value" :value-present true :value value}
+                                                     :ref (cond-> {:expression-kind "ref" :value-present false :ref-fn-id fn-id}
+                                                            (:type item) (assoc :type-override-fn-id (reference-type-id names (:type item))))
+                                                     (reject! :invalid-list-item)))))]
+    (cond-> [field membership] binding (conj binding))))
 
 
 (defn materialize
@@ -90,7 +90,10 @@
   ([fragment field name->id] (materialize fragment field name->id [(:binding-id fragment)]))
   ([{:keys [builder-id tail-id items] :as fragment} field name->id use-path]
    (builder/link-fragments [fragment])
-   (builder/compiler-items fragment)
+   (if (and (:resolved-identity? fragment) (= [:ref :input] (mapv :kind items))
+            (= {:kind :input :position 1} (second items)) (= :append-only (:tail fragment)))
+     (builder/compiler-items (update fragment :items pop))
+     (builder/compiler-items fragment))
    (let [field (constructor-field (assoc field :id (:target-id fragment)) name->id)
          element-id (item-type-id field name->id)
          input (assoc (migration/input-type-record {:id builder-id}) :kind :fn)
@@ -299,7 +302,9 @@
   "Optional HTML inputs feed concat through a native adapter. Its argument
    keeps the projection and policy, under a deterministic child address."
   [records owner contract]
-  (let [ports (into #{} (keep (fn [{:keys [id name type required]}]
+  (let [concat-field (ids/slot-id (ids/fn-id "core.collections" :concat) :colls)
+        use-id (ids/binding-id owner concat-field)
+        ports (into #{} (keep (fn [{:keys [id name type required]}]
                                 (when (and (= :any type) (false? required)
                                            (= id (migration/derived-id :public-html-field (ids/slot-id owner name))))
                                   id))) (:fields contract))]
@@ -307,7 +312,7 @@
       records
       (into []
             (mapcat (fn [{:keys [id fn-id expression-kind projection-path scope-path] :as row}]
-                      (if (and (= owner fn-id) (= "projection" expression-kind) (= 1 (count scope-path))
+                      (if (and (= owner fn-id) (= "projection" expression-kind) (= [use-id] scope-path)
                                (= 1 (count projection-path)) (contains? ports (first projection-path)))
                         [(-> row (dissoc :projection-path :projection-scope-path)
                              (assoc :expression-kind "ref" :ref-fn-id concat-operand))
@@ -329,7 +334,7 @@
     (mapv #(if (= edge %) (assoc % :target-path [to]) %) records)))
 
 
-(defn parse-contribution
+(defn- ordinary-contribution
   "Read the current fragment against frozen list ancestry. Reconstruct the
    complete chain before exporting this contribution's own declarations."
   [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at declaration-records origin-ledger explicit-list-binding?]} field form]
@@ -356,6 +361,21 @@
       (assoc (recover-chain (mapv :owner-id fragments) original-target descriptor names records)
              :field descriptor
              :records (cond-> (expand-public-operands records fn-id contract) archive (retarget-edge fn-id (:binding-id origin) original-target target))))))
+
+
+(defn parse-contribution
+  "Rebuild a pinned partial constructor or a complete ordinary chain."
+  [{:keys [fn-id scope binding-id name->id origin-ledger] :as ctx} field form]
+  (if-let [template (get-in origin-ledger [:list-templates (:id field)])]
+    (let [fragment (builder/partial-fragment template form name->id)
+          field-type (select-keys field [:type :type-id])]
+      (when-not (and (= fn-id (:owner-id fragment)) (= (:id field) (:target-id fragment))
+                     (= (:binding-id fragment) (binding-id scope [(:id field)]))
+                     (= (:ref-fn-id template) (get-in fragment [:items 0 :fn-id])))
+        (reject! :list-binding-origin-mismatch))
+      (assoc (builder/link-fragments [fragment]) :fragments [fragment] :template template :field field-type
+             :records (materialize-chain [fragment] field-type name->id)))
+    (ordinary-contribution ctx field form)))
 
 
 (defn- use-records

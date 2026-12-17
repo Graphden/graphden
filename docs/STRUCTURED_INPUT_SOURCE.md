@@ -564,6 +564,12 @@ its prepared binding and item rows. It can emit this constructor expression:
 
 Items retain their original binding UUID and position-derived item UUID. Each
 single-parent contribution gets a separate builder and optional tail field.
+A migrated service query may end its two-item list with `[:input :item-1]`.
+The second operand remains required and the caller supplies it through a
+scoped binding. The reader accepts this form only with a verified copy of
+the original query and first operand. A missing value cannot stand in for
+the caller's binding.
+
 A descendant append binds its builder to the previous tail's use-site address.
 A closed contribution binds an empty vector to its own tail. Repeated refs keep
 their target UUIDs and run through the existing sequence item compiler, which

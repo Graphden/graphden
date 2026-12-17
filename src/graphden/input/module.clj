@@ -208,7 +208,7 @@
             installed (get-in origin-ledger [:installed-defaults id])]
         ;; A pinned snapshot can retain an earlier binding UUID and read
         ;; an open local input. Both addresses must match its exact row.
-        (when-not (and (= 1 (count path)) (not= path source) (nil? expression)
+        (when-not (and (or (= 1 (count path)) (and installed (= 2 (count path)))) (not= path source) (nil? expression)
                        (if installed
                          (and (= row installed) (= 1 (count source)))
                          (and (= id (ids/binding-id (first scope) (first path)))
@@ -399,12 +399,16 @@
             state (list-records/locate-contributions (input/bind-input (:contract ctx) {} (:scope ctx) expression)
                                                      (:scope ctx) builders)
             routes (scoped/parse-bindings (assoc ctx :authored-configurations (:configure source)) state bind)
+            local-path? (fn [path]
+                          (or (= 1 (count path))
+                              (and (= 2 (count path)) (get-in ctx [:field-annotations path :default])
+                                   (not (get-in ctx [:scoped-inputs path])))))
             local-configs (into {} (keep (fn [[path :as entry]]
-                                           (when (= 1 (count path)) (resolve-configuration ctx state entry))))
+                                           (when (local-path? path) (resolve-configuration ctx state entry))))
                                 (:configure source))
             configs (into local-configs
                           (keep (fn [[path spec]]
-                                  (when (< 1 (count path))
+                                  (when-not (local-path? path)
                                     (scoped/parse-annotation (assoc ctx :parsed-scoped-bindings routes) state path spec))))
                           (:configure source))
             by-path (into {} (map (juxt :target-path identity)) (vals local-configs))

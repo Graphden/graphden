@@ -1496,20 +1496,25 @@
   [source starts definitions module-ns proposals original]
   (let [label (:name original)
         loc (definitions label)
-        body (proposals [module-ns label])]
+        {body :proposed revision :parent-revision} (proposals [module-ns label])]
     (case (inventory/definition-kind original)
       (:single-parent :multiple-parent)
       (do
         (when-not (and (= label (:name body)) (= module-ns (:namespace body))
                        (map? (:input body)) (map? (:bind body)))
           (refuse :whole-module-proof-required {}))
+        (when (and revision (not (and (simple-keyword? label) (keyword? (:parent original))
+                                      (qualified-keyword? (:parent body))
+                                      (= revision [(:parent original) (:parent body)]))))
+          (refuse :parent-revision-drift {}))
         (let [params (:lambda-params body)
               changed? (and (contains? original :lambda-params) (not= (:lambda-params original) params))]
           (when (and changed? (not (and (= [] (:lambda-params original)) (vector? params)
                                         (seq params) (every? simple-keyword? params))))
             (refuse :lambda-parameter-drift {}))
-          {:target (merge (dissoc original :args) (select-keys body [:input :bind :configure :alias-order :alias-sources :shared-order :callback-input :public-names :reader-policy :lambda-params]))
+          {:target (merge (cond-> (dissoc original :args) revision (assoc :parent (:parent body))) (select-keys body [:input :bind :configure :alias-order :alias-sources :shared-order :callback-input :public-names :reader-policy :lambda-params]))
            :edits (cond-> (installed-input-edits source starts loc body)
+                    revision (conj (node-edit source starts (z/right (key-loc loc :parent)) (constantly (str (:parent body)))))
                     changed? (conj (node-edit source starts (z/right (key-loc loc :lambda-params))
                                               #(str (subs % 0 (dec (count %))) (str/join " " params) "]"))))}))
       :base-declaration (native-preview source starts loc module-ns original)
@@ -1550,13 +1555,13 @@
 
 (defn- preview-legacy-module
   "Splice only the input surface of a complete set of recovered compositions.
-   Keep the original declarations and parent spelling. This preview carries
+   Keep parent spelling unless the planner supplied a checked revision. This preview carries
    no source-equivalence verdict and cannot authorize publication."
   [source declarations approved]
   (let [{module-ns :namespace :keys [fns] :as module} (inventory/read-edn "<stock source>" source)
         _ (format/require-legacy! module "<stock source>")
         definitions (module-definitions source module-ns)
-        proposals (into {} (map (juxt :definition :proposed)) declarations)
+        proposals (into {} (map (juxt :definition identity)) declarations)
         starts (line-starts source)
         composed (filter #(or (:parent %) (:parents %)) fns)]
     (when-not (and (seq fns) (= (count composed) (count proposals) (count declarations))

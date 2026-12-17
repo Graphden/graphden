@@ -445,11 +445,13 @@
   (let [owner (random-uuid)
         field (migration/derived-id :public-html-field (ids/slot-id owner :head))
         contract {:fields [{:id field :name :head :type :any :required false}]}
-        edge (random-uuid)
+        edge (ids/binding-id owner (ids/slot-id (ids/fn-id "core.collections" :concat) :colls))
         item {:kind :input-binding :id (ids/binding-list-item-id edge 1) :fn-id owner
               :target-path [(random-uuid)] :scope-path [edge] :value-present false
               :expression-kind "projection" :projection-path [field] :projection-scope-path [] :required false}
         [ref child] (list-records/expand-public-operands [item] owner contract)]
+    (let [unrelated (assoc item :scope-path [(random-uuid)])]
+      (is (= [unrelated] (list-records/expand-public-operands [unrelated] owner contract))))
     (is (= (:id item) (:id ref)))
     (is (= list-records/concat-operand (:ref-fn-id ref)))
     (is (= [edge (:id item)] (:scope-path child)))
@@ -466,3 +468,25 @@
     (is (= fragments (:fragments (list-records/recover-chain (mapv :owner-id fragments) (:target-id (first fragments)) field names records))))
     (doseq [changed [{} {:demo/value-type (random-uuid)}]]
       (is (= :unsupported-list-reference-type (reason #(list-records/materialize-chain fragments field changed)))))))
+
+
+(deftest pinned-partial-constructor-keeps-the-second-operand-free
+  (let [[owner target edge item callee other] (repeatedly 6 random-uuid)
+        field {:id target :type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        template {:owner-id owner :target-id target :binding-id edge :item-id item :ref-fn-id callee}
+        names {:callee callee :other other}
+        context {:fn-id owner :scope [owner []] :name->id names :binding-id (constantly edge)
+                 :origin-ledger {:list-templates {target template}}}
+        form [:list-builder {:tail :append-only :items [[:ref :callee] [:input :item-1]]}]
+        read-form #(list-records/parse-contribution % field %2)
+        parsed (read-form context form)
+        fragment (peek (:fragments parsed))
+        records (:records parsed)]
+    (is (= form (builder/emit-fragment fragment {callee :callee} {})))
+    (is (= {:kind :ref :fn-id (:builder-id fragment)} (builder/reference-expression parsed form names)))
+    (is (= #{edge item} (into #{} (keep #(when (= :input-binding (:kind %)) (:id %))) records)))
+    (is (some #(and (= :slot (:kind %)) (= "item-1" (:name %)) (:required %)) records))
+    (is (= :list-fragment-mismatch (reason #(read-form context (assoc-in form [1 :items 1] [:value nil])))))
+    (is (= :list-binding-origin-mismatch (reason #(read-form context (assoc-in form [1 :items 0] [:ref :other])))))
+    (is (= :list-binding-origin-mismatch (reason #(read-form (assoc context :binding-id (constantly other)) form))))
+    (is (thrown? clojure.lang.ExceptionInfo (read-form (dissoc context :origin-ledger) form)))))

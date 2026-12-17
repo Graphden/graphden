@@ -79,6 +79,17 @@
       (assoc group :rows result :lifted-ids (vec (sort seen))))))
 
 
+(defn- parent-revision
+  "The verified service migration specializes the version query one
+   level above its original parent. Keep other parent spellings intact."
+  [installed id source body]
+  (when (and (= id (ids/fn-id "app.execution" :_list-services-fn-rows))
+             (= [(ids/fn-id "storage.versioned" :resolve-fn-rows)] (get-in installed [:functions id :parent-ids]))
+             (#{:resolve-fn-rows :storage.versioned/resolve-fn-rows} (:parent source))
+             (= :storage.versioned/resolve-versioned-rows (:parent body)))
+    [(:parent source) (:parent body)]))
+
+
 (defn- proposal
   [installed paths read-body {:keys [source rows lifted-ids]}]
   (let [qualified [(:namespace source) (:name source)]
@@ -89,8 +100,11 @@
             owners (keys (:functions authored))]
         (if (and (contains? (:functions authored) id)
                  (every? #(migration/same-edn? (declaration authored nil %) (declaration installed paths %)) owners))
-          (cond-> (assoc entry :proposed (read-body id))
-            (seq lifted-ids) (assoc :generated (mapv (fn [child] {:id child :body (read-body child)}) lifted-ids)))
+          (let [body (read-body id)
+                revision (parent-revision installed id source body)]
+            (cond-> (assoc entry :proposed body)
+              revision (assoc :parent-revision revision)
+              (seq lifted-ids) (assoc :generated (mapv (fn [child] {:id child :body (read-body child)}) lifted-ids))))
           (assoc entry :code :original-declaration-drift)))
       (catch clojure.lang.ExceptionInfo e
         (assoc entry :code (or (:code (ex-data e)) :unsupported-installed-body))))))

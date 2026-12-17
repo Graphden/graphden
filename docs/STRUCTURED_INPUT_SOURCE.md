@@ -5,6 +5,19 @@ still uses the existing format; no command below rewrites installed graphs.
 Source verification covers authored declarations and bindings in the
 supported subset.
 
+## Preventing source regressions
+
+The JVM suite runs `graphden.packages.input-source-guard-test` over the
+first-party package files and the checked-in examples. Each entry in
+`tools/legacy-input-modules.edn` records a remaining module's declaration
+count and a digest over its namespace, names and top-level argument keys.
+Convert complete modules and remove their entries in the same commit.
+A new unversioned module, a renamed legacy declaration or a return to
+`:args` on a structured declaration fails the check. Literal contents and
+descriptions can change independently. This inventory measures source
+conversion only. It does not certify execution, anonymous bodies or
+migration of a database.
+
 ## Read-only corpus report
 
 Provide every source repository explicitly, including declared package

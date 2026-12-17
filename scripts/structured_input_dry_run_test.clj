@@ -277,6 +277,26 @@
         (is (empty? (codes report)))))))
 
 
+(deftest structured-native-dependencies-stage-without-rewriting
+  (with-repository
+    (fn [root roots]
+      (let [path "resources/packages/example/native/fns.edn"
+            source {:input-format 2 :namespace "example"
+                    :fns [{:name :id :input {:x {:type :text :required false :default "fallback"}} :return-type :text}]}]
+        (package! root "example" [] [["native" "example" []]
+                                     ["client" "example" [{:name :bound :parent :id :args {:x "ok"}}]]])
+        (write! root path source)
+        (let [run (dry/migration-artifact roots (inventory/inventory roots))
+              patch (:patch (first (filter #(= path (:path %)) (:modules run))))
+              output (str (fs/path root "staged"))]
+          (is (= {:supported 2 :blocked 0} (get-in run [:report :counts])))
+          (is (= [:verified :verified] (mapv :status (:modules run))))
+          (is (= [] (:edits patch)))
+          (is (= (:original-sha256 patch) (:target-sha256 patch)))
+          (stage/stage! run "fixture" root output)
+          (is (= (slurp (str (fs/path root path))) (slurp (str (fs/path output path))))))))))
+
+
 (deftest migration-artifact-emits-only-complete-module-replacements
   (with-repository
     (fn [root roots]

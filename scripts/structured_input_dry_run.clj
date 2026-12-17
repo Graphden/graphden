@@ -8,6 +8,7 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.input.native-declaration :as native]
     [graphden.input.source :as source]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
@@ -75,7 +76,7 @@
         listed (mapv #(str (fs/path directory % "fns.edn")) (:modules metadata))
         paths (vec (distinct (concat (filter #(contains? checksums %) listed) (:unlisted package))))
         modules (mapv (fn [path]
-                        (let [module (checked-source root path (get checksums path))]
+                        (let [module (native/migration-source (checked-source root path (get checksums path)))]
                           {:path path
                            :definitions (mapv (partial native-binding-origin origins (:label repository) path (:namespace module))
                                               (:fns module))})) paths)

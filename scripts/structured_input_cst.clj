@@ -9,6 +9,7 @@
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
+    [graphden.input.native-declaration :as native]
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.source :as semantic-source]
     [graphden.input.source-annotations :as annotations]
@@ -1406,21 +1407,27 @@
   [source entries verify]
   (let [module (inventory/read-edn "<CST source>" source)
         module-ns (:namespace module)
-        _ (format/require-legacy! module "<CST source>")
-        ordered (verified-entries (:fns module) entries)
+        native? (native/module? module)
+        original (native/migration-source module)
+        _ (format/require-legacy! original "<CST source>")
+        ordered (verified-entries (:fns original) entries)
         definitions (module-definitions source module-ns)
         starts (line-starts source)
-        edits (into [(module-header-edit source starts module)]
-                    (map #(operation-edit source starts definitions %))
-                    (mapcat entry-operations ordered))
+        edits (when-not native?
+                (into [(module-header-edit source starts module)]
+                      (map #(operation-edit source starts definitions %))
+                      (mapcat entry-operations ordered)))
         result (patch source module-ns edits)
         target (inventory/read-edn "<CST target>" (:target-text result))
         replay (mapv (fn [entry proposed]
-                       (assoc entry :proposed (merge (select-keys (:proposed entry) [:namespace :source-file]) proposed)))
+                       (let [form (if native?
+                                    (assoc proposed :input (native/abi-fields proposed))
+                                    proposed)]
+                         (assoc entry :proposed (merge (select-keys (:proposed entry) [:namespace :source-file]) form))))
                      ordered (:fns target))
         verified (verify replay)]
     (format/require-v2! target)
-    (verified-entries (:fns module) verified)
+    (verified-entries (:fns original) verified)
     result))
 
 

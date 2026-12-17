@@ -50,6 +50,7 @@
     [clojure.tools.reader :as treader]
     [clojure.tools.reader.reader-types :as treader-types]
     [graphden.input.format :as input-format]
+    [graphden.input.native-declaration :as native]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.implementation :as impl]
     [graphden.packages.loaded :as loaded]
@@ -211,35 +212,6 @@
                      :problems (vec problems)}))))
 
 
-(defn- native-field?
-  [[key field]]
-  (and (simple-keyword? key)
-       (or (simple-keyword? field)
-           (and (map? field) (some? (:type field))
-                (every? #{:type :description :required :default} (keys field))
-                (boolean? (get field :required true))
-                (or (not (contains? field :default)) (false? (:required field)))))))
-
-
-(defn- native-module?
-  "Only declarations backed by a colocated implementation file can take
-   this path. Delegated primitives still need their own pinned admission."
-  [module package-name module-name]
-  (and (= 2 (:input-format module))
-       (string? (:namespace module))
-       (every? #{:input-format :namespace :description :fns} (keys module))
-       (vector? (:fns module)) (seq (:fns module))
-       (= (count (:fns module)) (count (set (map :name (:fns module)))))
-       (every? (fn [d]
-                 (and (simple-keyword? (:name d))
-                      (every? #{:name :description :input :return-type :tags :effects :branch-local?} (keys d))
-                      (:return-type d)
-                      (map? (:input d))
-                      (every? native-field? (:input d))))
-               (:fns module))
-       (io/resource (str "packages/" package-name "/" module-name "/impls.clj"))))
-
-
 (defn- load-module-fns
   "Loads fns.edn for a module. Expected shape:
 
@@ -257,7 +229,8 @@
   (let [path (str "packages/" package-name "/" module-name "/fns.edn")]
     (if-let [raw (read-resource-edn-with-meta path)]
       (do
-        (when-not (native-module? raw package-name module-name)
+        (when-not (and (native/module? raw)
+                       (io/resource (str "packages/" package-name "/" module-name "/impls.clj")))
           (input-format/require-legacy! raw path))
         {:ns-path (:namespace raw)
          :ns-description (:description raw)
@@ -377,19 +350,6 @@
     {:impl impl-entry}))
 
 
-(defn- native-arguments
-  "The native implementation ABI reads its optional fallback under :value.
-   Preserve explicit nil and false. Structured storage owns the input fields."
-  [definition]
-  (if-let [fields (:input definition)]
-    (normalize-args
-      (update-vals fields (fn [field]
-                            (if (and (map? field) (contains? field :default))
-                              (assoc (dissoc field :default) :value (:default field))
-                              field))))
-    (normalize-args (:args definition))))
-
-
 (defn- fn-def->base-fn-def
   "Converts a fns.edn entry + impl entry to registry format.
 
@@ -414,7 +374,7 @@
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
                 taint-propagate? lazy-seq-args compile-time-value? materialized-result?]}
         (impl-entry->parts impl-entry)]
-    (cond-> {:args (native-arguments fn-def)
+    (cond-> {:args (normalize-args (native/abi-fields fn-def))
              :return-type (:return-type fn-def)
              :impl impl}
       (:description fn-def) (assoc :description (:description fn-def))

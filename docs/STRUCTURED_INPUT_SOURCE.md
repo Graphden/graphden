@@ -482,6 +482,13 @@ are rejected on this path. Delegation to another implementation still
 requires a pinned module. The installed graph supplies the typed input
 identities on a pinned boot.
 
+For a migration that includes both structured native modules and old
+dependents, the offline planner derives the original implementation fields
+from the declared inputs. It checks each definition again in the dependency
+context. A verified native module is staged with zero edits and identical
+source and target digests. The old dependents still need individual proofs.
+This offline step does not evaluate implementation files.
+
 ## Offline version 2 module reader
 
 `graphden.input.module/parse-module-v2` accepts a module map and

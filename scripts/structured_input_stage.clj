@@ -4,6 +4,7 @@
   (:require
     [babashka.fs :as fs]
     [graphden.input.migration :as migration]
+    [graphden.input.native-declaration :as native]
     [graphden.packages.records.ids :as ids]
     [structured-input-cst :as cst]
     [structured-input-inventory :as inventory])
@@ -40,7 +41,11 @@
         {:keys [status text]} (cst/apply-text patch original)
         source (inventory/read-edn path original)
         target (inventory/read-edn path text)]
-    (when-not (and (= :applied status) (= 2 (:input-format target))
+    (when-not (and (or (= :applied status)
+                       (and (= :already-applied status) (empty? (:edits patch))
+                            (= (:original-sha256 patch) (:target-sha256 patch))
+                            (native/module? source)))
+                   (= 2 (:input-format target))
                    (= (:namespace patch) (:namespace source) (:namespace target))
                    (= (mapv :name (:fns source)) (mapv :name (:fns target))))
       (refuse :module-has-no-upgrade-proof))

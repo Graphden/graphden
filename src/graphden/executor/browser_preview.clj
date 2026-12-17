@@ -19,8 +19,8 @@
     (throw (ex-info "Valid browser entry identities are required"
                     {:type :browser-plan/unsupported :reason :invalid-entries})))
   (let [policy (snapshot/capture-context-policy ctx)]
-    (source/with-snapshot
-      (:storage ctx)
+    (source/with-context-snapshot
+      ctx (:storage ctx)
       (fn [storage authorize!]
         (let [graph (source/collect-closure storage (vals entries) authorize!)
               captured {:graph graph :namespaces (source/collect-namespaces storage graph)}]

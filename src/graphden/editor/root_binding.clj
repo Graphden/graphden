@@ -43,10 +43,9 @@
     handler))
 
 
-(defn capture!
+(defn- capture-slots
   "Read and validate both exact handler bindings in the current snapshot."
   [storage]
-  (owned-handler storage)
   ;; The bounded query charges all handler identities before filtering by slot.
   (let [bindings (binding-read/owner-bindings storage handler-id)
         roots (binding-read/exact-slot bindings root-slot-id)
@@ -59,21 +58,36 @@
      :selector-row (first selectors)}))
 
 
-(defn capture-structured!
+(defn- capture-input
   "Read the editor's identity edges from the caller's authorized V2 snapshot."
-  [storage authorize!]
-  (let [handler (owned-handler storage)
-        bindings (view/owner-bindings storage handler-id authorize!)
+  [storage authorize! handler]
+  (let [bindings (view/owner-bindings storage handler-id authorize!)
         root-rows (filterv #(= [root-slot-id] (:target-path %)) bindings)
         selector-rows (filterv #(= [selector-slot-id] (:target-path %)) bindings)
         [root] root-rows
         [bound-selector] selector-rows]
-    (when-not (and (= [carrier-id] (:parent-ids handler))
+    (when-not (and (uuid? (:input-type-fn-id handler)) (= [carrier-id] (:parent-ids handler))
                    (static-ref? root-rows nil)
                    (static-ref? selector-rows resolution/root-resolver-id)
                    (every? #(= ["ref" []] ((juxt :expression-kind :scope-path) %)) [root bound-selector]))
       (reject! :root-binding))
     {:root (:ref-fn-id root) :root-row root :selector-row bound-selector}))
+
+
+(defn capture-structured!
+  "Read the authorized V2 bindings used by the installed editor route."
+  [storage authorize!]
+  (capture-input storage authorize! (owned-handler storage)))
+
+
+(defn capture!
+  "Select the handler's declared representation before reading its edges.
+   An invalid structured binding cannot fall back to an archived row."
+  [storage authorize!]
+  (let [handler (owned-handler storage)]
+    (if (some? (:input-type-fn-id handler))
+      (capture-input storage authorize! handler)
+      (capture-slots storage))))
 
 
 (defn http-execution-view

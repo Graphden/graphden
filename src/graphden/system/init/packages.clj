@@ -85,7 +85,11 @@
         (update :base-fns installed-inputs catalog)
         (update :base-fns vary-meta assoc ::route-scopes/fragments
                 (route-scopes/installed-fragments (:structured-graph packages)))
-        (assoc :stock-catalog catalog))))
+        (assoc :stock-catalog (vary-meta catalog assoc :graphden.input.stock-source/browser-inputs
+                                         (into {} (keep (fn [[id signature]]
+                                                          (when-let [proof (:browser-input signature)]
+                                                            [id proof])))
+                                               (:structured-signatures packages)))))))
 
 
 (defmethod ig/init-key :exec/base-fns

@@ -53,8 +53,8 @@
    (try
      (let [policy (snapshot/capture-context-policy ctx)
            epoch (context/invalidation-epoch ctx)]
-       (source/with-snapshot
-         (:storage ctx)
+       (source/with-context-snapshot
+         ctx (:storage ctx)
          (fn [storage authorize!]
            (server/call-with-root-export
              ctx storage authorize! policy request

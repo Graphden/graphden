@@ -41,6 +41,22 @@ installation. For example, a receipt without mathx cannot authorize a boot
 with the default mathx manifest. Additional primitive modules require their
 own input admissions and a matching combined installation receipt.
 
+### Browser source for a pinned installation
+
+The offline compiler records the authored field UUIDs and the exact structural
+digest for each checked composition in its signature. The digest covers the
+installed function and its browser expressions, including ordered arguments.
+Regenerate the layout before using the editor with a package release built
+before this index was introduced.
+
+Browser requests read V2 owners, input descriptors, constructors and operands
+from the same authorized snapshot. They compare those rows with the approved
+installation, resolve list order by item identity and verify the resulting
+browser expressions against the pinned digest. Source authorization,
+the isolated type check and the original confidentiality policy still apply.
+The runtime registry stores the inferred types separately from this index.
+An absent digest or a changed expression prevents export.
+
 ### Public input names in staged packages
 
 A staged definition may expose a field from a referenced function at its

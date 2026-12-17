@@ -1,0 +1,36 @@
+(ns graphden.editor.root-binding-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.editor.config-resolution :as resolution]
+    [graphden.editor.root-binding :as binding]
+    [graphden.input.read-view :as view]
+    [graphden.packages.owned :as owned]
+    [graphden.packages.records.ids :as ids]
+    [graphden.storage.binding-read :as archived]
+    [graphden.storage.protocol.core :as sp]))
+
+
+(deftest structured-editor-binds-authorized-handler-edges-only
+  (let [handler (ids/fn-id "app.editor" :_editor-handler)
+        carrier (ids/fn-id "app.editor" :client-handler)
+        owner {:id handler :parent-ids [carrier] :input-type-fn-id (random-uuid)}
+        db (reify sp/StorageCRUD
+             (read-entity [_ _ id] (when (= id handler) owner)))
+        edge (fn [field target]
+               {:id (random-uuid) :fn-id handler :expression-kind "ref" :scope-path []
+                :target-path [(ids/slot-id carrier field)] :ref-fn-id target})
+        root (edge :root resolution/default-root-id)
+        selector-edge (edge :root-selector resolution/root-resolver-id)
+        rows (atom [root selector-edge])
+        authorize! (fn [_] nil)]
+    (with-redefs [owned/owned-fn-id? #{handler}
+                  archived/owner-bindings (fn [& _] (throw (AssertionError. "Unexpected archive read")))
+                  view/owner-bindings (fn [storage id guard]
+                                        (is (= [db handler authorize!] [storage id guard]))
+                                        @rows)]
+      (is (= {:root resolution/default-root-id :root-row root :selector-row selector-edge}
+             (binding/capture! db authorize!)))
+      (doseq [changed [[root] [root selector-edge selector-edge] [(assoc root :scope-path [(random-uuid)]) selector-edge]
+                       [root (assoc selector-edge :ref-fn-id (random-uuid))]]]
+        (reset! rows changed)
+        (is (thrown? clojure.lang.ExceptionInfo (binding/capture! db authorize!)))))))

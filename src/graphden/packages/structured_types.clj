@@ -25,6 +25,15 @@
   (assoc (select-keys entry signature-keys) :input-types (:args entry)))
 
 
+(defn- valid-browser-input?
+  [entry]
+  (let [{:keys [fields fingerprint] :as proof} (:browser-input entry)]
+    (or (not (contains? entry :browser-input))
+        (and (map? proof) (= #{:fields :fingerprint} (set (keys proof)))
+             (vector? fields) (every? uuid? fields) (= (count fields) (count (set fields)))
+             (string? fingerprint) (re-matches #"[0-9a-f]{64}" fingerprint)))))
+
+
 (defn verify!
   "Require all authored names, including type declarations. Extra signatures
    must belong to physical functions of the same approved graph."
@@ -34,12 +43,12 @@
         authored (into required (keep (fn [[id row]]
                                         (when (and (seq (:parent-ids row)) (not (contains? generated id))) id)))
                        (:fns graph))
-        allowed (conj (set signature-keys) :input-types)]
+        allowed (conj (set signature-keys) :input-types :browser-input)]
     (when-not (and (map? signatures)
                    (= (count required) (count definitions))
                    (= authored (set (keys signatures)))
                    (every? (fn [[id {label :name ns-name :namespace :keys [effects input-types] :as entry}]]
-                             (and (map? entry) (every? allowed (keys entry))
+                             (and (map? entry) (every? allowed (keys entry)) (valid-browser-input? entry)
                                   (simple-keyword? label) (string? ns-name)
                                   (= id (ids/fn-id ns-name label))
                                   (= (name label) (get-in graph [:fns id :name]))

@@ -1373,7 +1373,7 @@
   (structured-types/verify! structured-graph (remove primitive/literal-descendant? fn-defs) structured-signatures)
   (doseq [[id {:keys [input-types] label :name :as signature}] structured-signatures]
     (registry-core/record-rich-types-raw!
-      id label (assoc (dissoc signature :input-types) :args input-types))))
+      id label (assoc (dissoc signature :input-types :browser-input) :args input-types))))
 
 
 (defn check-offline-compositions!

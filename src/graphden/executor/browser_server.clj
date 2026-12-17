@@ -174,7 +174,10 @@
 
 (defn- capture-root-anchor
   [ctx storage authorize! policy]
-  (let [{handler-root :root :keys [root-row selector-row]} (root-binding/capture! storage)
+  (let [{handler-root :root :keys [root-row selector-row]}
+        (if (:stock-source ctx)
+          (root-binding/capture-structured! storage authorize!)
+          (root-binding/capture! storage authorize!))
         choice (if-let [hint (some-> (:graph-cache ctx) deref)]
                  (resolution/root-choice storage authorize! policy hint)
                  (resolution/root-choice storage authorize! policy))
@@ -384,8 +387,8 @@
   (current-auth! ctx request (:scope issued))
   (execute-guard! ctx (:target issued))
   (let [policy (snapshot/capture-context-policy ctx)]
-    (source/with-snapshot
-      (:storage ctx)
+    (source/with-context-snapshot
+      ctx (:storage ctx)
       (fn [storage authorize!]
         (components/assert-current-policy! storage)
         (let [captured (current-call! ctx storage authorize! policy issued)
@@ -424,8 +427,8 @@
         (execute-guard! ctx (:target issued))
         ;; A new transaction and a newly resolved auth subject are essential:
         ;; the worker snapshot cannot observe a grant, role or source revocation.
-        (source/with-snapshot
-          (:storage ctx)
+        (source/with-context-snapshot
+          ctx (:storage ctx)
           (fn [storage authorize!]
             (components/assert-current-policy! storage)
             (current-call! ctx storage authorize! (snapshot/capture-context-policy ctx) issued)))))

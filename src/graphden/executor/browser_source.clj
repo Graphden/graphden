@@ -4,6 +4,7 @@
   (:require
     [clojure.set :as set]
     [graphden.executor.browser-contracts :as contracts]
+    [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-source-frontier :as frontier]
     [graphden.executor.browser-source-prefetch :as prefetch]
     [graphden.executor.capabilities :as capabilities]
@@ -198,6 +199,25 @@
     (when-not (= slot-ids (set (map :id slots))) (reject! :source-slot-missing))))
 
 
+(def ^:dynamic *installed-inputs* nil)
+
+
+(defn- expressions
+  [storage ids budget fns authorize!]
+  (if *installed-inputs*
+    (browser-input/collect *installed-inputs* fns authorize!
+                           (fn [entity row-ids]
+                             (let [rows (vec (read-rows storage entity row-ids))]
+                               (when (> (swap! budget + (count rows)) max-rows) (reject! :source-row-limit))
+                               (when (= :fn entity) (prepare-authorizations! authorize! rows))
+                               rows))
+                           #(query-rows storage %1 {:fn-id (vec %2)} budget))
+    (let [[fn-slots bindings] (owner-rows storage ids budget)]
+      [fn-slots bindings (if (seq bindings)
+                           (limited-query storage :binding-list-item {:binding-id (mapv :id bindings)} budget)
+                           [])])))
+
+
 (defn- collect-source
   "Collect only requested roots and their source/type dependencies. `authorize!`
    receives each fn row BEFORE any of its binding/item values are loaded.
@@ -249,11 +269,7 @@
           (when-not prepared (prepare-authorizations! authorize! fns))
           (let [authorizations (or (:authorizations prepared)
                                    (into {} (map (fn [row] [(:id row) (authorize! row)])) fns))
-                [fn-slots bindings] (owner-rows storage ids budget)
-                items (if (seq bindings)
-                        (limited-query storage :binding-list-item
-                                       {:binding-id (mapv :id bindings)} budget)
-                        [])
+                [fn-slots bindings items] (expressions storage ids budget fns authorize!)
                 slot-ids (set (map :slot-id fn-slots))
                 slots (if (seq slot-ids) (vec (read-rows storage :slot slot-ids)) [])
                 seen (into seen ids)
@@ -309,10 +325,7 @@
           (when-not (= (set batch) (set (map :id fns))) (reject! :source-missing))
           (prepare-authorizations! authorize! fns)
           (let [authorizations (into {} (map (fn [row] [(:id row) (authorize! row)])) fns)
-                [fn-slots bindings] (owner-rows storage batch budget)
-                items (if (seq bindings)
-                        (limited-query storage :binding-list-item {:binding-id (mapv :id bindings)} budget)
-                        [])
+                [fn-slots bindings items] (expressions storage batch budget fns authorize!)
                 slot-ids (set (map :slot-id fn-slots))
                 slots (vec (read-rows storage :slot slot-ids))]
             (validate-owned-source! {:fns fns :slots slots :fn-slots fn-slots :bindings bindings}
@@ -365,7 +378,9 @@
   ([storage roots authorize!]
    (collect-source storage roots authorize! false false))
   ([storage roots authorize! graph-hint]
-   (collect-hinted-closure storage roots authorize! graph-hint)))
+   (if *installed-inputs*
+     (browser-input/check! *installed-inputs* (collect-source storage roots authorize! false false))
+     (collect-hinted-closure storage roots authorize! graph-hint))))
 
 
 (defn- call-with-identity-hints
@@ -516,10 +531,12 @@
   "Read exact server-owned witness IDs without following dependencies. Hits
    repeat owner metadata, ACL and source-contract checks in the new snapshot."
   [storage ids authorize!]
-  (dissoc (manifest/capture storage :nodes ids authorize!
-                            #(assoc (capture-node-rows storage ids authorize!) :identity-target-ids #{})
-                            #(validate-retained-source! storage authorize! % :nodes))
-          :identity-target-ids))
+  (if *installed-inputs*
+    (browser-input/check! *installed-inputs* (capture-node-rows storage ids authorize!))
+    (dissoc (manifest/capture storage :nodes ids authorize!
+                              #(assoc (capture-node-rows storage ids authorize!) :identity-target-ids #{})
+                              #(validate-retained-source! storage authorize! % :nodes))
+            :identity-target-ids)))
 
 
 (defn collect-server-closure
@@ -530,9 +547,10 @@
   (dissoc
     (manifest/capture
       storage :server [target] authorize!
-      #(assoc (if graph-hint
-                (collect-identity-hinted-closure storage [target] (constantly nil) graph-hint)
-                (collect-source storage [target] (constantly nil) false false))
+      #(assoc (cond
+                *installed-inputs* (collect-closure storage [target] (constantly nil) nil)
+                graph-hint (collect-identity-hinted-closure storage [target] (constantly nil) graph-hint)
+                :else (collect-source storage [target] (constantly nil) false false))
               :identity-target-ids #{})
       (fn [graph]
         (let [graph (fresh-retained-source storage authorize! graph)
@@ -559,15 +577,19 @@
    requires fresh metadata, namespace/ACL and contract checks on every hit.
    Hints and optional projection run only when ordinary collection is needed."
   ([storage roots authorize!]
-   (capture-client-source storage roots authorize!
-                          #(collect-source storage roots authorize! false true)))
+   (if *installed-inputs*
+     (browser-input/check! *installed-inputs* (collect-source storage roots authorize! false true))
+     (capture-client-source storage roots authorize!
+                            #(collect-source storage roots authorize! false true))))
   ([storage roots authorize! graph-hint]
-   (capture-client-source
-     storage roots authorize!
-     #(call-with-identity-hints storage roots graph-hint :client
-                                (fn []
-                                  (or (collect-projected-client storage roots authorize!)
-                                      (collect-source storage roots authorize! false true nil (some? *identity-hints*))))))))
+   (if *installed-inputs*
+     (collect-client-closure storage roots authorize!)
+     (capture-client-source
+       storage roots authorize!
+       #(call-with-identity-hints storage roots graph-hint :client
+                                  (fn []
+                                    (or (collect-projected-client storage roots authorize!)
+                                        (collect-source storage roots authorize! false true nil (some? *identity-hints*)))))))))
 
 
 (defn collect-manifests
@@ -580,11 +602,13 @@
    (collect-manifests storage roots authorize! nil))
   ([storage roots authorize! graph-hint]
    (let [run #(collect-source storage roots authorize! true false nil true)]
-     (manifest/capture storage roots authorize!
-                       #(if graph-hint
-                          (call-with-identity-hints storage roots graph-hint :manifest run)
-                          (run))
-                       #(validate-retained-source! storage authorize! % :manifest)))))
+     (if *installed-inputs*
+       (browser-input/check! *installed-inputs* (run))
+       (manifest/capture storage roots authorize!
+                         #(if graph-hint
+                            (call-with-identity-hints storage roots graph-hint :manifest run)
+                            (run))
+                         #(validate-retained-source! storage authorize! % :manifest))))))
 
 
 (defn collect-manifest
@@ -629,6 +653,16 @@
   [storage f]
   (manifest/with-snapshot storage check-snapshot! *statement-timeout-ms* f
                           #(replay/with-snapshot % check-snapshot! f (fn [fixed] (ordinary-snapshot fixed f)))))
+
+
+(defn with-context-snapshot
+  "Keep V2 source reads inside one transaction. Cached recipes from slot
+   storage do not cover input types, scoped bindings or constructors."
+  [ctx storage f]
+  (if-let [installed (:stock-source ctx)]
+    (binding [*installed-inputs* installed]
+      (ordinary-snapshot storage f))
+    (with-snapshot storage f)))
 
 
 (defn collect-namespaces

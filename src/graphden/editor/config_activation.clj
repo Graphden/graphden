@@ -236,7 +236,7 @@
                  (refuse! :source-missing))
              migrated-root? (root-plan/migration-owned? root-row (:id namespace-row))
              default-root? (and (= resolution/default-root-id (:id root-choice))
-                                (= resolution/default-root-id (:root (root-binding/capture! storage))))
+                                (= resolution/default-root-id (:root (root-binding/capture! storage authorize!))))
              update-root? (or migrated-root? default-root?)
              prepared (preparation/prepared-records
                         storage namespace-row selected authorize! policy nonce
@@ -333,8 +333,8 @@
         context-epoch (context/invalidation-epoch ctx)
         policy (snapshot/capture-context-policy ctx)]
     (tx/assert-owns-commit! storage)
-    (source/with-snapshot
-      storage
+    (source/with-context-snapshot
+      ctx storage
       (fn [fixed _authorize!]
         (run-with-current-policy ctx fixed policy context-epoch operation)))))
 

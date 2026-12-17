@@ -39,7 +39,7 @@
     (binding [tenancy/*current-org* tenancy/public-org
               tenancy/*current-principal* nil]
       (with-redefs-fn
-        {#'root-binding/capture! (fn [_]
+        {#'root-binding/capture! (fn [_ _]
                                    (tick :binding)
                                    {:root @selected :root-row {:ref-fn-id @selected}
                                     :selector-row {:ref-fn-id resolution/root-resolver-id}})

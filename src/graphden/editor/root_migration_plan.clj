@@ -83,7 +83,7 @@
                            #(source/collect-client-closure %1 %2 %3 graph-hint)
                            source/collect-client-closure)
          authorize! (tenancy/browser-source-policy storage)
-         handler (binding/capture! storage)
+         handler (binding/capture! storage authorize!)
          choice (resolution/root-choice storage authorize! policy)
          _ (when-not (= resolution/default-root-id (:root handler))
              (refuse! :custom-handler-root))

@@ -52,6 +52,7 @@
   (let [source (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
                               (group-by :fn-id (:fn-slot catalog)) (group-by :fn-id (:input-binding catalog)))]
     (cond-> (with-meta source {::factories (atom {})})
+      (seq (::browser-inputs (meta catalog))) (assoc :browser-inputs (::browser-inputs (meta catalog)))
       (::stock-catalog/graph-fingerprint (meta catalog))
       (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))
              :archive (:archive catalog)))))

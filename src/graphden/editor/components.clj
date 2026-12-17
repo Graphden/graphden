@@ -208,12 +208,12 @@
     (let [{:keys [batch? names]} (requested-components input)
           epoch (context/invalidation-epoch ctx)
           policy (snapshot/capture-context-policy ctx)
-          run #(source/with-snapshot (request/require-storage ctx)
-                                     (fn [storage authorize!]
-                                       (let [captured {:storage storage :authorize! authorize! :policy policy :epoch epoch}]
-                                         (if batch?
-                                           (export-batch ctx names captured)
-                                           (export-in-snapshot ctx (get component-keys (first names)) captured)))))]
+          run #(source/with-context-snapshot ctx (request/require-storage ctx)
+                                             (fn [storage authorize!]
+                                               (let [captured {:storage storage :authorize! authorize! :policy policy :epoch epoch}]
+                                                 (if batch?
+                                                   (export-batch ctx names captured)
+                                                   (export-in-snapshot ctx (get component-keys (first names)) captured)))))]
       (if batch? (call-with-batch-deadline run) (run)))
     (catch Exception error
       (failure-facts error))))

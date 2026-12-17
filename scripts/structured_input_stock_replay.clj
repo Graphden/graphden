@@ -6,6 +6,7 @@
     [babashka.fs :as fs]
     [clojure.java.io :as io]
     [graphden.executor.registry.core :as registry]
+    [graphden.executor.source-contract :as contract]
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
@@ -20,6 +21,7 @@
     [graphden.packages.structured-shared :as shared]
     [graphden.packages.structured-types :as structured-types]
     [graphden.packages.sync :as sync]
+    [graphden.storage.protocol.core :as sp]
     [graphden.storage.remote.core :as remote]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as versioned]
@@ -340,6 +342,25 @@
         (reject! :classpath-source-drift)))))
 
 
+(defn- browser-signatures
+  "Bind the checked browser expressions to the installed identities. Keep
+   only field addresses and structural digests. Literal values, references
+   and ordered arguments must come from authorized V2 reads at runtime."
+  [source catalog signatures]
+  (let [storage (versioned/->VersionedStorage (remote/from-bundle source) (:branch catalog))
+        functions (filterv #(and (contains? signatures (:id %)) (seq (:parent-ids %))) (:fn catalog))
+        owners (mapv :id functions)
+        bindings (sp/query-entities storage :binding {:fn-id owners})
+        items (sp/query-entities storage :binding-list-item {:binding-id (mapv :id bindings)})
+        by-owner (group-by :fn-id bindings)
+        proofs (contract/fingerprints {:fns functions :slots (:slot catalog) :fn-slots (:fn-slot catalog)
+                                       :bindings bindings :list-items items})]
+    (reduce-kv (fn [result id fingerprint]
+                 (let [fields (vec (sort (map :slot-id (by-owner id))))]
+                   (assoc-in result [id :browser-input] {:fields fields :fingerprint fingerprint})))
+               signatures proofs)))
+
+
 (defn- check-original!
   "Offline only, in a fresh compiler JVM with the approved packages on
    its classpath. Run the existing strict type and effects sweep. Never
@@ -354,7 +375,7 @@
     (sync/check-offline-compositions! storage packages (assoc base :stock-catalog catalog) false)
     (verify-resources! pinned (set package-names))
     (let [compiled (apply dissoc (:by-id @(registry/active-rich-types-atom)) (keys before))
-          signatures (update-vals compiled structured-types/project)]
+          signatures (browser-signatures source catalog (update-vals compiled structured-types/project))]
       (structured-types/verify! frozen (:fn-defs packages) signatures)
       signatures)))
 

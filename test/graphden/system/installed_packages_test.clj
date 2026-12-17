@@ -123,7 +123,9 @@
         signature (structured-types/project entry)
         graph {:fns {id {:name "child" :parent-ids [(random-uuid)]}
                      helper {:name "_private" :parent-ids [(random-uuid)]}}}
-        signatures {id signature helper (assoc signature :name :_private)}
+        field (random-uuid)
+        proof {:fields [field] :fingerprint (apply str (repeat 64 "b"))}
+        signatures {id (assoc signature :browser-input proof) helper (assoc signature :name :_private)}
         packages {:fn-defs [{:namespace "app.example" :name :child}]
                   :structured-graph graph :structured-signatures signatures}
         config {:base-fns {:stock-catalog {:fn []}} :packages packages}
@@ -133,6 +135,9 @@
     (with-redefs [registry/record-rich-types-raw! (fn [owner label info] (swap! calls assoc owner [label info]))]
       (doseq [changed [(dissoc signatures id) (dissoc signatures helper)
                        (assoc-in signatures [id :resolved-bindings] {})
+                       (assoc-in signatures [id :browser-input :values] {})
+                       (assoc-in signatures [id :browser-input :fingerprint] "unverified")
+                       (assoc-in signatures [id :browser-input :fields] [field field])
                        (assoc-in signatures [id :namespace] "other")
                        (assoc-in signatures [id :return] nil)]]
         (is (thrown? clojure.lang.ExceptionInfo

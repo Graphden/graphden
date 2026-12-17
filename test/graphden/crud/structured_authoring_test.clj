@@ -644,7 +644,7 @@
         handler (bound-fn [req]
                   (binding [tenancy/*seams-override* seams
                             router/*active-router-override* router-override]
-                    (update (router/dispatch app req) :headers update-keys name)))
+                    (executor/with-fresh-call-cache #(update (router/dispatch app req) :headers update-keys name))))
         stop (server/run-server handler {:ip "127.0.0.1" :port 0})]
     (try
       (let [origin (str "http://127.0.0.1:" (:local-port (meta stop)))]

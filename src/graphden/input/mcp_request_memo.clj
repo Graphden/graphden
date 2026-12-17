@@ -8,7 +8,8 @@
     [graphden.input.package-identity :as package]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.scoped-program-memo :as scoped]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (def ^:private tool (ids/fn-id "app.mcp" :_mcp-tool-upsert))
@@ -190,6 +191,51 @@
             (map #(vector % (cond-> [anchor entity-id] carrier (conj carrier))) uses)))))))
 
 
+(def ^:private configure-tool (ids/fn-id "app.mcp" :_mcp-tool-configure-input))
+(def ^:private configure (ids/fn-id "app.mcp" :_mcp-configure-input))
+(def ^:private command (ids/fn-id "app.structured-input" :_structured-input-mcp-command))
+
+
+(defn- configure-effects?
+  [analysis {:keys [scopes]} _ _ local]
+  (let [effects (group-by #(get-in scopes [% :root-entry :effects]) local)
+        [writer & more] (effects #{:db})]
+    (and writer (empty? more) (every? #{#{} #{:db}} (keys effects))
+         (not-any? #(indirect (get-in scopes [% :base-fn-id])) local)
+         (= configure (get-in analysis [:scopes (second writer) :fn-id]))
+         (domain/native? analysis scopes writer command
+                         {:request (types/resolve-alias :ring-request-shape) :command [:map :keyword :any]}
+                         [:map :keyword :any] #{:db}))))
+
+
+(defn- configure-keys
+  "The condition, success body and refusal must observe one command. Each
+   parsed body also exposes an optional request port. Compare the programs
+   with those ports absent and enforce that premise before the first write."
+  [{:keys [expressions] :as plan} analysis local-creators carrier groups region]
+  (let [uses (mapv (comp :scope val) (groups configure))
+        ports (into {} (filter (fn [[_ {:keys [kind address]}]]
+                                 (and (= :input-field kind) (some #(inside? % (first address)) uses))))
+                    (get-in analysis [:public-input :routes]))
+        addresses (mapv :address (vals ports))
+        entries (when (and carrier (= :supplied (:op (expressions carrier)))
+                           (inside? (first carrier) region)
+                           (every? package/known? [configure-tool configure command])
+                           (= 3 (count uses) (count ports))
+                           (every? #(inside? region %) uses)
+                           (every? (fn [scope] (= 1 (count (filter #(inside? scope (first %)) addresses)))) uses)
+                           (every? (fn [{:keys [name required address]}]
+                                     (and (= :request name) (false? required)
+                                          (= {:op :supplied :type :any} (expressions address))))
+                                   (vals ports)))
+                  (operation-keys plan (update-in analysis [:public-input :routes] #(apply dissoc % (keys ports)))
+                                  local-creators carrier carrier groups [configure 3 configure-effects?]))]
+    (when-not (seq entries)
+      (throw (ex-info "Cannot prove a single MCP input command"
+                      {:type :input/compile-rejected :code :configure-input-sharing-required :address region})))
+    (map (fn [[scope [anchor token]]] [scope [anchor token nil addresses]]) entries)))
+
+
 (defn operations-for-request
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
@@ -210,15 +256,17 @@
                                               (< 1 (count (filter (comp (partial inside? (first anchor)) :scope val)
                                                                   (groups execute-run)))))
                                          [[execute-run 3 approved-execution-effects?]])]
-                        (when (seq operations)
-                          (let [entries (when (and (= :supplied (:op (expressions anchor)))
-                                                   (or (nil? carrier) (inside? (first carrier) (first anchor))))
-                                          (into [] (mapcat (partial operation-keys plan analysis local-creators anchor carrier groups))
-                                                operations))]
-                            (if (= (reduce + (map second operations)) (count entries))
-                              entries
-                              (when (= execute-tool owner)
-                                (throw (ex-info "Cannot share the stored MCP execution"
-                                                {:type :input/compile-rejected :code :trace-execution-sharing-required
-                                                 :address anchor})))))))))
+                        (if (and (= route fn-id) (= configure-tool owner) (seq (groups configure)))
+                          (configure-keys plan analysis local-creators carrier groups (first anchor))
+                          (when (seq operations)
+                            (let [entries (when (and (= :supplied (:op (expressions anchor)))
+                                                     (or (nil? carrier) (inside? (first carrier) (first anchor))))
+                                            (into [] (mapcat (partial operation-keys plan analysis local-creators anchor carrier groups))
+                                                  operations))]
+                              (if (= (reduce + (map second operations)) (count entries))
+                                entries
+                                (when (= execute-tool owner)
+                                  (throw (ex-info "Cannot share the stored MCP execution"
+                                                  {:type :input/compile-rejected :code :trace-execution-sharing-required
+                                                   :address anchor}))))))))))
             scopes))))

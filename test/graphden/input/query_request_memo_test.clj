@@ -293,7 +293,7 @@
               :closures {creator {:scope callback :parameters [:arg] :raw-envelope-parameters [:branch-row :request :default]
                                   :call-sites [{:address request :name :arg :value-path []}]}}
               :expressions (assoc arguments creator {:op :closure :scope callback :target-id handler}
-                                            request {:op :supplied :type [:map :any :any]})}
+                                  request {:op :supplied :type [:map :any :any]})}
         request-cell (delay (throw (ex-info "Must not force the request" {})))
         frame {:cells {request request-cell} :input-keys {left :ordinary-left right :ordinary-right}}
         key-for #(memo/invocation-input-key %1 %2)]
@@ -356,3 +356,24 @@
                      (assoc-in plan [:value-obligations reader] [:text])
                      (assoc-in plan [:expressions reader :source] reader)]]
       (is (= changed (comparable changed))))))
+
+
+(deftest configure-input-reads-one-outcome-per-request
+  (let [carrier (random-uuid)
+        scopes (repeatedly 3 random-uuid)
+        ports (vec (repeatedly 3 random-uuid))
+        operation [carrier (Object.) nil ports]
+        frame {:ir {::memo/branch-operations (zipmap scopes (repeat operation))}
+               :cells {carrier (delay :request)}}
+        keys-for (fn [invocation] (mapv #(memo/invocation-input-key invocation %) scopes))
+        outcome-keys (keys-for frame)]
+    (is (every? some? outcome-keys))
+    (is (apply = outcome-keys))
+    (is (not= outcome-keys (keys-for (assoc-in frame [:cells carrier] (delay :request)))))
+    (doseq [changed (cons (assoc frame :cells {})
+                          (for [port ports
+                                [source value] [[:supplied nil] [:input-sources (delay nil)]]]
+                            (assoc-in frame [source port] value)))]
+      (is (= :configure-input-request-override
+             (try (keys-for changed)
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))

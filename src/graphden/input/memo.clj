@@ -104,10 +104,14 @@
 (def ^:private execution-read (ids/fn-id "app.execution" :_execution-read-facts))
 (def ^:private detail-method (ids/fn-id "app.editor" :_partial-inspector-detail-handler))
 (def ^:private free-arg-facts (ids/fn-id "web.crud" :_free-arg-facts))
+
+
 (def ^:private free-arg-result
   {:entries [:list {:ext-name :keyword :slot-id :uuid :optional? :bool
                     :captured? [:union :bool :null] :via [:union :null :uuid]}]
    :via-names [:map :uuid [:union :null :text]]})
+
+
 (def ^:private overview-method (ids/fn-id "app.editor" :_partial-inspector-overview-handler))
 (def ^:private execution-method (ids/fn-id "app.editor" :_partial-execute-result-handler))
 (def ^:private history-method (ids/fn-id "app.editor" :_partial-execute-history-handler))
@@ -392,7 +396,11 @@
   "Find the key for a checked read in the current request frame."
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (execution-lookup/input-key frame scope)
-      (when-let [[address entity-id carrier] (get-in ir [::branch-operations scope])]
+      (when-let [[address entity-id carrier absent] (get-in ir [::branch-operations scope])]
+        (when (and absent (or (not (cells address))
+                              (some #(or (contains? (:supplied frame) %)
+                                         (contains? (:input-sources frame) %)) absent)))
+          (ir/reject! :configure-input-request-override {:scope scope}))
         (when-let [request (cells address)]
           (cond-> [::branch-operation request entity-id]
             carrier (conj (or (cells carrier)

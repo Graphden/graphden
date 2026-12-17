@@ -331,7 +331,9 @@
     (binding [runtime/*allowed-effects* (if (and request-effects configured-effects)
                                           (set/intersection request-effects configured-effects)
                                           (or request-effects configured-effects))]
-      (invoke inputs ctx))))
+      ;; Stored factories deliberately capture no shared memo. Direct Ring
+      ;; callers must get the same single-fire semantics as HTTP workers.
+      (runtime/with-fresh-call-cache #(invoke inputs ctx)))))
 
 
 (defn- compile-application

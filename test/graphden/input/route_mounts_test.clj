@@ -1,6 +1,7 @@
 (ns graphden.input.route-mounts-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.input.compile :as compiled]
     [graphden.input.read-view :as view]
@@ -29,6 +30,18 @@
                                               (fn [value ctx] (runtime/execute ctx target value))
                                               inputs)))
       (is (= [target] @checked)))))
+
+
+(deftest stored-transport-isolates-command-results-across-requests
+  (let [writes (atom 0)
+        operation {:target-id (random-uuid) :effects #{:db} :input-key :same-command}
+        ctx (runtime/defer-handler-call-cache {})
+        run (fn [_ context]
+              (let [execute #(eager/invoke-compiled operation (fn [_] (swap! writes inc))
+                                                    (eager/invocation-context context))]
+                [(execute) (execute)]))]
+    (is (= [1 1] (#'mounts/invoke-server-transport ctx run {})))
+    (is (= [2 2] (#'mounts/invoke-server-transport ctx run {})))))
 
 
 (defn- checked-handler

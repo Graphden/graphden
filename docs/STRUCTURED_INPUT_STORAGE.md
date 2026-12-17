@@ -318,6 +318,13 @@ cannot consume the same version. Separate branches can each edit an inherited
 version while it remains current on that branch.
 
 MCP uses the same commands with an explicit working branch and phase.
+The stock `configure-input` route reads the command outcome to choose a
+response and to populate its body. The compiler compares all three checked
+uses, including the refusal path, against the same request and native writer.
+The Ring handler gives each invocation a fresh cache. A second request with
+the same arguments must pass the version checks again. An override of an
+individual parser request would invalidate the comparison, so the handler
+rejects it before writing.
 The server rejects a client-supplied `offline?` flag. Generic CRUD cannot
 directly write structured binding rows.
 

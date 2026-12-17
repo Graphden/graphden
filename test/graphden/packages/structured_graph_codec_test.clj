@@ -658,6 +658,29 @@
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc typed :terminal true))))))
 
 
+(deftest generated-private-identity-requires-an-independent-migration-inventory
+  (let [base (frozen (assoc-in (graph) [:fn 1 :name] "_helper"))
+        approved (codec/with-generated-owners base paths #{root consumer})
+        original (codec/with-generated-owners base paths #{root consumer source})
+        body #(dissoc (codec/checked-body approved paths %) :namespace)
+        module {:namespace module-path :input-format 2 :private-fns [(body source)] :fns [(body consumer)]}
+        load-pinned (fn [snapshot form ids]
+                      (let [text (pr-str (wire/encode-unreadable-kws form))]
+                        ((installed-module/reader snapshot paths)
+                         (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                         {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids ids})))
+        result (load-pinned approved module [source])]
+    (is (= source (get-in result [:bindings link :ref-fn-id])))
+    (is (= :_helper (get-in result [:generated source :name])))
+    (is (not (contains? (:declarations result) :_helper)))
+    (doseq [snapshot [base original]]
+      (is (thrown? clojure.lang.ExceptionInfo (load-pinned snapshot module [source]))))
+    (is (thrown? clojure.lang.ExceptionInfo (load-pinned approved module [consumer])))
+    (is (thrown? clojure.lang.ExceptionInfo (load-pinned approved (assoc-in module [:private-fns 0 :name] :other) [source])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/with-generated-owners base paths #{root consumer (ids/fn-id module-path :_helper)})))))
+
+
 (deftest pinned-module-loads-stored-interfaces-and-rejects-body-substitution
   (let [snapshot (frozen (graph))
         load-module (installed-module/reader snapshot paths)
@@ -934,7 +957,17 @@
       (is (= [source [field] false nil] ((juxt :fn-id :target-path :value-present :expression-kind) policy)))
       (is (= ["Ada" "Input label" (ids/primitive-fn-id :text)]
              ((juxt :value :description :type-override-fn-id) writer))))
-    (let [private (parse (assoc module :fns [(first (:fns module))] :private-fns [(second (:fns module))]))]
+    (let [payload (assoc module :fns [(first (:fns module))] :private-fns [(second (:fns module))])
+          private (parse payload)
+          text (pr-str (wire/encode-unreadable-kws payload))
+          pinned (fn [generated]
+                   (installed-module/parse-derived dependencies {:root root}
+                                                   (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                   {:namespace-id module-id :namespace module-path
+                                                    :sha256 (ids/digest-hex "SHA-256" text) :generated-ids generated}))]
+      (is (= private (pinned [source])))
+      (doseq [bad [nil [] [consumer] [source source]]]
+        (is (thrown? clojure.lang.ExceptionInfo (pinned bad))))
       (is (= [consumer] (mapv :fn-id (:definitions private))))
       (is (= #{source} (set (keys (:private-definitions private)))))
       (is (= records (:records private))))

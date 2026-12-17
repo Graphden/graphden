@@ -34,9 +34,8 @@
 
 
 (defn- checked-composition
-  [read-body module-ns {:keys [name parent parents] :as source}]
-  (let [id (ids/fn-id module-ns name)
-        {expected :definition records :records} (read-body id source)
+  [read-body module-ns id {:keys [name parent parents] :as source}]
+  (let [{expected :definition records :records} (read-body id source)
         expected-parents (or (:parents expected) [(:parent expected)])
         actual (if (contains? source :parent) [parent] parents)
         matches? (fn [base label]
@@ -55,7 +54,7 @@
     (reject! :invalid-installed-declaration))
   (cond
     (or (:parent source) (:parents source))
-    (checked-composition read-body module-ns source)
+    (checked-composition read-body module-ns (ids/fn-id module-ns name) source)
     (some #(contains? source %) [:type :refine :list :union :map :tuple :variant :marker :fn-type])
     (do
       (when (some #(contains? source %) [:input :bind :configure]) (reject! :invalid-installed-declaration))
@@ -92,9 +91,11 @@
                        (= (count generated-ids) (count (set generated-ids))))
           (reject! :invalid-installed-module))
         (let [declarations (into {} (map (partial load-declaration read-body module-ns)) fns)
-              private-ids (private-owners module)
+              private-ids (mapv (fn [id form]
+                                  (get (::codec/generated-owners frozen) [module-ns (:name form)] id))
+                                (private-owners module) (:private-fns module))
               private-bodies (into {} (map (fn [id form]
-                                             (let [[_ body] (checked-composition read-body module-ns form)]
+                                             (let [[_ body] (checked-composition read-body module-ns id form)]
                                                (when-not (migration/same-edn? (assoc form :namespace module-ns) (:definition body))
                                                  (reject! :invalid-generated-declaration))
                                                [id body])) private-ids (:private-fns module)))
@@ -730,7 +731,7 @@
    of this module are required. Only :definitions are public. Private
    declarations share the same record set but have a separate lookup.
    Type checking is a separate compile step."
-  [dependencies names payload {:keys [sha256 namespace-id] expected-ns :namespace}]
+  [dependencies names payload {:keys [sha256 namespace-id generated-ids] expected-ns :namespace :as pin}]
   (let [{module-ns :namespace :keys [fns] :as source} (staged/read-pinned-package payload sha256)]
     (format/require-v2! source)
     (when-not (and (string? module-ns) (seq module-ns) (= expected-ns module-ns) (uuid? namespace-id)
@@ -738,6 +739,11 @@
                    (vector? fns) (seq fns) (every? (comp simple-keyword? :name) fns))
       (reject! :invalid-derived-module))
     (let [private-ids (private-owners source)
+          _ (when (and (contains? pin :generated-ids)
+                       (not (and (vector? generated-ids)
+                                 (= (count generated-ids) (count private-ids))
+                                 (= (set generated-ids) (set private-ids)))))
+              (reject! :generated-identity-mismatch))
           fns (into fns (:private-fns source))
           source (assoc (dissoc source :private-fns) :fns fns)
           resolved (reduce (fn [result {:keys [name]}]

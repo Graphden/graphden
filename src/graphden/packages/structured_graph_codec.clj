@@ -32,12 +32,34 @@
                   {:type :package-error/structured-bundle :code code})))
 
 
+(defn with-generated-owners
+  "Discover private compositions created by an approved offline migration.
+   Source text cannot grant an exception to name-derived identity. Require a
+   fresh ID, a unique private label and no corresponding original declaration."
+  [{:keys [fns] :as frozen} paths original-ids]
+  (when-not (and (set? original-ids) (seq original-ids) (every? uuid? original-ids))
+    (reject! :invalid-original-inventory))
+  (let [owners (for [[id {:keys [name namespace-id parent-ids]}] fns
+                     :let [path (paths namespace-id)]
+                     :when (and path (string? name) (seq parent-ids) (String/.startsWith name "_")
+                                (simple-keyword? (keyword name)) (not (contains? original-ids id)))
+                     :let [canonical (ids/fn-id path (keyword name))]
+                     :when (not= canonical id)]
+                 (do
+                   (when (or (not (uuid? id)) (contains? fns canonical) (contains? original-ids canonical))
+                     (reject! :ambiguous-generated-identity))
+                   [[path (keyword name)] id]))
+        index (into {} owners)]
+    (when-not (= (count index) (count owners)) (reject! :ambiguous-generated-identity))
+    (assoc frozen ::generated-owners index)))
+
+
 (defn- qualified-name
-  [{:keys [fns paths]} id]
+  [{:keys [fns paths] :as ctx} id]
   (let [{:keys [namespace-id name]} (fns id)
         path (get paths namespace-id)]
     (when-not (and (string? path) (seq path) (string? name) (simple-keyword? (keyword name))
-                   (= id (ids/fn-id path (keyword name))))
+                   (= id (get (::generated-owners ctx) [path (keyword name)] (ids/fn-id path (keyword name)))))
       (reject! :unsupported-export-reference))
     (keyword path name)))
 
@@ -460,6 +482,7 @@
                                 [[[owner scope-path] target-path] id])) owned)]
     (when-not (= (count origins) (count owned)) (reject! :export-source-drift))
     {:fn-id owner :scope [owner []] :input-type-id (:input-type-fn-id row)
+     ::module/generated-owners (::generated-owners ctx)
      :contract (update contract :fields
                        #(mapv (fn [field] (merge field (get-in uses [[(:id field)] :field]))) %))
      :declaration-records (cond-> [(assoc row :kind :fn)]

@@ -84,3 +84,16 @@
     (is (= #{:external/name}
            (types {:input {:field {:type :external/name :default :literal :required false}} :return-type :int})))
     (is (= #{} (types {:parent :base :input {:name {:type :text}} :bind {:name [:value :literal]}})))))
+
+
+(deftest generated-compositions-are-checked-once-per-module
+  (let [helper (random-uuid)
+        owners {["demo" :_private] helper}
+        entries (mapv (fn [label] {:definition ["demo" label] :id (random-uuid)}) [:first :second])
+        run #(#'replay/private-helpers % owners entries)
+        result (run identity)
+        failed (run (fn [_] (throw (ex-info "invalid" {:code :invalid-body}))))]
+    (is (= [{:id helper :body helper}] (mapcat :generated result)))
+    (is (= owners (:private-origins (last result))))
+    (is (= :invalid-body (:private-error (last failed))))
+    (is (not-any? :code failed))))

@@ -1511,7 +1511,7 @@
 
 
 (defn- private-declarations
-  [module declarations]
+  [module declarations approved]
   (let [generated (distinct (mapcat :generated declarations))
         labels (set (map :name (:fns module)))
         ns-name (:namespace module)]
@@ -1520,7 +1520,7 @@
               (some (fn [{:keys [id body]}]
                       (or (not (simple-keyword? (:name body)))
                           (not= ns-name (:namespace body))
-                          (not= id (ids/fn-id ns-name (:name body)))
+                          (not= id (get approved [ns-name (:name body)] (ids/fn-id ns-name (:name body))))
                           (contains? labels (:name body)))) generated))
       (refuse :invalid-generated-declaration {}))
     (mapv #(dissoc (:body %) :namespace) (sort-by :id generated))))
@@ -1544,7 +1544,7 @@
   "Splice only the input surface of a complete set of recovered compositions.
    Keep the original declarations and parent spelling. This preview carries
    no source-equivalence verdict and cannot authorize publication."
-  [source declarations]
+  [source declarations approved]
   (let [{module-ns :namespace :keys [fns] :as module} (inventory/read-edn "<stock source>" source)
         _ (format/require-legacy! module "<stock source>")
         definitions (module-definitions source module-ns)
@@ -1555,7 +1555,7 @@
                    (not-any? :code declarations))
       (refuse :whole-module-proof-required {}))
     (let [entries (mapv (partial installed-preview source starts definitions module-ns proposals) fns)
-          hidden (private-declarations module declarations)
+          hidden (private-declarations module declarations approved)
           edits (into [(installed-header source starts module hidden)] (mapcat :edits) entries)
           result (patch source module-ns edits)
           emitted (inventory/read-edn "<stock target>" (:target-text result))]
@@ -1568,10 +1568,11 @@
 
 (defn preview-installed-module
   "Recognize already converted native modules without rewriting their bytes."
-  [source declarations]
-  (let [module (inventory/read-edn "<stock source>" source)]
-    (if (native/module? module)
-      (do
-        (when (seq declarations) (refuse :whole-module-proof-required {}))
-        (patch source (:namespace module) []))
-      (preview-legacy-module source declarations))))
+  ([source declarations] (preview-installed-module source declarations {}))
+  ([source declarations approved]
+   (let [module (inventory/read-edn "<stock source>" source)]
+     (if (native/module? module)
+       (do
+         (when (seq declarations) (refuse :whole-module-proof-required {}))
+         (patch source (:namespace module) []))
+       (preview-legacy-module source declarations approved)))))

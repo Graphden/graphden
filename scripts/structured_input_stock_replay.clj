@@ -102,6 +102,26 @@
                           :bindings (by-id (:input-binding catalog))}))
 
 
+(defn- private-helpers
+  "Include every migration-created composition once in its owning module.
+   Failure to reconstruct a helper blocks that module's complete preview."
+  [read-body generated entries]
+  (let [by-namespace (group-by (comp first key) generated)
+        last-owners (into {} (map (juxt (comp first :definition) :id)) entries)]
+    (mapv (fn [{:keys [id definition] :as entry}]
+            (let [path (first definition)
+                  helpers (by-namespace path)]
+              (if (and (seq helpers) (= id (last-owners path)) (not (:code entry)))
+                (try
+                  (let [extra (mapv (fn [[_ child]] {:id child :body (read-body child)}) (sort-by val helpers))]
+                    (-> entry
+                        (assoc :private-origins (into {} helpers))
+                        (update :generated (fnil into []) extra)))
+                  (catch clojure.lang.ExceptionInfo error
+                    (assoc entry :private-error (or (:code (ex-data error)) :unsupported-generated-owner))))
+                entry))) entries)))
+
+
 (defn- candidates
   [source frozen paths groups]
   (let [installed (original-index source)
@@ -110,7 +130,7 @@
         owners (filter (fn [{:keys [authored? source]}] (and authored? (or (:parent source) (:parents source)))) groups)
         results (mapv (comp (partial proposal installed paths read-body) (partial with-inline-rows lifted)) owners)]
     (when-not (= (count results) (count (set (map :id results)))) (reject! :duplicate-declaration))
-    results))
+    (private-helpers read-body (::codec/generated-owners frozen) results)))
 
 
 (defn- preview
@@ -119,7 +139,9 @@
         entries (by-file [repository path])
         text (dry/checked-text (roots repository) path checksum)]
     (try
-      (let [patch (cst/preview-installed-module text entries)
+      (when-let [error (some :private-error entries)] (reject! error))
+      (let [approved (into {} (mapcat :private-origins) entries)
+            patch (cst/preview-installed-module text entries approved)
             target (:text (cst/apply-text patch text))
             generated (vec (distinct (mapcat :generated entries)))
             admission {:sha256 (:target-sha256 patch) :generated-ids (mapv :id generated)}
@@ -258,8 +280,8 @@
     (when-not (and (= (count names) (count package-names)) (every? packages names))
       (reject! :source-package-mismatch))
     (let [{:keys [receipt]} (stock/prepare-installation source admission)
-          frozen (frozen-graph (:catalog receipt))
           paths (ns-path/path-map (:ns source) "?")
+          frozen (codec/with-generated-owners (frozen-graph (:catalog receipt)) paths (set (map :id (:fn source))))
           declarations (candidates source frozen paths (mapcat packages package-names))]
       {:uninstalled-packages (vec (sort uninstalled))
        :source-identities (mapv #(select-keys % [:label :source-identity]) (:repositories pinned))

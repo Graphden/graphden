@@ -1347,6 +1347,11 @@
         target (:target-text patch)]
     (is (= [(dissoc body :namespace)] (:private-fns (edn/read-string target))))
     (is (= :already-applied (:status (cst/apply-text patch target))))
+    (let [approved (random-uuid)
+          changed (assoc entry :generated [(assoc generated :id approved)])]
+      (is (= target (:target-text (cst/preview-installed-module source [changed] {["demo" :_private] approved}))))
+      (is (= :invalid-generated-declaration
+             (reason #(cst/preview-installed-module source [changed] {["other" :_private] approved})))))
     (is (= :invalid-generated-declaration
            (reason #(cst/preview-installed-module source [(assoc-in entry [:generated 0 :id] (random-uuid))]))))))
 

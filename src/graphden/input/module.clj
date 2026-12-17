@@ -134,7 +134,8 @@
 (defn- context
   [definition context-for valid?]
   (let [ctx (context-for definition)
-        owner (ids/fn-id (:namespace definition) (:name definition))
+        owner-name [(:namespace definition) (:name definition)]
+        owner (get (::generated-owners ctx) owner-name (apply ids/fn-id owner-name))
         declarations (:declaration-records ctx)]
     (when (and (contains? definition :alias-sources)
                (not (and (map? (:alias-sources definition)) (= (:alias-sources ctx) (:alias-sources definition)))))

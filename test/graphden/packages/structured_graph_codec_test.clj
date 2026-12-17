@@ -540,6 +540,29 @@
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc reference :ref-fn-id (random-uuid)))))))
 
 
+(deftest installed-bindings-keep-descriptions-and-local-projected-defaults
+  (let [base (graph)
+        second-slot (ids/slot-id root :fallback)
+        input (get-in base [:fn 3 :id])
+        target (ids/binding-id source second-slot)
+        policy {:id target :fn-id source :scope-path [] :target-path [second-slot]
+                :expression-kind nil :value-present false :projection-path [field] :projection-scope-path []}
+        data (-> base
+                 (update :slot conj {:id second-slot :name "fallback" :type-fn-id (ids/primitive-fn-id :text) :required false})
+                 (update :fn-slot conj (member input second-slot 1))
+                 (assoc-in [:input-binding 0 :description] "Label")
+                 (update :input-binding conj policy))
+        snapshot (frozen data)
+        body (codec/checked-body snapshot paths source)
+        verify #((codec/installed-body-reader snapshot paths) source %)]
+    (is (= {[:value] {:description "Label"} [:fallback] {:default [:project [:value]]}} (:configure body)))
+    (is (= #{source-binding target} (set (map :id (:records (verify body))))))
+    (is (thrown? clojure.lang.ExceptionInfo (verify (assoc-in body [:configure [:value] :description] "Other"))))
+    (is (thrown? clojure.lang.ExceptionInfo (verify (update-in body [:configure [:fallback]] dissoc :default))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/checked-body (assoc-in snapshot [:bindings target :projection-path] [second-slot]) paths source)))))
+
+
 (deftest free-field-policies-do-not-become-bindings
   (let [policy {:id source-binding :fn-id source :scope-path [] :target-path [field]
                 :expression-kind nil :value-present false}

@@ -383,16 +383,29 @@
       records)))
 
 
+(defn- binding-descriptions
+  [contract local]
+  (into {}
+        (keep (fn [{:keys [description expression-kind target-path id]}]
+                (when (and expression-kind (some? description))
+                  [(field-path contract target-path)
+                   {:description description :target-path target-path :binding-id id}])))
+        local))
+
+
 (defn- field-annotations
   "An unbound occurrence can still carry a type or description. Rebuild
    only that policy and let the record comparison reject any extra data."
   [{:keys [owner contract]} pins local]
   (into {}
-        (keep (fn [{:keys [expression-kind target-path id description]}]
+        (keep (fn [{:keys [expression-kind target-path id description projection-path projection-scope-path]}]
                 (when-not expression-kind
                   (when-not (= 1 (count target-path)) (reject! :unsupported-export-binding))
                   (let [path (field-path contract target-path)
-                        spec (cond-> (get pins path {}) description (assoc :description description))
+                        spec (cond-> (get pins path {})
+                               description (assoc :description description)
+                               (and (= [] projection-scope-path) (seq projection-path))
+                               (assoc :default [:project (field-path contract projection-path)]))
                         row (merge {:kind :input-binding :id id :fn-id owner :scope-path [] :target-path target-path
                                     :expression-kind nil :value-present false}
                                    (select-keys spec [:type-override-fn-id :description]))]
@@ -418,10 +431,11 @@
         bind (reduce-kv (fn [result path usage] (assoc-in result (field-path contract path) (:form usage))) bind uses)
         pins (into (binding-types ctx local) (keep (fn [[path {:keys [pin]}]] (when pin [path pin]))) routes)
         annotations (field-annotations ctx pins local)
-        policies (merge pins annotations)
+        descriptions (binding-descriptions contract local)
+        policies (merge-with merge pins annotations descriptions)
         types (into {} (map (juxt :type identity)) (vals pins))
         definition (cond-> (assoc (declaration ctx uses) :bind (scoped/emit-bindings bind routes refs))
-                     (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description]))))
+                     (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description :default]))))
         surface [:input :bind :configure]
         parsed (if source
                  (do
@@ -429,7 +443,8 @@
                      (reject! :installed-body-mismatch))
                    (merge (apply dissoc definition surface) (select-keys source surface)))
                  definition)
-        options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations)
+        options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
+                       :binding-descriptions descriptions)
         records (verify-module! parsed options uses owned)]
     {:definition parsed :records records :covered (into operands (map :id) owned)}))
 

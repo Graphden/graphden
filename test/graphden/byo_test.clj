@@ -65,7 +65,9 @@
         ;; whose body echoes a value read from a captured atom so the test can
         ;; observe a live refresh.
         served-body (atom "v1")]
-    (exec/register-base-fn! :byo-echo (fn [_args _ctx] {:status 200 :body @served-body}))
+    (exec/register-base-fn! :byo-echo (fn [_args _ctx]
+                                        {:status 200 :body @served-body
+                                         :headers {:x-probe "keyword" "X-Plain" "string"}}))
     (let [base (setup/create-base-fn! storage "byo-echo" :any)
           handler (setup/create-composed-fn! storage "byo-handler" (:id base))
           hub (graph-rows-server storage)
@@ -83,6 +85,8 @@
         (testing "the BYO executor serves the org's handler over HTTP"
           (let [resp (GET)]
             (is (= 200 (:status resp)))
+            (is (= "keyword" (get-in resp [:headers :x-probe])))
+            (is (= "string" (get-in resp [:headers :x-plain])))
             (is (= "v1" (:body resp)) "ran byo-handler from the graph fetched over HTTP")))
 
         (testing "an SSE-pushed invalidation live-refreshes the served graph"

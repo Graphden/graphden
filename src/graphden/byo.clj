@@ -145,6 +145,9 @@
         {:status 504 :headers {"Content-Type" "text/plain"} :body "Application timed out."}
         (identical? result ::cr/error)
         {:status 500 :headers {"Content-Type" "text/plain"} :body "Application error."}
+        ;; Stored response maps can have keyword keys. http-kit expects
+        ;; string header names even when the response body is already text.
+        (map? (:headers result)) (update result :headers update-keys name)
         :else result))))
 
 

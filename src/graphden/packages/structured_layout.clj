@@ -19,6 +19,11 @@
     (java.io
       ByteArrayInputStream
       ByteArrayOutputStream)
+    (java.nio.file
+      FileVisitOption
+      Files
+      LinkOption
+      Path)
     (java.security
       MessageDigest)
     (java.util.zip
@@ -218,3 +223,19 @@
   "Load the graph alone when the caller does not need native declarations."
   [payload expected-sha256 files]
   (:graph (load-sources payload expected-sha256 files)))
+
+
+(defn read-directory
+  "Read only regular files in the staged tree. No symbolic links, fallback
+   resources or self-supplied admission. Return bytes for load-sources."
+  [directory]
+  (let [root (.toPath ^java.io.File (io/file directory))
+        options (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+    (when-not (Files/isDirectory root options) (reject! :module-paths))
+    (with-open [stream (Files/walk root (make-array FileVisitOption 0))]
+      (let [contents (into {} (for [file (iterator-seq (.iterator stream))
+                                    :when (not (Files/isDirectory file options))]
+                                (do
+                                  (when-not (Files/isRegularFile file options) (reject! :module-paths))
+                                  [(str (Path/.relativize root file)) (Files/readAllBytes file)])))]
+        {:payload (get contents "layout.edn.gz") :files (dissoc contents "layout.edn.gz")}))))

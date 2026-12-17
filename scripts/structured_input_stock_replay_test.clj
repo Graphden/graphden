@@ -1,9 +1,12 @@
 (ns structured-input-stock-replay-test
   (:require
+    [babashka.fs :as fs]
+    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-layout :as layout]
     [structured-input-stock-replay :as replay]))
 
 
@@ -110,3 +113,28 @@
                        (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
     (is (= :source-drift (failure {:fn []})))
     (is (= :stock-installation-mismatch (failure source)))))
+
+
+(deftest release-files-round-trip-with-an-external-pin
+  (let [temp (fs/create-temp-dir)
+        output (str (fs/path temp "artifacts"))
+        path "resources/packages/example/nested/module/fns.edn"
+        text (pr-str {:input-format 2 :namespace "example.module"
+                      :fns [{:name :answer :input {} :return-type :int}]})
+        source (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+        entry {:path path :admission {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []}}
+        graph {:fns {} :fields {} :members {} :bindings {}}
+        package (assoc (layout/pack graph {} [entry]) :files {path source})]
+    (try
+      (is (thrown? clojure.lang.ExceptionInfo
+            (#'replay/publish! output (assoc package :files {"../fns.edn" source}))))
+      (is (not (fs/exists? output)))
+      (let [{:keys [sha256 module-count]} (#'replay/publish! output package)
+            {:keys [payload files]} (layout/read-directory output)]
+        (is (= 1 module-count))
+        (is (= graph (select-keys (layout/load-pinned payload sha256 files) (keys graph))))
+        (is (thrown? clojure.lang.ExceptionInfo (#'replay/publish! output package)))
+        (spit (io/file output "extra.edn") "{}")
+        (is (thrown? clojure.lang.ExceptionInfo
+              (layout/load-pinned payload sha256 (:files (layout/read-directory output))))))
+      (finally (fs/delete-tree temp)))))

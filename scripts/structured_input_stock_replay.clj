@@ -1,8 +1,10 @@
 (ns structured-input-stock-replay
   "Offline comparison of authored declarations with an approved installation.
-   Proposals are for migration planning only. A matching local body says
-   nothing about a dependency that failed its own comparison."
+   Planning never writes to the checkout. Only a verified complete closure
+   can be staged, and only in a fresh directory."
   (:require
+    [babashka.fs :as fs]
+    [clojure.java.io :as io]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
@@ -19,7 +21,11 @@
     [structured-input-inventory :as inventory])
   (:import
     (java.nio.charset
-      StandardCharsets)))
+      StandardCharsets)
+    (java.nio.file
+      CopyOption
+      Files
+      Path)))
 
 
 (defn- reject!
@@ -336,3 +342,33 @@
                                        [path (String/.getBytes (:target-text patch) StandardCharsets/UTF_8)]))]
         (layout/load-pinned payload sha256 files)
         {:files files :payload payload :sha256 sha256 :installation-digest installation-digest}))))
+
+
+(defn- publish!
+  [output {:keys [files payload sha256 installation-digest]}]
+  (let [destination (fs/absolutize output)
+        temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".structured-packages-"})]
+    (try
+      (when (fs/exists? destination) (reject! :output-exists))
+      (doseq [[path contents] files]
+        (let [relative (fs/path path)]
+          (when-not (and (fs/relative? relative) (= relative (Path/.normalize relative))
+                         (not-any? #{"." ".."} (map str relative))
+                         (= "fns.edn" (str (fs/file-name relative))))
+            (reject! :invalid-module-path))
+          (let [file (io/file (str temp) path)]
+            (io/make-parents file)
+            (io/copy contents file))))
+      (io/copy payload (io/file (str temp) "layout.edn.gz"))
+      (Files/move temp destination (make-array CopyOption 0))
+      {:sha256 sha256 :installation-digest installation-digest :module-count (count files)}
+      (finally
+        (when (fs/exists? temp) (fs/delete-tree temp))))))
+
+
+(defn stage-closure!
+  "Write compiled resources to a new directory. Pass the returned SHA-256
+   to the deployment separately. Never load a pin from the directory itself."
+  [output repositories pinned source receipt admission]
+  (when (fs/exists? output) (reject! :output-exists))
+  (publish! output (compile-closure repositories pinned source receipt admission)))

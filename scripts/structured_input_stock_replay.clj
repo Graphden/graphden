@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.stock-catalog :as stock]
+    [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-module :as structured-module]
@@ -163,6 +164,15 @@
                             (when (= 1 (count matches)) [label (val (first matches))]))) groups)))
 
 
+(defn- asserted-types
+  "Collect nominal leaves inside an assertion without treating argument
+   names, effect labels, predicates or literals as module references."
+  [{:keys [type]}]
+  (let [labels (volatile! #{})]
+    (rebase/rewrite-type-references type (fn [label] (vswap! labels conj label) label))
+    @labels))
+
+
 (defn- fresh-environment
   [dependency-for names ns-name definitions]
   (let [owners (into #{} (map #(ids/fn-id ns-name (:name %))) definitions)
@@ -171,7 +181,7 @@
         local (into (set (map :name definitions)) (map #(keyword ns-name (name (:name %)))) definitions)
         parents (into #{} (comp (mapcat #(or (:parents %) (when-let [parent (:parent %)] [parent]))) (remove local)
                                 (map #(or (refs %) (reject! :external-parent-required)))) definitions)
-        types (into #{} (comp (mapcat (comp vals :configure)) (map :type) (remove local) (keep refs)) definitions)
+        types (into #{} (comp (mapcat (comp vals :configure)) (mapcat asserted-types) (remove local) (keep refs)) definitions)
         deps (reduce (partial merge-with merge) {} (map dependency-for (into parents types)))]
     (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))
     [(context/build-context deps) refs]))

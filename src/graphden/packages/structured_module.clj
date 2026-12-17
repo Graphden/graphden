@@ -15,6 +15,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
     [graphden.input.source-context :as source-context]
+    [graphden.input.source-rich-types :as rich]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as records]
@@ -157,7 +158,7 @@
                   independent? (and (nil? field) (some #(and (vector? %) (list-projection? projection %)) (vals bind)))
                   type (if independent? (get-in input [label :type]) override)]
               (when-not (and (or field independent?) (empty? more) (not (get-in dependencies [:fields slot]))
-                             (or (and field (nil? type)) (keyword? type)))
+                             (or (and field (nil? type)) (keyword? type) (and field (rich/closed-callable-shape? type))))
                 (reject! :derived-input-mismatch))
               (cond-> {:kind :slot :name (name label) :id slot
                        :type-fn-id (if type (types/resolve-type-ref type names) (:type-id field))
@@ -249,6 +250,10 @@
               id (ids/binding-id owner (first target))]
           (if (contains? bind (first path))
             (cond-> policies
+              (and (rich/closed-callable-shape? type) (= :ref (get-in bind [(first path) 0])))
+              (assoc-in [:callable-reference-pins path]
+                        {:type type :target-path target :type-override-fn-id (types/resolve-type-ref type names)
+                         :ref-fn-id (get names (get-in bind [(first path) 1])) :binding-id id})
               description (assoc-in [:binding-descriptions path]
                                     {:target-path target :binding-id id :description description}))
             (let [row (cond-> {:kind :input-binding :id id :fn-id owner :scope-path [] :target-path target
@@ -259,6 +264,32 @@
                         (assoc spec :target-path target :row (rows/normalize row))))))
         policies))
     {} (or configure {})))
+
+
+(defn- callable-assertions
+  "Inline callable assertions declare actual anonymous types. Keep the
+   authored shape on projected aliases for the module reader's FK check."
+  [source names]
+  (let [assertions (for [[path {:keys [type]}] (:configure source)
+                         :when (and (vector? path) (= 1 (count path)) (vector? type) (= :fn (first type)))]
+                     (do
+                       (when-not (or (rich/callable-shape? type) (rich/closed-callable-shape? type))
+                         (reject! :unsupported-derived-configuration))
+                       [(get-in source [:bind (first path)]) type]))
+        rows (mapcat (comp types/inline-fn-type-rows-from-form second) assertions)]
+    {:rows (persisted/encode-rows rows names (:namespace source))
+     :aliases (into {} (keep (fn [[form type]]
+                               (when (and (vector? form) (= :project (first form)) (vector? (second form)))
+                                 [(first (second form)) type]))) assertions)}))
+
+
+(defn- parsing-field
+  [source aliases field]
+  (let [label (:name field)]
+    (cond
+      (contains? aliases label) (assoc field :type (aliases label))
+      (and (= :sequence (:type field)) (= :list-builder (get-in source [:bind label 0]))) (assoc field :type [:list :any])
+      :else field)))
 
 
 (defn- derived-context
@@ -285,6 +316,7 @@
           projected (projected-records dependencies id public inherited)
           aliases (alias-fields dependencies names id (update public :input #(apply dissoc % (map (comp keyword :name) projected))) inherited)
           fields (cond-> (into aliases projected) capture (conj (:slot capture)))
+          assertions (callable-assertions source names)
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
           base-members (remove #(= (:slot-id %) (:field capture)) (get-in dependencies [:members base-input]))
@@ -299,6 +331,7 @@
           record (alias-domains inherited-record members aliases input names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))
           graph (-> dependencies
+                    (update :fns into (map (juxt :id identity) (:rows assertions)))
                     (assoc-in [:fns id] callable)
                     (assoc-in [:fns (:id record)] record)
                     (assoc-in [:members (:id record)] members)
@@ -322,13 +355,8 @@
         (reject! :derived-input-mismatch))
       (merge (local-policies id contract names source)
              {::capture capture :fn-id id :scope [id []] :input-type-id (:id record)
-              :contract (update contract :fields
-                                (fn [fields]
-                                  (mapv (fn [field]
-                                          (if (and (= :sequence (:type field))
-                                                   (= :list-builder (get-in source [:bind (:name field) 0])))
-                                            (assoc field :type [:list :any])
-                                            field)) fields)))
+              :contract (update contract :fields #(mapv (partial parsing-field source (:aliases assertions)) %))
+              :named-projection-type-id names
               :name->id names :explicit-list-binding? true
               ;; Historical direct memberships prove the origin of the copied
               ;; input memberships. They do not enter the executable input graph.
@@ -344,7 +372,7 @@
               :binding-id (fn [scope path]
                             (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
                             (or (get (:binding-ids capture) path) (reduce ids/binding-id id path)))
-              :declaration-records (into [callable (assoc record :kind :fn)] (concat members fields return-rows))}))))
+              :declaration-records (into [callable (assoc record :kind :fn)] (concat members fields return-rows (:rows assertions)))}))))
 
 
 (defn- declaration-context
@@ -367,7 +395,8 @@
         {:fn-id id :origin-ledger {} :name->id names :declaration-records (resolve-owner typed)})
 
       (native/module? {:namespace module-ns :input-format 2 :fns [definition]})
-      (let [rows (records/base-declaration-records source (native/abi-fields source) names)]
+      (let [rows (into (records/base-declaration-records source (native/abi-fields source) names)
+                       (types/inline-fn-type-rows-from-fn-def source))]
         (update (source-context/declaration-context (source-context/environment {:name->id names}) source rows [])
                 :declaration-records resolve-owner))
 

@@ -733,6 +733,25 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (testing "inline callable assertions declare the same anonymous type across readers"
+      (let [shape [:fn {:arg :text} :text]
+            id (:id (first (records/inline-fn-type-rows-from-form shape)))
+            spec {:type (into shape [:any :unknown]) :description nil :required false}
+            projected (-> module
+                          (assoc-in [:fns 0 :bind :value] [:project [:handler]])
+                          (assoc-in [:fns 0 :input :handler] spec))
+            configured #(assoc-in % [:fns 0 :configure] {[:value] {:type shape}})]
+        (doseq [form [module projected (assoc-in module [:fns 0 :bind] {})]]
+          (let [rows (into {} (map (juxt :id identity)) (:records (parse (configured form))))]
+            (is (= id (get-in rows [link :type-override-fn-id])))
+            (is (= shape (get-in rows [id :constraint])))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (parse (assoc-in (configured projected) [:fns 0 :input :handler :type] :any))))))
+    (let [shape '[:fn {:existing a} b]
+          native {:name :apply-update :input {:f {:type shape}} :return-type :any}
+          parsed (parse (assoc module :fns [native]))
+          type-id (:id (first (records/inline-fn-type-rows-from-form shape)))]
+      (is (= shape (some #(when (= type-id (:id %)) (:constraint %)) (:records parsed)))))
     (testing "a callback parameter can feed a deeper input of the same invocation"
       (let [port (ids/slot-id (ids/fn-id module-path :pair) :arg)
             result (ids/slot-id (ids/fn-id module-path :pair) :result)

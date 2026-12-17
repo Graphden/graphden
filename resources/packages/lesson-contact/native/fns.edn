@@ -1,5 +1,6 @@
-{:namespace "lesson-contact.native"
+{:input-format 2
+ :namespace "lesson-contact.native"
  :fns [{:name :contact-route-native
-        :args {:sender {:type {:name :text :address {:city :text}} :required true}
+        :input {:sender {:type {:name :text :address {:city :text}} :required true}
                :recipient {:type {:name :text :address {:city :text}} :required true}}
         :return-type :text}]}

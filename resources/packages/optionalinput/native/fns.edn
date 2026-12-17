@@ -1,4 +1,5 @@
-{:namespace "optionalinput.native"
+{:input-format 2
+ :namespace "optionalinput.native"
  :fns [{:name :render-nullable-label
-        :args {:label {:type [:union :null :text] :required false}}
+        :input {:label {:type [:union :null :text] :required false}}
         :return-type :text}]}

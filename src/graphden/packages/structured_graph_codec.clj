@@ -32,6 +32,16 @@
                   {:type :package-error/structured-bundle :code code})))
 
 
+(defn- private-path
+  "An unnamed generated composition without a namespace can only belong
+   to the single namespace that directly references it."
+  [{:keys [bindings fns]} paths child]
+  (let [callers (into #{} (keep (fn [{:keys [ref-fn-id fn-id]}]
+                                  (when (= ref-fn-id child) fn-id))) (vals bindings))
+        namespaces (set (map #(get-in fns [% :namespace-id]) callers))]
+    (when (= 1 (count namespaces)) (paths (first namespaces)))))
+
+
 (defn with-generated-owners
   "Discover private compositions created by an approved offline migration.
    Source text cannot grant an exception to name-derived identity. Require a
@@ -39,10 +49,15 @@
   [{:keys [fns] :as frozen} paths original-ids]
   (when-not (and (set? original-ids) (seq original-ids) (every? uuid? original-ids))
     (reject! :invalid-original-inventory))
-  (let [owners (for [[id {:keys [name namespace-id parent-ids]}] fns
-                     :let [path (paths namespace-id)]
-                     :when (and path (string? name) (seq parent-ids) (String/.startsWith name "_")
-                                (simple-keyword? (keyword name)) (not (contains? original-ids id)))
+  (let [owners (for [[id {:keys [name namespace-id parent-ids input-type-fn-id]}] fns
+                     :when (and (seq parent-ids) (not (contains? original-ids id)))
+                     :let [anonymous? (and (nil? name) (uuid? input-type-fn-id))
+                           path (if (and anonymous? (nil? namespace-id))
+                                  (private-path frozen paths id)
+                                  (paths namespace-id))
+                           name (if anonymous? (str "_private-" id) name)]
+                     :when (and path (string? name) (String/.startsWith name "_")
+                                (simple-keyword? (keyword name)))
                      :let [canonical (ids/fn-id path (keyword name))]
                      :when (not= canonical id)]
                  (do
@@ -51,13 +66,15 @@
                    [[path (keyword name)] id]))
         index (into {} owners)]
     (when-not (= (count index) (count owners)) (reject! :ambiguous-generated-identity))
-    (assoc frozen ::generated-owners index)))
+    (assoc frozen ::generated-owners index ::generated-labels (into {} (map (juxt val key)) index))))
 
 
 (defn- qualified-name
   [{:keys [fns paths] :as ctx} id]
   (let [{:keys [namespace-id name]} (fns id)
-        path (get paths namespace-id)]
+        [generated-path private-label] (get (::generated-labels ctx) id)
+        path (or (get paths namespace-id) generated-path)
+        name (or name (some-> private-label clojure.core/name))]
     (when-not (and (string? path) (seq path) (string? name) (simple-keyword? (keyword name))
                    (= id (get (::generated-owners ctx) [path (keyword name)] (ids/fn-id path (keyword name)))))
       (reject! :unsupported-export-reference))

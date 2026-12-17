@@ -702,10 +702,30 @@
         (reject! :unverified-scoped-input)))))
 
 
+(defn- scoped-policy
+  "Resolve a nested assertion against the same chain as a value writer.
+   An annotation alone leaves its field unoccupied."
+  [graph {:keys [fn-id resolve-config-type]} routes path {:keys [type description] :as spec}]
+  (let [bound (get routes path)
+        {[[owner prefix] [field :as target]] :address :as route} (or bound (scoped-address graph fn-id path))]
+    (when-not (and (map? spec) (seq spec) (every? #{:type :description} (keys spec))
+                   (or (not (contains? spec :description)) (string? description))
+                   (or (not bound) (and (= "ref" (get-in bound [:row :expression-kind])) (= #{:type} (set (keys spec))))))
+      (reject! :unsupported-derived-configuration))
+    (let [base (or (:row bound)
+                   {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix
+                    :target-path target :expression-kind nil :value-present false})
+          row (cond-> base
+                description (assoc :description description)
+                (contains? spec :type) (assoc :type-override-fn-id (:type-override-fn-id (resolve-config-type type))))]
+      (assoc routes path (assoc route :configuration spec :row (rows/normalize row))))))
+
+
 (defn- add-scoped-context
-  [graph {:keys [fn-id binding-id] :as ctx} entries]
-  (let [routes (into {} (map (fn [[path form]]
-                               [path (scoped-route graph ctx path form)])) entries)
+  [graph {:keys [fn-id binding-id] :as ctx} entries policies]
+  (let [bound (into {} (map (fn [[path form]]
+                              [path (scoped-route graph ctx path form)])) entries)
+        routes (reduce-kv (partial scoped-policy graph ctx) bound policies)
         inherited (into {} (keep (fn [{:keys [edges]}]
                                    (let [{:keys [origin-fn-id binding-id target-fn-id from]} (first edges)]
                                      (when (not= fn-id origin-fn-id)
@@ -732,10 +752,17 @@
 
 (defn- scoped-options
   [dependencies source {:keys [context-for] :as options}]
-  (let [entries (fn [d] (when (map? (:bind d)) (filter (comp vector? key) (:bind d))))]
-    (if-not (some (comp seq entries) (:fns source))
+  (let [entries (fn [d] (when (map? (:bind d)) (filter (comp vector? key) (:bind d))))
+        policies (fn [d]
+                   (when (map? (:configure d))
+                     (into {} (filter (fn [[path]] (and (vector? path) (next path)))) (:configure d))))
+        scoped? (fn [d] (or (seq (entries d)) (seq (policies d))))]
+    (if-not (some scoped? (:fns source))
       options
-      (let [local (update source :fns #(mapv (fn [d] (if (seq (entries d)) (update d :bind scoped/local-form) d)) %))
+      (let [local (update source :fns #(mapv (fn [d]
+                                               (cond-> d
+                                                 (seq (entries d)) (update :bind scoped/local-form)
+                                                 (seq (policies d)) (update :configure (fn [config] (apply dissoc config (keys (policies d))))))) %))
             parsed (module/parse-module-v2 local options)
             linked (inheritance/with-binding-index (record-graph dependencies (:records parsed)))
             graph (assoc linked ::by-owner (group-by :fn-id (vals (:bindings linked)))
@@ -746,8 +773,8 @@
             captures (keep (comp ::capture context-for) (:fns source))
             resolve-path (fn [owner path] (first (second (:address (scoped-address graph owner path)))))
             graph (assoc graph ::origins (capture/origins captures resolve-path definitions))
-            contexts (into {} (for [d (:fns source) :let [paths (entries d)] :when (seq paths)]
-                                [(:name d) (add-scoped-context graph (context-for d) paths)]))]
+            contexts (into {} (for [d (:fns source) :when (scoped? d)]
+                                [(:name d) (add-scoped-context graph (context-for d) (entries d) (policies d))]))]
         {:context-for (fn [definition] (or (contexts (:name definition)) (context-for definition)))}))))
 
 

@@ -675,6 +675,20 @@
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc typed :terminal true))))))
 
 
+(deftest unnamed-helpers-require-one-owning-namespace
+  (let [base (frozen (update-in (graph) [:fn 1] dissoc :namespace-id :name))
+        label (keyword (str "_private-" source))
+        approved (codec/with-generated-owners base paths #{root consumer})
+        ambiguous (-> base
+                      (assoc-in [:fns root :namespace-id] (random-uuid))
+                      (assoc-in [:bindings source-binding :fn-id] root)
+                      (assoc-in [:bindings source-binding :ref-fn-id] source))]
+    (is (= label (:name (codec/checked-body approved paths source))))
+    (is (= [:ref (keyword module-path (name label))] (get-in (codec/checked-body approved paths consumer) [:bind :value])))
+    (doseq [snapshot [ambiguous (assoc base :bindings {})]]
+      (is (empty? (::codec/generated-owners (codec/with-generated-owners snapshot paths #{root consumer})))))))
+
+
 (deftest generated-private-identity-requires-an-independent-migration-inventory
   (let [base (frozen (assoc-in (graph) [:fn 1 :name] "_helper"))
         approved (codec/with-generated-owners base paths #{root consumer})
@@ -1066,6 +1080,12 @@
                                                   {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
         parsed (parse dependencies entry)
         [row] (filter #(= :input-binding (:kind %)) (:records parsed))]
+    (let [policy (assoc entry :bind {} :configure {[:value :value] {:type :text :description "Help"}})
+          field-row (first (filter #(= :input-binding (:kind %)) (:records (parse dependencies policy))))]
+      (is (= [[link] [field] nil "Help" (ids/primitive-fn-id :text)]
+             ((juxt :scope-path :target-path :expression-kind :description :type-override-fn-id) field-row)))
+      (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :configure {[:value :missing] {:type :text}}))))
+      (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :bind (:bind entry))))))
     (is (= [child [link] [field] "Ada"] ((juxt :fn-id :scope-path :target-path :value) row)))
     (is (= (ids/binding-id child field) (:id row)))
     (is (thrown? clojure.lang.ExceptionInfo (parse (frozen base) entry)))

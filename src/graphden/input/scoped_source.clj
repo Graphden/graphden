@@ -2,6 +2,8 @@
   "Read and emit certified reference input paths in an offline :bind map."
   (:require
     [graphden.input.core :as input]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.list-records :as lists]
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
@@ -167,10 +169,42 @@
            (and (= p anchor-path) (= (:address anchor) (:address configured)) (= (:row anchor) (:row configured)))))))
 
 
+(defn- scoped-list-records
+  "Reconstruct an inherited call's list at its original constructor
+   address. Only the outer edge moves to the verified use site."
+  [{:keys [fn-id name->id] :as ctx} {:keys [scoped-list row]} path form]
+  (let [{:keys [target-id field type-names records]} scoped-list
+        edge (:id row)
+        origin (builder/origin fn-id target-id)
+        fragment (merge origin {:explicit-binding? true} (builder/parse-fragment edge form name->id fn-id))
+        order #(sort-by (juxt :kind :id) %)]
+    (when-not (and (::installed-contract ctx) (= edge (:binding-id origin)) (= (:ref-fn-id row) (:builder-id origin))
+                   (= [(migration/derived-id :public-html-field target-id)] (:target-path row))
+                   (every? #(= :ref (:kind %)) (:items fragment))
+                   (migration/same-edn? form (:form scoped-list)))
+      (reject! :scoped-origin-mismatch path))
+    (let [generated (lists/retarget-edge (lists/materialize-chain [fragment] field type-names)
+                                         fn-id edge target-id (first (:target-path row)))]
+      (when-not (migration/same-edn? (order records) (order generated))
+        (reject! :scoped-origin-mismatch path))
+      (filterv #(not= edge (:id %)) generated))))
+
+
 (defn- checked-leaf
   [ctx local-state {:keys [installed-donor] :as certificate} path form]
-  (if-not installed-donor
-    (read-leaf ctx certificate path form)
+  (cond
+    (:callback-argument certificate)
+    (let [{:keys [writer local-bindings]} (:callback-input ctx)
+          field (:callback-argument certificate)]
+      (when-not (and (::installed-contract ctx) (uuid? writer)
+                     (= field (migration/derived-id :callback-envelope-field (:fn-id ctx) writer))
+                     (some #{(get-in certificate [:row :id])} local-bindings)
+                     (not installed-donor) (migration/same-edn? [:project [:$callback-arg]] form))
+        (reject! :unverified-forwarded-source path))
+      {:scope (:scope ctx) :path [field] :kind :projection})
+
+    (not installed-donor) (read-leaf ctx certificate path form)
+    :else
     (let [source (:public-path installed-donor)]
       (when-not (and (::installed-contract ctx) (= source (:source-names certificate))
                      (= :project (first form)) (not= path source))
@@ -187,7 +221,8 @@
                   (uuid? (:type-override-fn-id row))
                   (migration/same-edn? configuration (get-in ctx [:authored-configurations public-path])))]
     (when (and configuration (not pin?)) (reject! :unsupported-scoped-expression public-path))
-    (let [expression (checked-leaf ctx local-state certificate public-path form)
+    (let [generated (when (:scoped-list certificate) (scoped-list-records ctx certificate public-path form))
+          expression (if generated {:kind :ref :fn-id (:ref-fn-id row)} (checked-leaf ctx local-state certificate public-path form))
           projection? (= :projection (:kind expression))
           id (cond
                (::installed-contract ctx) ((:binding-id ctx) [owner use-path] [field-id])
@@ -221,10 +256,11 @@
       (when-not (migration/same-edn? parsed row)
         (reject! :scoped-origin-mismatch public-path))
       (cond-> {:address address :row parsed :expression expression}
+        generated (assoc :scoped-list {:form form} :list-records generated)
         list-terminal (assoc :list-terminal list-terminal)
         copy-of (assoc :copy-of copy-of)
         shared-source (assoc :shared-source shared-source)
-        (and (= :ref (:kind expression)) (map? (second form))) (assoc :inline-body (second form))
+        (and (not generated) (= :ref (:kind expression)) (map? (second form))) (assoc :inline-body (second form))
         lexical? (assoc :lexical-rename true :lexical-source-names (:source-names certificate))
         (:named-leaf? certificate) (assoc :named-leaf? true)
         (:inherited-reader-slot certificate) (assoc :inherited-reader-slot (:inherited-reader-slot certificate))
@@ -233,6 +269,12 @@
 
 (defn parse-bindings
   [ctx state bind]
+  (doseq [[target {:keys [public-path] :as donor}] (:installed-donors ctx)]
+    (let [expression (get-in state [[(:scope ctx) target] :expression])]
+      (when-not (and (::installed-contract ctx) (= :projection (:kind expression))
+                     (= ((juxt :scope :path) expression)
+                        (:address (checked-route (assoc-in ctx [:scoped-inputs public-path] donor) state public-path))))
+        (reject! :unverified-forwarded-source public-path))))
   (doseq [[path {:keys [fallback-origin configuration]}] (:scoped-inputs ctx)
           :when fallback-origin]
     (when-not (= configuration (get-in ctx [:authored-configurations path]))
@@ -334,9 +376,9 @@
 
 (defn emit-bindings
   [local routes id->name]
-  (reduce-kv (fn [form path {:keys [expression source-names inline-body shared-source lexical-source-names]}]
+  (reduce-kv (fn [form path {:keys [expression source-names inline-body shared-source lexical-source-names scoped-list]}]
                (assoc form path (case (:kind expression)
                                   :value [:value (:value expression)]
-                                  :ref [:ref (or inline-body (get id->name (:fn-id expression)) (reject! :unresolved-scoped-reference path))]
+                                  :ref (or (:form scoped-list) [:ref (or inline-body (get id->name (:fn-id expression)) (reject! :unresolved-scoped-reference path))])
                                   :projection [:project (or (:public-path shared-source) lexical-source-names source-names)])))
              local routes))

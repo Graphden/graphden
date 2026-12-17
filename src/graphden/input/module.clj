@@ -429,6 +429,7 @@
 (defn- definition-records
   [parsed]
   (concat (domains/storage-declarations parsed) (:bindings parsed)
+          (mapcat :list-records (vals (:scoped-inputs parsed)))
           (mapcat list-records/authored-records (vals (:list-builders parsed)))
           (mapcat definition-records (vals (:inline-definitions parsed)))))
 
@@ -477,7 +478,7 @@
     (if (contains? source :bind)
       (let [names (index-for (:name->id ctx))
             local (syntax/emit-expression (:contract ctx) (:expression parsed)
-                                          {:scope (:scope ctx) :id->name names
+                                          {:scope (:scope ctx) :id->name names :installed-donors (:installed-donors ctx)
                                            :list-at (:list-builders parsed) :inline-at (:inline-definitions parsed)
                                            :list-inline-at (list-inline-at (:inline-definitions parsed))})]
         (assoc source :bind (scoped/emit-bindings local (:scoped-inputs parsed) names)))

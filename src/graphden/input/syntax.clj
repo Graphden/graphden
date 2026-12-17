@@ -38,7 +38,7 @@
 
 
 (defn- parse-leaf
-  [path form {:keys [name->id binding-id scope inline-at list-at list-inline-at root-contract]}]
+  [path form {:keys [name->id binding-id scope inline-at list-at list-inline-at root-contract installed-donors]}]
   (when-not (and (vector? form) (= 2 (count form)))
     (reject! :explicit-expression-required path))
   (let [[operator payload] form
@@ -47,12 +47,16 @@
                      :list-builder (if-let [trace (get list-at path)]
                                      (builder/reference-expression trace form name->id (get list-inline-at path) root-contract)
                                      (reject! :missing-list-construction path))
-                     :project (do
-                                (when-not (and (seq path) (format/local-projection? form))
-                                  (reject! :unsupported-projection path))
-                                (let [source (input/resolve-address root-contract scope payload)]
-                                  (when (= (first path) (first (:path source))) (reject! :projection-cycle path))
-                                  (assoc (select-keys source [:scope :path]) :kind :projection)))
+                     :project (if-let [{:keys [address public-path]} (get installed-donors path)]
+                                (do
+                                  (when-not (= payload public-path) (reject! :unsupported-projection path))
+                                  {:scope (first address) :path (second address) :kind :projection})
+                                (do
+                                  (when-not (and (seq path) (format/local-projection? form))
+                                    (reject! :unsupported-projection path))
+                                  (let [source (input/resolve-address root-contract scope payload)]
+                                    (when (= (first path) (first (:path source))) (reject! :projection-cycle path))
+                                    (assoc (select-keys source [:scope :path]) :kind :projection))))
                      :ref (if-let [id (if (map? payload)
                                         (let [child (get inline-at path)]
                                           (when-not (= payload (:inline-body child))
@@ -114,11 +118,15 @@
     :value (if (contains? expression :value)
              [:value (:value expression)]
              (reject! :missing-value path))
-    :projection (let [[id] (:path expression)
-                      field (some #(when (= id (:id %)) %) (get-in context [:root-contract :fields]))]
-                  (when-not (and field (= [id] (:path expression)) (= (:scope expression) (:scope context)))
-                    (reject! :unsupported-expression path))
-                  [:project [(:name field)]])
+    :projection (if-let [{:keys [address public-path]} (get-in context [:installed-donors path])]
+                  (do
+                    (when-not (= address ((juxt :scope :path) expression)) (reject! :unsupported-expression path))
+                    [:project public-path])
+                  (let [[id] (:path expression)
+                        field (some #(when (= id (:id %)) %) (get-in context [:root-contract :fields]))]
+                    (when-not (and field (= [id] (:path expression)) (= (:scope expression) (:scope context)))
+                      (reject! :unsupported-expression path))
+                    [:project [(:name field)]]))
     :ref (let [fragment (peek (get-in context [:list-at path :fragments]))
                child (get-in context [:inline-at path])
                ref-name (get id->name (:fn-id expression))]

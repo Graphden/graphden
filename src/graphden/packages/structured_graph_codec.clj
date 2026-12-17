@@ -315,13 +315,19 @@
        :form (builder/emit-fragment fragment refs labels) :refs refs})))
 
 
+(defn- scoped-list-target?
+  [row origin]
+  (and (seq (:scope-path row)) origin
+       (= (:target-path row) [(migration/derived-id :public-html-field (:target-id origin))])))
+
+
 (defn- list-uses
   [{:keys [fns] :as ctx} owned]
   (reduce
     (fn [uses {:keys [ref-fn-id scope-path target-path] :as row}]
       (if-let [origin (and ref-fn-id (receipt/parsed-origin ctx (get-in fns [ref-fn-id :constraint])))]
         (let [path (if (empty? scope-path) target-path [(:target-id origin)])]
-          (if (or (empty? scope-path) (not= path target-path))
+          (if (and (not (scoped-list-target? row origin)) (or (empty? scope-path) (not= path target-path)))
             (do
               (when (contains? uses path) (reject! :unsupported-export-list))
               (assoc uses path (if-let [item (copied-list ctx origin)]
@@ -624,10 +630,29 @@
      :address [[owner scope-path] target-path] :snapshot-id snapshot-id}))
 
 
+(defn- callback-argument?
+  [{:keys [owner contract callback members fields]} {:keys [id projection-path projection-scope-path]}]
+  (when (and callback (= [] projection-scope-path) (= 1 (count projection-path)))
+    (let [writer (:writer callback)
+          carrier (migration/derived-id :callback-envelope-input owner writer)
+          field (migration/derived-id :callback-envelope-field owner writer)]
+      (and (= [field] projection-path) (= "arg" (get-in fields [field :name]))
+           (= [[carrier field]] (mapv (juxt :fn-id :slot-id) (members carrier)))
+           (some #{id} (:local-bindings callback))
+           (not-any? #(= :$callback-arg (:name %)) (:fields contract))))))
+
+
 (defn- scoped-route
   [{:keys [contract] :as ctx}
    {:keys [expression-kind scope-path target-path projection-scope-path projection-path ref-fn-id value type-override-fn-id] :as row}]
   (let [{path :public-path :keys [edges field-owner] :as target} (occurrence ctx scope-path target-path)
+        origin (when ref-fn-id (receipt/parsed-origin ctx (get-in ctx [:fns ref-fn-id :constraint])))
+        list-proof (when (scoped-list-target? row origin)
+                     (let [child (call-contract ctx field-owner target-path)
+                           usage (list-use (assoc ctx :contract child) (assoc row :scope-path []) origin)]
+                       (when-not (and (empty? (:history usage)) (every? #(= :ref (first %)) (get-in usage [:form 1 :items])))
+                         (reject! :unsupported-export-list))
+                       (assoc usage :target-id (:target-id origin))))
         donor (when (seq projection-scope-path) (occurrence ctx projection-scope-path projection-path))
         nested? (boolean (next edges))
         expression (case expression-kind
@@ -637,6 +662,7 @@
                                     {:kind :projection})
                      nil)
         projection? (= :projection (:kind expression))
+        argument? (and projection? (callback-argument? ctx row))
         fallback (when (and (nil? expression-kind) (= [] projection-scope-path) (= 1 (count projection-path)))
                    (let [[writer & more] (filter #(and (= [] (:scope-path %)) (= projection-path (:target-path %))
                                                        (#{"ref" "value"} (:expression-kind %)))
@@ -652,7 +678,9 @@
       (reject! :unsupported-export-scope))
     [path (cond-> (assoc target :nested-reader? nested? :row (cond-> (binding-record row) (nil? expression-kind) (assoc :expression-kind nil)))
             expression (assoc :expression expression)
-            projection? (assoc :source-names (or (:public-path donor) (field-path contract projection-path)))
+            list-proof (assoc :scoped-list list-proof)
+            projection? (assoc :source-names (or (:public-path donor) (when argument? [:$callback-arg]) (field-path contract projection-path)))
+            argument? (assoc :callback-argument (first projection-path))
             donor (assoc :installed-donor donor)
             (and projection? pin) (assoc :lexical-rename true)
             fallback (assoc :fallback-origin fallback :configuration {:default [:project (field-path contract projection-path)]})
@@ -954,11 +982,21 @@
                                   (when-not (= 1 (count target-path)) (reject! :invalid-public-labels))
                                   [(first (field-path contract target-path)) row]))) local)
         local (remove :public-name local)
+        donors (into {} (keep (fn [{:keys [target-path expression-kind projection-path projection-scope-path]}]
+                                (when (and (= "projection" expression-kind) (seq projection-scope-path))
+                                  [target-path (occurrence ctx projection-scope-path projection-path)]))) local)
         routes (into {} (map (partial scoped-route ctx)) scoped)
-        refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :ref-fn-id (concat local scoped)))
+        nested (keep :scoped-list (vals routes))
+        constructors (set (keep #(get-in % [:row :id]) (filter :scoped-list (vals routes))))
+        refs (into {} (map (fn [id] [id (qualified-name ctx id)]))
+                   (keep :ref-fn-id (remove (comp constructors :id) (concat local scoped))))
+        refs (into refs (mapcat :refs) nested)
         refs (into refs (mapcat :refs) (vals uses))
         bind (reduce (fn [result row]
-                       (assoc-in result (field-path contract (:target-path row)) (local-value ctx row))) {} (filter :expression-kind local))
+                       (assoc-in result (field-path contract (:target-path row))
+                                 (if-let [donor (donors (:target-path row))]
+                                   [:project (:public-path donor)]
+                                   (local-value ctx row)))) {} (filter :expression-kind local))
         bind (reduce-kv (fn [result path usage] (assoc-in result (field-path contract path) (:form usage))) bind uses)
         pins (into (binding-types ctx local) (keep (fn [[path {:keys [pin]}]] (when pin [path pin]))) routes)
         annotations (field-annotations ctx pins local)
@@ -991,7 +1029,7 @@
                      (reject! :installed-body-mismatch))
                    (merge (apply dissoc definition surface) (select-keys source surface)))
                  definition)
-        options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
+        options (assoc (context-for ctx uses routes refs) :installed-donors donors :resolve-config-type types :field-annotations annotations
                        :type-name->id (into {} (mapcat ::domain-names) (vals pins))
                        :origin-ledger {:installed-defaults defaults
                                        :list-templates (into {} (keep (fn [[[slot] usage]] (when-let [a (:template usage)] [slot a]))) uses)

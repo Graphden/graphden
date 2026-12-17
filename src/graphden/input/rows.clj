@@ -45,6 +45,10 @@
         row (-> row
                 (update :scope-path uuid-path)
                 (update :target-path uuid-path))]
+    (when (and (some? (:public-root row))
+               (not (and (true? (:public-root row)) (some? (:public-name row))
+                         (= 1 (count (:target-path row))))))
+      (reject! :invalid-public-root))
     (when (some? (:public-name row))
       (when-not (and (public-name? (:public-name row)) (seq (:target-path row))
                      (not (:value-present row))

@@ -372,13 +372,22 @@
                      (= (count labels) (count (set (vals labels)))))
         (reject! :invalid-public-labels))
       (mapv (fn [[label public]]
-              (let [{:keys [id public-name]} (origins label)
-                    target (:path (input/resolve-address contract scope [label]))]
-                (when-not (and (simple-keyword? label) (simple-keyword? public) (= public-name (name public)))
+              (let [{:keys [id public-name public-root scope-path target-path]} (origins label)]
+                (when-not (and (simple-keyword? public) (= public-name (name public)))
                   (reject! :invalid-public-labels))
-                (rows/normalize {:kind :input-binding :id id :fn-id fn-id :target-path target
-                                 :scope-path [] :public-name public-name :value-present false})))
-            (sort-by key labels)))))
+                (if public-root
+                  (do
+                    (when-not (and (vector? label) (every? simple-keyword? label)
+                                   (seq scope-path) (= (inc (count scope-path)) (count label)))
+                      (reject! :invalid-public-labels))
+                    (rows/normalize {:kind :input-binding :id id :fn-id fn-id :target-path target-path
+                                     :scope-path scope-path :public-name public-name :public-root true :value-present false}))
+                  (do
+                    (when-not (simple-keyword? label) (reject! :invalid-public-labels))
+                    (rows/normalize {:kind :input-binding :id id :fn-id fn-id
+                                     :target-path (:path (input/resolve-address contract scope [label]))
+                                     :scope-path [] :public-name public-name :value-present false})))))
+            (sort-by (comp pr-str key) labels)))))
 
 
 (defn- parse-definition

@@ -74,6 +74,7 @@
     {:action action :binding-version binding-version :target-version target-version
      :expression (cond-> (select-keys row [:expression-kind :value-present :value :ref-fn-id :scope-path :target-path])
                    (:resolver-fn-id row) (assoc :resolver-fn-id (:resolver-fn-id row))
+                   (:public-root row) (assoc :public-root true)
                    (:public-name row) (assoc :public-name (:public-name row)))}))
 
 

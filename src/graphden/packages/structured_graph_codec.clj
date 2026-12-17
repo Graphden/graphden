@@ -980,6 +980,12 @@
                                 (when public-name
                                   (when-not (= 1 (count target-path)) (reject! :invalid-public-labels))
                                   [(first (field-path contract target-path)) row]))) local)
+        exposed (filter :public-root scoped)
+        exported (into {} (map (fn [row]
+                                 [(:public-path (occurrence ctx (:scope-path row) (:target-path row))) row])) exposed)
+        _ (when-not (= (count exported) (count exposed)) (reject! :invalid-public-labels))
+        labels (merge labels exported)
+        scoped (remove :public-root scoped)
         local (remove :public-name local)
         donors (into {} (keep (fn [{:keys [target-path expression-kind projection-path projection-scope-path]}]
                                 (when (and (= "projection" expression-kind) (seq projection-scope-path))

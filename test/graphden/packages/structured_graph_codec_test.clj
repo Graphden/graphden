@@ -1578,3 +1578,18 @@
       (is (thrown? clojure.lang.ExceptionInfo (layout/load-pinned payload sha256 altered)))
       (is (thrown? clojure.lang.ExceptionInfo
             (layout/load-pinned (:payload repacked) (:sha256 repacked) altered))))))
+
+
+(deftest root-label-identifies-a-specific-scoped-reader
+  (let [label {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [field]
+               :public-name "display" :public-root true :value-present false}
+        snapshot (frozen (update (graph) :input-binding #(conj (subvec % 1) label)))
+        body (codec/checked-body snapshot paths consumer)
+        read-body (codec/installed-body-reader snapshot paths)
+        records (:records (read-body consumer body))]
+    (is (= {[:value :value] :display} (:public-names body)))
+    (is (= [label] (mapv #(dissoc % :kind) (filter :public-root records))))
+    (doseq [changed [(dissoc body :public-names)
+                     (assoc body :public-names {:value :display})
+                     (assoc body :public-names {[:other :value] :display})]]
+      (is (thrown? clojure.lang.ExceptionInfo (read-body consumer changed))))))

@@ -65,7 +65,10 @@
                                                                       (and (= (count fields) (count (:fields node)))
                                                                            (every? :whole-bindable? fields))))})]
                     (when-not (and (seq (:fields node)) (empty? fields))
-                      (cond-> route fields (assoc :fields fields)))))))]
+                      (let [field (cond-> route fields (assoc :fields fields))]
+                        (if (and (:public-root node) (::exports graph) (seq scope-path))
+                          (do (vswap! (::exports graph) conj field) nil)
+                          field)))))))]
       (or (visit node []) {:kind :input-record :type {} :fields []}))))
 
 
@@ -95,7 +98,14 @@
   (context/call-with-types
     ctx
     (fn []
-      (let [root (input-at-scope (assoc graph ::public-names? true) [])]
+      (let [exports (volatile! [])
+            root (input-at-scope (assoc graph ::public-names? true ::exports exports) [])
+            ;; A declaration can expose a particular use at the root. Keep
+            ;; the original address for binding, invocation and diagnostics.
+            root (if (seq @exports)
+                   (let [fields (named-fields (into (:fields root) @exports))]
+                     (assoc root :fields fields :type (residual-type (:type root) fields)))
+                   root)]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root
          :routes (route-ledger root)
          :scope-contracts (into {} (map (fn [[path node]]

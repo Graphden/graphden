@@ -209,7 +209,10 @@
    primitives. Terminal rows lock overlapping paths against other origins."
   [ctx contract rows {:keys [scope declaration-order check-expression]}]
   (validate-seals! ctx rows)
-  (let [rank (zipmap declaration-order (range))
+  (let [rows (remove #(and (:public-root %)
+                           (or (not= (first scope) (:origin-fn-id %))
+                               (seq (:origin-use-path %)))) rows)
+        rank (zipmap declaration-order (range))
         ordered (sort-by (juxt #(get rank (:origin-fn-id %) Long/MAX_VALUE)
                                #(count (:target-path %)) (comp str :id)) rows)
         result (reduce
@@ -226,7 +229,7 @@
                              (context/reject! :invalid-checker-result {:address [scope path]}))
                          updated (with-default-source
                                    (merge node (into {} (filter (comp some? val))
-                                                     (select-keys row [:required :terminal :description :public-name])))
+                                                     (select-keys row [:required :terminal :description :public-name :public-root])))
                                    row scope)]
                      (-> result
                          (assoc :contract (descriptor/update-node contract path (constantly updated))

@@ -127,6 +127,8 @@
   [view row]
   (let [row (rows/normalize row)
         owner (get-in view [:fns (:fn-id row)])]
+    (when (and (:public-root row) (empty? (:scope-path row)))
+      (reject! :invalid-public-root))
     (when-not (and owner (= (:org-id owner) (:org-id row)))
       (reject! :invalid-owner))
     (doseq [id (keep row [:ref-fn-id :resolver-fn-id :type-override-fn-id])]

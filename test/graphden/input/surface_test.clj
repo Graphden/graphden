@@ -125,3 +125,20 @@
     (is (= 37 (get-in state [[[owner []] [person age]] :expression :value])))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"could not resolve"
           (surface/bind-input ctx public {:person [:value {:age 37}]} options)))))
+
+
+(deftest explicitly-exposed-reference-input-keeps-its-scope
+  (let [{:keys [owner edge input-name context]} (ref-fixture)
+        marker (random-uuid)
+        ctx (assoc-in context [:bindings marker]
+                      {:id marker :fn-id owner :scope-path [edge] :target-path [input-name]
+                       :public-root true :public-name "nickname" :value-present false})
+        graph (analysis/analyze-effective-input ctx owner)
+        public (:public-input graph)
+        address [[owner [edge]] [input-name]]
+        bound (surface/bind-input ctx public {:nickname "Ada"} options)]
+    (is (= {:nickname :text} (get-in public [:root :type])))
+    (is (= address (get-in public [:routes [:nickname] :address])))
+    (is (= "Ada" (get-in bound [address :expression :value])))
+    (is (not (contains? (:routes public) [:user])))
+    (is (thrown? clojure.lang.ExceptionInfo (surface/bind-input ctx public {:user {:nickname "Ada"}} options)))))

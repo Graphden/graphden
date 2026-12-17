@@ -360,10 +360,15 @@
    The caller binds private alias and marker registries for that snapshot."
   [f]
   (if (and *type-aliases-override* shapes/*marker-registry-override*)
-    (binding [*union-cache* {:aliases @*type-aliases-override*
-                             :markers (shapes/markers-snapshot)
-                             :entries (atom {})}]
-      (f))
+    (let [aliases @*type-aliases-override*
+          markers (shapes/markers-snapshot)]
+      ;; Nested checks install private registry atoms around the same frozen
+      ;; maps. Reuse only within that snapshot, keyed by comparison depth.
+      (if (and *union-cache* (identical? aliases (:aliases *union-cache*))
+               (identical? markers (:markers *union-cache*)))
+        (f)
+        (binding [*union-cache* {:aliases aliases :markers markers :entries (atom {})}]
+          (f))))
     (f)))
 
 

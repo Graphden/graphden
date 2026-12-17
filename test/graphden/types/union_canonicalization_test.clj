@@ -80,6 +80,10 @@
             (reset! calls 0)
             (is (= :numeric (types/make-union members)))
             (is (zero? @calls))
+            (binding [types/*type-aliases-override* (atom @types/*type-aliases-override*)
+                      shapes/*marker-registry-override* (atom (shapes/markers-snapshot))]
+              (types/call-with-union-cache #(is (= :numeric (types/make-union members))))
+              (is (zero? @calls)))
             (binding [shapes/*marker-registry-override* (atom {:private {}})]
               (is (= :numeric (types/make-union members)))
               (is (pos? @calls)))

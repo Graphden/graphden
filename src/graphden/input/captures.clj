@@ -21,22 +21,20 @@
 
 (defn- source-address
   [graph [[owner use-path] field-path]]
-  (let [boundary (reduce max 0 (keep (fn [path]
-                                       (when (and (<= (count path) (count use-path))
-                                                  (= path (subvec use-path 0 (count path))))
-                                         (count path)))
-                                     (:lexical-boundaries graph)))]
-    (some (fn [length]
-            (let [parent (subvec use-path 0 length)
-                  candidate [[owner parent] field-path]
-                  node (get-in graph [:scopes parent])
-                  dependency (get-in node [:bindings candidate])]
-              ;; This initializer cannot read the value it is still producing.
-              (when (and (descriptor/find-node (:configured-contract node) field-path)
-                         (not (and (= :value (get-in dependency [:reference :mode]))
-                                   (= (nth use-path length) (:binding-id dependency)))))
-                candidate)))
-          (range (dec (count use-path)) (dec boundary) -1))))
+  ;; Look only at ancestors of this use. A boundary can supply its own
+  ;; fields, but a capture must never cross out of it.
+  (loop [path use-path]
+    (when (and (seq path) (not (contains? (:lexical-boundaries graph) path)))
+      (let [parent (pop path)
+            candidate [[owner parent] field-path]
+            node (get-in graph [:scopes parent])
+            dependency (get-in node [:bindings candidate])]
+        ;; This initializer cannot read the value it is still producing.
+        (if (and (descriptor/find-node (:configured-contract node) field-path)
+                 (not (and (= :value (get-in dependency [:reference :mode]))
+                           (= (peek path) (:binding-id dependency)))))
+          candidate
+          (recur parent))))))
 
 
 (defn- direct-routes

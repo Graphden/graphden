@@ -179,3 +179,20 @@
           routes (:input-routes (analysis/analyze-effective-input nested outer))]
       (is (some #(and (= [[outer [call edge]] [field-id]] (:from %))
                       (= [[outer []] [field-id]] (:source %))) routes)))))
+
+
+(deftest nearest-resolver-boundary-is-inclusive-only-for-its-children
+  (let [[owner outer inner edge field] (repeatedly 5 random-uuid)
+        contract {:configured-contract {:fields [{:id field}]}}
+        address (fn [path] [[owner path] [field]])
+        graph {:scopes {[] contract [outer] contract [outer inner] contract}
+               :lexical-boundaries #{[outer] [outer inner] [inner edge]}}
+        read-source (fn [g path] (#'captures/source-address g (address path)))
+        child [outer inner edge]
+        hidden (update graph :scopes dissoc [outer inner])]
+    (is (= (address [outer inner]) (read-source graph child)))
+    (is (nil? (read-source graph [outer inner])))
+    (is (nil? (read-source hidden child)))
+    (is (= (address [outer]) (read-source (update hidden :lexical-boundaries disj [outer inner]) child)))
+    (is (nil? (read-source (assoc-in graph [:scopes [outer inner] :bindings (address [outer inner])]
+                                     {:reference {:mode :value} :binding-id edge}) child)))))

@@ -305,6 +305,19 @@ its children. Binding the whole record occupies every child. Binding one
 child leaves its siblings available and prevents binding the whole record
 until you remove the child binding. A dictionary is a single value.
 
+The inspector's **Bindings** tab shows the same fields as the selected
+card. Under **Bound inputs**, check the full path before choosing **Edit**.
+For example, `sender.name` and `recipient.name` can use the same record
+type and even reference the same function. The canvas draws a separate
+connection for each visible use. Editing one leaves the other intact.
+
+A read-only card can show the paths and types of bound fields without
+showing their values. If the editor cannot check the complete input,
+**Direct inputs (read-only)** lists the visible paths it can verify from
+the declaration. **Bound value** means a saved literal exists. **Function
+reference** means the field points to a function. Neither label grants
+permission to edit or run the function.
+
 On a pinned installation, start with **Extend** on an eligible native
 function. The server checks its installed implementation, live input
 schema, effects and your branch permissions. Edit the new child. Installed
@@ -356,6 +369,13 @@ For authorized edits, occupied entries include the path, binding ID and
 version. The editor can prefill supported literals and reference targets.
 Hidden fields and concealed types stay out of the projection. A reference
 with scoped bindings cannot be replaced as a simple reference.
+
+When the checked input is read-only, `bound-fields` contains visible paths
+and types. An unavailable input may instead include `direct-inputs` with
+a display label and a kind (`value` or `ref`). The editor uses these labels
+only for display. The server checks direct references in a bounded read,
+including both endpoints, before adding them to the viewer's graph.
+The subtree response excludes these traversal rows from `bindings`.
 
 ## Finding consumers
 

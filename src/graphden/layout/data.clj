@@ -179,7 +179,7 @@
      :fn-id fn-id
      :slot-id slot-id
      :binding-id (:id b)
-     :name (or (:name renamed-view) (:name slot))
+     :name (or (:layout-label b) (:name renamed-view) (:name slot))
      :type type-kw
      :required (get slot :required true)
      :source-id inherits-from

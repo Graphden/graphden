@@ -572,10 +572,10 @@
         api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
     (try
       (is (<= 200 (:status created) 299))
-      (browser/exercise! handler token "tools/browser-test/fixtures/structured-reference-bind.js"
-                         owner owner-name uppercase "profile.name" "reference-uppercase")
-      (browser/exercise! handler token "tools/browser-test/fixtures/structured-reference-bind.js"
-                         owner owner-name profile-ref "profile" "reference-profile")
+      (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
+                                      owner owner-name uppercase "profile.name" "reference-uppercase")
+      (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
+                                      owner owner-name profile-ref "profile" "reference-profile")
       (let [view (subtree origin token owner)
             fields (get-in view [:fields 0 :fields])
             name-field (some #(when (= "name" (:name %)) %) fields)]

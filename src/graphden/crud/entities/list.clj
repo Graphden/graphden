@@ -769,6 +769,20 @@
     (apply-view-impl-filter {:fns @roled-fns :namespaces @namespaces})))
 
 
+(defn- with-visible-links
+  [graph root-id fields]
+  (if (seq fields)
+    (let [targets (into #{} (keep :ref-fn-id) fields)
+          visible (when (seq targets) (into #{} (comp (map :id) (filter targets)) (:fns graph)))
+          fields (filterv #(or (nil? (:ref-fn-id %)) (contains? visible (:ref-fn-id %))) fields)
+          links (for [{:keys [target-path label field-type ref-fn-id]} fields :when ref-fn-id]
+                  {:fn-id root-id :target-path target-path :ref-fn-id ref-fn-id
+                   :layout-label label :layout-type field-type})]
+      {:graph (cond-> graph (seq links) (assoc :input-bindings (vec links)))
+       :labels (mapv #(select-keys % [:label :kind]) fields)})
+    {:graph graph}))
+
+
 (defn root-input-view
   "Add direct wires for a visible root to a request-local graph. Both
    endpoints must belong to the viewer slice. Keep traversal separate
@@ -776,15 +790,7 @@
   [ctx graph root-id]
   (let [root (some #(when (= root-id (:id %)) %) (:fns graph))]
     (if (and (:input-type-fn-id root) (impl-visible? root))
-      (let [fields (structured-input/direct-inputs (request/require-storage ctx) root-id)
-            targets (into #{} (keep :ref-fn-id) fields)
-            visible (when (seq targets) (into #{} (comp (map :id) (filter targets)) (:fns graph)))
-            fields (filterv #(or (nil? (:ref-fn-id %)) (contains? visible (:ref-fn-id %))) fields)
-            links (for [{:keys [target-path label field-type ref-fn-id]} fields :when ref-fn-id]
-                    {:fn-id root-id :target-path target-path :ref-fn-id ref-fn-id
-                     :layout-label label :layout-type field-type})]
-        {:graph (cond-> graph (seq links) (assoc :input-bindings (vec links)))
-         :labels (mapv #(select-keys % [:label :kind]) fields)})
+      (with-visible-links graph root-id (structured-input/direct-inputs (request/require-storage ctx) root-id))
       {:graph graph})))
 
 
@@ -792,11 +798,12 @@
   "The fn-view slice reachable from root-id, empty for an unknown root."
   [ctx root-id]
   (let [e (env ctx)
-        {:keys [graph labels]} (root-input-view ctx (:base e) root-id)
-        subtree (dissoc (list-scope-subtree (assoc e :base graph) root-id) :input-bindings)
-        root (some #(when (= root-id (:id %)) %) (:fns subtree))]
-    (if-let [input (when (:input-type-fn-id root)
-                     (structured-input/read-input (:storage ctx) root-id true ctx))]
+        root (some #(when (= root-id (:id %)) %) (:fns (:base e)))
+        {:keys [input links]} (when (:input-type-fn-id root)
+                                (structured-input/read-subtree-input (:storage ctx) root-id ctx (impl-visible? root)))
+        {:keys [graph labels]} (with-visible-links (:base e) root-id links)
+        subtree (dissoc (list-scope-subtree (assoc e :base graph) root-id) :input-bindings)]
+    (if (and input (some #(and (= root-id (:id %)) (:input-type-fn-id %)) (:fns subtree)))
       (let [view (cond-> input
                    (and (= :unavailable (:status input)) (seq labels)) (assoc :direct-inputs labels))]
         (update subtree :fns (fn [fns]

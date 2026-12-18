@@ -232,7 +232,24 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     assert.equal(await boundGroup.getByRole('button', {name: 'Edit profile.contact'}).count(), 0);
     assert.equal(await boundGroup.getByRole('button', {name: 'Edit profile.active'}).count(), 1);
     await page.keyboard.press('Escape');
-    await page.evaluate(() => { fixture.structuredInput = null; });
+    const inspector = await page.evaluate(() => {
+      const host = document.createElement('div');
+      document.getElementById('canvas').appendChild(host);
+      const unselected = window.gdMountInspectorInputs(host, 'other');
+      const mounted = window.gdMountInspectorInputs(host, 'structured');
+      const edit = host.querySelector('[aria-label="Edit profile.active"]');
+      const actions = [];
+      window.openStructuredInputPopover = (_button, _target, action, field) => actions.push([action, field.path]);
+      edit.click();
+      fixture.structuredInput = null;
+      edit.click();
+      disposeInlineTypeBodies(host);
+      host.remove();
+      delete window.openStructuredInputPopover;
+      return {unselected, mounted, actions};
+    });
+    assert.deepEqual(inspector, {unselected: false, mounted: true, actions: [['edit', ['profile', 'active']]]});
+    console.log('PASS inspector shares versioned controls and blocks stale input actions');
     console.log('PASS saved input summaries preserve scalar values and conceal scoped arguments');
     for (const [name, declarations] of [['empty', null], ['hidden', {display: 'none'}],
       ['transparent', {opacity: '0'}], ['zero', {display: 'block', width: '0', 'font-size': '0'}],

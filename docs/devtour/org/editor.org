@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~222 min
+[[file:index.org][index]] · ~221 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -393,13 +393,13 @@ The argument type popover reads names and field types from the resolved record s
 :PROPERTIES:
 :CUSTOM_ID: editor/appendStructuredInputStrip
 :FILE: resources/packages/app/editor/editor-overlay-strips.js
-:LINE: 72
-:MINS: 2.2
+:LINE: 92
+:MINS: 1.4
 :END:
 
 The current root card opens the server's remaining input projection in the existing type popover. A captured projection is usable only while its root is current. Nested reference inputs have their own group. A writable declaration supplies named paths for free fields and checked path and version facts for its occupied fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function appendStructuredInputStrip(overlay, fnId) {][resources/packages/app/editor/editor-overlay-strips.js:72]]
+- source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function appendStructuredInputStrip(overlay, fnId) {][resources/packages/app/editor/editor-overlay-strips.js:92]]
 - see also :: [[file:editor.org::#editor/recordExpansionFields][recordExpansionFields]], [[file:crud.org::#crud/read-input][read-input]]
 - referenced from :: [[file:crud.org::#crud/read-input][read-input]], [[file:layout.org::#layout/build-graph-elements][build-graph-elements]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 
@@ -615,13 +615,13 @@ The same Inspector view role projects read-only compare head and entry surfaces 
 :PROPERTIES:
 :CUSTOM_ID: editor/requestHost
 :FILE: resources/packages/app/editor/editor-inspector.js
-:LINE: 51
+:LINE: 53
 :MINS: 1.1
 :END:
 
 Each server partial captures a latest-wins read token and exact native host. Tab changes, selection and account changes invalidate body ownership, including A-to-B-to-A. Closing interrupts reads without replacing Run controls; a wide viewport resumes their captured hosts. Initial Run forms may finish hidden, but a separate focus epoch blocks old autofocus. CodeMirror is disposed before actual body replacement; graph chrome refreshes retain controls.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-inspector.js::  function requestHost(id, retry) {][resources/packages/app/editor/editor-inspector.js:51]]
+- source :: [[file:../../../resources/packages/app/editor/editor-inspector.js::  function requestHost(id, retry) {][resources/packages/app/editor/editor-inspector.js:53]]
 
 * 46. definitions
 :PROPERTIES:

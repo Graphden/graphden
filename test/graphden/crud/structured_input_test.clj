@@ -4,8 +4,10 @@
     [graphden.crud.entities.list :as entities]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
+    [graphden.executor.browser-source :as source]
     [graphden.input.context :as context]
-    [graphden.input.descriptor :as descriptor]))
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.read-view :as read-view]))
 
 
 (deftest occupied-projection-concealment-test
@@ -146,5 +148,42 @@
       (let [visible (context/call-with-types ctx #(#'structured/direct-fields ctx root))]
         (is (= [:text :text] (mapv :field-type visible)))
         (is (= ["sender.name" "recipient.name"] (mapv :label visible)))
+        (let [rename (fn [ctx path label]
+                       (let [id (random-uuid)]
+                         (assoc-in ctx [:bindings id] {:id id :fn-id root :scope-path [] :target-path path
+                                                       :public-name label :value-present false})))
+              renamed (-> ctx (rename [left] "from") (rename [left leaf] "title"))]
+          (is (= ["from.title" "recipient.name"]
+                 (mapv :label (context/call-with-types renamed #(#'structured/direct-fields renamed root))))))
         (is (= [[left leaf] [right leaf]] (mapv :target-path visible)))
         (is (= (mapv :ref-fn-id (take 2 bindings)) (mapv :ref-fn-id visible)))))))
+
+
+(deftest subtree-wires-share-the-checked-view
+  (let [[root target id slot] (repeatedly 4 random-uuid)
+        row {:id id :fn-id root :target-path [slot] :scope-path [] :expression-kind "ref" :ref-fn-id target}
+        address [[root []] [slot]]
+        contract {:type {:name :text} :fields [{:id slot :name :name :public-name "alias" :type :text}]}
+        graph {:fn-id root :status :checked :coverage {:recursive-availability true}
+               :public-input {:root {:type {} :fields []}}
+               :scopes {[] {:declared-contract contract :configured-contract contract
+                            :bindings {address {:origin-fn-id root :binding-id id :expected-type :text}}
+                            :proofs {address {:status :checked}}}}}
+        ctx (context/build-context {:bindings {id row}})
+        snapshots (atom 0)
+        read! #(structured/read-subtree-input :fixture root nil %)]
+    (with-redefs [source/with-snapshot (fn [_ f] (swap! snapshots inc) (f :fixture identity))
+                  read-view/collect (constantly ctx)
+                  structured/editing-authorized? (constantly false)
+                  structured/analyze (constantly graph)
+                  structured/direct-inputs (fn [& _] (throw (AssertionError. "second declaration read")))]
+      (let [{:keys [input links]} (read! true)]
+        (is (= 1 @snapshots))
+        (is (= [{:path [:alias] :type :text}] (:bound-fields input)))
+        (is (= [{:target-path [slot] :label "alias" :field-type :text :kind "ref" :ref-fn-id target}] links))
+        (is (not (contains? input :links))))
+      (is (empty? (:links (read! false))))
+      (with-redefs [structured/analyze (constantly (assoc graph :hidden-input-addresses #{address}))]
+        (is (empty? (:links (read! true)))))
+      (with-redefs [read-view/collect (fn [& _] (throw (ex-info "denied" {:type :authz/forbidden})))]
+        (is (= {:input nil :links nil} (read! true)))))))

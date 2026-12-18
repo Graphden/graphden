@@ -193,7 +193,17 @@ async function exercise() {
     const change = page.getByRole('dialog', {name: 'Edit ' + label});
     const summary = page.locator('.structured-bound-row').filter({has: edit}).locator('.structured-bound-value');
     assert.equal(await summary.textContent(), 'Function · ' + targetName);
-    await edit.press('Enter');
+    if (label === 'profile.name') {
+      await page.locator('[data-insp-tab="bindings"]').click();
+      const inspector = page.locator('#gd-insp-tabbody [data-inspector-inputs]');
+      await inspector.getByRole('button', {name: 'Edit ' + label, exact: true}).waitFor();
+      assert.equal(await inspector.getByRole('button', {name: 'Bind ' + label, exact: true}).count(), 0);
+      assert.equal(await inspector.locator('.structured-bound-value').textContent(), 'Function · ' + targetName);
+      if (process.env.GD_STRUCTURED_INSPECTOR_SCREENSHOT) {
+        await page.screenshot({path: process.env.GD_STRUCTURED_INSPECTOR_SCREENSHOT});
+      }
+      await inspector.getByRole('button', {name: 'Edit ' + label, exact: true}).press('Enter');
+    } else await edit.press('Enter');
     const current = change.getByRole('textbox', {name: 'Function for ' + label});
     assert.ok((await current.inputValue()).endsWith(targetName));
     assert.equal(await current.getAttribute('readonly'), '');
@@ -208,6 +218,11 @@ async function exercise() {
     assert.equal(Object.hasOwn(literal.body, 'ref-fn-id'), false);
 
     await waitForVersion(literal.body['expected-version']);
+    if (label === 'profile.name') {
+      await page.locator('[data-insp-tab="overview"]').click();
+      await page.locator('[data-inspector-inputs]').waitFor({state: 'detached'});
+      if (!await edit.isVisible()) await page.getByRole('button', {name: 'Structured inputs', exact: true}).press('Enter');
+    }
     await edit.press('Enter');
     const saved = await change.getByRole('textbox', {name: 'New value for ' + label}).inputValue();
     if (label === 'profile') {

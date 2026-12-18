@@ -31,6 +31,8 @@
   function clearBody(body) {
     invalidate();
     window.gdDisposeFnUsages?.(body);
+    const inputs = body.querySelector?.('[data-inspector-inputs]');
+    if (inputs && typeof disposeInlineTypeBodies === 'function') disposeInlineTypeBodies(inputs);
     window.gdCode?.destroyWithin?.(body);
     body.replaceChildren();
   }
@@ -157,6 +159,13 @@
     if (tab === 'bindings') {
       body.innerHTML = '<div id="gd-insp-detail" class="gd-insp-detail-host">'
         + '<div class="gd-insp-runs-loading">Loading bindings…</div></div>';
+      if (window.gdStructuredInputFor?.(fnId)) {
+        const inputs = document.createElement('div');
+        inputs.className = 'gd-insp-sec';
+        inputs.dataset.inspectorInputs = '';
+        body.prepend(inputs);
+        if (!window.gdMountInspectorInputs?.(inputs, fnId)) inputs.remove();
+      }
       gdLoadInspectorDetail(fnId);
       return;
     }
@@ -206,6 +215,11 @@
         const host = request.host;
         if (host) {
           host.innerHTML = txt;
+          // The first section of _insp-detail-full is the slot argument
+          // surface. A structured subtree already supplied the checked rows.
+          if (host.parentElement?.querySelector('[data-inspector-inputs]')) {
+            host.querySelector('.gd-insp-detail > .gd-insp-sec:first-child')?.remove();
+          }
           // One type notation everywhere: re-render the partial's
           // raw-EDN type strings through formatTypeHint (raw kept
           // in title=). Also folds generated `a-NNNN` aliases into

@@ -69,36 +69,59 @@ function appendFnMetadataStrips(overlay, originalFnId, isNavRoot, stripFacts) {
   appendBranchLocalStrip(c);
 }
 
+function structuredInputDisclosure(fnId, input, host) {
+  const direct = input.status === 'unavailable' && input['direct-inputs']?.length;
+  const hasOccupied = !!(input.occupied?.length || input['bound-fields']?.length);
+  if (!direct && (input.status !== 'available' || (!input.fields?.length && !hasOccupied))) {
+    host.textContent = input.status === 'available' ? 'No visible input fields' : 'Input fields unavailable';
+    return null;
+  }
+  const isCurrent = () => window.gdStructuredInputFor?.(fnId) === input;
+  return {
+    inputDescriptor: direct ? {
+      fields: input['direct-inputs'].map(({label, kind}) => ({
+        name: label, type: kind === 'ref' ? 'Function reference' : 'Bound value',
+      })),
+    } : input,
+    inputGroupName: direct ? 'Direct inputs (read-only)' : hasOccupied ? 'Structured inputs' : 'Remaining inputs',
+    structuredBind: direct ? null : {fnId, isCurrent},
+    isCurrent,
+  };
+}
+
 function appendStructuredInputStrip(overlay, fnId) {
   const input = window.gdStructuredInputFor?.(fnId);
   if (!input) return;
   const strip = document.createElement('div');
   strip.className = 'structured-input-strip';
   overlay.appendChild(strip);
-  const direct = input.status === 'unavailable' && input['direct-inputs']?.length;
-  const hasOccupied = !!(input.occupied?.length || input['bound-fields']?.length);
-  if (!direct && (input.status !== 'available' || (!input.fields?.length && !hasOccupied))) {
-    strip.textContent = input.status === 'available' ? 'No visible input fields' : 'Input fields unavailable';
-    return;
-  }
+  const disclosure = structuredInputDisclosure(fnId, input, strip);
+  if (!disclosure) return;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'arg-type-chip arg-type-chip-readonly';
-  const groupName = direct ? 'Direct inputs (read-only)' : hasOccupied ? 'Structured inputs' : 'Remaining inputs';
-  button.textContent = groupName;
+  button.textContent = disclosure.inputGroupName;
   strip.appendChild(button);
-  const isCurrent = () => window.gdStructuredInputFor?.(fnId) === input;
-  attachInlineExpand(button, null, fnId + '/structured-input', {
-    inputDescriptor: direct ? {
-      fields: input['direct-inputs'].map(({label, kind}) => ({
-        name: label, type: kind === 'ref' ? 'Function reference' : 'Bound value',
-      })),
-    } : input,
-    inputGroupName: groupName,
-    structuredBind: direct ? null : {fnId, isCurrent},
-    isCurrent,
-  });
+  attachInlineExpand(button, null, fnId + '/structured-input', disclosure);
 }
+
+// The Bindings tab shares the selected subtree and the card's typed editor.
+// Server-rendered provenance, tests and lint retain their own lifecycle.
+window.gdMountInspectorInputs = (host, fnId) => {
+  const input = window.gdStructuredInputFor?.(fnId);
+  if (!input) return false;
+  const disclosure = structuredInputDisclosure(fnId, input, host);
+  if (disclosure) {
+    host.setAttribute('role', 'group');
+    host.setAttribute('aria-label', disclosure.inputGroupName);
+    renderInlineExpansionInto(host, null, fnId + '/inspector-input', disclosure);
+    const heading = document.createElement('div');
+    heading.className = 'gd-insp-sec-head';
+    heading.textContent = disclosure.inputGroupName;
+    host.prepend(heading);
+  }
+  return true;
+};
 
 // The strips below take the context `appendFnMetadataStrips` computed once:
 // `{overlay, cardFnEntity, originalFnId, isNavRoot, stripFacts, rt,

@@ -10,6 +10,7 @@
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.metadata :as metadata]
     [graphden.input.read-view :as read-view]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
@@ -241,9 +242,8 @@
 
 
 (defn- occupied-editor-fields
-  [storage ctx graph]
-  (let [fields (visible-occupied-fields ctx graph)
-        used (into #{} (mapcat #(rows/uuid-path (:scope-path %))) (vals (:bindings ctx)))
+  [storage ctx graph fields]
+  (let [used (into #{} (mapcat #(rows/uuid-path (:scope-path %))) (vals (:bindings ctx)))
         versions (input-storage/binding-versions storage (into {} (map (fn [{:keys [binding-id]}]
                                                                          [binding-id (get-in ctx [:bindings binding-id :fn-id])])) fields))]
     (into [] (keep (fn [field]
@@ -261,11 +261,16 @@
                            (assoc :edit-ref (select-keys target [:id :name]))))))) fields)))
 
 
-(defn- bound-labels
-  "Use the same checked public paths as the editor. Do not expose command
-   identities, reference targets or saved values to read-only viewers."
-  [ctx graph]
-  (mapv #(select-keys % [:path :type]) (visible-occupied-fields ctx graph)))
+(defn- checked-links
+  [ctx fields]
+  (into []
+        (keep (fn [{:keys [binding-id path type]}]
+                (let [{:keys [ref-fn-id target-path scope-path]} (get-in ctx [:bindings binding-id])]
+                  (when (and ref-fn-id (empty? scope-path))
+                    {:target-path (rows/uuid-path target-path)
+                     :label (str/join "." (map name path))
+                     :field-type type :kind "ref" :ref-fn-id ref-fn-id}))))
+        fields))
 
 
 (defn editable-binding?
@@ -304,9 +309,14 @@
 
 (defn- direct-fields
   [ctx root]
-  (let [contract (descriptor/resolve-contract ctx root)
+  (let [declared (descriptor/resolve-contract ctx root)
         owned (filter #(= root (:fn-id %)) (vals (:bindings ctx)))
-        by-address (rows/state owned)]
+        by-address (rows/state owned)
+        aliases (for [row owned :when (and (:public-name row) (empty? (:scope-path row)))]
+                  (assoc (rows/normalize row) :origin-fn-id root))
+        contract (if (seq aliases)
+                   (:contract (metadata/apply-overlays ctx declared aliases {:scope [root []] :declaration-order [root]}))
+                   declared)]
     (letfn [(visit
               [node path names]
               (let [binding-id (:binding-id (get by-address [[root []] path]))
@@ -320,7 +330,7 @@
                        (next path) (assoc :field-type (:type node)))])
                   :else
                   (mapcat (fn [{:keys [id] :as field}]
-                            (visit field (conj path id) (conj names (name (:name field)))))
+                            (visit field (conj path id) (conj names (or (:public-name field) (name (:name field))))))
                           (:fields node)))))]
       (vec (visit contract [] [])))))
 
@@ -343,48 +353,66 @@
         (throw error)))))
 
 
+(defn- read-projection
+  [storage root editor? exec-ctx links?]
+  (try
+    (source/with-snapshot storage
+                          (fn [snapshot authorize!]
+                            (let [ctx (read-view/collect snapshot root authorize!)
+                                  {:keys [analysis runnable]} (when exec-ctx (run/editor-input exec-ctx ctx root))
+                                  declared (or analysis (analyze ctx root))
+                                  reference-offer (when (and exec-ctx editor? (not runnable))
+                                                    (run/reference-input-offer exec-ctx ctx root declared))
+                                  graph (or (:analysis reference-offer) declared)
+                                  editable? (and editor? (editing-authorized? snapshot ctx root))]
+                              (context/call-with-types
+                                ctx
+                                (fn []
+                                  (let [view (project-analysis graph editable?)
+                                        runnable? (and runnable (= :available (:status view)))
+                                        basis (when runnable? (repeat-basis snapshot runnable (:fields view)))
+                                        fields (when (and editor? (= :available (:status view))) (visible-occupied-fields ctx graph))
+                                        labels (when (and editor? (not editable?) (= :available (:status view)))
+                                                 (mapv #(select-keys % [:path :type]) fields))]
+                                    {:links (when links? (checked-links ctx fields))
+                                     :input (cond-> view
+                                              runnable? (assoc :run-available true)
+                                              (and reference-offer (= :available (:status view)))
+                                              (assoc :run-reference-paths (:paths reference-offer))
+                                              (and exec-ctx editor? (= :available (:status view)))
+                                              (merge (authoring/root-extend-offer exec-ctx snapshot ctx root runnable?))
+                                              basis (assoc :run-repeat basis)
+                                              (seq labels) (assoc :bound-fields labels)
+                                              (and editable? (= :available (:status view)))
+                                              (assoc :occupied (occupied-editor-fields snapshot ctx graph fields)))}))))))
+    (catch clojure.lang.ExceptionInfo error
+      (case (:type (ex-data error))
+        :authz/forbidden nil
+        (:input/unresolved-contract :input/invalid-binding :input/invalid-row
+                                    :types/nominal-reference :types/check-failed :browser-plan/unsupported
+                                    :storage-error/candidate-limit :storage-error/bounded-query-unsupported)
+        {:input {:status :unavailable}}
+        (throw error)))))
+
+
+(defn read-subtree-input
+  "Keep checked traversal links outside the client view. Only a root with
+   unavailable analysis may fall back to a detached, read-only declaration."
+  [storage root exec-ctx visible?]
+  (let [{:keys [input links]} (read-projection storage root true exec-ctx visible?)]
+    {:input input
+     :links (if (and visible? (= :unavailable (:status input)))
+              (direct-inputs storage root)
+              links)}))
+
+
 (defn read-input
   "Recheck the visible root in the same snapshot as its source permissions
    and v2 closure. Set `editor?` false for a read-only consumer."
   ([storage root] (read-input storage root true))
   ([storage root editor?] (read-input storage root editor? nil))
   ([storage root editor? exec-ctx]
-   (try
-     (source/with-snapshot storage
-                           (fn [snapshot authorize!]
-                             (let [ctx (read-view/collect snapshot root authorize!)
-                                   {:keys [analysis runnable]} (when exec-ctx (run/editor-input exec-ctx ctx root))
-                                   declared (or analysis (analyze ctx root))
-                                   reference-offer (when (and exec-ctx editor? (not runnable))
-                                                     (run/reference-input-offer exec-ctx ctx root declared))
-                                   graph (or (:analysis reference-offer) declared)
-                                   editable? (and editor? (editing-authorized? snapshot ctx root))]
-                               (context/call-with-types
-                                 ctx
-                                 (fn []
-                                   (let [view (project-analysis graph editable?)
-                                         runnable? (and runnable (= :available (:status view)))
-                                         basis (when runnable? (repeat-basis snapshot runnable (:fields view)))
-                                         labels (when (and editor? (not editable?) (= :available (:status view)))
-                                                  (bound-labels ctx graph))]
-                                     (cond-> view
-                                       runnable? (assoc :run-available true)
-                                       (and reference-offer (= :available (:status view)))
-                                       (assoc :run-reference-paths (:paths reference-offer))
-                                       (and exec-ctx editor? (= :available (:status view)))
-                                       (merge (authoring/root-extend-offer exec-ctx snapshot ctx root runnable?))
-                                       basis (assoc :run-repeat basis)
-                                       (seq labels) (assoc :bound-fields labels)
-                                       (and editable? (= :available (:status view)))
-                                       (assoc :occupied (occupied-editor-fields snapshot ctx graph)))))))))
-     (catch clojure.lang.ExceptionInfo error
-       (case (:type (ex-data error))
-         :authz/forbidden nil
-         (:input/unresolved-contract :input/invalid-binding :input/invalid-row
-                                     :types/nominal-reference :types/check-failed :browser-plan/unsupported
-                                     :storage-error/candidate-limit :storage-error/bounded-query-unsupported)
-         {:status :unavailable}
-         (throw error))))))
+   (:input (read-projection storage root editor? exec-ctx false))))
 
 
 (defn checked-binding-type

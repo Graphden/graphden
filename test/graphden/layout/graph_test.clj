@@ -973,13 +973,14 @@
                   (assoc-in [:fns 2 :input-type-fn-id] (random-uuid))
                   (assoc-in [:fns 3 :name] "handler")
                   (assoc-in [:fns 3 :input-type-fn-id] (random-uuid)))
-        fields [{:label "next" :kind "ref" :target-path [slot] :ref-fn-id target}]
+        fields [{:label "destination" :kind "ref" :target-path [slot] :ref-fn-id target}]
         build (fn []
                 (let [{:keys [graph]} (entities/root-input-view {:storage :fixture} graph root)]
                   (lc/build-elements-for-viewer (lg/ensure-synth-args graph) root {})))]
     (with-redefs [structured/direct-inputs (constantly fields)]
       (let [{:keys [nodes edges]} (build)]
         (is (some #(= (str target) (get-in % [:data :originalFnId])) nodes))
+        (is (some #(= "destination" (get-in % [:data :argName])) edges))
         (is (not-any? (comp :isUnset :data) edges))
         (is (not-any? (comp :isPlaceholder :data) nodes)))
       (with-redefs [entities/impl-visible? (constantly false)]

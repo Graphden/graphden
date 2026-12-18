@@ -22,6 +22,7 @@
     [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.crud.type-check :as type-check]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as compile-runtime]
     [graphden.executor.compile.deps :as deps]
     [graphden.executor.registry.core :as registry-core]
@@ -135,6 +136,15 @@
                          error (assoc :exception-class (Class/.getName (class error))))))))))
 
 
+(defn- input-reader
+  [{:keys [stock-source storage]}]
+  (when stock-source
+    (fn [{:keys [id]}]
+      (when-not (contains? (:fns stock-source) id)
+        (binding [source/*installed-inputs* stock-source]
+          (source/capture-nodes storage [id] (tenancy/browser-source-policy storage)))))))
+
+
 (defn- record-fn-types!
   "Re-run exactly these IDs synchronously under the caller's slices.
    Best-effort per fn. Existing callers return nil; targeted rechecks may
@@ -143,7 +153,9 @@
    (record-fn-types! branch-ctx branch-id fn-ids nil))
   ([branch-ctx branch-id fn-ids options]
    (when (seq fn-ids)
-     (let [summary (when (:collect-outcomes? options)
+     (let [reader (input-reader branch-ctx)
+           options (cond-> options reader (assoc :input-source reader))
+           summary (when (:collect-outcomes? options)
                      (atom {:checked-count 0 :diagnostic-count 0 :exception-count 0 :issues []}))
            {:keys [ordered cyclic]}
            (if (:preserve-order? options)
@@ -189,7 +201,7 @@
         (type-check/call-with-reconstruction-memo
           snapshot
           #(do
-             (type-check/prefetch-reconstruction-owners! snapshot fn-ids)
+             (when-not (:stock-source branch-ctx) (type-check/prefetch-reconstruction-owners! snapshot fn-ids))
              (record-fn-types! (assoc branch-ctx :storage snapshot) branch-id fn-ids options)))))))
 
 

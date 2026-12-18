@@ -503,7 +503,7 @@
 
 (defn- reconstruct-fn-def*
   "Reconstruct against optional snapshot-local namespace metadata."
-  [storage fn-id namespace-paths]
+  [storage fn-id namespace-paths input-source]
   (when-let [own (reconstruction-read storage :one :fn fn-id)]
     (let [parent-ids (or (:parent-ids own) [])]
       (when (seq parent-ids)
@@ -524,7 +524,9 @@
                            (delay (ns-path/path-map (reconstruction-read storage :query :ns {}))))
               fn-by-id (annotate-rows ns-paths fn-by-id)
               parent-name (fn [pid] (row->kw (get fn-by-id pid)))
-              own-bindings (reconstruction-read storage :query :binding {:fn-id fn-id})
+              projected (when (and input-source (:input-type-fn-id own)) (input-source own))
+              own-bindings (if projected (:bindings projected)
+                               (reconstruction-read storage :query :binding {:fn-id fn-id}))
               ;; Phase 6c — own fn-slot rows of `fn-id` carry the
               ;; renamed-view slots (the FK link replacing the legacy
               ;; `binding.rename_to` text). Pull them so
@@ -623,9 +625,10 @@
               ;; the ref's return type (wrong diagnostic, and a
               ;; secret-returning item ref escaped the secret
               ;; carve-out's detection).
-              item-rows (when (seq own-bindings)
-                          (reconstruction-read storage :query :binding-list-item
-                                               {:binding-id (mapv :id own-bindings)}))
+              item-rows (if projected (:list-items projected)
+                            (when (seq own-bindings)
+                              (reconstruction-read storage :query :binding-list-item
+                                                   {:binding-id (mapv :id own-bindings)})))
               items-by-binding (group-by :binding-id item-rows)
               ref-ids (->> (concat (keep :ref-fn-id own-bindings)
                                    (keep :ref-fn-id item-rows)
@@ -684,9 +687,9 @@
    `:return-type` (when declared). The internal batch arity accepts a
    delayed namespace-path map read through the SAME snapshot storage."
   ([storage fn-id]
-   (reconstruct-fn-def* storage fn-id nil))
+   (reconstruct-fn-def* storage fn-id nil nil))
   ([storage fn-id namespace-paths]
-   (reconstruct-fn-def* storage fn-id namespace-paths)))
+   (reconstruct-fn-def* storage fn-id namespace-paths nil)))
 
 
 (defn secret-diagnostic?
@@ -739,15 +742,16 @@
    reads."
   ([storage fn-id]
    (type-check-fn-after-mutation! storage fn-id nil))
-  ([storage fn-id {:keys [reject-secret? namespace-paths]}]
+  ([storage fn-id {:keys [reject-secret? namespace-paths input-source]}]
    (with-org-alias-view*
      storage
      (fn []
        (let [result
              (try
-               (when-let [fn-def (if namespace-paths
-                                   (reconstruct-fn-def storage fn-id namespace-paths)
-                                   (reconstruct-fn-def storage fn-id))]
+               (when-let [fn-def (cond
+                                   input-source (reconstruct-fn-def* storage fn-id namespace-paths input-source)
+                                   namespace-paths (reconstruct-fn-def storage fn-id namespace-paths)
+                                   :else (reconstruct-fn-def storage fn-id))]
                  (types-check/check-fn-def! fn-def))
                nil
                (catch clojure.lang.ExceptionInfo e

@@ -11,10 +11,13 @@
     [graphden.crud.request :as request]
     [graphden.crud.secret-shape :as secret-shape]
     [graphden.crud.type-check :as type-check]
+    [graphden.executor.browser-input :as browser-input]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.registry.core :as registry]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
+    [graphden.tenancy.context :as tenancy]
     [graphden.types.diagnostics :as diagnostics]
     [graphden.util.abort-shield :as shield]
     [graphden.versioning.storage.core :as versioned]
@@ -100,6 +103,23 @@
   (input-refs/assert-unused! storage ids))
 
 
+(defn- include-implementations
+  [storage rows]
+  (if-let [installed source/*installed-inputs*]
+    (let [owners (keep #(when (:input-type-fn-id %) (:id %)) (vals rows))
+          graph (when (seq owners)
+                  (source/capture-nodes storage owners (tenancy/browser-source-policy storage)))
+          generated (when graph (browser-input/generated-owners installed graph))]
+      (if (seq generated)
+        (let [expected (mapv (fn [[id home]] {:id id :namespace-id home :name nil}) generated)
+              helpers (validate-identities! storage expected)]
+          (when-not (= (set (keys generated)) (set (keys helpers)))
+            (refuse! :graph-write/stale-delete-receipt))
+          (merge rows helpers))
+        rows))
+    rows))
+
+
 (defn validate-locked!
   "Read-only validation of exact deletion receipts in a caller-owned writer
    transaction. Metadata, write, package, secret and reference guards match
@@ -112,7 +132,7 @@
                  (identical? (tx/datasource storage) (:connection tx/*transaction-context*)))
     (refuse! :graph-write/transaction-required))
   (let [receipts (parse-receipts {:functions receipts})
-        rows (validate-identities! storage receipts)
+        rows (include-implementations storage (validate-identities! storage receipts))
         ids (set (keys rows))]
     (when (seq ids)
       (validate-references! storage ids))

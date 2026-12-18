@@ -1,13 +1,18 @@
 (ns ^:integration ^:serial graphden.editor.inherited-input-integration-test
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.crud.entities.delete-batch :as deletion]
     [graphden.editor.cohort-preparation :as cohort]
     [graphden.editor.config-preparation :as preparation]
     [graphden.editor.config-templates :as templates]
+    [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-source :as source]
     [graphden.executor.source-contract :as contract]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
+    [graphden.input.editor-constructors :as constructors]
+    [graphden.input.editor-projections :as projections]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.seams :as seams]
@@ -63,4 +68,95 @@
   (let [storage (setup/create-versioned-test-storage)]
     (try
       (exercise-inheritance! storage)
+      (finally (sp/close storage)))))
+
+
+(defn- exercise-projection!
+  [storage catalog parent home field type-id]
+  (let [id (random-uuid)
+        alias-id (ids/slot-id id :values)
+        records (projections/declare-inputs
+                  [{:kind :fn :id id :name "local" :namespace-id home :parent-ids [parent]}
+                   {:kind :slot :id alias-id :name "values" :type-fn-id type-id :required false :source-slot-id field}
+                   {:kind :fn-slot :id (ids/fn-slot-id id alias-id) :fn-id id :slot-id alias-id :position 0}
+                   {:kind :binding :id (ids/binding-id id field) :fn-id id :slot-id field
+                    :type-override-fn-id type-id :value-present false}])]
+    (binding [source/*installed-inputs* catalog]
+      (writer/with-write [storage :graph]
+                         (is (= [id] (preparation/create-records! storage records))))
+      (let [graph (source/capture-nodes storage [id] (constantly nil))]
+        (is (= [alias-id] (mapv :slot-id (:fn-slots graph))))
+        (is (= [field] (mapv :slot-id (:bindings graph))))
+        (is (= [id] (mapv :fn-id (:fn-slots graph))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (browser-input/check! catalog (assoc-in graph [:slots 0 :name] "other"))))))))
+
+
+(defn- exercise-list!
+  [storage]
+  (let [home (sp/create-entity storage :ns {:name "personal"})
+        parent (ids/fn-id "core.collections" :list)
+        field (ids/slot-id parent :items)
+        input (random-uuid)
+        owner (random-uuid)
+        binding-id (ids/binding-id owner field)
+        sequence-id (ids/primitive-fn-id :sequence)
+        native {:id parent :name "list" :input-type-fn-id input :return-type-fn-id sequence-id}
+        child {:id owner :name "entries" :namespace-id (:id home) :parent-ids [parent] :input-type-fn-id input}
+        edge {:id binding-id :fn-id owner :slot-id field :kind :binding :list-append true :value-present false}
+        items (mapv (fn [position value]
+                      {:kind :binding-list-item :binding-id binding-id :position position
+                       :id (ids/binding-list-item-id binding-id position) :value value})
+                    (range) [:view false nil "text"])
+        installed {:fns {parent native input {:id input}} :slots {field {:type-fn-id sequence-id}}
+                   :members {input [{:slot-id field}]}}
+        records (into [(assoc child :kind :fn) edge] items)]
+    (when-not (sp/read-entity storage :fn sequence-id) (sp/create-entity storage :fn {:id sequence-id :name "sequence"}))
+    (sp/create-entity storage :fn {:id input :name "list-input"})
+    (binding [access/*package-input-types* {parent input owner input}]
+      (sp/create-entity storage :fn native))
+    (sp/create-entity storage :slot {:id field :name "items" :type-fn-id sequence-id})
+    (sp/create-entity storage :fn-slot {:fn-id input :slot-id field :position 0})
+    (binding [source/*installed-inputs* installed]
+      (writer/with-write [storage :graph]
+                         (is (= [owner] (preparation/create-records! storage records)))))
+    (let [read! (fn [kind requested] (vals (sp/read-entities storage kind (vec requested))))
+          query! (fn [kind requested] (sp/query-entities storage kind {:fn-id (vec requested)}))
+          edges (query! :input-binding [owner])
+          stored (sp/read-entity storage :fn owner)
+          catalog (assoc installed :bindings {}
+                         :fns (sp/read-entities storage :fn [input parent])
+                         :slots (sp/read-entities storage :slot [field])
+                         :members {input (query! :fn-slot [input])})
+          graph (binding [source/*installed-inputs* catalog]
+                  (source/capture-nodes storage [owner] (constantly nil)))]
+      (is (= (mapv :value items) (mapv :value (:list-items graph))))
+      (is (= [binding-id] (mapv :id (:bindings graph))))
+      (is (empty? (query! :binding [owner])))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (browser-input/check! catalog (assoc-in graph [:list-items 0 :value] :different))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (browser-input/check! catalog (update graph :bindings #(mapv (fn [b] (with-meta b nil)) %)))))
+      (exercise-projection! storage catalog parent (:id home) field sequence-id)
+      (let [helpers (keys (browser-input/generated-owners catalog graph))]
+        (is (= 2 (count helpers)))
+        (binding [source/*installed-inputs* catalog]
+          (writer/with-write [storage :graph]
+                             (let [receipt [(select-keys stored [:id :name :namespace-id])]
+                                   validated (deletion/validate-locked! storage receipt)]
+                               (is (= (conj (set helpers) owner) (set (keys (:rows validated)))))))))
+      (is (= [[edge items]] (constructors/collect installed {owner stored} edges (constantly nil) read! query!)))
+      (is (thrown? clojure.lang.ExceptionInfo (constructors/collect installed {owner stored} edges (constantly :bare-type) read! query!)))
+      (binding [source/*installed-inputs* catalog]
+        (writer/with-write [storage :graph]
+                           (let [deleted (deletion/delete-locked! storage [(select-keys stored [:id :name :namespace-id])])]
+                             (is (= [owner] (get-in deleted [:result :deleted]))))))
+      (is (empty? (read! :fn (conj (keys (browser-input/generated-owners catalog graph)) owner))))
+      (is (= input (:id (sp/read-entity storage :fn input)))))))
+
+
+(deftest ordered-inputs-round-trip-on-versioned-storage
+  (let [storage (setup/create-versioned-test-storage)]
+    (try
+      (exercise-list! storage)
       (finally (sp/close storage)))))

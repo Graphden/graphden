@@ -13,6 +13,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.revision-manifest :as manifest]
     [graphden.executor.source-recipe-replay :as replay]
+    [graphden.input.read-view :as input-view]
     [graphden.storage.bounded-query :as bounded]
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.protocol.core :as sp]
@@ -86,9 +87,12 @@
     (reject! :bounded-storage-unsupported))
   (try
     (let [remaining (- max-rows @budget)
-          rows (vec (sp/query-bounded-entities storage entity where remaining))]
+          result (if (= entity :input-binding)
+                   (input-view/authorized-bindings storage (:fn-id where) remaining)
+                   (sp/query-bounded-entities storage entity where remaining))
+          rows (vec result)]
       (when (> (count rows) remaining) (reject! :source-row-limit))
-      (swap! budget + (or (::sp/candidate-count (meta rows)) (count rows)))
+      (swap! budget + (or (::sp/candidate-count (meta result)) (count rows)))
       rows)
     (catch clojure.lang.ExceptionInfo error
       (case (:type (ex-data error))
@@ -272,7 +276,7 @@
           (when-not prepared (prepare-authorizations! authorize! fns))
           (let [authorizations (or (:authorizations prepared)
                                    (into {} (map (fn [row] [(:id row) (authorize! row)])) fns))
-                [fn-slots bindings items] ((or read-expressions expressions) storage ids budget fns authorize!)
+                [fn-slots bindings items verified-functions] ((or read-expressions expressions) storage ids budget fns authorize!)
                 slot-ids (set (map :slot-id fn-slots))
                 slots (if (seq slot-ids) (vec (read-rows storage :slot slot-ids)) [])
                 seen (into seen ids)
@@ -287,7 +291,7 @@
                                     authorizations)
             (recur (into (apply disj pending ids) (remove seen refs)) seen
                    (-> graph
-                       (update :fns into fns)
+                       (update :fns into (or verified-functions fns))
                        (update :slots into slots)
                        (update :fn-slots into fn-slots)
                        (update :bindings into bindings)
@@ -328,13 +332,13 @@
           (when-not (= (set batch) (set (map :id fns))) (reject! :source-missing))
           (prepare-authorizations! authorize! fns)
           (let [authorizations (into {} (map (fn [row] [(:id row) (authorize! row)])) fns)
-                [fn-slots bindings items] (expressions storage batch budget fns authorize!)
+                [fn-slots bindings items verified-functions] (expressions storage batch budget fns authorize!)
                 slot-ids (set (map :slot-id fn-slots))
                 slots (vec (read-rows storage :slot slot-ids))]
             (validate-owned-source! {:fns fns :slots slots :fn-slots fn-slots :bindings bindings}
                                     authorizations)
             (-> graph
-                (update :fns into fns)
+                (update :fns into (or verified-functions fns))
                 (update :fn-slots into fn-slots)
                 (update :slots into slots)
                 (update :bindings into bindings)

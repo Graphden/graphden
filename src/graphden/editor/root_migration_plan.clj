@@ -14,6 +14,7 @@
     [graphden.executor.browser-source :as source]
     [graphden.executor.source-contract :as contract]
     [graphden.graph.metadata :as metadata]
+    [graphden.input.editor-projections :as projections]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -130,8 +131,8 @@
                      :staged-source staged-source
                      :staged-function-ids staged-function-ids
                      :collect-external! collect-client!
-                     :normalize-records #(migration-slots/resolve-bindings
-                                           %1 (:definitions parsed) %2)
+                     :normalize-records #(cond-> (migration-slots/resolve-bindings %1 (:definitions parsed) %2)
+                                           source/*installed-inputs* projections/declare-inputs)
                      :validate-result! validate-root!
                      :root-metadata {:description migration-description}})
          scope (:scope choice)

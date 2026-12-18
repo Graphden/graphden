@@ -50,6 +50,35 @@
   (binding [*command* {:owner owner :binding id}] (operation)))
 
 
+(defn with-binding-creates
+  "Admit exactly one checked set of fresh expressions on the writer thread.
+   Decorated stores still authorize every identity and version separately."
+  [branch rows operation]
+  (let [by-id (into {} (map (juxt :id identity)) rows)
+        active (volatile! true)]
+    (when-not (and (uuid? branch) (seq rows) (= (count rows) (count by-id))
+                   (every? #(and (uuid? (:id %)) (uuid? (:fn-id %))) rows))
+      (throw (ex-info "Invalid structured creation set" {:type :authz/forbidden})))
+    (binding [*command* {:creates by-id :branch branch :active active :thread (Thread/currentThread)}]
+      (try (operation) (finally (vreset! active false))))))
+
+
+(defn- checked-create?
+  [entity data]
+  (let [{:keys [creates branch active thread]} *command*]
+    (and creates (identical? thread (Thread/currentThread)) @active
+         (case entity
+           :input-binding (or (empty? data) (= data (creates (:id data))))
+           :input-binding-version
+           (let [id (:input-binding-id data)
+                 row (creates id)]
+             (and row (= branch (:branch-id data))
+                  (= (dissoc row :id :org-id)
+                     (dissoc data :id :branch-id :change-id :change-revision :created-at
+                             :author-id :author-label :input-binding-id))))
+           false))))
+
+
 (defn- command-write?
   [entity data]
   (case entity
@@ -78,7 +107,7 @@
                       (some? (:input-type-fn-id data))
                       (not= (:input-type-fn-id data)
                             (get *package-input-types* (if (= entity :fn) (:id data) (:fn-id data))))))
-             (not (command-write? entity data)))
+             (not (or (command-write? entity data) (checked-create? entity data))))
     (throw (ex-info "Structured input write requires a server-authorized writer"
                     {:type :input/offline-only :entity entity}))))
 

@@ -4,6 +4,8 @@
    compiler checks the complete expression digest before interpreting them."
   (:require
     [graphden.executor.source-contract :as contract]
+    [graphden.input.editor-constructors :as constructors]
+    [graphden.input.editor-projections :as projections]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.owned :as owned]
@@ -77,26 +79,41 @@
 
 
 (defn inherited-input
-  "Derive a personal extension from one pinned parent. Only the identity,
-   name and namespace may vary. Source ACL and type checks remain separate."
+  "Derive a personal extension from one pinned parent. Native templates also
+   permit an independently installed result type. Source ACL and type checks remain separate."
   [installed {:keys [id parent-ids namespace-id] :as row}]
   (let [[parent] parent-ids
-        input (get-in installed [:fns parent :input-type-fn-id])]
+        input (get-in installed [:fns parent :input-type-fn-id])
+        native? (constructors/native? installed row)]
     (when (and (uuid? id) (uuid? namespace-id) (uuid? input)
                (= [parent] parent-ids) (not= parent id)
                (not (contains? (:fns installed) id)) (not (owned/owned-fn-id? id))
-               (string? (get-in installed [:browser-inputs parent :fingerprint]))
+               (or native? (string? (get-in installed [:browser-inputs parent :fingerprint])))
                (= input (get-in installed [:fns input :id]))
-               (contract/matches? {:fns [(select-keys row [:id :name :namespace-id :parent-ids
-                                                           :branch-local? :input-type-fn-id])]}
+               (contract/matches? {:fns [(select-keys row (cond-> [:id :name :namespace-id :parent-ids
+                                                                   :branch-local? :input-type-fn-id]
+                                                            native? (conj :return-type-fn-id)))]}
                                   {:fns [row]} #{id}))
       input)))
+
+
+(defn- declared?
+  [installed {:keys [id namespace-id parent-ids input-type-fn-id] :as row}]
+  (and (uuid? id) (uuid? namespace-id) (= 1 (count parent-ids)) (uuid? (first parent-ids))
+       (not= id (first parent-ids))
+       (not (contains? (:fns installed) id)) (not (owned/owned-fn-id? id))
+       (= input-type-fn-id (:id (projections/descriptor row)))
+       (not (contains? (:fns installed) input-type-fn-id))
+       (contract/matches? {:fns [(select-keys row [:id :name :parent-ids :namespace-id :input-type-fn-id
+                                                   :return-type-fn-id :lambda-params :branch-local?])]}
+                          {:fns [row]} #{id})))
 
 
 (defn inherited?
   [installed row]
   (and (uuid? (:input-type-fn-id row))
-       (= (:input-type-fn-id row) (inherited-input installed row))))
+       (or (= (:input-type-fn-id row) (inherited-input installed row))
+           (declared? installed row))))
 
 
 (defn- expected-owner
@@ -104,6 +121,19 @@
   (or (get-in installed [:fns (:id row)])
       (when (inherited? installed row) row)
       (reject!)))
+
+
+(def ^:private proof-key (Object.))
+
+
+(defn- applications
+  [installed owners inputs authorize! read! query!]
+  (let [pairs (constructors/applications installed owners inputs authorize! read! query!)
+        operations (mapv first pairs)
+        items (vec (mapcat second pairs))
+        digests (contract/fingerprints {:fns (vals owners) :bindings operations :list-items items})]
+    [(mapv #(vary-meta (dissoc % :kind) assoc proof-key (digests (:fn-id %))) operations)
+     (mapv #(dissoc % :kind) items)]))
 
 
 (defn collect
@@ -114,7 +144,17 @@
         _ (verify! (map (partial expected-owner installed) functions) functions)
         members (query! :fn-slot owners)
         _ (verify! (mapcat (:members installed) owners) members)
-        inputs (mapv rows/normalize (query! :input-binding owners))
+        local (into {} (for [row functions :when (declared? installed row)] [(:id row) row]))
+        personal (into {} (for [row functions
+                                :when (and (not (local (:id row))) (not (contains? (:fns installed) (:id row)))
+                                           (constructors/native? installed row))]
+                            [(:id row) row]))
+        all (mapv rows/normalize (query! :input-binding owners))
+        {projected true external false} (group-by #(contains? local (:fn-id %)) all)
+        projection (when (seq local) (projections/collect local projected authorize! read! query!))
+        fingerprints (when projection (contract/fingerprints (assoc projection :fns (vals local))))
+        {custom true inputs false} (group-by #(contains? personal (:fn-id %)) external)
+        [operations arguments] (when (seq personal) (applications installed personal custom authorize! read! query!))
         _ (verify! (mapcat (:bindings installed) owners) inputs)
         by-id (index inputs)
         edges (vec (mapcat (fn [owner]
@@ -124,7 +164,7 @@
         generated (when (seq builders) (read! :fn builders))
         _ (verify! (map (:fns installed) builders) generated)
         _ (doseq [row generated] (when (some? (authorize! row)) (reject!)))
-        types (into #{} (keep :input-type-fn-id) (concat functions generated))
+        types (into #{} (keep :input-type-fn-id) (concat (remove #(local (:id %)) functions) generated))
         descriptors (when (seq types) (read! :fn types))
         _ (verify! (map (:fns installed) types) descriptors)
         _ (doseq [row descriptors] (when (some? (authorize! row)) (reject!)))
@@ -138,20 +178,54 @@
         items (mapcat (fn [edge]
                         (when-let [builder (::builder edge)]
                           (ordered-items installed (index (grouped builder)) by-id edge builder))) edges)]
-    [members (mapv #(dissoc % ::builder) edges) (vec items)]))
+    ;; Some callback wrappers declare no arguments at all. Retain the
+    ;; snapshot witness on the function even when it has no operation.
+    (cond-> [(into (vec members) (:fn-slots projection))
+             (into (mapv #(dissoc % ::builder) edges) (concat operations (:bindings projection)))
+             (into (vec items) arguments)]
+      projection (conj (mapv (fn [row]
+                               (if-let [digest (fingerprints (:id row))]
+                                 (vary-meta row assoc proof-key digest)
+                                 row)) functions)))))
 
 
 (defn check!
   "Prove exact browser source equality, including identities and literals."
   [installed graph]
   (let [digests (contract/fingerprints graph)
-        functions (index (:fns graph))]
+        functions (index (:fns graph))
+        proofs (into {} (map (fn [row] [(:id row) (get (meta row) proof-key)])) (:fns graph))
+        operations (group-by :fn-id (:bindings graph))]
     (doseq [[id digest] digests
             :when (not (contains? (:identity-target-ids graph) id))]
       (let [row (functions id)]
         (when-not (if (contains? (:fns installed) id)
                     (= digest (get-in installed [:browser-inputs id :fingerprint]))
                     (and (inherited? installed row)
-                         (= digest (get (contract/fingerprints {:fns [row]}) id))))
+                         (cond
+                           (declared? installed row) (= digest (proofs id))
+                           (constructors/native? installed row)
+                           (and (seq (operations id))
+                                (every? #(= digest (get (meta %) proof-key)) (operations id)))
+                           :else (= digest (get (contract/fingerprints {:fns [row]}) id)))))
           (reject!))))
     graph))
+
+
+(defn generated-owners
+  "Return only unnamed implementations proven by this authorized capture.
+   Shared inherited input types are never part of a personal deletion."
+  [installed graph]
+  (check! installed graph)
+  (let [owners (index (:fns graph))]
+    (into {}
+          (concat
+            (for [[_ row] owners :when (declared? installed row)]
+              [(:input-type-fn-id row) (:namespace-id row)])
+            (for [{:keys [fn-id id list-append]} (:bindings graph)
+                  :let [owner (owners fn-id)]
+                  :when (and list-append (not (contains? (:fns installed) fn-id))
+                             (constructors/native? installed owner))
+                  :let [builder (ids/uuid-v5 id "list-builder")]
+                  generated [builder (migration/derived-id :input-type builder)]]
+              [generated (:namespace-id owner)])))))

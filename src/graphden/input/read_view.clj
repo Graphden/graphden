@@ -45,6 +45,15 @@
       [rows (- remaining used)])))
 
 
+(defn authorized-bindings
+  "Read bindings for an already authorized browser frontier. Preserve the
+   physical candidate charge from the bounded query, including hidden rows."
+  [storage owners remaining]
+  (if (vs/versioned-storage? storage)
+    (first (owned-rows storage :input-binding (set owners) remaining))
+    (sp/query-bounded-entities storage :input-binding {:fn-id (vec owners)} remaining)))
+
+
 (defn reference-bindings
   "Project only graph links for the caller's already visible owners. Keep the
    branch and tenant operation of an ordinary source read. A whole-graph

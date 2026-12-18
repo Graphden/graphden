@@ -1,0 +1,131 @@
+(ns graphden.input.editor-constructors-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.editor.component-config :as config]
+    [graphden.editor.config-templates :as templates]
+    [graphden.editor.root-legacy :as legacy]
+    [graphden.editor.root-migration-parse :as root]
+    [graphden.executor.browser-input :as browser-input]
+    [graphden.input.access :as access]
+    [graphden.input.editor-constructors :as constructors]
+    [graphden.input.editor-projections :as projections]
+    [graphden.packages.records.ids :as ids]))
+
+
+(defn- check-lists!
+  [records]
+  (let [owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) records))
+        items (group-by :binding-id (filter #(= :binding-list-item (:kind %)) records))]
+    (doseq [{:keys [fn-id slot-id id] :as edge} records :when (:list-append edge)]
+      (let [input (random-uuid)
+            owner (assoc (owners fn-id) :namespace-id (random-uuid) :input-type-fn-id input)
+            parent (first (:parent-ids owner))
+            installed {:fns {parent {:input-type-fn-id input}}
+                       :slots {slot-id {:type-fn-id (ids/primitive-fn-id :sequence)}}
+                       :members {input [{:slot-id slot-id}]}}
+            [link & declarations] (constructors/materialize installed owner edge (reverse (items id)))
+            recover #(constructors/project installed owner link %)
+            [operation recovered] (recover (reverse declarations))
+            clean #(into {} (remove (comp nil? val)) %)]
+        (is (= (clean edge) operation))
+        (is (= (mapv clean (items id)) recovered))
+        (is (thrown? clojure.lang.ExceptionInfo (recover (rest declarations))))
+        (is (thrown? clojure.lang.ExceptionInfo (recover (conj declarations (first declarations)))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (recover (map #(if (= :fn-slot (:kind %)) (update % :position inc) %) declarations))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (recover (map #(if (= :input-binding (:kind %)) (assoc % :fn-id (random-uuid)) %) declarations))))))))
+
+
+(deftest every-personal-component-retains-its-ordered-expressions
+  (doseq [[component {:keys [roles]}] config/component-contracts]
+    (let [role-ids (zipmap roles (repeatedly (count roles) random-uuid))
+          {:keys [records]} (templates/personalize (str "editor-config." (random-uuid)) component role-ids (random-uuid))]
+      (is (some :list-append records))
+      (check-lists! records))))
+
+
+(defn- check-applications!
+  [records]
+  (let [groups (group-by :kind records)
+        by-owner (group-by :fn-id (:binding groups))
+        home (random-uuid)
+        owners (into {} (for [{:keys [id parent-ids] :as row} (:fn groups)
+                              :when (by-owner id)]
+                          [id (assoc row :namespace-id home :input-type-fn-id (ids/uuid-v5 (first parent-ids) "input"))]))
+        installed (reduce (fn [catalog [id {:keys [input-type-fn-id parent-ids return-type-fn-id]}]]
+                            (let [parent (first parent-ids)
+                                  fields (mapv #(select-keys % [:slot-id]) (by-owner id))]
+                              (-> catalog
+                                  (assoc-in [:fns parent] {:id parent :input-type-fn-id input-type-fn-id})
+                                  (assoc-in [:fns input-type-fn-id] {:id input-type-fn-id})
+                                  (assoc-in [:fns return-type-fn-id] {:id return-type-fn-id})
+                                  (assoc-in [:members input-type-fn-id] fields)
+                                  (update :slots (fnil into {}) (for [{:keys [slot-id]} fields]
+                                                                  [slot-id {:type-fn-id (ids/primitive-fn-id :sequence)}])))))
+                          {} owners)
+        physical (constructors/storage-rows installed owners (:binding groups) (:binding-list-item groups))
+        rows (group-by :kind physical)
+        select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))
+        edges (select :fn-id :input-binding (keys owners))
+        recover #(constructors/applications installed owners % (constantly nil) (partial select :id) (partial select :fn-id))
+        recovered (recover edges)
+        clean #(set (map (fn [row] (into {} (remove (comp nil? val)) row)) %))]
+    (is (every? #(constructors/native? installed %) (vals owners)))
+    (is (= (clean (:binding groups)) (clean (map first recovered))))
+    (is (= (clean (:binding-list-item groups)) (clean (mapcat second recovered))))
+    (is (thrown? clojure.lang.ExceptionInfo (recover (next edges))))
+    (is (thrown? clojure.lang.ExceptionInfo (recover (map #(assoc % :ref-fn-id (random-uuid)) edges))))))
+
+
+(deftest every-personal-template-retains-function-identities
+  (doseq [[component {:keys [roles]}] config/component-contracts]
+    (let [role-ids (zipmap roles (repeatedly (count roles) random-uuid))]
+      (check-applications! (:records (templates/personalize (str "editor-config." (random-uuid)) component role-ids nil))))))
+
+
+(deftest creation-set-is-bound-to-the-verified-expression-and-branch
+  (let [branch (random-uuid)
+        row {:id (random-uuid) :fn-id (random-uuid) :scope-path [] :target-path [(random-uuid)]
+             :expression-kind "value" :value-present true :value false}
+        version (assoc row :input-binding-id (:id row) :branch-id branch :id (random-uuid))
+        check #(access/assert-write! :input-binding %)
+        version! #(access/assert-write! :input-binding-version %)
+        delayed (access/with-binding-creates branch [row]
+                                             (fn []
+                                               (is (nil? (check row)))
+                                               (is (nil? (version! version)))
+                                               (is (thrown? clojure.lang.ExceptionInfo (check (assoc row :value true))))
+                                               (is (thrown? clojure.lang.ExceptionInfo (version! (assoc version :deleted-at (java.util.Date.)))))
+                                               (is (thrown? clojure.lang.ExceptionInfo (version! (assoc version :branch-id (random-uuid)))))
+                                               (is (thrown? clojure.lang.ExceptionInfo (check (assoc row :fn-id (random-uuid)))))
+                                               (bound-fn [] (check row))))]
+    (is (thrown? clojure.lang.ExceptionInfo (delayed)))
+    (is (thrown? clojure.lang.ExceptionInfo (access/with-binding-creates branch [row row] (constantly nil))))))
+
+
+(deftest personal-root-retains-its-callbacks-and-renamed-inputs
+  (let [home (random-uuid)
+        config (into {} (for [[component {:keys [roles]}] legacy/components]
+                          [component (zipmap roles (repeatedly (count roles) random-uuid))]))
+        parsed (root/parse (str "root-migration." (random-uuid)) config)
+        groups (group-by :kind (projections/declare-inputs
+                                 (map #(cond-> % (= :fn (:kind %)) (assoc :namespace-id home)) (:records parsed))))
+        rows (group-by :kind (projections/storage-rows groups))
+        installed {:fns {} :members {} :bindings {}}
+        select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))
+        collect (fn [query!] (browser-input/collect installed (:fn groups) (constantly nil) (partial select :id) query!))
+        query! (partial select :fn-id)
+        [members operations items functions] (collect query!)
+        graph {:fns functions :slots (:slot groups) :fn-slots members :bindings operations :list-items items}
+        clean #(set (map (fn [row] (into {} (remove (comp nil? val)) (dissoc row :kind))) %))]
+    (is (seq members))
+    (is (empty? items))
+    (is (= (clean (:fn-slot groups)) (clean members)))
+    (is (= (clean (:binding groups)) (clean operations)))
+    (is (= graph (browser-input/check! installed graph)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (collect (fn [kind ids]
+                     (map #(if (= "projection" (:expression-kind %))
+                             (assoc % :projection-path [(random-uuid)]) %)
+                          (query! kind ids))))))))

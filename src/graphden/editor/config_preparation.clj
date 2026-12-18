@@ -16,6 +16,8 @@
     [graphden.executor.context :as context]
     [graphden.graph.metadata :as metadata]
     [graphden.graph.personal-home :as personal-home]
+    [graphden.input.access :as access]
+    [graphden.input.storage :as inputs]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -72,11 +74,22 @@
 (defn create-records!
   "Write only the already validated fresh cohort through decorated CRUD."
   [storage records]
-  (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
-          row (filter #(= entity (:kind %)) records)]
-    (when-not (cohort/with-creation storage :write row #(sp/create-entity storage entity (dissoc row :kind)))
-      (refuse! :write-refused)))
-  (mapv :id (filter #(= :fn (:kind %)) records)))
+  (let [physical (cohort/storage-rows records)
+        groups (group-by :kind physical)
+        bindings (mapv #(cond-> (dissoc % :kind)
+                          (tenancy/tenancy-addon-active?) (assoc :org-id (tenancy/current-org)))
+                       (:input-binding groups))]
+    (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
+            row (sort-by (comp boolean :input-type-fn-id) (groups entity))]
+      (when-not (cohort/with-creation storage :write row #(sp/create-entity storage entity (dissoc row :kind)))
+        (refuse! :write-refused)))
+    (when (seq bindings)
+      (let [branch (versioned/current-branch-id storage)
+            write! #(sp/create-entities storage :input-binding bindings)
+            result (inputs/authorized-call storage {:operation :editor-bindings :phase :write :rows bindings}
+                                           #(access/with-binding-creates branch bindings write!))]
+        (when-not (= (mapv :id bindings) (mapv :id result)) (refuse! :write-refused))))
+    (mapv :id (filter #(= :fn (:kind %)) records))))
 
 
 (defn- prepare-in-transaction

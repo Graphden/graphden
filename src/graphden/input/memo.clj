@@ -27,6 +27,9 @@
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes])
   (:import
+    (clojure.lang
+      LazySeq
+      PersistentVector)
     (java.io
       InputStream)
     (java.util
@@ -423,6 +426,16 @@
   (and (= PGobject (class value)) (contains? #{"json" "jsonb"} (PGobject/.getType ^PGobject value))))
 
 
+(defn- deferred-items?
+  "A supplied list can contain lazy pairs. Let the consumer realize them.
+   Only the invocation cell may participate in hashing or equality."
+  [value]
+  (and (= PersistentVector (class value))
+       (< (count value) 10000)
+       (some #(= LazySeq (class %)) value)
+       (capture/safe-value? (mapv #(when-not (= LazySeq (class %)) %) value))))
+
+
 (defn- postgres-json-row-key
   [row]
   (let [literal? (:hiccup-raw-string shapes/runtime-predicates)]
@@ -591,6 +604,8 @@
                                          (contains? supplied address) (get cells address)
                                          (or (and (types/list-type? type) (vector? known))
                                              (and (types/map-type? type) (map? known))))
+                                    (and (= :supplied op) (contains? supplied address) (get cells address)
+                                         (types/list-type? type) (deferred-items? known))
                                     ;; Pure native walks can visit route values
                                     ;; containing callables or lazy collections.
                                     (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)

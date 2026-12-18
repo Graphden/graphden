@@ -438,3 +438,18 @@
     (is (= {:a :a :b :a} (anchors plan)))
     (is (empty? (anchors (assoc-in plan [:closures handler :parameters] [:arg]))))
     (is (empty? (anchors (assoc-in plan [:closures handler :returned-route-method?] false))))))
+
+
+(deftest deferred-list-items-use-the-invocation-cell-without-realizing-pairs
+  (let [scope [(random-uuid) []]
+        address [scope [:items]]
+        type [:list :any]
+        item (lazy-seq (throw (Exception. "forced")))
+        call (assoc (frame {address {:op :supplied :type type}} {scope {:items [:items]}})
+                    :supplied {address [item ["second" 2]]})
+        key (memo/scope-keys call)]
+    (is (= [:cell type (get-in call [:cells address])] (get-in key [scope :items])))
+    (is (not= key (memo/scope-keys (assoc-in call [:cells address] (Object.)))))
+    (is (thrown? clojure.lang.ExceptionInfo (memo/scope-keys (assoc-in call [:supplied address] [item (delay 1)]))))
+    (is (thrown? clojure.lang.ExceptionInfo (memo/scope-keys (assoc-in call [:ir :expressions address :type] :any))))
+    (is (false? (realized? item)))))

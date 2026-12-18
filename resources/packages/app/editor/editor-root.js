@@ -20,7 +20,7 @@
       (response, result) => response.status === 422 && !response.ok && result.ok === false
         && result.code === 'policy-refresh-required' && result.retryable === true);
   }
-  function dispose() {
+  function dispose(notify = true) {
     activity?.cancel();
     activity = null;
     installed = null;
@@ -28,7 +28,7 @@
     diagnostic = null;
     const legacy = document.getElementById('app');
     if (legacy) delete legacy.dataset.gdRootAdapter;
-    window.dispatchEvent(new Event('gd-editor-root-changing'));
+    if (notify) window.dispatchEvent(new Event('gd-editor-root-changing'));
   }
   function validateCallbacks(callbacks) {
     if (!(callbacks instanceof Map) || !api.isCallable(field(callbacks, 'view'))) throw new Error('Invalid editor component callback');
@@ -128,7 +128,9 @@
         window.dispatchEvent(new Event('gd-editor-root-ready'));
       } catch (error) {
         if (!current() || error.name === 'AbortError') return;
-        dispose();
+        // reload already retired the prior root. A native picker opened
+        // during this load belongs to the current account and branch.
+        dispose(installed !== null);
         if (window.gdUILoading) {
           // dispose retires the previous activity together with the old root.
           activity = window.gdUILoading.begin('editor', reload);

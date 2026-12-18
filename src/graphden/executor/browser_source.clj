@@ -221,7 +221,7 @@
                                (when (> (swap! budget + (count rows)) max-rows) (reject! :source-row-limit))
                                (when (= :fn entity) (prepare-authorizations! authorize! rows))
                                rows))
-                           #(query-rows storage %1 {:fn-id (vec %2)} budget))
+                           #(limited-query storage %1 {:fn-id (vec %2)} budget))
     (projected-expressions storage ids budget fns authorize!)))
 
 
@@ -356,10 +356,16 @@
   [storage roots authorize! graph-hint]
   (let [budget (atom 0)
         prepared (try
-                   (prefetch/prepare (hinted-ids graph-hint roots)
-                                     #(read-rows storage %1 %2)
-                                     #(limited-query storage %1 %2 budget)
-                                     authorize!)
+                   (let [read! #(read-rows storage %1 %2)
+                         query! #(limited-query storage %1 %2 budget)]
+                     (if *installed-inputs*
+                       (prefetch/prepare-installed *installed-inputs* roots max-functions
+                                                   (fn [entity ids]
+                                                     (let [rows (vec (read! entity ids))]
+                                                       (when (= :fn entity) (prepare-authorizations! authorize! rows))
+                                                       rows))
+                                                   query! authorize!)
+                       (prefetch/prepare (hinted-ids graph-hint roots) read! query! authorize!)))
                    (catch clojure.lang.ExceptionInfo error
                      (when-not (row-limit? error) (throw error))))]
     (if prepared
@@ -383,10 +389,10 @@
    An optional graph supplies bounded dependency IDs ONLY; all source rows and
    authorization are fresh. Caller must retain one immutable storage snapshot."
   ([storage roots authorize!]
-   (collect-source storage roots authorize! false false))
+   (collect-closure storage roots authorize! nil))
   ([storage roots authorize! graph-hint]
    (if *installed-inputs*
-     (browser-input/check! *installed-inputs* (collect-source storage roots authorize! false false))
+     (browser-input/check! *installed-inputs* (collect-hinted-closure storage roots authorize! nil))
      (collect-hinted-closure storage roots authorize! graph-hint))))
 
 

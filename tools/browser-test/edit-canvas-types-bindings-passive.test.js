@@ -172,6 +172,34 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     await remaining.press('Enter');
     assert.equal(await projected.isVisible(), false);
     console.log('PASS authorized graph card renders read-only residual input and fences stale disclosures');
+    await page.evaluate(() => {
+      const bound = (name, value, type = 'text') => ({
+        path: ['profile', name], type, 'binding-id': name, 'version-id': 'v1', 'edit-value': value,
+      });
+      fixture.structuredInput = {status: 'available', fields: [], occupied: [
+        bound('name', '<b>Alex</b>'),
+        bound('active', false, 'bool'),
+        bound('count', 0, 'int'),
+        bound('note', null),
+        {...bound('tags', ['vector', [['string', 'hidden']]]), 'edit-value-format': 'tagged'},
+        {...bound('role', ['keyword', 'team', 'lead']), 'edit-value-format': 'tagged'},
+        {...bound('city'), 'edit-ref': {name: 'home-city'}},
+        {...bound('contact', 'private'), 'has-scoped-bindings': true},
+      ]};
+      appendStructuredInputStrip(document.getElementById('canvas'), 'structured');
+    });
+    const disclosure = page.getByRole('button', {name: 'Structured inputs', exact: true});
+    await disclosure.press('Enter');
+    const boundGroup = page.getByRole('group', {name: 'Bound inputs', exact: true});
+    assert.deepEqual(await boundGroup.locator('.structured-bound-value').allTextContents(), [
+      '"<b>Alex</b>"', 'false', '0', 'null', '1 item', ':team/lead', 'Function · home-city', 'Has configured inputs',
+    ]);
+    assert.equal(await boundGroup.locator('b').count(), 0);
+    assert.equal(await boundGroup.getByRole('button', {name: 'Edit profile.contact'}).count(), 0);
+    assert.equal(await boundGroup.getByRole('button', {name: 'Edit profile.active'}).count(), 1);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { fixture.structuredInput = null; });
+    console.log('PASS saved input summaries preserve scalar values and conceal scoped arguments');
     for (const [name, declarations] of [['empty', null], ['hidden', {display: 'none'}],
       ['transparent', {opacity: '0'}], ['zero', {display: 'block', width: '0', 'font-size': '0'}],
       ['large', {display: 'block', width: '4096px', padding: '16px', 'font-size': '48px'}]]) {

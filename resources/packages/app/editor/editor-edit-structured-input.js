@@ -2,6 +2,34 @@
 let pendingInputWrites = 0;
 globalThis.gdInputWritePending = () => pendingInputWrites > 0;
 
+// The command reader turns JSON object keys into keywords. Only offer a
+// plain draft when the whole value survives that round trip.
+function structuredJsonDraft(node) {
+  if (!Array.isArray(node)) return undefined;
+  const [kind, data] = node;
+  if (kind === 'nil' && node.length === 1) return null;
+  if (node.length !== 2) return undefined;
+  if ((kind === 'string' && typeof data === 'string') || (kind === 'bool' && typeof data === 'boolean')
+      || (kind === 'int' && Number.isSafeInteger(data))) return data;
+  if (!Array.isArray(data)) return undefined;
+  if (kind === 'vector') {
+    const values = data.map(structuredJsonDraft);
+    return values.includes(undefined) ? undefined : values;
+  }
+  if (kind !== 'map') return undefined;
+  const result = Object.create(null);
+  for (const pair of data) {
+    if (!Array.isArray(pair) || pair.length !== 2) return undefined;
+    const [key, child] = pair;
+    if (!Array.isArray(key) || key.length !== 3 || key[0] !== 'keyword' || key[1] !== null
+        || typeof key[2] !== 'string' || !key[2] || key[2].includes('/') || Object.hasOwn(result, key[2])) return undefined;
+    const value = structuredJsonDraft(child);
+    if (value === undefined) return undefined;
+    result[key[2]] = value;
+  }
+  return result;
+}
+
 // Structured input actions share the inline edit popover.
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
@@ -14,15 +42,22 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const nullableText = isNullableText(expectedType);
   const nonNullTypes = (Array.isArray(expectedType) && expectedType[0] === 'union'
     ? expectedType.slice(1) : [expectedType]).filter(member => member !== 'null');
+  const uuid = nonNullTypes.length > 0 && nonNullTypes.every(member => member === 'uuid');
+  const nullableUuid = uuid && Array.isArray(expectedType) && expectedType.includes('null');
   const taggedOnly = nonNullTypes.length > 0 && nonNullTypes.every(member =>
     member === 'uuid' || (Array.isArray(member) && member[0] === 'set'));
-  const tagged = field.editValueFormat === 'tagged';
-  const kind = rename || nullableText ? 'text' : structuredRunValueKind(type);
+  const encoded = field.editValueFormat === 'tagged';
+  const simple = encoded && ['map', 'vector'].includes(field.editValue?.[0])
+    ? structuredJsonDraft(field.editValue) : undefined;
+  const tagged = encoded && simple === undefined;
+  const kind = rename || nullableText ? 'text' : uuid ? 'uuid' : structuredRunValueKind(type);
   const valueKind = kind === 'json' ? 'any' : kind;
   const compound = !rename && !scalarModes?.length && !nullableText
-    && valueKind === 'any' && (tagged || taggedOnly || expectedType === 'any' || (expectedType && typeof expectedType === 'object'));
+    && valueKind === 'any' && (encoded || taggedOnly || expectedType === 'any' || (expectedType && typeof expectedType === 'object'));
   const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
-  const {text = valueKind === 'text' ? field.editValue ?? '' : JSON.stringify(field.editValue, null, compound ? 2 : 0) ?? '',
+  const initialText = uuid ? field.editValue?.[1] : valueKind === 'text' ? field.editValue
+    : JSON.stringify(simple ?? field.editValue, null, compound ? 2 : 0);
+  const {text = initialText ?? '',
     nullValue = storedNull, format = tagged || (taggedOnly && !storedNull) ? 'tagged' : ''} = draft;
   const modeButtons = [];
   let formatControl;
@@ -59,7 +94,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         return null;
       }
       const multiline = !rename && !ref && (compound || valueKind === 'text');
-      const typed = !ref && !scalarModes?.length && ['int', 'number', 'bool'].includes(valueKind);
+      const typed = !ref && !scalarModes?.length && ['int', 'number', 'bool', 'uuid'].includes(valueKind);
       const control = document.createElement(typed && valueKind === 'bool' ? 'select' : multiline ? 'textarea' : 'input');
       if (multiline) {
         control.rows = compound ? 6 : 2;
@@ -81,14 +116,14 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       }
       control.setAttribute('aria-label', (ref ? 'Function for ' : action === 'edit' ? 'New value for ' : 'Value for ') + label);
       control.value = ref ? ref.name || ref.id : text;
-      control.readOnly = !!ref || (nullableText && nullValue);
+      control.readOnly = !!ref || ((nullableText || nullableUuid) && nullValue);
       host.appendChild(control);
       if (scalarModes?.length && !ref) {
         scalar = structuredScalarControl(host, control, scalarModes, label);
         if (scalarDraft) scalar.restoreDraft(scalarDraft);
         else if (Object.hasOwn(field, 'editValue')) scalar.fill(true, field.editValue)?.();
         modeButtons.push(scalar.selector);
-      } else if (nullableText && !ref) {
+      } else if ((nullableText || nullableUuid) && !ref) {
         nullOption = structuredNullOption(host, control, nullValue);
         modeButtons.push(nullOption);
       } else if (compound && !ref) {
@@ -174,7 +209,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         const {value, error} = readStructuredValue(control, compound ? 'json' : valueKind);
         if (error) return {ok: false, error};
         command.value = value;
-        if (formatControl?.value === 'tagged') command['value-format'] = 'tagged';
+        if (uuid || formatControl?.value === 'tagged') command['value-format'] = 'tagged';
       }
       if (control) control.readOnly = true;
       for (const button of modeButtons) button.disabled = true;

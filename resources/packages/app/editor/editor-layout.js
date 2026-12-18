@@ -378,11 +378,25 @@ async function fetchBackendLayout() {
       expansions: expansions
     };
 
-    const response = await fetch(API.api_graph_layout, {
+    const branch = () => typeof getCurrentBranchName === 'function' ? getCurrentBranchName() : null;
+    const requestedBranch = branch();
+    const current = () => rootId === selectedFnId && branch() === requestedBranch
+      && (generation == null || generation === graphTypeGeneration());
+    const body = JSON.stringify(requestBody);
+    const readLayout = () => fetch(API.api_graph_layout, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody)
+      body
     });
+    let response;
+    try {
+      response = await readLayout();
+    } catch (error) {
+      // A network change can interrupt the read after a binding was saved.
+      // Retry the read once, keeping the write and HTTP errors out of this path.
+      if (error?.name !== 'TypeError' || !current()) throw error;
+      response = await readLayout();
+    }
 
     if (!response.ok) {
       console.error('Backend layout API failed:', response.status);
@@ -393,7 +407,7 @@ async function fetchBackendLayout() {
     // Dispatch layout immediately, but size cards only against this boot's
     // fresh types. This avoids a second layout request when metadata arrives.
     if (typeof gdWaitForGraphMetadata === 'function' && !await gdWaitForGraphMetadata()) return null;
-    if (rootId !== selectedFnId || (generation != null && generation !== graphTypeGeneration())) return null;
+    if (!current()) return null;
 
     // Handle different naming conventions: 'grid-pos' (Clojure kebab-case)
     const gridPos = data['grid-pos'] || data.gridPos || {};

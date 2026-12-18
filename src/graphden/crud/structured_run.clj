@@ -30,6 +30,23 @@
     (run! #(guard ctx %) ids)))
 
 
+(defn- check-input-contract!
+  "Tagged sets can enter JVM Run as data. Keep the existing browser contract
+   for elements and results. Do not treat arbitrary collections as sets."
+  [type]
+  (let [t (validator/checked-type type)]
+    (cond
+      (and (types/record-type? t) (types/type-any? types/set-type? t))
+      (run! check-input-contract! (vals t))
+
+      (= :set (wire-values/tagged-input-kind t))
+      (doseq [member (if (types/union-type? t) (types/union-members t) [t])
+              :when (types/set-type? member)]
+        (values/contract (second member)))
+
+      :else (values/contract t))))
+
+
 (defn- check-configured-fields!
   "Only a closure already lowered at this exact address stays inside the JVM.
    Public arguments, captured values and the result keep their wire contracts."
@@ -43,7 +60,7 @@
       (do (run! values/contract (vals (types/fn-args callable)))
           (values/contract (types/fn-ret callable)))
 
-      :else (values/contract type))))
+      :else (check-input-contract! type))))
 
 
 (defn- check-jvm-signature!
@@ -145,7 +162,7 @@
         result-type (input/call-with-types
                       frozen
                       (fn []
-                        (when-not comparison? (values/contract (get-in surface [:root :type])))
+                        (when-not comparison? (check-input-contract! (get-in surface [:root :type])))
                         (if configured-return
                           (do (run! #(check-jvm-signature! (:signature %)) (vals (:scopes analysis)))
                               (validator/checked-type configured-return))
@@ -268,7 +285,7 @@
             (fn []
               (check-scopes! analysis (internal-callable-fields analysis addresses) false)
               (doseq [{:keys [address type]} leaves :when (not (addresses address))]
-                (values/contract type))))
+                (check-input-contract! type))))
           {:analysis analysis
            :paths (into [] (keep (fn [[path node]] (when (addresses (:address node)) path)))
                         (get-in analysis [:public-input :routes]))}))

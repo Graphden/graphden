@@ -125,6 +125,33 @@ function navigation() {
     assert.equal(result === null, obsolete);
     assert.equal(requests, 1);
   }
+  for (const failure of ['network', 'offline', 'http', 'abort', 'root', 'branch', 'generation']) {
+    let branch = 'main';
+    let generation = 1;
+    const requests = [];
+    const ctx = vm.createContext({
+      console: {error() {}}, selectedFnId: 'A', expansionState: new Map(), previewState: new Map(),
+      API: {api_graph_layout: '/layout'}, graphTypeGeneration: () => generation,
+      getCurrentBranchName: () => branch,
+      fetch: async (url, init) => {
+        requests.push([url, init.body]);
+        if (requests.length === 2 && failure === 'network') {
+          return {ok: true, json: async () => ({nodes: [], edges: []})};
+        }
+        if (failure === 'http') return {ok: false, status: 403};
+        if (failure === 'abort') throw new DOMException('Aborted', 'AbortError');
+        if (failure === 'root') ctx.selectedFnId = 'B';
+        if (failure === 'branch') branch = 'other';
+        if (failure === 'generation') generation++;
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    vm.runInContext(source('editor-layout.js'), ctx);
+    const result = await ctx.fetchBackendLayout();
+    assert.equal(result !== null, failure === 'network', failure);
+    assert.equal(requests.length, ['network', 'offline'].includes(failure) ? 2 : 1, failure);
+    if (requests.length === 2) assert.deepEqual(requests[0], requests[1]);
+  }
   {
     let writes = 0;
     const ctx = vm.createContext({

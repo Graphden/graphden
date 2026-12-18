@@ -3103,6 +3103,20 @@ textarea.value-form-hiccup {
   white-space: normal;
   margin: 1px 0;
 }
+/* Bound arguments in the canvas input disclosure. Keep each saved value
+   next to its field and separate the controls for adjacent arguments. */
+.structured-bound-row + .structured-bound-row {
+  border-top: 1px solid var(--light-border);
+  margin-top: 5px;
+  padding-top: 5px;
+}
+.structured-bound-value {
+  display: block;
+  margin: 3px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
 .type-inline-label {
   display: inline-block;
   margin-right: 4px;

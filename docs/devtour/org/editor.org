@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~221 min
+[[file:index.org][index]] · ~222 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -54,7 +54,7 @@ Stores nodes, edges, adjacency indexes, and animation state without a graph-rend
 :CUSTOM_ID: editor/fetchBackendLayout
 :FILE: resources/packages/app/editor/editor-layout.js
 :LINE: 353
-:MINS: 8.9
+:MINS: 9.6
 :END:
 
 Requests grid layout from ~/api/graph/layout~ using the selected root and expansion state. The browser then measures cards and edge labels to calculate column widths and gaps. The server determines graph order; the browser fits that order to actual pixel sizes.
@@ -407,13 +407,13 @@ The current root card opens the server's remaining input projection in the exist
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 6
-:MINS: 11.4
+:LINE: 34
+:MINS: 11.7
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. Tagged JSON preserves keyword and text values inside records. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:6]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:34]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 - referenced from :: [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 
@@ -520,13 +520,13 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 335
+:LINE: 359
 :MINS: 3.6
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:335]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:359]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
 
 * 39. submitExecution
@@ -666,13 +666,13 @@ Rebuilds the manifest, the fixed list of proposed objects and UUIDs, while holdi
 :PROPERTIES:
 :CUSTOM_ID: editor/collect-closure
 :FILE: src/graphden/executor/browser_source.clj
-:LINE: 380
+:LINE: 386
 :MINS: 1.4
 :END:
 
 Collects only the selected [[file:glossary.org::#term/reachable-graph][reachable graph]] and its type dependencies, limiting function and row counts. Each function's [[file:glossary.org::#term/auth][source authorization]] precedes its binding and literal reads. The caller supplies a snapshot-local policy; generic whole-graph preview remains unavailable to cloud tenants. Narrow exceptions for fixed shipped primitive/type interfaces verify identity and installed origin; a matching name is insufficient.
 
-- source :: [[file:../../../src/graphden/executor/browser_source.clj::(defn collect-closure][src/graphden/executor/browser_source.clj:380]]
+- source :: [[file:../../../src/graphden/executor/browser_source.clj::(defn collect-closure][src/graphden/executor/browser_source.clj:386]]
 
 * 50. export-resolved
 :PROPERTIES:

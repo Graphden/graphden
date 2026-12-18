@@ -66,13 +66,27 @@
          (every? #(or (= :null %) (map-member? %)) members))))
 
 
+(defn tagged-input-kind
+  "Only decode a typed argument when every non-null alternative has the
+   same carrier. Mixed or open contracts may accept an ordinary vector."
+  [type]
+  (let [base (types/resolve-alias type)
+        members (if (types/union-type? base) (map types/resolve-alias (types/union-members base)) [base])
+        present (remove #{:null} members)]
+    (when (seq present)
+      (cond
+        (every? #{:uuid} present) :uuid
+        (every? types/set-type? present) :set))))
+
+
 (defn argument-formats
   [surface]
   (into {} (keep (fn [[path {:keys [kind type]}]]
                    (when (= :input-field kind)
                      (cond
                        (scalar-modes type) [path :keyword]
-                       (tagged-map? type) [path :map]))))
+                       (tagged-map? type) [path :map]
+                       :else (when-let [kind (tagged-input-kind type)] [path kind])))))
         (:routes surface)))
 
 
@@ -83,8 +97,9 @@
                  (if (vector? literal)
                    (case bound-format
                      :keyword (assoc-in value path (decode-literal [:keyword] literal))
-                     :map (if (contains? #{"map" "nil"} (first literal))
-                            (assoc-in value path (decode-typed-literal literal))
-                            value))
+                     (:map :uuid :set)
+                     (if (or (= "nil" (first literal)) (= (name bound-format) (first literal)))
+                       (assoc-in value path (decode-typed-literal literal))
+                       value))
                    value)))
              args formats))

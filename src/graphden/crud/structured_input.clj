@@ -62,8 +62,10 @@
     (let [bindable? (and (free-field-route editable-routes path) (not (concealed-type? type)))
           renameable? (and (<= 1 (count path) 64) (= :input-field (get-in editable-routes [path :kind])))
           modes (when-not fields (wire-values/scalar-modes type))
+          tagged (when-not fields (wire-values/tagged-input-kind type))
           info (cond-> (select-keys node [:kind :name :required :required-now?])
                  modes (assoc :scalar-input-modes modes)
+                 tagged (assoc :tagged-input-kind (name tagged))
                  (and (not fields) (wire-values/tagged-map? type)) (assoc :tagged-map-input? true)
                  bindable? (assoc :bind-path path :type type)
                  renameable? (assoc :rename-path path))]

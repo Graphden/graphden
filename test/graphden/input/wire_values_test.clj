@@ -5,25 +5,26 @@
     [graphden.crud.request :as request]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.browser-plan :as browser-wire]
     [graphden.input.context :as context]
     [graphden.input.wire-values :as wire]
     [graphden.types.check.literals :as literals]))
 
 
-(defn- keyword-field
-  []
+(defn- typed-field
+  [type]
   (let [[owner descriptor field scalar] (repeatedly 4 random-uuid)
         ctx (context/build-context
               {:fns {owner {:input-type-fn-id descriptor}}
                :members {descriptor [{:slot-id field :position 0}]}
                :fields {field {:id field :name "method" :type-fn-id scalar}}
-               :type-bodies {scalar [:union :keyword :null :text]}})]
+               :type-bodies {scalar type}})]
     {:owner owner :context ctx}))
 
 
 (deftest closed-scalar-http-values-keep-types-in-bind-and-run
-  (let [{:keys [owner context]} (keyword-field)
+  (let [{:keys [owner context]} (typed-field [:union :keyword :null :text])
         graph (structured/analyze context owner)
         surface (:public-input graph)
         paths (wire/argument-formats surface)
@@ -103,3 +104,41 @@
     (is (thrown? clojure.lang.ExceptionInfo (browser-wire/encode-value input)))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
           (wire/decode-typed-literal ["set" [["nil"] ["nil"]]])))))
+
+
+(deftest typed-run-values-decode-only-on-unambiguous-paths
+  (let [id (random-uuid)
+        field (fn [type] {:kind :input-field :type type})
+        formats (wire/argument-formats
+                  {:routes {[:options :id] (field [:union :uuid :null])
+                            [:tags] (field [:set :keyword])
+                            [:raw] (field [:union :uuid [:list :text]])
+                            [:mixed] (field [:union [:set :keyword] :uuid])
+                            [:other] (field :any)}})
+        identifier ["uuid" (str id)]
+        tags ["set" [["keyword" nil "selected"]]]
+        args {:options {:id identifier} :tags tags :raw identifier :mixed identifier :other tags}]
+    (is (= {[:options :id] :uuid [:tags] :set} formats))
+    (is (= (assoc args :options {:id id} :tags #{:selected}) (wire/decode-arguments formats args)))
+    (is (= {:options {:id nil} :tags #{}} (wire/decode-arguments formats {:options {:id nil} :tags ["set" []]})))
+    (is (= {} (wire/decode-arguments formats {})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
+          (wire/decode-arguments formats {:options {:id ["uuid" "bad"]}})))))
+
+
+(deftest closed-inputs-use-the-same-literals-in-the-editor-and-jvm-run
+  (doseq [[type kind expected] [[:uuid "uuid" (random-uuid)]
+                                [[:union :null :uuid] "uuid" (random-uuid)]
+                                [[:set :keyword] "set" #{:get :post}]]]
+    (let [{:keys [owner context]} (typed-field type)
+          graph (structured/analyze context owner)
+          formats (wire/argument-formats (:public-input graph))
+          encoded (:edit-value (wire/edit-literal nil expected))
+          received (request/read-json-body {:body (json/generate-string {:value encoded})})
+          command (assoc received :fn-id owner :path [:method] :value-format "tagged")
+          row (bind/checked-row {} context command (random-uuid))]
+      (is (= kind (get-in (structured/project-analysis graph true) [:fields 0 :tagged-input-kind])))
+      (is (= expected (:value row) (:method (wire/decode-arguments formats {:method (:value received)}))))
+      (#'run/check-input-contract! {:method type})))
+  (doseq [type [[:set :any] [:set [:set :text]] [:union [:set :text] [:list :text]]]]
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:method type})))))

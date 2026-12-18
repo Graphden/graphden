@@ -161,6 +161,20 @@ const transientRefusal = () => ({ok: false, status: 422,
   assert.equal(root.componentIdentity('recents'), null, 'custom root has no selection witness even with a valid ready host');
   // The root value carries ordinary callable records, including view-only
   // surfaces and arbitrary authored names. A native component roster is absent.
+  const failed = fixture();
+  const events = [];
+  failed.context.Event = class { constructor(type) { this.type = type; } };
+  failed.window.dispatchEvent = event => events.push(event.type);
+  const unavailable = failed.window.gdEditorRoot.reload();
+  assert.deepEqual(events, ['gd-editor-root-changing']);
+  failed.requests[0].resolve({ok: false, status: 422, json: async () => ({ok: false})});
+  await unavailable;
+  assert.equal(events.filter(type => type === 'gd-editor-root-changing').length, 1,
+    'late refusal does not retire native input controls opened during the load');
+  failed.window.gdEditorRoot.dispose();
+  assert.equal(events.filter(type => type === 'gd-editor-root-changing').length, 2,
+    'explicit disposal still retires native controls even without a loaded root');
+
   const picker = fixture();
   const pickerReady = picker.window.gdEditorRoot.reload();
   picker.requests[0].resolve({ok: true, json: async () => ({ok: true, 'argument-name': null,

@@ -22,6 +22,37 @@
             (recur (into (disj pending id) (remove seen (dependencies id))) seen)))))))
 
 
+(defn prepare-installed
+  "Batch full installed closures only. Catalog references select IDs, never
+   payloads. Validate every fresh identity before reading any owned group.
+   Constrained client and manifest walks retain their terminal boundaries."
+  [{:keys [fns members slots bindings]} roots limit read-rows query-rows authorize!]
+  (let [dependencies (fn [id]
+                       (let [row (get fns id)]
+                         (remove nil?
+                                 (concat (:parent-ids row)
+                                         (map row [:base-fn-id :return-type-fn-id :element-fn-id])
+                                         (map #(get-in slots [(:slot-id %) :type-fn-id]) (get members id))
+                                         (mapcat #(map % [:ref-fn-id :resolver-fn-id :type-override-fn-id])
+                                                 (get bindings id))))))
+        owners (bounded-closure roots fns dependencies limit)
+        ids (into owners (keep #(get-in fns [% :input-type-fn-id])) owners)]
+    (when (and (seq owners) (<= (count ids) limit))
+      (let [rows (vec (read-rows :fn ids))]
+        (when (and (= ids (set (map :id rows)))
+                   (every? #(= (get fns (:id %)) (into {} (remove (comp nil? val)) %)) rows))
+          (doseq [row rows] (authorize! row))
+          (let [junctions (query-rows :fn-slot {:fn-id (vec ids)})
+                inputs (query-rows :input-binding {:fn-id (vec owners)})
+                fields (into #{} (comp (mapcat members) (map :slot-id)) ids)]
+            {:rows {:fn (into {} (map (juxt :id identity)) rows)
+                    :slot (when (seq fields)
+                            (into {} (map (juxt :id identity)) (read-rows :slot fields)))}
+             :owners {:fn-slot ids :input-binding owners}
+             :groups {:fn-slot (group-by :fn-id junctions)
+                      :input-binding (group-by :fn-id inputs)}}))))))
+
+
 (defn prepare
   "Read fresh identities and authorize ALL hints before reading any values.
    Callbacks retain existing version, ownership and candidate-budget semantics.

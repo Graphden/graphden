@@ -44,7 +44,9 @@ async function exerciseOptionalText(page) {
       field['binding-id'] === bindingId && field['version-id'] !== previous), {owner, bindingId, previous});
 
   const edit = page.getByRole('button', {name: 'Edit label', exact: true});
+  const summary = page.locator('.structured-bound-row').filter({has: edit}).locator('.structured-bound-value');
   await waitForVersion(null);
+  assert.equal(await summary.textContent(), '"false"');
   await edit.press('Enter');
   const editDialog = page.getByRole('dialog', {name: 'Edit label', exact: true});
   const nullOption = editDialog.getByRole('checkbox', {name: 'Use null'});
@@ -61,6 +63,7 @@ async function exerciseOptionalText(page) {
   await run('explicit nil');
 
   await waitForVersion(nil.body['expected-version']);
+  assert.equal(await summary.textContent(), 'null');
   await edit.press('Enter');
   assert.equal(await nullOption.isChecked(), true);
   await nullOption.uncheck();
@@ -70,6 +73,7 @@ async function exerciseOptionalText(page) {
   assert.equal(empty.body['binding-id'], bindingId);
   await run('text: ');
   await waitForVersion(empty.body['expected-version']);
+  assert.equal(await summary.textContent(), '""');
   await page.getByRole('button', {name: 'Remove label', exact: true}).press('Enter');
   await applyChange(page, page.getByRole('dialog', {name: 'Remove label', exact: true}), 'Remove');
   await bind.waitFor();
@@ -187,7 +191,13 @@ async function exercise() {
     await waitForVersion(null);
     const edit = page.getByRole('button', {name: 'Edit ' + label});
     const change = page.getByRole('dialog', {name: 'Edit ' + label});
+    const summary = page.locator('.structured-bound-row').filter({has: edit}).locator('.structured-bound-value');
+    assert.equal(await summary.textContent(), 'Function · ' + targetName);
     await edit.press('Enter');
+    const current = change.getByRole('textbox', {name: 'Function for ' + label});
+    assert.ok((await current.inputValue()).endsWith(targetName));
+    assert.equal(await current.getAttribute('readonly'), '');
+    await change.getByRole('button', {name: 'Use a value'}).press('Enter');
     const editedValue = label === 'profile' ? {id: '23', name: 'Bea', email: 'bea@example.test'} : 'Bea';
     await change.getByRole('textbox', {name: 'New value for ' + label})
       .fill(typeof editedValue === 'string' ? editedValue : JSON.stringify(editedValue));
@@ -199,6 +209,11 @@ async function exercise() {
 
     await waitForVersion(literal.body['expected-version']);
     await edit.press('Enter');
+    const saved = await change.getByRole('textbox', {name: 'New value for ' + label}).inputValue();
+    if (label === 'profile') {
+      assert.equal(await change.getByRole('combobox', {name: 'Value format for ' + label}).inputValue(), '');
+      assert.deepEqual(JSON.parse(saved), editedValue);
+    } else assert.equal(saved, editedValue);
     await change.getByRole('button', {name: 'Choose function'}).press('Enter');
     await filter.fill(targetName);
     await page.locator('.fn-picker-row', {hasText: targetName}).click();
@@ -217,7 +232,12 @@ async function exercise() {
     await page.getByRole('button', {name: 'Bind ' + label, exact: true}).waitFor();
     assert.deepEqual(errors, []);
   } catch (error) {
-    console.error('Editor refresh evidence', {requests: requests.slice(-16), refreshErrors: refreshErrors.slice(-10)});
+    const picker = await page.locator('.fn-picker-search').evaluateAll(inputs => inputs.map(input => ({
+      filter: input.value,
+      rows: document.querySelectorAll('.fn-picker-row').length,
+      matches: Array.from(document.querySelectorAll('.fn-picker-row')).filter(row => row.textContent.includes(input.value)).length,
+    })));
+    console.error('Editor refresh evidence', {picker, requests: requests.slice(-16), refreshErrors: refreshErrors.slice(-10)});
     throw error;
   } finally {
     await browser.close();

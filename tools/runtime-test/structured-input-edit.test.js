@@ -123,6 +123,38 @@ async function run() {
     ctx.openStructuredInputPopover({}, target, 'edit', {...field, type, editValue, editRef: null});
     return popover.makeControl(host);
   };
+  const id = '1c60852a-f25e-4e50-a599-078ede2f0de3';
+  const uuid = editValue('uuid', ['uuid', id]);
+  assert.equal(uuid.value, id);
+  uuid.value = 'wrong';
+  assert.match((await popover.doSave(uuid, dialog)).error, /UUID/);
+  assert.equal(requests.length, 0);
+  uuid.value = id.toUpperCase();
+  await popover.doSave(uuid, dialog);
+  assert.deepEqual(requests[0][1].value, ['uuid', id]);
+  assert.equal(requests[1][1]['value-format'], 'tagged');
+  requests.length = 0;
+  const record = ['map', [
+    [['keyword', null, 'name'], ['string', 'false']],
+    [['keyword', null, 'details'], ['vector', [['int', 0], ['bool', false], ['nil']]]],
+  ]];
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.structuredJsonDraft(record))), {name: 'false', details: [0, false, null]});
+  for (const key of [['string', 'name'], ['keyword', 'ns', 'name'], ['int', 0], ['keyword', null, 'ns/name']]) {
+    assert.equal(ctx.structuredJsonDraft(['map', [[key, ['bool', true]]]]), undefined);
+  }
+  assert.equal(ctx.structuredJsonDraft(['map', [record[1][0], record[1][0]]]), undefined);
+  assert.equal(ctx.structuredJsonDraft(['vector', [['set', []]]]), undefined);
+  ctx.openStructuredInputPopover({}, target, 'edit', {...field, type: {name: 'text', details: ['list', 'any']},
+    editValue: record, editValueFormat: 'tagged', editRef: null});
+  let format;
+  const recordInput = popover.makeControl({...host, insertBefore(child) { format = child; }});
+  assert.equal(format.value, '');
+  const plain = {name: 'false', details: [0, false, null]};
+  assert.deepEqual(JSON.parse(recordInput.value), plain);
+  await popover.doSave(recordInput, dialog);
+  assert.deepEqual(requests[1][1].value, plain);
+  assert.equal(Object.hasOwn(requests[1][1], 'value-format'), false);
+  requests.length = 0;
   const flag = editValue('bool', false);
   assert.equal(flag.tag, 'select');
   assert.equal(flag.value, 'false');
@@ -150,6 +182,12 @@ async function run() {
   assert.equal(requests[1][1].value, 0);
   assert.match(ctx.readStructuredValue({value: '{"profile":[1e500]}'}, 'json').error, /finite/);
   assert.equal(ctx.readStructuredValue({value: '1.75'}, 'number').value, 1.75);
+  for (const kind of ['json', 'any']) {
+    assert.match(ctx.readStructuredValue({value: '{"count":[9007199254740993]}'}, kind).error, /integer/);
+    assert.match(ctx.readStructuredValue({value: '["int",-9007199254740993]'}, kind).error, /integer/);
+    assert.equal(ctx.readStructuredValue({value: '{"count":9007199254740991}'}, kind).value.count, Number.MAX_SAFE_INTEGER);
+    assert.equal(ctx.readStructuredValue({value: '"9007199254740993"'}, kind).value, '9007199254740993');
+  }
   const send = ctx.authFetch;
   ctx.authFetch = (url, options) => {
     if (url === '/apply') throw new Error('Write interrupted');

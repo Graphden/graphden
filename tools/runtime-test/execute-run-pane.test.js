@@ -147,6 +147,31 @@ function boot({ effects = false } = {}) {
 }
 
 (async () => {
+  {
+    const t = boot();
+    const host = t.doc.createElement('div');
+    const id = '1c60852a-f25e-4e50-a599-078ede2f0de3';
+    const entry = t.ctx.structuredRunLeaf({name: 'id', type: ['union', 'uuid', 'null'],
+      'tagged-input-kind': 'uuid'}, host, ['id']);
+    const [input, useNull] = host.querySelectorAll('input');
+    assert(!entry.supplied(), 'UUID starts omitted');
+    input.value = 'not-an-id';
+    assert(entry.read(true).error.includes('UUID'), 'invalid identifier blocked');
+    input.value = id;
+    assert(JSON.stringify(entry.read(true).value) === JSON.stringify(['uuid', id]), 'Run transmits a typed UUID');
+    entry.fill(true, null)();
+    assert(useNull.checked && entry.read(true).value === null, 'nullable UUID restored');
+    entry.fill(true, ['uuid', id])();
+    assert(!useNull.checked && input.value === id, 'UUID restored without wire syntax');
+    assert(entry.fill(true, ['string', id]) === null, 'wrong carrier refused');
+    const tags = t.ctx.structuredRunLeaf({name: 'tags', type: ['set', 'text'],
+      'tagged-input-kind': 'set'}, host, ['tags']);
+    const area = host.querySelector('textarea');
+    area.value = '[]';
+    assert(tags.read(true).error.includes('set'), 'ordinary list is not a set');
+    area.value = '["set", []]';
+    assert(tags.read(true).value[0] === 'set', 'empty set supplied');
+  }
   console.log(' nullable text keeps omission, null, empty text and literal null distinct');
   {
     const t = boot();

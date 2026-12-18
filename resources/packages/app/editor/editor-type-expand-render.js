@@ -667,6 +667,33 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
   }
 }
 
+// Only summarize the editable wire value already present on this card.
+// Configured references, hidden values and unrepresentable literals stay opaque.
+function structuredBindingSummary(field) {
+  if (field['has-scoped-bindings']) return 'Has configured inputs';
+  const ref = field['edit-ref'];
+  if (ref) return ref.name ? 'Function · ' + ref.name : 'Function reference';
+  if (!Object.hasOwn(field, 'edit-value')) return null;
+  const value = field['edit-value'];
+  if (Array.isArray(value)) {
+    const [tag, data, name] = value;
+    if (tag === 'keyword') return ':' + (data ? data + '/' : '') + name;
+    if (field['edit-value-format'] !== 'tagged') return null;
+    if (tag === 'uuid') return data;
+    if (Array.isArray(data) && ['map', 'vector', 'set'].includes(tag)) {
+      const unit = tag === 'map' ? 'field' : 'item';
+      return data.length + ' ' + unit + (data.length === 1 ? '' : 's');
+    }
+    return null;
+  }
+  if (value === null) return 'null';
+  if (typeof value === 'string') {
+    const chars = Array.from(value.slice(0, 100));
+    return JSON.stringify(chars.length > 48 ? chars.slice(0, 47).join('') + '…' : value);
+  }
+  return typeof value === 'boolean' || typeof value === 'number' ? String(value) : null;
+}
+
 function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTypes, structuredBind}) {
   if (!structuredBind || !inputDescriptor.occupied?.length) return;
   const group = document.createElement('div');
@@ -679,13 +706,18 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
     if (!Array.isArray(field.path) || !field.path.length || !field['binding-id'] || !field['version-id'] || field.type == null) continue;
     const label = field.path.join('.');
     const row = buildInlineTypeRow(label, field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
+    row.classList.add('structured-bound-row');
+    const summary = structuredBindingSummary(field);
+    if (summary !== null) {
+      // graph-first-exception: The expanded chip belongs to the current canvas disclosure.
+      const current = document.createElement('span');
+      current.className = 'structured-bound-value';
+      current.textContent = summary;
+      row.insertBefore(current, row.querySelector('.type-inline-child'));
+    }
     appendStructuredInputAction(row, structuredBind, 'type', 'Recheck type', field);
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field.path});
     if (field['has-scoped-bindings']) {
-      const state = document.createElement('span');
-      state.className = 'arg-type-chip arg-type-chip-readonly';
-      state.textContent = 'Has configured inputs';
-      row.insertBefore(state, row.querySelector('.type-inline-child'));
       group.appendChild(row);
       continue;
     }

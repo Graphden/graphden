@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.browser-contracts :as contracts]
     [graphden.executor.browser-source :as source]
+    [graphden.executor.browser-source-prefetch :as prefetch]
     [graphden.executor.capabilities :as capabilities]
     [graphden.executor.revision-manifest :as manifest]
     [graphden.packages.records.ids :as ids]
@@ -84,6 +85,39 @@
 (defn- graph-rows
   [graph]
   (update-vals graph set))
+
+
+(deftest installed-full-closure-batches-only-after-authorization
+  (let [ids (vec (repeatedly 20 random-uuid))
+        descriptor (random-uuid)
+        rows (conj (mapv (fn [id next-id] {:id id :base-fn-id next-id :input-type-fn-id descriptor})
+                         (butlast ids) (rest ids))
+                   {:id (peek ids)} {:id descriptor})
+        catalog {:fns (keyed rows) :bindings {} :members {} :slots {}}
+        calls (atom [])
+        storage (fixture-storage {:fn (:fns catalog)} calls)
+        roots [(first ids)]
+        scans #(filter (fn [call] (= :candidates (first call))) @calls)]
+    (binding [source/*installed-inputs* catalog]
+      (let [ordinary (with-redefs [prefetch/prepare-installed (constantly nil)]
+                       (source/collect-closure storage roots (constantly nil)))]
+        (is (> (count (scans)) 35))
+        (reset! calls [])
+        (is (= (graph-rows ordinary)
+               (graph-rows (source/collect-closure storage roots (constantly nil) nil))))
+        (is (= [:fn-slot :input-binding] (mapv second (scans)))))
+      (reset! calls [])
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"denied"
+            (source/collect-closure storage roots
+                                    (fn [row]
+                                      (when (= descriptor (:id row))
+                                        (throw (ex-info "denied" {:type :authz/forbidden})))) nil)))
+      (is (empty? (scans)))
+      (let [forged (fixture-storage {:fn (:fns catalog)
+                                     :input-binding (keyed [{:id (random-uuid) :fn-id (peek ids)
+                                                             :expression-kind "value" :value "extra"}])} calls)]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (source/collect-closure forged roots (constantly nil) nil)))))))
 
 
 (deftest hinted-general-closure-batches-depth-and-shared-dependencies

@@ -13,7 +13,10 @@ function structuredRunValueKind(type) {
 }
 
 function configureStructuredValue(control, kind) {
-  if (kind === 'int' || kind === 'number') {
+  if (kind === 'uuid') {
+    control.type = 'text';
+    control.placeholder = 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';
+  } else if (kind === 'int' || kind === 'number') {
     control.type = 'number';
     control.step = kind === 'int' ? '1' : 'any';
   } else if (kind === 'bool') {
@@ -34,6 +37,11 @@ function readStructuredValue(control, kind) {
     if (!['true', 'false'].includes(control.value)) return {error: 'Choose a value.'};
     return {value: control.value === 'true'};
   }
+  if (kind === 'uuid') {
+    const id = control.value.trim();
+    return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+      ? {value: ['uuid', id.toLowerCase()]} : {error: 'Enter a UUID.'};
+  }
   if (kind === 'text') return {value: control.value};
   if (kind === 'json' && !control.value.trim()) return {error: 'Enter a JSON value.'};
   const result = readFieldValue(control, kind === 'int' ? 'number' : kind);
@@ -45,6 +53,11 @@ function readStructuredValue(control, kind) {
     while (pending.length) {
       const current = pending.pop();
       if (typeof current === 'number' && !Number.isFinite(current)) return {error: 'Enter a finite number.'};
+      // A nested integer can already have been rounded by JSON.parse.
+      // Refuse the draft before sending a different value to Preview or Run.
+      if (Number.isInteger(current) && !Number.isSafeInteger(current)) {
+        return {error: 'Enter an integer within the supported range.'};
+      }
       if (current && typeof current === 'object') {
         for (const item of Object.values(current)) pending.push(item);
       }
@@ -91,8 +104,11 @@ function structuredNullOption(host, control, checked, path) {
 
 function structuredRunLeaf(field, host, path) {
   const modes = field['scalar-input-modes'];
-  const nullableText = !modes?.length && isNullableText(dereferenceType(field.type));
-  const kind = modes?.length ? 'scalar' : nullableText ? 'text' : structuredRunValueKind(field.type);
+  const type = dereferenceType(field.type);
+  const nullableText = !modes?.length && isNullableText(type);
+  const tagged = field['tagged-input-kind'];
+  const nullableUuid = tagged === 'uuid' && Array.isArray(type) && type[0] === 'union' && type.includes('null');
+  const kind = modes?.length ? 'scalar' : nullableText ? 'text' : tagged === 'uuid' ? 'uuid' : structuredRunValueKind(field.type);
   const control = document.createElement(kind === 'bool' ? 'select' : kind === 'json' ? 'textarea' : 'input');
   const label = document.createElement('label');
   label.className = 'value-form-field';
@@ -104,7 +120,7 @@ function structuredRunLeaf(field, host, path) {
   configureStructuredValue(control, kind);
   if (kind === 'json') {
     control.rows = 2;
-    control.placeholder = 'JSON';
+    control.placeholder = tagged === 'set' ? '["set", []]' : 'JSON';
   }
   label.appendChild(name);
   label.appendChild(control);
@@ -147,7 +163,7 @@ function structuredRunLeaf(field, host, path) {
       include.removeAttribute('aria-invalid');
     });
   }
-  const nullOption = nullableText ? structuredNullOption(optionalInput || host, control, false, path) : null;
+  const nullOption = nullableText || nullableUuid ? structuredNullOption(optionalInput || host, control, false, path) : null;
   control.addEventListener('input', () => {
     edited = true;
     control.removeAttribute('aria-invalid');
@@ -162,7 +178,11 @@ function structuredRunLeaf(field, host, path) {
       const useNull = present && value === null && !!nullOption;
       if (present && !useNull) {
         if (kind === 'json') raw = JSON.stringify(value);
-        else {
+        else if (kind === 'uuid') {
+          if (!Array.isArray(value) || value.length !== 2 || value[0] !== 'uuid'
+              || typeof value[1] !== 'string' || readStructuredValue({value: value[1]}, kind).error) return null;
+          raw = value[1];
+        } else {
           const matches = kind === 'text' ? typeof value === 'string'
             : kind === 'bool' ? typeof value === 'boolean'
             : kind === 'int' ? Number.isSafeInteger(value) : Number.isFinite(value);
@@ -193,6 +213,10 @@ function structuredRunLeaf(field, host, path) {
       if (nullOption?.checked) return {value: null};
       const {value, error} = readStructuredValue(control, kind);
       if (error) return fail(error);
+      if (tagged === 'set' && value !== null
+          && !(Array.isArray(value) && value.length === 2 && value[0] === 'set' && Array.isArray(value[1]))) {
+        return fail('Enter a tagged set or null.');
+      }
       if (format?.value === 'tagged' && !isTaggedRunMap(value)) return fail('Enter a tagged map or nil.');
       if (format?.value === 'json' && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
         return fail('Enter a JSON object or null.');

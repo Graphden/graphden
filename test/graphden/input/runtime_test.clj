@@ -3,6 +3,7 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.defbase :refer [defbase]]
+    [graphden.executor.runtime :as runtime]
     [graphden.input.runtime :as input])
   (:import
     (java.util
@@ -242,3 +243,21 @@
       (finally
         (ExecutorService/.shutdownNow pool)
         (ExecutorService/.awaitTermination pool 5 TimeUnit/SECONDS)))))
+
+
+(deftest native-field-thunk-retains-cell-identity-and-once-semantics
+  (let [reads (atom 0)
+        opaque (delay (throw (AssertionError. "literal forced")))
+        cell (input/field-cell #(do (swap! reads inc) opaque))
+        argument (input/field-thunk cell)]
+    (is (runtime/thunk? argument))
+    (is (identical? argument (input/field-thunk cell)))
+    (is (zero? @reads))
+    (is (identical? opaque (runtime/resolve-arg {:value argument} :value)))
+    (is (identical? opaque @cell))
+    (is (= 1 @reads))
+    (is (not (realized? opaque))))
+  (let [failure (ex-info "fail once" {})
+        cell (input/field-cell #(throw failure))]
+    (is (identical? failure (try ((input/field-thunk cell)) (catch Exception e e))))
+    (is (identical? failure (try @cell (catch Exception e e))))))

@@ -2858,7 +2858,7 @@
   [presence supplied sources default-members]
   ;; A fallback is available when its parent is active. Only an explicit
   ;; argument at that address can activate the parent through this member.
-  (boolean (or (some presence sources)
+  (boolean (or (some #(get presence %) sources)
                (and default-members (some #(contains? supplied %) default-members)))))
 
 
@@ -2866,17 +2866,17 @@
   "Return address presence without forcing any field or reference."
   ([program supplied] (present-addresses program supplied {}))
   ([program supplied inherited]
-   (reduce (fn [presence {:keys [address kind sources default-present? default-members]}]
-             (assoc presence address
-                    (case kind
-                      :always true
-                      :supplied (or (true? default-present?) (contains? supplied address))
-                      :supplied-record (or (true? default-present?) (contains? supplied address)
-                                           (any-source-present? presence supplied sources default-members))
-                      :any-present (or (true? default-present?)
-                                       (any-source-present? presence supplied sources default-members)))))
-           inherited
-           program)))
+   (persistent! (reduce (fn [presence {:keys [address kind sources default-present? default-members]}]
+                          (assoc! presence address
+                                  (case kind
+                                    :always true
+                                    :supplied (or (true? default-present?) (contains? supplied address))
+                                    :supplied-record (or (true? default-present?) (contains? supplied address)
+                                                         (any-source-present? presence supplied sources default-members))
+                                    :any-present (or (true? default-present?)
+                                                     (any-source-present? presence supplied sources default-members)))))
+                        (transient inherited)
+                        program))))
 
 
 (defn- parameter-node!
@@ -3713,6 +3713,7 @@
                                               (not= records (:record-addresses callback))))
                         (reject! :unrouted-callback-input {:scope frame}))
                       [frame (cond-> {:scopes scopes :presence-program rules :parameters parameters
+                                      :record-rules (get inputs-by-kind :supplied-record [])
                                       :record-inputs records :resolver-records (get resolver-records frame)
                                       :required-addresses (into (set (get required frame))
                                                                 (:required-parameters callback))}

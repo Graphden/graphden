@@ -4,7 +4,6 @@
   (:require
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as executor]
-    [graphden.executor.runtime :as runtime]
     [graphden.input.arguments :as arguments]
     [graphden.input.callback-input :as callback-input]
     [graphden.input.ir :as ir]
@@ -22,14 +21,18 @@
   ;; The outer plain map is essential: defbase resolves each OUTER thunk
   ;; once. Passing a record view here would double-force Atom/Delay/thunk
   ;; values produced by a reference. Nested record values remain opaque.
-  (into {} (keep (fn [[name path]]
-                   (let [address [scope path]]
-                     (when (get-in frame [:present address])
-                       ;; Build only the worker callable here. Its body and
-                       ;; captured arguments stay lazy on the worker thread.
-                       [name (if (get-in frame [:ir :closures address :worker-inputs])
-                               @(get-in frame [:cells address])
-                               (runtime/thunk #(deref (get-in frame [:cells address]))))])))) paths))
+  (let [{:keys [present cells ir]} frame
+        closures (:closures ir)]
+    (reduce-kv (fn [args name path]
+                 (let [address [scope path]]
+                   (if (get present address)
+                     (let [cell (get cells address)]
+                       ;; Construct a worker callable here. Captures stay lazy.
+                       (assoc args name (if (:worker-inputs (get closures address))
+                                          @cell
+                                          (input/field-thunk cell))))
+                     args)))
+               {} paths)))
 
 
 (defn invoke-scope
@@ -230,7 +233,7 @@
   [ir validators scope supplied input-sources parent external ctx]
   (when-not (map? supplied) (ir/reject! :address-map-required {}))
   (let [inherited (or parent external)
-        {:keys [scopes parameters record-inputs presence-program required-addresses resolver-values]} (get-in ir [:frame-layouts scope])
+        {:keys [scopes parameters record-inputs presence-program record-rules required-addresses resolver-values]} (get-in ir [:frame-layouts scope])
         _ (when-not (every? (fn [[address value]]
                               (or (contains? parameters address)
                                   (and (contains? record-inputs address)
@@ -244,17 +247,17 @@
             (ir/reject! :unknown-supplied-address {}))
         supplied (if resolver-values (into supplied resolver-values) supplied)
         present (ir/present-addresses presence-program supplied (:present inherited {}))
-        required (required-on-entry presence-program required-addresses supplied)
+        required (required-on-entry (or record-rules presence-program) required-addresses supplied)
         missing (filterv #(not (get present %)) required)]
     (when (seq missing) (ir/reject! :missing-required-input {:addresses missing}))
     (let [frozen (volatile! nil)
-          cell (fn [{:keys [address]}]
+          cell (fn [cells {:keys [address]}]
                  (let [read-value (fn []
                                     (when parent (check-callback-lifetime! (:lifetime parent) scope))
                                     (let [value (resolve-expression @frozen address ctx)]
                                       (if-let [check (get validators address)] (check value) value)))]
-                   [address (input/field-cell read-value)]))
-          cells (into (:cells inherited {}) (map cell) presence-program)
+                   (assoc! cells address (input/field-cell read-value))))
+          cells (persistent! (reduce cell (transient (:cells inherited {})) presence-program))
           frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
                          :input-sources (into (:input-sources inherited {}) input-sources)
                          :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))

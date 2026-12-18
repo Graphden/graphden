@@ -36,6 +36,13 @@
   (FieldCell. (runtime/thunk resolver)))
 
 
+(defn field-thunk
+  "Pass the existing once-only resolver to a native argument without
+   forcing the field or wrapping the cell in another delay."
+  [^FieldCell cell]
+  (.-resolver cell))
+
+
 (defn value-cell
   "An opaque literal occurrence. A caller-provided callable or IDeref is a
    value, not an instruction to invoke or dereference it."

@@ -2,11 +2,10 @@
   "Copy only the installed personal UI templates. No client EDN, database
    user code, implementation text or arbitrary asset path enters this bundle."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.editor.component-config :as config]
     [graphden.editor.template-compiler :as compiler]
+    [graphden.editor.template-source :as source]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]))
 
@@ -30,7 +29,7 @@
 
 (defn- installed-definitions
   [module]
-  (let [{:keys [fns private-fns]} (-> (str "packages/" module "/fns.edn") io/resource slurp edn/read-string)]
+  (let [{:keys [fns private-fns]} (source/module module)]
     (into fns private-fns)))
 
 

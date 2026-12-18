@@ -3,12 +3,11 @@
    component selection. Old callback identities remain referenced; their
    bodies and inherited edits are never copied into the new HOF cohort."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.editor.component-config :as config]
     [graphden.editor.root-legacy :as legacy]
     [graphden.editor.template-compiler :as compiler]
+    [graphden.editor.template-source :as source]
     [graphden.packages.rebase :as rebase]))
 
 
@@ -48,8 +47,7 @@
 
 (defn- packaged-module
   [path]
-  (let [resource (str "packages/" (str/replace path "." "/") "/fns.edn")]
-    (edn/read-string (slurp (io/resource resource)))))
+  (source/module (str/replace path "." "/")))
 
 
 (defn- packaged-definitions

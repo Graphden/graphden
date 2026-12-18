@@ -786,7 +786,7 @@
     (log/info "Loaded" (count (:base-fn-defs combined)) "base functions,"
               (count (:fn-defs combined)) "fn-defs")
     (cond-> combined
-      structured (assoc :structured-graph (:graph structured))
+      structured (assoc :structured-graph (:graph structured) :structured-modules (:modules structured))
       (:signatures structured) (assoc :structured-signatures (:signatures structured)))))
 
 

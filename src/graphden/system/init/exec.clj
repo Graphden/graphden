@@ -234,6 +234,7 @@
                   (assoc :notify-emitter emitter :checker-cache checker-cache :source-manifest source-manifest))
         installed (assoc :stock-source
                          (assoc (stock-source/bind-catalog storage installed)
+                                :template-modules (:template-modules base-fns)
                                 :native-list-fields (constructors/native-list-fields (:base-fns base-fns))))
         vault-client (assoc :vault vault-client)
         ;; The LISTEN side of the NOTIFY pair — event-driven SSE

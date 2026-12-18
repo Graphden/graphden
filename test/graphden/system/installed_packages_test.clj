@@ -29,6 +29,7 @@
         row (first (:fn catalog))
         config {:storage (vs/->VersionedStorage nil branch)
                 :packages {:packages [{:name "core"}] :structured-signatures {}
+                           :structured-modules {"resources/packages/core/example/fns.edn" {:input-format 2}}
                            :structured-graph {:fns {(:id row) row} :fields {} :members {} :bindings {}}}
                 :stock-receipt (File/.getPath file) :stock-digest (stock/installation-digest receipt)}
         calls (atom [])
@@ -62,6 +63,8 @@
           (let [ctx (ig/init-key :exec/context opts)]
             (try
               (is (some? (:stock-source ctx)))
+              (is (identical? (get-in config [:packages :structured-modules])
+                              (get-in ctx [:stock-source :template-modules])))
               (finally (ig/halt-key! :exec/context ctx)))))
         (spit file " {}" :append true)
         (is (thrown? clojure.lang.ExceptionInfo (ig/init-key :exec/base-fns config))))

@@ -70,7 +70,8 @@
         _ (stock-catalog/verify-linked! catalog (:structured-graph packages))
         prepared (linked/prepare! packages)]
     (-> prepared
-        (assoc :stock-catalog (vary-meta catalog assoc :graphden.input.stock-source/browser-inputs
+        (assoc :template-modules (:structured-modules packages)
+               :stock-catalog (vary-meta catalog assoc :graphden.input.stock-source/browser-inputs
                                          (into {} (keep (fn [[id signature]]
                                                           (when-let [proof (:browser-input signature)]
                                                             [id proof])))

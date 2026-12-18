@@ -1,21 +1,19 @@
 (ns graphden.editor.root-migration-parse
   "Parse-only vocabulary for the explicit personal root migration."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.set :as set]
     [clojure.string :as str]
     [graphden.editor.cohort-parser :as cohort]
     [graphden.editor.component-templates :as components]
     [graphden.editor.root-legacy :as legacy]
     [graphden.editor.root-migration-slots :as slots]
-    [graphden.editor.root-migration-templates :as templates]))
+    [graphden.editor.root-migration-templates :as templates]
+    [graphden.editor.template-source :as source]))
 
 
 (defn- packaged-definitions
   [path]
-  (:fns (edn/read-string
-          (slurp (io/resource (str "packages/" (str/replace path "." "/") "/fns.edn"))))))
+  (:fns (source/module (str/replace path "." "/"))))
 
 
 (defn- type-declaration?

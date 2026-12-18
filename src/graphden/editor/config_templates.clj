@@ -2,17 +2,11 @@
   "Small ordinary configuration compositions. Legacy roots remain real
    dependencies; component implementations and their closures are not copied."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [graphden.editor.cohort-parser :as cohort]
     [graphden.editor.component-config :as config]
     [graphden.editor.component-templates :as components]
-    [graphden.editor.template-compiler :as compiler]))
-
-
-(defn- module
-  [path]
-  (edn/read-string (slurp (io/resource (str "packages/" path "/fns.edn")))))
+    [graphden.editor.template-compiler :as compiler]
+    [graphden.editor.template-source :as source]))
 
 
 (defn- identity-target
@@ -29,7 +23,7 @@
   "Canonical parse declarations only. Publication separately authorizes the
    installed dependency rows and verifies their source/type certificates."
   []
-  (let [{all-fns :fns path :namespace} (module "app/ui-config")
+  (let [{all-fns :fns path :namespace} (source/module "app/ui-config")
         ;; Follow only the configuration template vocabulary. Unrelated browser
         ;; root helpers must not import omitted component bodies into parsing.
         fns (components/definition-closure
@@ -37,7 +31,7 @@
               (mapv #(keyword path (name %))
                     [:editor-defaults :_descriptor-pair :_legacy-menu-initial
                      :_legacy-menu-update :_legacy-menu-view :_legacy-picker-view]))
-        collections (module "core/collections")
+        collections (source/module "core/collections")
         identity-targets (filter #(and (keyword? %) (namespace %))
                                  (keep identity-target fns))
         entries (map components/identity-interface identity-targets)]
@@ -46,7 +40,7 @@
                   (map #(assoc % :namespace "core.collections")
                        (filter #(contains? #{:into :merge} (:name %)) (:fns collections)))
                   (map #(assoc % :namespace "web.graph-metadata")
-                       (:fns (module "web/graph-metadata")))))))
+                       (:fns (source/module "web/graph-metadata")))))))
 
 
 (defn- legacy-record

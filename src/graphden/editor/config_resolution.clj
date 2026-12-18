@@ -6,6 +6,7 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.editor.component-config :as config]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.source-contract :as contract]
@@ -56,7 +57,7 @@
                                              (keyword namespace-path (clojure.core/name name)) definition))
                                     {} interfaces)
         records (parse/parse-module
-                  (mapv #(assoc % :namespace path) (filter #(contains? names-to-protect (:name %)) definitions))
+                  (mapv #(assoc (compiler/interface %) :namespace path) (filter #(contains? names-to-protect (:name %)) definitions))
                   names definitions-by-name)
         grouped (group-by :kind records)]
     {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)

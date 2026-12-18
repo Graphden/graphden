@@ -58,6 +58,14 @@ the isolated type check and the original confidentiality policy still apply.
 The runtime registry stores the inferred types separately from this index.
 An absent digest or a changed expression prevents export.
 
+Personal configuration and root migration use the module declarations
+already verified by the package loader. Forks inherit the installation pin
+and still authorize their own source rows. A missing module, incorrect
+namespace or unexpected input format aborts template construction. Private
+getters can supply typed arguments to a callback wrapper without entering
+the public package registry. The offline compiler can read the checkout
+when it has no installed context.
+
 ### Public input names in staged packages
 
 A staged definition may expose a field from a referenced function at its

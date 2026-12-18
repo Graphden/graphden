@@ -8,6 +8,7 @@
     [clojure.string :as str]
     [graphden.editor.component-config :as config]
     [graphden.editor.root-legacy :as legacy]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.packages.rebase :as rebase]))
 
 
@@ -45,10 +46,15 @@
         legacy/components))
 
 
-(defn- packaged-definitions
+(defn- packaged-module
   [path]
   (let [resource (str "packages/" (str/replace path "." "/") "/fns.edn")]
-    (:fns (edn/read-string (slurp (io/resource resource))))))
+    (edn/read-string (slurp (io/resource resource)))))
+
+
+(defn- packaged-definitions
+  [path]
+  (:fns (packaged-module path)))
 
 
 (defn- local-name
@@ -63,6 +69,16 @@
                                "base" "wrapper")))
 
 
+(defn- role-field
+  [definition field expected]
+  (if (contains? definition :bind)
+    (let [form (get-in definition [:bind field])]
+      (when (and (vector? form) (= 2 (count form)) (= expected (first form)))
+        (second form)))
+    (let [arg (get-in definition [:args field])]
+      (if (map? arg) (get arg expected) (when (= expected :ref) arg)))))
+
+
 (defn role-assoc-parents
   "Find each legacy role's assoc-fn from the shipped root component chain."
   [component]
@@ -73,14 +89,13 @@
       (if-not current
         (if (= role-set (set (keys found))) found (refuse!))
         (let [current-name (:name current)
-              role (get-in current [:args :key :value])
+              role (role-field current :key :value)
               parent (:parent current)
               local-parent (when (and (keyword? parent)
                                       (or (nil? (namespace parent)) (= path (namespace parent))))
                              (keyword (name parent)))
               parent-definition (get definitions local-parent)
-              map-argument (get-in current [:args :map])
-              map-reference (if (map? map-argument) (:ref map-argument) map-argument)
+              map-reference (role-field current :map :ref)
               next-name (when (and (keyword? map-reference)
                                    (or (nil? (namespace map-reference)) (= path (namespace map-reference))))
                           (keyword (name map-reference)))]
@@ -112,7 +127,7 @@
 (defn- wrapper-definitions
   [root component role]
   (let [{path :namespace wrappers :wrapper} (get legacy/components component)
-        definitions (packaged-definitions path)
+        {definitions :fns helpers :private-fns} (packaged-module path)
         local-names (set (map :name definitions))
         template (some #(when (= (get wrappers role) (:name %)) %) definitions)
         full-view (when (and (= component :account-menu) (= role :view))
@@ -124,7 +139,8 @@
                     reference))]
     (when-not (and template (or (not (and (= component :account-menu) (= role :view))) full-view))
       (refuse!))
-    (let [bridge (assoc (rebase/rewrite-references template qualify)
+    (let [adapter (compiler/callback template path (into {} (map (juxt :name identity)) helpers))
+          bridge (assoc (rebase/rewrite-references adapter qualify)
                         :name (bridge-name component role)
                         :namespace root
                         :parent (keyword root (name (local-name component role "source"))))]
@@ -132,17 +148,20 @@
         ;; Keep the selected callback's authored common-tree when present;
         ;; the shipped server tree fills a callback that omits that field.
         (let [tree-name (local-name component role "common-tree")
+              key-name (role-field full-view :key :value)
+              source (role-field full-view :value :ref)
+              _ (when-not (and (keyword? key-name) (keyword? source)) (refuse!))
               tree {:name tree-name :namespace root :parent :get
                     :args {:coll {:ref (keyword root (name (:name bridge)))
                                   :type (:return-type full-view)}
-                           :key (get-in full-view [:args :key])
-                           :default (qualify (get-in full-view [:args :value]))}}]
+                           :key {:value key-name}
+                           :default (qualify source)}}]
           [bridge tree
-           (-> full-view
+           (-> (select-keys full-view [:parent :return-type :lambda-params :description :expects-effects])
                (rebase/rewrite-references qualify)
                (assoc :name (local-name component role "wrapper") :namespace root
                       :args {:map (keyword root (name (:name bridge)))
-                             :key (get-in full-view [:args :key])
+                             :key {:value key-name}
                              :value (keyword root (name tree-name))}))])
         [bridge]))))
 

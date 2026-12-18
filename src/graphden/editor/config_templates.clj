@@ -6,12 +6,23 @@
     [clojure.java.io :as io]
     [graphden.editor.cohort-parser :as cohort]
     [graphden.editor.component-config :as config]
-    [graphden.editor.component-templates :as components]))
+    [graphden.editor.component-templates :as components]
+    [graphden.editor.template-compiler :as compiler]))
 
 
 (defn- module
   [path]
   (edn/read-string (slurp (io/resource (str "packages/" path "/fns.edn")))))
+
+
+(defn- identity-target
+  [definition]
+  (if (contains? definition :bind)
+    (let [form (get-in definition [:bind :value])]
+      (when (and (vector? form) (= :ref (first form)) (= 2 (count form))
+                 (= :fn-ref (get-in definition [:configure [:value] :type])))
+        (second form)))
+    (get-in definition [:args :value :ref])))
 
 
 (defn interfaces
@@ -28,9 +39,9 @@
                      :_legacy-menu-update :_legacy-menu-view :_legacy-picker-view]))
         collections (module "core/collections")
         identity-targets (filter #(and (keyword? %) (namespace %))
-                                 (keep #(get-in % [:args :value :ref]) fns))
+                                 (keep identity-target fns))
         entries (map components/identity-interface identity-targets)]
-    (into (components/interface-definitions)
+    (into (components/interface-definitions) (map compiler/interface)
           (concat entries (map #(assoc % :namespace path) fns)
                   (map #(assoc % :namespace "core.collections")
                        (filter #(contains? #{:into :merge} (:name %)) (:fns collections)))

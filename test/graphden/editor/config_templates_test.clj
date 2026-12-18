@@ -8,6 +8,7 @@
     [graphden.editor.component-config :as config]
     [graphden.editor.component-templates :as components]
     [graphden.editor.config-templates :as templates]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.executor.composition.core :as composition]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
@@ -180,3 +181,32 @@
     (is (= #{:template :record}
            (set (map :name (components/definition-closure definitions [:config/template]))))
         "Literal labels and unrelated browser bodies are not parse dependencies")))
+
+
+(deftest only-an-explicit-identity-edge-imports-a-structured-interface
+  (let [target :component/view
+        definition {:bind {:value [:ref target]} :configure {[:value] {:type :fn-ref}}}]
+    (is (= target (#'templates/identity-target definition)))
+    (is (nil? (#'templates/identity-target (dissoc definition :configure))))
+    (is (nil? (#'templates/identity-target (assoc-in definition [:bind :value] [:value target]))))
+    (is (nil? (#'templates/identity-target (assoc-in definition [:bind :value] [:ref target :extra]))))))
+
+
+(deftest direct-interface-arguments-preserve-tagged-operands
+  (let [source {:parent :example/base
+                :input {:xs {} :name {} :value {} :item {}}
+                :bind {:xs [:list-builder {:tail :append-only :items [[:value :a] [:ref :a] [:value nil]]}]
+                       :name [:project [:item]]}
+                :configure {[:name] {:type :text} [:value] {:type :fn-ref}}}]
+    (is (= {:parent :example/base
+            :args {:xs {:append [{:value :a} {:ref :a} {:value nil}]}
+                   :name {:as :item :type :text}
+                   :value {:as :value :type :fn-ref}}}
+           (compiler/interface source)))
+    (doseq [invalid [(assoc source :args {})
+                     (assoc-in source [:bind :unknown] [:value 1])
+                     (assoc-in source [:bind :xs 1 :tail] :replace)
+                     (assoc-in source [:bind :xs 1 :items] [[:ref :a :extra]])
+                     (assoc-in source [:bind :name] [:project [:a :b]])
+                     (assoc-in source [:configure [:value] :default] nil)]]
+      (is (thrown? clojure.lang.ExceptionInfo (compiler/interface invalid))))))

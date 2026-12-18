@@ -39,3 +39,14 @@
         input-slot (first (filter #(= input-slot-id (:id %)) records))]
     (is (= (ids/fn-id "app.ui-fn-picker" :_root-view-input)
            (:type-fn-id input-slot)))))
+
+
+(deftest every-role-keeps-its-typed-callback-arguments
+  (let [selected (into {} (for [[component {:keys [roles]}] legacy/components]
+                            [component (into {} (map #(vector % (random-uuid))) roles)]))
+        {:keys [definitions reference-identities]} (migration/parse "root-migration.all" selected)
+        wrappers (filter #(contains? reference-identities (:parent %)) definitions)]
+    (is (= (count reference-identities) (count wrappers)))
+    (is (= (set (mapcat vals (vals selected))) (set (vals reference-identities))))
+    (is (= 1 (count (remove #(seq (:args %)) wrappers))))
+    (is (every? #(not (contains? % :bind)) wrappers))))

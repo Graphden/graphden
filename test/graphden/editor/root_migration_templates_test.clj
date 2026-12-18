@@ -103,3 +103,11 @@
          (refusal-reason {:unknown-component {:view (random-uuid)}})))
   (is (= :invalid-configuration
          (refusal-reason {:account-menu "not-a-role-map"}))))
+
+
+(deftest structured-role-readers-distinguish-values-from-function-identities
+  (let [row {:bind {:key [:value :view] :map [:ref :app.ui-example/previous]}}]
+    (is (= :view (#'templates/role-field row :key :value)))
+    (is (= :app.ui-example/previous (#'templates/role-field row :map :ref)))
+    (is (nil? (#'templates/role-field row :map :value)))
+    (is (nil? (#'templates/role-field row :key :ref)))))

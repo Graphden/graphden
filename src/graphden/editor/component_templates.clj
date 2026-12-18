@@ -6,6 +6,7 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [graphden.editor.component-config :as config]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]))
 
@@ -29,7 +30,8 @@
 
 (defn- installed-definitions
   [module]
-  (:fns (-> (str "packages/" module "/fns.edn") io/resource slurp edn/read-string)))
+  (let [{:keys [fns private-fns]} (-> (str "packages/" module "/fns.edn") io/resource slurp edn/read-string)]
+    (into fns private-fns)))
 
 
 (defn identity-interface
@@ -62,7 +64,7 @@
         ;; into the structural interface index. Actual source authorization
         ;; reads the installed graph separately before any write/export.
         identities (map (comp identity-interface :reference val) config/component-contracts)]
-    (into (vec structural) identities)))
+    (into (mapv compiler/interface structural) identities)))
 
 
 (defn definition-closure

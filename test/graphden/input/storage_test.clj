@@ -477,11 +477,19 @@
           executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
           membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
           expected (mapv #(exec/execute-with-named-args old % {}) roots)
-          item-ids (into #{} (map :id) (:binding-list-item legacy))]
+          item-ids (into #{} (map :id) (:binding-list-item legacy))
+          item-id (some #(when (= "one" (:value %)) (:id %)) (:binding-list-item legacy))
+          branch-id (:id (vs/create-branch! storage "change-list-item"))
+          branch (vs/switch-branch storage branch-id)]
       (is (= [["one" "two"] ["one" "two"] ["one" "two" "three"] ["one" "two" "three" "four"]] expected))
       (doseq [root roots]
         (is (= :execution-error/unknown-arg-name
                (attempt #(exec/execute-with-named-args old root {:items ["outside"]})))))
+      ;; Capture the branch result while the source still owns these rows.
+      ;; Once migrated, an archived edit must not execute until replayed.
+      (sp/update-entity branch :binding-list-item item-id {:value "edited"})
+      (let [historical (exec-context/create-context {:storage branch :base-fns natives})]
+        (is (= ["edited" "two" "three" "four"] (exec/execute-with-named-args historical sealed {}))))
       (tx/in-transaction storage
                          (fn [st]
                            (doseq [owner executable
@@ -514,18 +522,13 @@
               converted (sp/query-entities base :input-binding-version {:input-binding-id (vec binding-ids)})]
           (is (= (set (map #(select-keys % stamp) versions))
                  (set (map #(select-keys % stamp) converted))))))
-      (let [item-id (some #(when (= "one" (:value %)) (:id %)) (:binding-list-item legacy))
-            branch-id (:id (vs/create-branch! storage "change-list-item"))
-            branch (vs/switch-branch storage branch-id)
-            _ (sp/update-entity branch :binding-list-item item-id {:value "edited"})
-            [original] (sp/query-entities base :binding-list-item-version {:item-id item-id :branch-id branch-id})
+      (let [[original] (sp/query-entities base :binding-list-item-version {:item-id item-id :branch-id branch-id})
             [converted] (list-records/replay-item-versions fragments records [original])
             run (fn [storage]
                   (let [ctx (exec-context/create-context {:storage storage :base-fns natives})
                         {:keys [invoke]} (structured-run/plan ctx sealed {})]
-                    (invoke {} ctx)))
-            historical (exec-context/create-context {:storage branch :base-fns natives})]
-        (is (= ["edited" "two" "three" "four"] (exec/execute-with-named-args historical sealed {})))
+                    (invoke {} ctx)))]
+        (is (= ["one" "two" "three" "four"] (run branch)))
         (is (= :list-item-structure-history-required
                (try (list-records/replay-item-versions fragments records [(update original :position inc)]) nil
                     (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))

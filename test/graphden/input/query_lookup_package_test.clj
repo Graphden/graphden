@@ -1,7 +1,6 @@
 (ns graphden.input.query-lookup-package-test
   (:require
     [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.executor.interface :as executor]
     [graphden.executor.registry.core :as registry]
@@ -60,7 +59,7 @@
 (deftest original-query-owner-replays-with-its-native-result-and-original-static-type
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})]
-    (let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource "packages/registry/registry/fns.edn")))
+    (let [{module-ns :namespace :keys [fns]} (migration-fixture/original-module "packages/registry/registry/fns.edn")
           original (first (filter #(= :_pkg-fork-name-raw (:name %)) fns))
           owner (ids/fn-id module-ns (:name original))
           lookup-fallback {:namespace "fixture" :name :lookup-fallback :parent :coalesce

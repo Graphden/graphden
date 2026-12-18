@@ -564,7 +564,7 @@
   "A stored child of canonical hiccup projects an authored record into its
    optional attributes. Only the shipped primitive carries native code."
   [selected fallback]
-  (let [web-source (edn/read-string (slurp (io/resource "packages/web/html/fns.edn")))
+  (let [web-source (migration-fixture/original-module "packages/web/html/fns.edn")
         web-def (fn [name] (assoc (some #(when (= name (:name %)) %) (:fns web-source)) :namespace (:namespace web-source)))
         base (web-def :hiccup)
         base-id (ids/fn-id (:namespace base) :hiccup)
@@ -736,7 +736,7 @@
 
 (deftest native-whole-record-lookup-retains-open-keys-and-validates-fields-on-demand
   (let [base (some #(when (= :get (:name %)) (assoc % :namespace "core.collections"))
-                   (:fns (edn/read-string (slurp (io/resource "packages/core/collections/fns.edn")))))
+                   (:fns (migration-fixture/original-module "packages/core/collections/fns.edn")))
         record {:namespace "test.input" :name :lookup-record :type {:present :text :unused :int}}
         child {:namespace "test.input" :name :open-lookup :parent :get
                :args {:coll {:as :record :type :lookup-record} :key {:as :by :type :any} :default nil}}

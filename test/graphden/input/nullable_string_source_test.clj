@@ -1,15 +1,14 @@
 (ns graphden.input.nullable-string-source-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
     [graphden.packages.records.parse :as parse]))
 
 
 (defn- shipped
   [module names]
-  (let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource (str "packages/" module "/fns.edn"))))]
+  (let [{module-ns :namespace :keys [fns]} (migration-fixture/original-module (str "packages/" module "/fns.edn"))]
     (for [definition fns :when (names (:name definition))]
       (assoc definition :namespace module-ns))))
 

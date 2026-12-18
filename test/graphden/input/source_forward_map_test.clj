@@ -1,11 +1,10 @@
 (ns graphden.input.source-forward-map-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.executor.registry.core :as registry]
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.signatures :as signatures]
     [graphden.input.source :as source]
     [graphden.input.source-forward-generic :as generic]
@@ -19,7 +18,7 @@
 
 (defn- shipped
   [module names]
-  (let [{ns-id :namespace :keys [fns]} (edn/read-string (slurp (io/resource (str "packages/core/" module "/fns.edn"))))]
+  (let [{ns-id :namespace :keys [fns]} (migration-fixture/original-module (str "packages/core/" module "/fns.edn"))]
     (mapv #(assoc % :namespace ns-id) (filter #(names (:name %)) fns))))
 
 

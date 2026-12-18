@@ -1,7 +1,5 @@
 (ns ^:serial graphden.input.native-case-rule-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.executor.registry.core :as registry]
     [graphden.input.analysis :as analysis]
@@ -59,7 +57,7 @@
             types/*type-aliases-override* (atom {})
             shapes/*marker-registry-override* (atom (shapes/markers-snapshot))]
     (types/register-marker! :ui-view {:monotone? true})
-    (let [module (edn/read-string (slurp (io/resource "packages/web/html/fns.edn")))
+    (let [module (migration-fixture/original-module "packages/web/html/fns.edn")
           declaration (assoc (first (filter #(= :encode-view (:name %)) (:fns module))) :namespace (:namespace module))
           forms [declaration {:namespace "encode-rule" :name :host :parent :web.html/encode-view
                               :args {:view {:value "plain"}}}]

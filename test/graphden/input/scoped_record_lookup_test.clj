@@ -1,12 +1,12 @@
 (ns ^:serial graphden.input.scoped-record-lookup-test
   (:require
-    [clojure.edn :as edn]
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-certification :as cert]
     [graphden.input.source-read-checks :as reads]
@@ -29,7 +29,10 @@
                                   :return-type :any :impl (fn [args _]
                                                             (if (runtime/resolve-arg args :enabled)
                                                               (runtime/resolve-arg args :result) :skipped))}})
-          forms (into (into (mapv #(assoc % :namespace "core.collections") (filter #(contains? builtins (:name %)) (:fns (edn/read-string (slurp "resources/packages/core/collections/fns.edn"))))) (map #(dissoc (get native %) :impl) [:cell :choose]))
+          declarations (:fns (migration-fixture/original-module "packages/core/collections/fns.edn"))
+          selected (filter #(contains? builtins (:name %)) declarations)
+          forms (into (into (mapv #(assoc % :namespace "core.collections") selected)
+                            (map #(dissoc (get native %) :impl) [:cell :choose]))
                       [{:namespace "fixture" :name :record :parent :core.collections/zipmap
                         :args {:keys [{:value :field}] :vals [:cell]}}
                        {:namespace "fixture" :name :field :parent :core.collections/get

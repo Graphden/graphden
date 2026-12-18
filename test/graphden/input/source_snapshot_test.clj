@@ -1,7 +1,6 @@
 (ns ^:serial graphden.input.source-snapshot-test
   "Snapshot proof tests replace shared analysis and named-type readers."
   (:require
-    [clojure.edn :as edn]
     [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
@@ -215,7 +214,7 @@
             types/*type-aliases-override* (atom {})
             shapes/*marker-registry-override* (atom {:secret {:monotone? true :hide-result? true}})]
     (let [core (mapcat sources (:modules (read-package-edn "package.edn")))
-          html-module (edn/read-string (slurp (io/resource "packages/web/html/fns.edn")))
+          html-module (migration-fixture/original-module "packages/web/html/fns.edn")
           html (mapv #(assoc % :namespace (:namespace html-module)) (:fns html-module))
           definitions (into (vec core) html)
           declared-ids (set (map #(ids/fn-id (:namespace %) (:name %)) definitions))
@@ -617,7 +616,7 @@
 
 
 (deftest verified-auth-page-builder-uses-the-stored-operand-identities
-  (let [auth (edn/read-string (slurp (io/resource "packages/app/auth-pages/fns.edn")))
+  (let [auth (migration-fixture/original-module "packages/app/auth-pages/fns.edn")
         originals (concat (filter #(= :str (:name %)) (sources "strings"))
                           (filter #(= :shipped-asset (:name %)) (sources "system"))
                           (for [d (:fns auth) :when (#{:_auth-reset-body :_auth-reset-js} (:name d))]
@@ -991,7 +990,7 @@
 
 (deftest existing-web-reference-keeps-its-core-field-identity-test
   (let [core (filterv #(contains? #{:cell :deref} (:name %)) (sources "concurrency"))
-        module (edn/read-string (slurp (io/resource "packages/web/http/fns.edn")))
+        module (migration-fixture/original-module "packages/web/http/fns.edn")
         web (into [] (comp (filter #(contains? #{:_response-cache-current :response-cache-cell} (:name %)))
                            (map #(assoc % :namespace (:namespace module)))) (:fns module))
         dep (parse/prepare-module core {} {})
@@ -1012,7 +1011,7 @@
 
 (deftest package-renames-keep-projection-identity-and-required-input-test
   (let [core (concat (sources "concurrency") (sources "strings"))
-        web (edn/read-string (slurp (io/resource "packages/web/crud-parse/fns.edn")))
+        web (migration-fixture/original-module "packages/web/crud-parse/fns.edn")
         declarations (into (vec core) (map #(assoc % :namespace (:namespace web))) (:fns web))
         ;; Pinning the SAME primitive is authored policy and must survive
         ;; as a configuration on the projection destination.
@@ -1189,7 +1188,7 @@
 
 
 (deftest named-dictionary-rename-reaches-the-scoped-checker
-  (let [web (edn/read-string (slurp (io/resource "packages/web/crud/fns.edn")))
+  (let [web (migration-fixture/original-module "packages/web/crud/fns.edn")
         child (assoc (some #(when (= :_apply-error-code (:name %)) %) (:fns web)) :namespace (:namespace web))
         ds (conj (filterv #(= :get (:name %)) (sources "collections"))
                  (some #(when (= :keyword-map (:name %)) %) (sources "refinements")) child)
@@ -1242,7 +1241,7 @@
 (deftest nested-uses-retain-two-scopes-and-one-original-rename
   (let [core (into (filterv #(#{:str-trim :re-find?} (:name %)) (sources "strings"))
                    (filter #(= :equal? (:name %))) (sources "logic"))
-        web (edn/read-string (slurp (io/resource "packages/web/crud-parse/fns.edn")))
+        web (migration-fixture/original-module "packages/web/crud-parse/fns.edn")
         renamed (-> (some #(when (= :_parse-fn-form-pid-trim-item (:name %)) %) (:fns web))
                     (assoc :namespace (:namespace web)))
         target (keyword (:namespace web) (name (:name renamed)))
@@ -1272,7 +1271,7 @@
 (deftest projected-field-bindings-preserve-their-origin-across-diamond-and-reference-uses
   (let [core (into (filterv #(= :str-trim (:name %)) (sources "strings"))
                    (filter #(= :equal? (:name %)) (sources "logic")))
-        web (edn/read-string (slurp (io/resource "packages/web/crud-parse/fns.edn")))
+        web (migration-fixture/original-module "packages/web/crud-parse/fns.edn")
         renamed (assoc (some #(when (= :_parse-fn-form-pid-trim-item (:name %)) %) (:fns web)) :namespace (:namespace web))
         left {:namespace "test" :name :left :parent (:name renamed) :args {:item {:value "  text  "}}}
         right {:namespace "test" :name :right :parent (:name renamed)}

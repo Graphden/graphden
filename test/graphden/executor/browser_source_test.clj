@@ -472,6 +472,16 @@
         graph (source/collect-manifests storage [root sibling-root]
                                         (fn [row & [permission]]
                                           (swap! authorized assoc (:id row) permission)))]
+    (let [installed {:fns {}}
+          authorize! (fn [row & [permission]]
+                       (is (identical? installed source/*installed-inputs*))
+                       (when (= target (:id row))
+                         (is (= {:identity-only? true} permission))))]
+      (binding [source/*installed-inputs* installed]
+        (is (= (graph-rows graph)
+               (graph-rows (source/project-cohort graph [root sibling-root] authorize! :manifest))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (source/collect-manifests storage [root sibling-root] authorize!)))))
     (is (every? (set (map :id (:fns graph))) [root sibling-root]))
     (is (contains? @authorized target))
     (is (= {:identity-only? true} (get @authorized target)))

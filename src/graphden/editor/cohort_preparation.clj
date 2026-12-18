@@ -15,7 +15,6 @@
     [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.remote.core :as remote]
     [graphden.types.check :as check]
     [graphden.types.check.provenance :as provenance]
     [graphden.versioning.storage.core :as versioned]))
@@ -47,11 +46,7 @@
   "Read only newly prepared rows reachable from staged roots."
   [snapshot roots staged-ids]
   (when (seq roots)
-    (let [graph (:graph snapshot)
-          storage (remote/from-bundle {:fn (:fns graph) :slot (:slots graph)
-                                       :fn-slot (:fn-slots graph) :binding (:bindings graph)
-                                       :binding-list-item (:list-items graph)})
-          closure (source/collect-client-closure storage roots (constantly nil))
+    (let [closure (source/project-cohort (:graph snapshot) roots (constantly nil) :client)
           fn-slots (filterv #(contains? staged-ids (:fn-id %)) (:fn-slots closure))
           bindings (filterv #(contains? staged-ids (:fn-id %)) (:bindings closure))
           slot-ids (set (map :slot-id fn-slots))

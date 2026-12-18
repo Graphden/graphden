@@ -16,6 +16,7 @@
     [graphden.storage.bounded-query :as bounded]
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.protocol.core :as sp]
+    [graphden.storage.remote.core :as remote]
     [graphden.storage.source-projection :as projection]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
@@ -199,6 +200,14 @@
 (def ^:dynamic *installed-inputs* nil)
 
 
+(defn- projected-expressions
+  [storage ids budget _fns _authorize!]
+  (let [[fn-slots bindings] (owner-rows storage ids budget)]
+    [fn-slots bindings (if (seq bindings)
+                         (limited-query storage :binding-list-item {:binding-id (mapv :id bindings)} budget)
+                         [])]))
+
+
 (defn- expressions
   [storage ids budget fns authorize!]
   (if *installed-inputs*
@@ -209,10 +218,7 @@
                                (when (= :fn entity) (prepare-authorizations! authorize! rows))
                                rows))
                            #(query-rows storage %1 {:fn-id (vec %2)} budget))
-    (let [[fn-slots bindings] (owner-rows storage ids budget)]
-      [fn-slots bindings (if (seq bindings)
-                           (limited-query storage :binding-list-item {:binding-id (mapv :id bindings)} budget)
-                           [])])))
+    (projected-expressions storage ids budget fns authorize!)))
 
 
 (defn- collect-source
@@ -220,7 +226,7 @@
    receives each fn row BEFORE any of its binding/item values are loaded.
    Callers must supply an immutable storage/policy pair; HTTP code uses
    `with-snapshot`, not a live context's whole-graph cache."
-  [storage roots authorize! manifest? server? & [budget metadata-frontier?]]
+  [storage roots authorize! manifest? server? & [budget metadata-frontier? read-expressions]]
   (let [budget (or budget (atom 0))]
     (loop [pending (set roots)
            seen #{}
@@ -266,7 +272,7 @@
           (when-not prepared (prepare-authorizations! authorize! fns))
           (let [authorizations (or (:authorizations prepared)
                                    (into {} (map (fn [row] [(:id row) (authorize! row)])) fns))
-                [fn-slots bindings items] (expressions storage ids budget fns authorize!)
+                [fn-slots bindings items] ((or read-expressions expressions) storage ids budget fns authorize!)
                 slot-ids (set (map :slot-id fn-slots))
                 slots (if (seq slot-ids) (vec (read-rows storage :slot slot-ids)) [])
                 seen (into seen ids)
@@ -587,6 +593,16 @@
                                   (fn []
                                     (or (collect-projected-client storage roots authorize!)
                                         (collect-source storage roots authorize! false true nil (some? *identity-hints*)))))))))
+
+
+(defn project-cohort
+  "Traverse an already prepared compiler graph for preview or revision
+   comparison. This never reads live storage or certifies persisted source.
+   Keep the installed catalog in scope for the caller's authorization checks."
+  [graph roots authorize! mode]
+  (let [storage (remote/from-bundle (select-keys graph [:fns :slots :fn-slots :bindings :list-items]))
+        manifest? (case mode :manifest true :client false)]
+    (collect-source storage roots authorize! manifest? (not manifest?) nil manifest? projected-expressions)))
 
 
 (defn collect-manifests

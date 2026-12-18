@@ -20,7 +20,6 @@
     [graphden.graph.personal-home :as personal-home]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.remote.core :as remote]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.check.provenance :as provenance]
@@ -154,10 +153,7 @@
                    prior-row (renamed-snapshot (:id prior-row) private-name))
         graph (:graph expected)
         own-ids (mapv :id (filter #(= :fn (:kind %)) (:records prepared)))
-        fixed (remote/from-bundle {:fn (:fns graph) :slot (:slots graph)
-                                   :fn-slot (:fn-slots graph) :binding (:bindings graph)
-                                   :binding-list-item (:list-items graph)})
-        normal (source/collect-manifest fixed (:id prepared) authorize!)]
+        normal (source/project-cohort graph [(:id prepared)] authorize! :manifest)]
     ;; This is a projection of exact, already prechecked expected rows, not a
     ;; certificate of current DB contents or a new source-authority channel.
     {:configuration-revision (resolution/source-revision (:id prepared) {:graph normal} scope)

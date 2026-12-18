@@ -68,6 +68,21 @@
                 (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))
 
 
+(deftest prepared-roots-never-infer-inputs-from-slot-lookups
+  (let [root (fixture/id :root)
+        closed (executor/named-input-closure (fn [args _] args) [])
+        ctx {::executor/named-root [root closed]}]
+    (is (= [] (executor/free-arg-ext-names ctx root)))
+    (is (= #{} (executor/free-arg-accepted-names ctx root)))
+    (is (= {} (executor/execute ctx root {})))
+    (is (= {} ((executor/make-single-arg-callable ctx root) :ignored)))
+    (doseq [invoke [executor/free-arg-ext-names executor/free-arg-accepted-names
+                    executor/make-single-arg-callable #(executor/execute %1 %2 {})]]
+      (is (= :execution-error/missing-input-surface
+             (try (invoke {::executor/named-root [root identity]} root)
+                  (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
+
+
 (defn- compiled
   [definitions functions]
   (let [{:keys [context analysis]} (fixture/model definitions :root)]

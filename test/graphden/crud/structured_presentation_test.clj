@@ -38,7 +38,7 @@
                      :invoke (runtime/named-input-closure
                                (fn [args context]
                                  (swap! calls conj (:allowed-effects context))
-                                 [:span (:value args)]))})]
+                                 [:span (:value args)]) [:value])})]
       (is (= [:span :example] (render)))
       (doseq [id [root child]]
         (reset! denied id)

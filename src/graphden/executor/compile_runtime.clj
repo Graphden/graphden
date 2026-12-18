@@ -1083,8 +1083,12 @@
 
 (defn- prepared-root
   [ctx fn-id]
-  (let [[prepared-id closure] (::named-root ctx)]
-    (when (= fn-id prepared-id) closure)))
+  (when-let [[prepared-id closure] (::named-root ctx)]
+    (when (= fn-id prepared-id)
+      (when-not (vector? (::named-input-arguments (meta closure)))
+        (throw (ex-info "Prepared root has no named input surface"
+                        {:type :execution-error/missing-input-surface :fn-id fn-id})))
+      closure)))
 
 
 (defn- named-input-arguments
@@ -1583,12 +1587,12 @@
 ;; =============================================================================
 
 (defn named-input-closure
-  "Mark a compiled closure that routes the original named input itself.
-   The closure can publish its accepted argument names with the same ABI."
-  ([closure]
-   (vary-meta closure assoc ::named-input? true))
-  ([closure arguments]
-   (vary-meta closure assoc ::named-input? true ::named-input-arguments arguments)))
+  "Publish the ordered input names used by invocation, validation and HOF
+   dispatch. A fully bound root has an explicit empty vector."
+  [closure arguments]
+  (when-not (vector? arguments)
+    (throw (ex-info "Expected ordered input names" {:type :execution-error/missing-input-surface})))
+  (vary-meta closure assoc ::named-input-arguments arguments))
 
 
 (defn execute
@@ -1634,7 +1638,7 @@
                 args (or named-args {})
                 ;; The checked structured closure owns its named surface.
                 ;; Legacy readers need the slot-ID companions as well.
-                args (if (::named-input? (meta closure))
+                args (if (::named-input-arguments (meta closure))
                        args
                        (translate-named-args fn-id args (lookups-for-ctx ctx)))]
             (closure args ctx)))))))

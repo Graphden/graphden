@@ -159,7 +159,7 @@
         (is (= 200 (:status result)))
         (is (= {:ok true :value {:id "42" :name "Ada" :email "ada@example.test"}}
                (json/parse-string (:body result) true)))
-        (is (not (::executor/named-input? (meta (get @registry root))))))
+        (is (not (::executor/named-input-arguments (meta (get @registry root))))))
       (is (= 422 (:status (post handler token "/fixture/run" (assoc-in run [:args :profile :name] "overwrite")))))
       (is (= 422 (:status (post handler token "/fixture/run" (assoc-in run [:args :profile :id] 42)))))
       (reset! allow? false)

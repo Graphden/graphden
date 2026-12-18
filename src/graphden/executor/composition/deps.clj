@@ -5,6 +5,7 @@
   (:require
     [clojure.set :as set]
     [graphden.executor.composition.parsing :as parsing]
+    [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as record-parse]))
 
@@ -61,6 +62,27 @@
     :else         #{}))
 
 
+(defn- identity-edge?
+  [definition identity-arg? [field form]]
+  (let [path (if (vector? field) field [field])
+        declared (get-in definition [:input field])
+        t (get-in definition [:configure path :type]
+                  (if (map? declared) (:type declared) declared))]
+    (and (vector? form) (= :ref (first form)) (keyword? (second form))
+         (or (= :fn-ref t) (and (keyword? field) (identity-arg? definition field))))))
+
+
+(defn- input-dependencies
+  [definition identity-arg?]
+  (when (or (:input definition) (:bind definition))
+    (let [source (select-keys definition [:input :configure :bind :alias-sources :reader-policy])
+          calls (into {} (remove (partial identity-edge? definition identity-arg?)) (:bind source))
+          references (volatile! #{})]
+      (rebase/rewrite-references (assoc source :bind calls)
+                                 (fn [reference] (vswap! references conj reference) reference))
+      @references)))
+
+
 (defn- extract-dependencies
   "Extracts fn names that this fn-def depends on (parents, arg refs,
    type-row references, return-type). Returns set of keywords filtered
@@ -98,7 +120,8 @@
                                                             (and (map? v) (:type v)) (type-ref-deps (:type v))
                                                             :else nil))
                                                         args)))]
-    (into arg-deps (concat parent-deps (filter fn-names-in-set type-deps)))))
+    (into arg-deps (filter fn-names-in-set)
+          (concat parent-deps type-deps (input-dependencies fn-def identity-arg?)))))
 
 
 (defn- definition-id

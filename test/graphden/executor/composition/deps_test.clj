@@ -104,3 +104,26 @@
       (let [defs' (conj defs {:name :user :parent :consumer :args {:other :svc-a}})
             o (mapv :name (deps/topological-sort defs' identity-arg?))]
         (is (before? o :svc-a :user))))))
+
+
+(deftest structured-order-follows-typed-references-only
+  (let [consumer {:name :result
+                  :input {:rows {:type [:list :record-type]}}
+                  :configure {[:callback] {:type [:fn {:arg :argument-type} :output-type]}}
+                  :bind {:rows [:list-builder {:tail :append-only :items [[:ref :item] [:value [:ref :result]]]}]
+                         [:sub :leaf] [:ref :nested]
+                         :field [:project [:result]]
+                         :literal [:value {:parent :result}]}}
+        providers [:record-type :item :nested :argument-type :output-type]]
+    (is (= :result (last (order (into [consumer] (map #(hash-map :name %)) providers)))))
+    (doseq [provider providers]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (order [consumer {:name provider :bind {:x [:ref :result]}}]))))))
+
+
+(deftest structured-service-identities-do-not-introduce-call-cycles
+  (let [a {:name :a :input {:service {:type :fn-ref}} :bind {:service [:ref :b]}}
+        b {:name :b :configure {[:service] {:type :fn-ref}} :bind {:service [:ref :a]}}]
+    (is (= #{:a :b} (set (order [a b]))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (order [(assoc-in a [:configure [:service] :type] :any) (dissoc b :configure)])))))

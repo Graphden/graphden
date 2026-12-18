@@ -124,7 +124,7 @@
                            (branch-resolution/call-with-fresh-memos
                              #(do
                                 (components/assert-current-policy! storage)
-                                (let [result (binding [source/*installed-inputs* (:stock-source ctx)] (f storage policy))]
+                                (let [result (binding [source/*installed-inputs* (source/installed-catalog ctx)] (f storage policy))]
                                   (when-not (= epoch (context/invalidation-epoch ctx))
                                     (throw (ex-info "Configuration policy changed"
                                                     {:type :browser-plan/unsupported :reason :policy-refresh-required})))

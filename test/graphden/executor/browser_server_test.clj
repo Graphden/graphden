@@ -364,29 +364,30 @@
 
 
 (deftest installed-call-compiles-only-the-verified-read-only-snapshot
-  (let [target (random-uuid)
-        ctx {:stock-source :pin :base-fns :native}
-        calls (atom [])
-        compiled (atom {:invoke (runtime/named-input-closure identity [:input])
-                        :analysis {:status :checked :scopes {[] {:signature {:effects #{:db}}}}}})
-        authorize! (fn [row permissions]
-                     (is (= target (:id row)))
-                     (is (= {:execute? true :server-target? true} permissions)))
-        prepare #(#'server/checked-server-root ctx :snapshot authorize! target)]
-    (with-redefs [view/collect (fn [storage owner authz]
-                                 (is (= [:snapshot target] [storage owner]))
-                                 (authz {:id target})
-                                 (authz {:id (random-uuid)})
-                                 :frozen)
-                  stock/verify-authorized! (fn [pin frozen] (swap! calls conj [pin frozen]))
-                  input-compile/compile-boot-stored (fn [base frozen owner]
-                                                      (swap! calls conj [base frozen owner])
-                                                      @compiled)]
-      (is (= [target (:invoke @compiled)] (prepare)))
-      (is (= [[:pin :frozen] [:native :frozen target]] @calls))
-      (swap! compiled assoc-in [:analysis :scopes [:child] :signature :effects] #{:network})
-      (is (thrown? clojure.lang.ExceptionInfo (prepare)))
-      (reset! calls [])
-      (with-redefs [stock/verify-authorized! (fn [& _] (throw (ex-info "Drift" {})))]
+  (doseq [[marker snapshot] [[:stock-source :snapshot] [:stock-application-source :fork]]]
+    (let [target (random-uuid)
+          ctx {marker :pin :base-fns :native}
+          calls (atom [])
+          compiled (atom {:invoke (runtime/named-input-closure identity [:input])
+                          :analysis {:status :checked :scopes {[] {:signature {:effects #{:db}}}}}})
+          authorize! (fn [row permissions]
+                       (is (= target (:id row)))
+                       (is (= {:execute? true :server-target? true} permissions)))
+          prepare #(#'server/checked-server-root ctx snapshot authorize! target)]
+      (with-redefs [view/collect (fn [storage owner authz]
+                                   (is (= [snapshot target] [storage owner]))
+                                   (authz {:id target})
+                                   (authz {:id (random-uuid)})
+                                   :frozen)
+                    stock/verify-authorized! (fn [pin frozen] (swap! calls conj [pin frozen]))
+                    input-compile/compile-boot-stored (fn [base frozen owner]
+                                                        (swap! calls conj [base frozen owner])
+                                                        @compiled)]
+        (is (= [target (:invoke @compiled)] (prepare)))
+        (is (= [[:pin :frozen] [:native :frozen target]] @calls))
+        (swap! compiled assoc-in [:analysis :scopes [:child] :signature :effects] #{:network})
         (is (thrown? clojure.lang.ExceptionInfo (prepare)))
-        (is (empty? @calls))))))
+        (reset! calls [])
+        (with-redefs [stock/verify-authorized! (fn [& _] (throw (ex-info "Drift" {})))]
+          (is (thrown? clojure.lang.ExceptionInfo (prepare)))
+          (is (empty? @calls)))))))

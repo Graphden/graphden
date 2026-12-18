@@ -665,11 +665,18 @@
                           #(replay/with-snapshot % check-snapshot! f (fn [fixed] (ordinary-snapshot fixed f)))))
 
 
+(defn installed-catalog
+  "Use the inherited pin for comparing installed rows on a fork. Reads
+   and authorization still belong to the caller's branch snapshot."
+  [ctx]
+  (or (:stock-source ctx) (:stock-application-source ctx)))
+
+
 (defn with-context-snapshot
   "Keep V2 source reads inside one transaction. Cached recipes from slot
    storage do not cover input types, scoped bindings or constructors."
   [ctx storage f]
-  (if-let [installed (:stock-source ctx)]
+  (if-let [installed (installed-catalog ctx)]
     (binding [*installed-inputs* installed]
       (ordinary-snapshot storage f))
     (with-snapshot storage f)))

@@ -54,6 +54,20 @@
           (is (= input (:input-type-fn-id child)))
           (is (= [parent] (:parent-ids child)))
           (is (empty? (sp/query-entities fixed :binding {:fn-id (:id row)}))))))
+    (let [fork (vs/create-branch! storage "input-edit")
+          branch (vs/->VersionedStorage (vs/unwrap storage) (:id fork))
+          fork-ctx {:stock-application-source installed}
+          read! #(source/with-context-snapshot fork-ctx branch
+                                               (fn [fixed authorize!]
+                                                 (source/collect-manifest fixed (:id row) authorize!)))
+          other (:id (sp/create-entity branch :fn {:name "fork-input"}))]
+      (is (some #(and (= (:id row) (:id %)) (= input (:input-type-fn-id %))) (:fns (read!))))
+      (binding [access/*package-input-types* {(:id row) other}]
+        (sp/update-entity branch :fn (:id row) {:input-type-fn-id other}))
+      (is (= :type-source-mismatch
+             (try (read!)
+                  (catch clojure.lang.ExceptionInfo error (:reason (ex-data error))))))
+      (is (= input (:input-type-fn-id (sp/read-entity storage :fn (:id row))))))
     (let [other (:id (sp/create-entity storage :fn {:name "other-input"}))]
       (binding [access/*package-input-types* {(:id row) other}]
         (sp/update-entity storage :fn (:id row) {:input-type-fn-id other}))

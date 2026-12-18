@@ -371,7 +371,7 @@
                    (authorize! row {:execute? true :server-target? true}))
                  (when (contracts/bare-primitive-owner? row) :bare-type))
         frozen (view/collect storage target check!)
-        _ (stock/verify-authorized! (:stock-source ctx) frozen)
+        _ (stock/verify-authorized! (source/installed-catalog ctx) frozen)
         {:keys [invoke analysis]} (input-compile/compile-boot-stored (:base-fns ctx) frozen target)]
     (when-not (and (= :checked (:status analysis))
                    (= [:input] (::runtime/named-input-arguments (meta invoke)))
@@ -386,7 +386,7 @@
   [ctx storage graph]
   ;; Compile exactly the source closure that was just certified, rather than
   ;; borrowing a mutable whole-branch registry between proof and invocation.
-  (let [registry (if (:stock-source ctx)
+  (let [registry (if (source/installed-catalog ctx)
                    {}
                    (eager/compile-all (assoc (lookups/build-lookups graph) :base-fns (:base-fns ctx))))
         allowed (cond-> #{:db}
@@ -412,7 +412,7 @@
               graph (get-in captured [:targets target :graph])
               argument (values/input (get-in issued [:contract :input-type]) input)
               exec-ctx (cond-> (read-only-context ctx storage graph)
-                         (:stock-source ctx) (assoc ::runtime/named-root (checked-server-root ctx storage authorize! target)))
+                         (source/installed-catalog ctx) (assoc ::runtime/named-root (checked-server-root ctx storage authorize! target)))
               trace (atom #{})]
           (binding [runtime/*execute-authorized* false runtime/*effect-trace* trace
                     runtime/*allowed-effects* (:allowed-effects exec-ctx)

@@ -137,8 +137,8 @@
 
 
 (defn- input-reader
-  [{:keys [stock-source storage]}]
-  (when stock-source
+  [{:keys [storage] :as ctx}]
+  (when-let [stock-source (source/installed-catalog ctx)]
     (fn [{:keys [id]}]
       (when-not (contains? (:fns stock-source) id)
         (binding [source/*installed-inputs* stock-source]
@@ -201,7 +201,7 @@
         (type-check/call-with-reconstruction-memo
           snapshot
           #(do
-             (when-not (:stock-source branch-ctx) (type-check/prefetch-reconstruction-owners! snapshot fn-ids))
+             (when-not (source/installed-catalog branch-ctx) (type-check/prefetch-reconstruction-owners! snapshot fn-ids))
              (record-fn-types! (assoc branch-ctx :storage snapshot) branch-id fn-ids options)))))))
 
 

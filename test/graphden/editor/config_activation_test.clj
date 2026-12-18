@@ -105,5 +105,7 @@
     (with-redefs [components/assert-current-policy! (constantly nil)]
       (binding [source/*installed-inputs* :unrelated]
         (is (identical? installed (#'activation/run-with-current-policy ctx {} {} 0 read-inputs)))
+        (let [fork {:stock-application-source installed :invalidation-count (atom 0)}]
+          (is (identical? installed (#'activation/run-with-current-policy fork {} {} 0 read-inputs))))
         (is (nil? (#'activation/run-with-current-policy (dissoc ctx :stock-source) {} {} 0 read-inputs)))
         (is (= :unrelated source/*installed-inputs*))))))

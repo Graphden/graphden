@@ -168,7 +168,7 @@
                                                               (cond-> {:setup true :home (select-keys home [:id :name])}
                                                                 (::personal-home/created? (meta home))
                                                                 (assoc :changed-namespaces [(:id home)])))
-                                                            (binding [source/*installed-inputs* (:stock-source ctx)]
+                                                            (binding [source/*installed-inputs* (source/installed-catalog ctx)]
                                                               (prepare-in-transaction storage (:create input) policy)))]
                                                (when-not (= context-epoch (context/invalidation-epoch ctx))
                                                  (refuse! :policy-refresh-required))

@@ -178,7 +178,7 @@
                                  (branch-resolution/call-with-fresh-memos
                                    #(do
                                       (components/assert-current-policy! storage)
-                                      (let [result (binding [source/*installed-inputs* (:stock-source ctx)] (undo-locked! storage input policy))]
+                                      (let [result (binding [source/*installed-inputs* (source/installed-catalog ctx)] (undo-locked! storage input policy))]
                                         (when-not (= context-epoch (context/invalidation-epoch ctx))
                                           (refuse! :policy-refresh-required))
                                         result))))))]

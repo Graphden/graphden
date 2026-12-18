@@ -299,7 +299,7 @@
 (defn- run-with-current-policy
   [ctx storage policy context-epoch operation]
   (components/assert-current-policy! storage)
-  (let [result (binding [source/*installed-inputs* (:stock-source ctx)] (operation storage policy))]
+  (let [result (binding [source/*installed-inputs* (source/installed-catalog ctx)] (operation storage policy))]
     (when-not (= context-epoch (context/invalidation-epoch ctx))
       (refuse! :policy-refresh-required))
     result))

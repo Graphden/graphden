@@ -26,6 +26,7 @@
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.account-menu-cases :as account-menu]
+    [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
     [graphden.test-infra.ui-operation-api :as ui-api]
     [graphden.types.check :as check]
@@ -33,7 +34,7 @@
     [graphden.versioning.storage.core :as vs]))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*)))
+(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
 
 
 (defn- setup-copy!
@@ -99,9 +100,8 @@
       (is (true? (:ok result))
           (pr-str {:result result
                    :selector-bindings
-                   (mapv #(select-keys % [:slot-id :ref-fn-id :value-present :terminal
-                                          :list-append :list-closed :resolver-fn-id])
-                         (sp/query-entities (:storage ctx) :binding
+                   (mapv #(select-keys % [:target-path :ref-fn-id :expression-kind :terminal])
+                         (sp/query-entities (:storage ctx) :input-binding
                                             {:fn-id (ids/fn-id "app.editor" :_editor-handler)}))}))
       (is (= (str (ids/fn-id "app.ui-config" :editor-root))
              (get-in result [:plan :entries "root"])))
@@ -130,15 +130,13 @@
           policy (fn [_]
                    (fn [row & [permissions]]
                      (swap! checked conj [(:id row) permissions])
-                     ;; The private handler body is never browser source.
-                     (when (or (= handler (:id row))
-                               (and (= root (:id row)) (:execute? permissions)))
+                     (when (and (= root (:id row)) (:execute? permissions))
                        (throw (ex-info "Source-only principal" {:type :authz/forbidden})))))
           result (with-redefs [tenancy/browser-source-policy policy]
                    (export-editor-root (:ctx ga/*bootstrap*)))]
       (is (= 403 (:http-status result)))
       (is (some #(= [root {:execute? true}] %) @checked))
-      (is (not-any? #(= handler (first %)) @checked))
+      (is (not-any? #(and (= handler (first %)) (:execute? (second %))) @checked))
       (is (not (contains? result :plan))))))
 
 
@@ -151,8 +149,11 @@
                        (throw (ex-info "Handler source denied" {:type :authz/forbidden})))))
           result (with-redefs [tenancy/browser-source-policy policy]
                    (export-editor-root (:ctx ga/*bootstrap*)))]
-      (is (true? (:ok result)) (pr-str result))
-      (is (not-any? #(= (str handler) (:id %)) (get-in result [:plan :functions]))))))
+      (is (= 403 (:http-status result)))
+      (is (not (contains? result :plan)))
+      (let [visible (export-editor-root (:ctx ga/*bootstrap*))]
+        (is (true? (:ok visible)) (pr-str visible))
+        (is (not-any? #(= (str handler) (:id %)) (get-in visible [:plan :functions])))))))
 
 
 (deftest editor-root-and-captured-dependencies-still-require-source
@@ -172,29 +173,26 @@
 (deftest editor-root-rejects-unsupported-selector-binding-forms
   (binding [br/*active-router-override* (atom nil)]
     (let [ctx (:ctx ga/*bootstrap*) storage (:storage ctx)
-          handler (ids/fn-id "app.editor" :_editor-handler)
           slot (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root)
           selector-slot (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root-selector)
-          binding (first (sp/query-entities storage :binding {:fn-id handler :slot-id slot}))
-          selector-binding (first (sp/query-entities storage :binding {:fn-id handler :slot-id selector-slot}))]
-      (doseq [change [{:value-present true} {:terminal true} {:list-append true}
-                      {:list-closed true} {:resolver-fn-id (ids/fn-id "core.logic" :const)}
-                      {:type-override-fn-id (ids/fn-id "core.logic" :const)}]]
+          binding (editor-inputs/edge storage slot)
+          selector-binding (editor-inputs/edge storage selector-slot)]
+      (doseq [change [{:terminal true} {:type-override-fn-id (ids/fn-id "core.logic" :const)}]]
         (try
-          (sp/update-entity storage :binding (:id binding) change)
+          (editor-inputs/update-edge! storage binding change)
           (let [result (export-editor-root ctx)]
             (is (= 422 (:http-status result)))
             (is (not (contains? result :plan))))
           (finally
-            (sp/update-entity storage :binding (:id binding) (select-keys binding (keys change))))))
-      (doseq [change [{:ref-fn-id (random-uuid)} {:value-present true}]]
+            (editor-inputs/update-edge! storage binding (select-keys binding (keys change))))))
+      (doseq [change [{:ref-fn-id (ids/fn-id "core.logic" :const)} {:terminal true}]]
         (try
-          (sp/update-entity storage :binding (:id selector-binding) change)
+          (editor-inputs/update-edge! storage selector-binding change)
           (let [result (export-editor-root ctx)]
             (is (= 422 (:http-status result)))
             (is (not (contains? result :plan))))
           (finally
-            (sp/update-entity storage :binding (:id selector-binding) (select-keys selector-binding (keys change)))))))))
+            (editor-inputs/update-edge! storage selector-binding (select-keys selector-binding (keys change)))))))))
 
 
 (deftest editor-root-rejects-a-missing-principal-before-selection
@@ -251,9 +249,8 @@
                      :rich-types-atom (registry/fork-rich-types-atom (registry/active-rich-types-atom))
                      :per-org-rich-atom (registry/fork-per-org-rich-atom (registry/active-per-org-rich-atom)))
           storage (:storage ctx)
-          handler (ids/fn-id "app.editor" :_editor-handler)
           slot (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root)
-          binding (first (sp/query-entities storage :binding {:fn-id handler :slot-id slot}))
+          binding (editor-inputs/edge storage slot)
           root (ids/fn-id "snapshot.root" :alternate)]
       ((get (:base-fns ctx) :sync-fn-defs-branch!)
        {:branch-id (vs/current-branch-id storage)
@@ -263,13 +260,13 @@
                    :args {:func {:ref :snapshot.root/_root-bootstrap-body}
                           :arg {:as :request :type :keyword-map}}}]} ctx)
       (try
-        (sp/update-entity storage :binding (:id binding) {:ref-fn-id root})
+        (editor-inputs/update-edge! storage binding {:ref-fn-id root})
         (let [result (export-editor-root ctx)]
           (is (true? (:ok result)) (pr-str result))
           (is (= (str root) (get-in result [:plan :entries "root"])))
           (is (= "request" (:argument-name result))))
         (finally
-          (sp/update-entity storage :binding (:id binding) {:ref-fn-id (:ref-fn-id binding)}))))))
+          (editor-inputs/update-edge! storage binding {:ref-fn-id (:ref-fn-id binding)}))))))
 
 
 (deftest graph-bound-selector-uses-an-authorized-personal-hof
@@ -419,8 +416,11 @@
                   :namespaces []}
         read-checked #(sp/read-entity (#'snapshot/snapshot-storage %) :fn (:id expected))]
     (is (some? stored))
-    (is (not= (:constraint expected) (:constraint stored)) "Actual PG preserves JSONB generic variable spellings as strings")
-    (is (= (:constraint expected) (:constraint (read-checked captured))) "Trusted boot ownership plus exact canonical type restores checker variables")
+    (is (= (:constraint expected) (:constraint stored)) "The PostgreSQL codec preserves generic variables")
+    (is (= (:constraint expected) (:constraint (read-checked captured))))
+    (let [archived (assoc-in captured [:graph :fns 0 :constraint] [:fn {:arg "b"} "c"])]
+      (is (= (:constraint expected) (:constraint (read-checked archived)))
+          "The same exact contract also restores archived string spellings"))
     (is (= (:constraint stored) (:constraint (sp/read-entity storage :fn (:id expected)))) "Source rows remain unchanged")
     (is (= :type-contract-source-mismatch
            (try

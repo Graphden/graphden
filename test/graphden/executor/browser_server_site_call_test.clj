@@ -3,6 +3,8 @@
     [clojure.test :refer [deftest is]]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.editor.components :as components]
+    [graphden.editor.config-resolution :as resolution]
+    [graphden.editor.root-binding :as root-binding]
     [graphden.executor.browser-plan :as wire]
     [graphden.executor.browser-server :as server]
     [graphden.executor.browser-server-source :as server-source]
@@ -12,7 +14,6 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.revision-manifest :as manifest]
-    [graphden.storage.binding-read :as binding-read]
     [graphden.storage.remote.core :as remote]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]))
@@ -59,7 +60,8 @@
              :request-scope (fn [_ _ thunk] (thunk))}
         request {:headers {"authorization" "Bearer selected-site-fixture"}}]
     (binding [tenancy/*current-org* tenancy/public-org tenancy/*current-principal* nil]
-      (with-redefs [binding-read/owner-bindings (fn [& _] [@anchor])
+      (with-redefs [root-binding/capture! (fn [_ _] {:root root :root-row @anchor})
+                    resolution/root-choice (fn [& _] {:id root})
                     source/with-snapshot (fn [_ thunk] (thunk (storage-for @graph branch) authorize!))
                     source/collect-client-closure (fn [& _] @graph)
                     source/collect-namespaces (constantly [])
@@ -75,7 +77,8 @@
                     persist/acquire-execution-slot! (fn [& _] (constantly nil))
                     persist/redact-outcome (fn [_ result] result)
                     runtime/execute (fn [& _] (@after) "ok")]
-        (let [descriptors (server/export-client-plan ctx storage authorize! {} {:root root} request @anchor)
+        (let [descriptors (server/export-client-plan ctx storage authorize! {} {:root root} request
+                                                     {:handler-root root :selected-root root})
               descriptor (get descriptors [owner site-slot])
               invoke #(server/invoke-current ctx request {:descriptor descriptor :input (wire/encode-value {:query ""})})]
           (reset! reads [])

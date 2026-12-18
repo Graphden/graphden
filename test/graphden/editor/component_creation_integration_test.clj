@@ -25,6 +25,7 @@
     [graphden.storage.tx :as tx]
     [graphden.system.branch-router.epoch :as epoch]
     [graphden.system.branch-router.recheck :as recheck]
+    [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
     [graphden.test-infra.impls :as impls]
     [graphden.types.check :as check]
@@ -49,7 +50,7 @@
 
 
 (use-fixtures :once
-  (ga/fixture (ns-name *ns*))
+  (ga/fixture (ns-name *ns*)) editor-inputs/fixture
   (impls/impls-fixture "storage" "branches")
   writable-destination-fixture)
 

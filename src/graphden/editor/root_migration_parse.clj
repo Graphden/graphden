@@ -18,6 +18,11 @@
           (slurp (io/resource (str "packages/" (str/replace path "." "/") "/fns.edn"))))))
 
 
+(defn- type-declaration?
+  [definition]
+  (some #(contains? definition %) [:type :fn-type :list]))
+
+
 (defn- interfaces
   "Fixed parser vocabulary. Component bodies are never imported: role
    sources remain UUID aliases, and only shipped callable and assoc-fn shapes
@@ -31,7 +36,7 @@
                                      (vals (templates/role-assoc-parents component)))]
                     (map #(assoc % :namespace path)
                          (filter #(or (contains? wanted (:name %))
-                                      (:type %) (:fn-type %)) definitions))))
+                                      (type-declaration? %)) definitions))))
                 legacy/components)
         config-declarations
         (map #(assoc % :namespace "app.ui-config")
@@ -43,7 +48,7 @@
         additional-types
         (mapcat (fn [path]
                   (map #(assoc % :namespace path)
-                       (filter #(or (:type %) (:fn-type %))
+                       (filter type-declaration?
                                (packaged-definitions path))))
                 (sort (set/difference bootstrap-namespaces legacy-namespaces)))
         call-declaration

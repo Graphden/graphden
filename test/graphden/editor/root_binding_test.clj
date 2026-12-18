@@ -30,7 +30,15 @@
                                         @rows)]
       (is (= {:root resolution/default-root-id :root-row root :selector-row selector-edge}
              (binding/capture! db authorize!)))
-      (doseq [changed [[root] [root selector-edge selector-edge] [(assoc root :scope-path [(random-uuid)]) selector-edge]
+      (let [undeclared (reify sp/StorageCRUD
+                         (read-entity [_ _ _] (dissoc owner :input-type-fn-id)))]
+        (is (thrown? clojure.lang.ExceptionInfo (binding/capture! undeclared authorize!))))
+      (doseq [changed [[root] [root selector-edge selector-edge]
+                       [(assoc root :resolver-fn-id (random-uuid)) selector-edge]
+                       [(assoc root :value-present true) selector-edge]
+                       [root (assoc selector-edge :value-present true)]
+                       [(assoc root :list-closed true) selector-edge]
+                       [(assoc root :list-append true) selector-edge] [(assoc root :scope-path [(random-uuid)]) selector-edge]
                        [root (assoc selector-edge :ref-fn-id (random-uuid))]]]
         (reset! rows changed)
         (is (thrown? clojure.lang.ExceptionInfo (binding/capture! db authorize!)))))))

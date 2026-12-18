@@ -28,6 +28,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.epoch :as epoch]
     [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
     [graphden.types.check :as check]
     [graphden.types.check.literals :as literals]
@@ -180,7 +181,7 @@
       (is (= ["inputs" "state"] (:required inputs))))))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*)))
+(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
 
 
 (use-fixtures :each

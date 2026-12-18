@@ -1,0 +1,57 @@
+(ns graphden.test-infra.editor-inputs
+  "Install the editor handler's structured references on a fresh golden clone."
+  (:require
+    [graphden.input.access :as access]
+    [graphden.input.migration :as migration]
+    [graphden.input.rows :as rows]
+    [graphden.packages.records.ids :as ids]
+    [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.golden-app :as ga]))
+
+
+(def ^:private handler (ids/fn-id "app.editor" :_editor-handler))
+
+
+(defn- inherited-members
+  [storage owner]
+  (loop [pending [owner] seen #{} members []]
+    (if-let [row (peek pending)]
+      (let [id (:id row)]
+        (if (seen id)
+          (recur (pop pending) seen members)
+          (recur (into (pop pending) (map #(sp/read-entity storage :fn %) (:parent-ids row)))
+                 (conj seen id)
+                 (into members (sp/query-entities storage :fn-slot {:fn-id id})))))
+      members)))
+
+
+(defn fixture
+  [run]
+  (let [storage (:storage ga/*bootstrap*)
+        owner (sp/read-entity storage :fn handler)]
+    (when-not (:input-type-fn-id owner)
+      (binding [access/*offline?* true]
+        (let [input (migration/input-type-record owner)
+              members (inherited-members storage owner)
+              edges (sp/query-entities storage :binding {:fn-id handler})]
+          (sp/create-entity storage :fn input)
+          (sp/create-entities storage :fn-slot
+                              (mapv #(migration/input-membership-record owner (select-keys % [:id :slot-id :position])) members))
+          (sp/update-entity storage :fn handler {:input-type-fn-id (:id input)})
+          (sp/create-entities storage :input-binding
+                              (mapv #(assoc (select-keys % [:id :fn-id :ref-fn-id])
+                                            :scope-path [] :target-path [(:slot-id %)]
+                                            :expression-kind "ref" :value-present false) edges))))))
+  (run))
+
+
+(defn edge
+  [storage slot]
+  (first (filter #(= [slot] (:target-path %))
+                 (map rows/normalize (sp/query-entities storage :input-binding {:fn-id handler})))))
+
+
+(defn update-edge!
+  [storage row changes]
+  (binding [access/*offline?* true]
+    (sp/update-entity storage :input-binding (:id row) changes)))

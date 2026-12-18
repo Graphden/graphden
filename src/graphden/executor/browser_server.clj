@@ -27,7 +27,6 @@
     [graphden.executor.context :as context]
     [graphden.executor.revision-manifest :as manifest]
     [graphden.executor.source-recipe-replay :as replay]
-    [graphden.storage.binding-read :as binding-read]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.check.provenance :as provenance]
@@ -175,9 +174,7 @@
 (defn- capture-root-anchor
   [ctx storage authorize! policy]
   (let [{handler-root :root :keys [root-row selector-row]}
-        (if (:stock-source ctx)
-          (root-binding/capture-structured! storage authorize!)
-          (root-binding/capture! storage authorize!))
+        (root-binding/capture! storage authorize!)
         choice (if-let [hint (some-> (:graph-cache ctx) deref)]
                  (resolution/root-choice storage authorize! policy hint)
                  (resolution/root-choice storage authorize! policy))
@@ -188,19 +185,11 @@
 
 
 (defn- anchor!
-  [ctx storage authorize! policy {:keys [fn-id slot-id ref-fn-id handler-root selected-root] :as anchor}]
-  (if (contains? anchor :selected-root)
-    (let [captured (capture-root-anchor ctx storage authorize! policy)]
-      (when-not (= {:handler-root handler-root :selected-root selected-root} (:anchor captured))
-        (reject! :server-binding-changed))
-      (:evidence captured))
-    (let [rows (binding-read/exact-slot (binding-read/owner-bindings storage fn-id) slot-id)
-          row (first rows)]
-      (when-not (and (= 1 (count rows)) (= ref-fn-id (:ref-fn-id row))
-                     (nil? (:resolver-fn-id row)) (nil? (:value row))
-                     (not (:value-present row)) (not (:terminal row)))
-        (reject! :server-binding-changed))
-      row)))
+  [ctx storage authorize! policy anchor]
+  (let [captured (capture-root-anchor ctx storage authorize! policy)]
+    (when-not (= anchor (:anchor captured))
+      (reject! :server-binding-changed))
+    (:evidence captured)))
 
 
 (defn- capture-client-source-value

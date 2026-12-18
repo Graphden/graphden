@@ -5,6 +5,8 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.editor.components :as components]
+    [graphden.editor.config-resolution :as resolution]
+    [graphden.editor.root-binding :as root-binding]
     [graphden.executor.browser-plan :as wire]
     [graphden.executor.browser-server :as server]
     [graphden.executor.browser-server-source :as server-source]
@@ -13,7 +15,6 @@
     [graphden.executor.capabilities :as capabilities]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as runtime]
-    [graphden.storage.binding-read :as binding-read]
     [graphden.storage.remote.core :as remote]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
@@ -52,7 +53,8 @@
              :request-scope (fn [_ _ thunk] (thunk)) :base-fns {}}
         request {:headers {"authorization" "Bearer fingerprint-fixture"}}]
     (binding [tenancy/*current-org* tenancy/public-org tenancy/*current-principal* nil]
-      (with-redefs [binding-read/owner-bindings (fn [& _] [@anchor])
+      (with-redefs [root-binding/capture! (fn [_ _] {:root root :root-row @anchor})
+                    resolution/root-choice (fn [& _] {:id root})
                     source/with-snapshot (fn [storage thunk]
                                            (record! :snapshot)
                                            (thunk storage authorize!))
@@ -87,7 +89,8 @@
                       (fingerprint input))]
         ;; Exercise the retained full-capture digest path: multi-entry exports
         ;; deliberately keep this conservative boundary.
-        (let [descriptors (server/export-client-plan ctx storage authorize! {} {:root root :second-root root} request @anchor)
+        (let [descriptors (server/export-client-plan ctx storage authorize! {} {:root root :second-root root} request
+                                                     {:handler-root root :selected-root root})
               input {:descriptor (get descriptors site) :input (wire/encode-value {:query ""})}]
           (is (some? (:descriptor input)))
           (reset! events [])

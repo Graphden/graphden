@@ -12,11 +12,12 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.epoch :as epoch]
     [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
     [graphden.versioning.storage.core :as versioned]))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*)))
+(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
 
 
 (defn- current-configuration-revision

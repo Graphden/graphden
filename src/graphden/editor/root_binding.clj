@@ -6,7 +6,6 @@
     [graphden.input.read-view :as view]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
-    [graphden.storage.binding-read :as binding-read]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]))
 
@@ -43,21 +42,6 @@
     handler))
 
 
-(defn- capture-slots
-  "Read and validate both exact handler bindings in the current snapshot."
-  [storage]
-  ;; The bounded query charges all handler identities before filtering by slot.
-  (let [bindings (binding-read/owner-bindings storage handler-id)
-        roots (binding-read/exact-slot bindings root-slot-id)
-        selectors (binding-read/exact-slot bindings selector-slot-id)]
-    (when-not (and (static-ref? roots nil)
-                   (static-ref? selectors resolution/root-resolver-id))
-      (reject! :root-binding))
-    {:root (:ref-fn-id (first roots))
-     :root-row (first roots)
-     :selector-row (first selectors)}))
-
-
 (defn- capture-input
   "Read the editor's identity edges from the caller's authorized V2 snapshot."
   [storage authorize! handler]
@@ -66,7 +50,7 @@
         selector-rows (filterv #(= [selector-slot-id] (:target-path %)) bindings)
         [root] root-rows
         [bound-selector] selector-rows]
-    (when-not (and (uuid? (:input-type-fn-id handler)) (= [carrier-id] (:parent-ids handler))
+    (when-not (and (= [carrier-id] (:parent-ids handler))
                    (static-ref? root-rows nil)
                    (static-ref? selector-rows resolution/root-resolver-id)
                    (every? #(= ["ref" []] ((juxt :expression-kind :scope-path) %)) [root bound-selector]))
@@ -74,27 +58,20 @@
     {:root (:ref-fn-id root) :root-row root :selector-row bound-selector}))
 
 
-(defn capture-structured!
-  "Read the authorized V2 bindings used by the installed editor route."
-  [storage authorize!]
-  (capture-input storage authorize! (owned-handler storage)))
-
-
 (defn capture!
-  "Select the handler's declared representation before reading its edges.
-   An invalid structured binding cannot fall back to an archived row."
+  "Read the authorized input edges of the installed editor handler."
   [storage authorize!]
   (let [handler (owned-handler storage)]
-    (if (some? (:input-type-fn-id handler))
-      (capture-input storage authorize! handler)
-      (capture-slots storage))))
+    (when-not (uuid? (:input-type-fn-id handler))
+      (reject! :root-binding))
+    (capture-input storage authorize! handler)))
 
 
 (defn http-execution-view
   "Keep the editor configuration for browser selection and prepare the HTML
    route's independent execution view from the same authorized snapshot."
   [storage authorize!]
-  (let [{:keys [root-row selector-row] :as metadata} (capture-structured! storage authorize!)]
+  (let [{:keys [root-row selector-row] :as metadata} (capture! storage authorize!)]
     {:metadata metadata
      :execution (view/collect-execution-projection storage (ids/fn-id "app.routes" :editor) authorize!
                                                    [root-row selector-row] #{handler-id carrier-id})}))

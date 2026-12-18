@@ -7,6 +7,7 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.accounts.crypto :as crypto]
     [graphden.editor.components :as components]
+    [graphden.editor.config-resolution :as resolution]
     [graphden.executor.browser-plan :as wire]
     [graphden.executor.browser-server :as server]
     [graphden.executor.browser-server-source :as server-source]
@@ -24,12 +25,13 @@
     [graphden.system.branch-router.epoch :as epoch]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
     [graphden.test-infra.ui-operation-api :as ui-api]
     [graphden.versioning.storage.core :as versioned]))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*)))
+(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
 
 
 (deftest shipped-account-query-has-a-closed-read-only-contract
@@ -92,9 +94,6 @@
 (deftest actual-descriptor-invocation-does-not-write-execution-audit-in-read-only-snapshot
   (let [ctx (:ctx ga/*bootstrap*)
         query (ids/fn-id "app.ui-account-menu" :account-menu-query)
-        handler (ids/fn-id "app.editor" :_editor-handler)
-        root-slot (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root)
-        binding (first (sp/query-entities (:storage ctx) :binding {:fn-id handler :slot-id root-slot}))
         request {:request-method :post :uri "/api/ui/server-call" :headers {"host" "localhost"}}
         before (count (sp/query-entities (:storage ctx) :fn-execution {}))]
     (epoch/seed-watermark! (:storage ctx))
@@ -109,8 +108,8 @@
                               (:storage ctx)
                               (fn [storage authorize!]
                                 (server/export-client-plan ctx storage authorize! policy {:query query} request
-                                                           {:fn-id handler :slot-id root-slot
-                                                            :ref-fn-id (:ref-fn-id binding)}))))
+                                                           {:handler-root resolution/default-root-id
+                                                            :selected-root resolution/default-root-id}))))
               descriptor (get descriptors [query (ids/slot-id (ids/fn-id "core.system" :server-call) :func)])
               result (ui-api/invoke-current ctx request {:descriptor descriptor
                                                          :input (wire/encode-value {:query ""})})]

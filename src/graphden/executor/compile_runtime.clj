@@ -601,9 +601,7 @@
      (prime-always-fresh! (vals fns-map))
      {:graph graph
       :fns-map fns-map
-      :lookups (cond-> (assoc (l/cached-build-lookups graph) :base-fns (:base-fns ctx))
-                 (or (:stock-source ctx) (:stock-application-source ctx) (::remote-inputs? ctx))
-                 (assoc ::ce/installed-inputs? true))})))
+      :lookups (assoc (l/cached-build-lookups graph) :base-fns (:base-fns ctx))})))
 
 
 (defn rebuild-optimistic!

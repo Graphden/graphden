@@ -12,6 +12,7 @@
     [graphden.editor.components :as components]
     [graphden.editor.config-resolution :as resolution]
     [graphden.editor.root-binding :as root-binding]
+    [graphden.executor.browser-contracts :as contracts]
     [graphden.executor.browser-plan :as wire]
     [graphden.executor.browser-server-execution :as server-execution]
     [graphden.executor.browser-server-site :as server-site]
@@ -27,6 +28,9 @@
     [graphden.executor.context :as context]
     [graphden.executor.revision-manifest :as manifest]
     [graphden.executor.source-recipe-replay :as replay]
+    [graphden.input.compile :as input-compile]
+    [graphden.input.read-view :as view]
+    [graphden.input.stock-source :as stock]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.check.provenance :as provenance]
@@ -357,17 +361,40 @@
     captured))
 
 
+(defn- checked-server-root
+  [ctx storage authorize! target]
+  ;; As in collect-server-closure, a caller needs execute on the target.
+  ;; Its private dependencies never enter the client plan. Verify the full
+  ;; closed read against the pin before compiling any of those rows.
+  (let [check! (fn [row]
+                 (when (= target (:id row))
+                   (authorize! row {:execute? true :server-target? true}))
+                 (when (contracts/bare-primitive-owner? row) :bare-type))
+        frozen (view/collect storage target check!)
+        _ (stock/verify-authorized! (:stock-source ctx) frozen)
+        {:keys [invoke analysis]} (input-compile/compile-boot-stored (:base-fns ctx) frozen target)]
+    (when-not (and (= :checked (:status analysis))
+                   (= [:input] (::runtime/named-input-arguments (meta invoke)))
+                   (every? (fn [{:keys [signature]}]
+                             (and (set? (:effects signature)) (every? #{:db} (:effects signature))))
+                           (vals (:scopes analysis))))
+      (reject! :server-not-read-only))
+    [target invoke]))
+
+
 (defn- read-only-context
   [ctx storage graph]
   ;; Compile exactly the source closure that was just certified, rather than
   ;; borrowing a mutable whole-branch registry between proof and invocation.
-  (let [index (assoc (lookups/build-lookups graph) :base-fns (:base-fns ctx))
+  (let [registry (if (:stock-source ctx)
+                   {}
+                   (eager/compile-all (assoc (lookups/build-lookups graph) :base-fns (:base-fns ctx))))
         allowed (cond-> #{:db}
                   (:allowed-effects ctx) (set/intersection (set (:allowed-effects ctx)))
                   (not= tenancy/public-org (tenancy/current-org))
                   (set/intersection (set (runtime/cloud-allowed-effects-for (tenancy/current-org)))))]
     (assoc ctx :storage storage :allowed-effects allowed
-           :graph-cache (atom graph) :compiled-registry (atom (eager/compile-all index))
+           :graph-cache (atom graph) :compiled-registry (atom registry)
            :registry-stale? (atom false))))
 
 
@@ -384,7 +411,8 @@
               target (:target issued)
               graph (get-in captured [:targets target :graph])
               argument (values/input (get-in issued [:contract :input-type]) input)
-              exec-ctx (read-only-context ctx storage graph)
+              exec-ctx (cond-> (read-only-context ctx storage graph)
+                         (:stock-source ctx) (assoc ::runtime/named-root (checked-server-root ctx storage authorize! target)))
               trace (atom #{})]
           (binding [runtime/*execute-authorized* false runtime/*effect-trace* trace
                     runtime/*allowed-effects* (:allowed-effects exec-ctx)

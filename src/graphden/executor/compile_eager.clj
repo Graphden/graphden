@@ -816,9 +816,9 @@
   "Root-fn carries a registered Clojure impl. Type-rows return false
    and never enter the compile pipeline."
   [fn-id {:keys [fn-map base-fns] :as lookups}]
-  ;; A pinned installation retains the original bindings for restore.
-  ;; They are never an executable fallback for a checked input owner.
-  (and (not (and (::installed-inputs? lookups) (:input-type-fn-id (fn-map fn-id))))
+  ;; The input declaration travels with the row, including on cold reads,
+  ;; remote refresh and branch clones. Archived bindings are restore data.
+  (and (nil? (:input-type-fn-id (fn-map fn-id)))
        (boolean (some-> (l/root-fn fn-id fn-map lookups)
                         :name keyword
                         base-fns))))
@@ -1677,9 +1677,8 @@
    Associative`), which is exactly how the fixture-diet landing
    failed. Value-hash (not identity) so equal snapshots still share."
   [{:keys [fn-map slot-map fn-slots-by-fn bindings-by-fn items-by-binding
-           base-fns] :as lookups}]
-  (hash [(::installed-inputs? lookups)
-         (set (vals fn-map))
+           base-fns]}]
+  (hash [(set (vals fn-map))
          (set (vals slot-map))
          (set (mapcat val fn-slots-by-fn))
          (set (mapcat val bindings-by-fn))
@@ -1809,7 +1808,7 @@
         order (topo-sort deps)]
     (reduce (fn [acc fid]
               (assoc acc fid (compile-fn fid lookups acc)))
-            (if (::installed-inputs? lookups)
-              (reduce dissoc existing-registry incoming)
-              existing-registry)
+            ;; A changed owner may now have a structured input, or depend
+            ;; on one. Never keep its previous closure after pruning.
+            (reduce dissoc existing-registry incoming)
             order)))

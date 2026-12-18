@@ -241,12 +241,11 @@
         ;; public rows (the hub scoped the bundle server-side), so re-filtering
         ;; in `read-graph` is redundant — and `#{org}` would wrongly drop any
         ;; shared row that happened to carry a non-nil org-id ≠ org.
-        base-ctx (ectx/create-context {:storage storage
-                                       :base-fns base-fns
-                                       :sql-pool-manager sql-manager
-                                       :sql-pool-scope (fn [_] {:org org :principal :byo-system})
-                                       :byo-executor? true})
-        ctx (assoc base-ctx ::cr/remote-inputs? true)
+        ctx (ectx/create-context {:storage storage
+                                  :base-fns base-fns
+                                  :sql-pool-manager sql-manager
+                                  :sql-pool-scope (fn [_] {:org org :principal :byo-system})
+                                  :byo-executor? true})
         _ (cr/rebuild! ctx)
         handler-fn-id (resolve-handler-fn-id storage handler-fn)
         current-context (if (or (seq packages) (:input-type-fn-id (sp/read-entity storage :fn handler-fn-id)))

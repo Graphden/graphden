@@ -10,6 +10,9 @@
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.input.compile :as input-compile]
+    [graphden.input.read-view :as view]
+    [graphden.input.stock-source :as stock]
     [graphden.storage.remote.core :as remote]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]))
@@ -358,3 +361,32 @@
     (is (= :forbidden (classify (ex-info "secret" {:type :authz/forbidden :reason :private}))))
     (is (= :unavailable (classify (ex-info "secret" {:type :other :reason :server-timeout}))))
     (is (= :unavailable (classify (ex-info "secret" {:type :browser-plan/unsupported :reason :private}))))))
+
+
+(deftest installed-call-compiles-only-the-verified-read-only-snapshot
+  (let [target (random-uuid)
+        ctx {:stock-source :pin :base-fns :native}
+        calls (atom [])
+        compiled (atom {:invoke (runtime/named-input-closure identity [:input])
+                        :analysis {:status :checked :scopes {[] {:signature {:effects #{:db}}}}}})
+        authorize! (fn [row permissions]
+                     (is (= target (:id row)))
+                     (is (= {:execute? true :server-target? true} permissions)))
+        prepare #(#'server/checked-server-root ctx :snapshot authorize! target)]
+    (with-redefs [view/collect (fn [storage owner authz]
+                                 (is (= [:snapshot target] [storage owner]))
+                                 (authz {:id target})
+                                 (authz {:id (random-uuid)})
+                                 :frozen)
+                  stock/verify-authorized! (fn [pin frozen] (swap! calls conj [pin frozen]))
+                  input-compile/compile-boot-stored (fn [base frozen owner]
+                                                      (swap! calls conj [base frozen owner])
+                                                      @compiled)]
+      (is (= [target (:invoke @compiled)] (prepare)))
+      (is (= [[:pin :frozen] [:native :frozen target]] @calls))
+      (swap! compiled assoc-in [:analysis :scopes [:child] :signature :effects] #{:network})
+      (is (thrown? clojure.lang.ExceptionInfo (prepare)))
+      (reset! calls [])
+      (with-redefs [stock/verify-authorized! (fn [& _] (throw (ex-info "Drift" {})))]
+        (is (thrown? clojure.lang.ExceptionInfo (prepare)))
+        (is (empty? @calls))))))

@@ -28,13 +28,13 @@ The executor compiles this description into a callable Clojure function. Referen
 :PROPERTIES:
 :CUSTOM_ID: executor/execute~2
 :FILE: src/graphden/executor/compile_runtime.clj
-:LINE: 1596
+:LINE: 1594
 :MINS: 3.7
 :END:
 
 Runs a previously compiled [[file:glossary.org::#term/graph-function][graph function]]. It first checks cancellation and any configured execution-permission guard, then binds the [[file:glossary.org::#term/effect][allowed effects]] for the call. The [[file:glossary.org::#term/compiled-registry][compiled registry]] maps function IDs to [[file:glossary.org::#term/closure][closures]]: callable Clojure functions retaining their prepared dependencies. ~execute~ uses the selected closure's input ABI. Legacy closures receive name and slot-ID keys. A structured closure routes the original named input.
 
-- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn execute][src/graphden/executor/compile_runtime.clj:1596]]
+- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn execute][src/graphden/executor/compile_runtime.clj:1594]]
 - see also :: [[file:executor.org::#executor/registry][registry]]
 - same file :: [[file:executor.org::#executor/registry][registry]], [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:platform.org::#platform/cloud-forbidden-effects][cloud-forbidden-effects]]
 
@@ -69,13 +69,13 @@ Loads the graph cache while protecting concurrent writes. Before reading storage
 :PROPERTIES:
 :CUSTOM_ID: executor/registry
 :FILE: src/graphden/executor/compile_runtime.clj
-:LINE: 1019
+:LINE: 1017
 :MINS: 2.8
 :END:
 
 Returns the [[file:glossary.org::#term/compiled-registry][compiled registry]], a map from function IDs to Clojure [[file:glossary.org::#term/closure][closures]]. An existing registry can be served while a background rebuild refreshes it. If no registry exists yet, compilation runs under the [[file:glossary.org::#term/invalidation][invalidation]] lock; a second check prevents concurrent callers from compiling the same context twice. Later writes can invalidate or update this registry.
 
-- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn registry][src/graphden/executor/compile_runtime.clj:1019]]
+- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn registry][src/graphden/executor/compile_runtime.clj:1017]]
 - see also :: [[file:executor.org::#executor/rebuild!][rebuild!]]
 - same file :: [[file:executor.org::#executor/execute~2][execute]], [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:platform.org::#platform/cloud-forbidden-effects][cloud-forbidden-effects]]
 - referenced from :: [[file:executor.org::#executor/execute~2][execute]], [[file:boot.org::#boot/compiled-registry][compiled-registry]]
@@ -84,13 +84,13 @@ Returns the [[file:glossary.org::#term/compiled-registry][compiled registry]], a
 :PROPERTIES:
 :CUSTOM_ID: executor/rebuild!
 :FILE: src/graphden/executor/compile_runtime.clj
-:LINE: 668
+:LINE: 666
 :MINS: 3.4
 :END:
 
 Reads stored graph rows, builds lookup indexes, and compiles functions. It then fills the graph and dependency caches and replaces the [[file:glossary.org::#term/compiled-registry][compiled registry]]. The following steps explain how persisted function definitions become callable Clojure [[file:glossary.org::#term/closure][closures]].
 
-- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn rebuild!][src/graphden/executor/compile_runtime.clj:668]]
+- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn rebuild!][src/graphden/executor/compile_runtime.clj:666]]
 - see also :: [[file:executor.org::#executor/build-lookups][build-lookups]], [[file:executor.org::#executor/compile-all][compile-all]]
 - same file :: [[file:executor.org::#executor/execute~2][execute]], [[file:executor.org::#executor/registry][registry]], [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:platform.org::#platform/cloud-forbidden-effects][cloud-forbidden-effects]]
 - referenced from :: [[file:executor.org::#executor/registry][registry]], [[file:storage.org::#storage/ExecutionGraph][ExecutionGraph]], [[file:boot.org::#boot/compiled-registry][compiled-registry]]
@@ -154,13 +154,13 @@ Classifies the root [[file:glossary.org::#term/slot][slots]] through ~classify-s
 :PROPERTIES:
 :CUSTOM_ID: executor/compile-all
 :FILE: src/graphden/executor/compile_eager.clj
-:LINE: 1691
+:LINE: 1690
 :MINS: 4.7
 :END:
 
 Compiles functions in [[file:glossary.org::#term/topological-order][dependency order]]: a referenced function must be available before a caller uses it. The process cache is keyed by graph structure, [[file:glossary.org::#term/base-function][base-function]] implementations, and [[file:glossary.org::#term/rich-types][rich type information]]. Types affect whether a referenced function is passed as a callable or evaluated, so different type information must not share the same compiled result.
 
-- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-all][src/graphden/executor/compile_eager.clj:1691]]
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-all][src/graphden/executor/compile_eager.clj:1690]]
 - see also :: [[file:executor.org::#executor/compile-fn][compile-fn]]
 - same file :: [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
 - referenced from :: [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:types.org::#types/record-rich-types!][record-rich-types!]]
@@ -272,13 +272,13 @@ Reads one argument: evaluates a [[file:glossary.org::#term/thunk][thunk]] when n
 :PROPERTIES:
 :CUSTOM_ID: executor/record-effect!
 :FILE: src/graphden/executor/compile_runtime.clj
-:LINE: 1534
+:LINE: 1532
 :MINS: 1.8
 :END:
 
 An effectful primitive calls this before touching external state. It rejects an operation outside the execution's allowed effect set, then records the effect for tracing. Declaring effects for type inference is a separate responsibility; this runtime check enforces the current policy. An empty allowed set rejects every recorded effect, while nil means unrestricted execution.
 
-- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn record-effect!][src/graphden/executor/compile_runtime.clj:1534]]
+- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(defn record-effect!][src/graphden/executor/compile_runtime.clj:1532]]
 - see also :: [[file:platform.org::#platform/cloud-forbidden-effects][cloud-forbidden-effects]], [[file:editor.org::#editor/evaluate][evaluate]]
 - same file :: [[file:executor.org::#executor/execute~2][execute]], [[file:executor.org::#executor/registry][registry]], [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:platform.org::#platform/cloud-forbidden-effects][cloud-forbidden-effects]]
 - referenced from :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]], [[file:editor.org::#editor/evaluate][evaluate]]

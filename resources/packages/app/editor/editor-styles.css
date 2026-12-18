@@ -3224,7 +3224,9 @@ textarea.value-form-hiccup {
      list itself fills the body. */
   z-index: 10002;
   padding: 6px;
-  min-width: 300px; max-width: 380px;
+  box-sizing: border-box;
+  min-width: min(300px, calc(100vw - 16px));
+  max-width: min(380px, calc(100vw - 16px));
   /* Never taller than the viewport — the list shrinks and scrolls instead
      of the popover running off screen. */
   max-height: calc(100vh - 16px);

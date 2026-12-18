@@ -247,10 +247,7 @@ function openFnPicker(opts) {
   const place = () => {
     const rect = opts.anchorEl.getBoundingClientRect();
     el.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - el.offsetWidth - 8)) + 'px';
-    const h = el.offsetHeight;
-    let top = rect.bottom + 6;
-    if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
-    el.style.top = top + 'px';
+    el.style.top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - el.offsetHeight - 8)) + 'px';
   };
 
   if (expected && typeof formatTypeHint === 'function') {

@@ -22,7 +22,9 @@ async function exercise(graph) {
   doc.addEventListener = () => {};
   doc.removeEventListener = () => {};
   const anchor = doc.createElement('button');
-  anchor.getBoundingClientRect = () => ({ left: 20, bottom: 40 });
+  let bottom = 40;
+  anchor.getBoundingClientRect = () => ({ left: 20, bottom });
+  let reposition;
   doc.body.appendChild(anchor);
   let picked = null;
   let graphRows = [];
@@ -37,7 +39,7 @@ async function exercise(graph) {
       }} },
     graphData: { fns: [{ id: 'wrong-id', name: 'same-name' }] },
     installTabTrap() {}, returnFocusTo() {}, onViewportChanged() {},
-    observePopoverAnchor() { return () => {}; },
+    observePopoverAnchor(el, trigger, place) { reposition = place; return () => {}; },
     compactTypeChipText() { return ''; }, buildEffectsBadges() { return null; },
     pickerTierOf() { throw new Error('Inheritance must not classify binding arity.'); },
     pickerTierLabel() { throw new Error('Inheritance must not print Ready.'); },
@@ -74,6 +76,14 @@ async function exercise(graph) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../resources/packages/app/editor/editor-fn-picker-graph.js'), 'utf8'), ctx);
   vm.runInContext(source, ctx);
   vm.runInContext('options.candidates = candidates; openFnPicker(options)', ctx);
+  const picker = doc.querySelector('.fn-picker-popover');
+  picker.offsetHeight = 250;
+  picker.offsetWidth = 300;
+  for (const [trigger, top] of [[40, 46], [-337, 8], [790, 542]]) {
+    bottom = trigger;
+    reposition();
+    assert.equal(picker.style.top, top + 'px');
+  }
   if (graph) {
     assert.equal(graphRows[2].model.compatible, null, 'missing verdict is graph nil');
     assert.equal(graphRows[2].model.disabled, false);

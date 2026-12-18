@@ -21,6 +21,7 @@
     [graphden.system.init.exec]
     [graphden.system.init.packages]
     [graphden.test-infra.browser-loopback :as browser]
+    [graphden.test-infra.example-contracts :as examples]
     [graphden.test-infra.schemas :as schemas]
     [graphden.test-infra.seams :as seams]
     [graphden.test-infra.structured-mcp :as mcp]
@@ -90,6 +91,7 @@
     (is (= (:fn catalog) (ig/init-key :exec/fn-entities (assoc opts :base-fns registered))))
     (is (seq (get-in ctx [:stock-source :browser-inputs])))
     (is (= {} (ig/init-key :exec/compiled-registry {:context ctx})))
+    (examples/exercise! ctx)
     (check-router! ctx token)))
 
 

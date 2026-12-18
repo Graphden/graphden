@@ -88,17 +88,67 @@
             (sort-by key (filter (comp next val) groups))))))
 
 
+(defn- list-frame?
+  "All non-local reads must be direct operands of one certified list.
+   Never redirect across a callback, deeper call or sibling constructor."
+  [uses routes]
+  (let [paths (seq (keep (comp seq second first :address) routes))]
+    (and paths (apply = (map first paths))
+         (every? (fn [[_ item :as via]]
+                   (and (= 2 (count via)) (= via (get-in uses [item :path]))))
+                 paths))))
+
+
+(defn- named-readers
+  "Distinct fields reached through list items can read one supplied name.
+   Keep the local field if present. Otherwise use the unique typed reader
+   when all other occurrences accept any value. Require the exact archived
+   reader set before introducing a projection."
+  [owner ports analysis {:keys [original uses]}]
+  (let [routes (fields analysis)
+        [slot label] (first ports)
+        by-id (group-by (comp first second :address) routes)]
+    (when (and (= 1 (count ports)) (next routes) (by-id slot)
+               (= (count routes) (count by-id)) (list-frame? uses routes)
+               (every? #(and (:whole-bindable? %) (= label (peek (:path %)))) routes))
+      (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+            sites (:readers (env/supplied-reader-ownership original owner label))
+            targets (set (map (partial aliases/terminal links uses owner) sites))
+            locals (filter #(empty? (second (first (:address %)))) routes)
+            primary (if (seq locals) (paths/one locals) (paths/one (remove #(= :any (:type %)) routes)))
+            [[_ source] [field]] (:address primary)
+            others (remove #{primary} routes)]
+        (paths/prove! (and (= targets (set (map :address routes)))
+                           (every? (fn [{[[root via] path] :address :as route}]
+                                     (and (= root owner) (= 1 (count path)) (seq via)
+                                          (= (inc (count via)) (count (:path route)))
+                                          (if (seq source)
+                                            (and (= :any (:type route)) (= (:required primary) (:required route)))
+                                            (or (= (:type primary) (:type route)) (symbol? (:type route))))))
+                                   others)))
+        {:ports {field label}
+         :readers (mapv (fn [{[[_ via] path] :address}]
+                          (assoc (paths/project owner field [via path]) :projection-scope-path source))
+                        (sort-by :path others))}))))
+
+
 (defn- propose
   [target owner trusted ports evidence]
   (try
     (let [frozen (view/collect-frozen owner target)
           analyze #(:analysis (compile/analyze-stored % owner trusted))
           before (when (every? (:fields frozen) (keys ports)) (analyze frozen))
-          readers (shared-readers owner ports before evidence)
+          inherited? (empty? (get-in target [:bindings owner]))
+          _ (when inherited?
+              (paths/prove! (and (= 1 (count ports) (count (fields before)))
+                                 (list-frame? (:uses evidence) (fields before)))))
+          shared (named-readers owner ports before evidence)
+          readers (or (:readers shared) (shared-readers owner ports before evidence))
+          ports (:ports shared ports)
           frame (if (seq readers) (update frozen :bindings into (map (juxt :id identity)) readers) frozen)
           projected (if (seq readers) (analyze frame) before)
           markers (labels owner ports projected)
-          additions (when (seq markers) (into markers readers))
+          additions (when (and markers (or (seq markers) shared)) (into markers readers))
           existing (set (map (juxt :scope-path :target-path) (get-in target [:bindings owner])))]
       (when (and (seq additions)
                  (not-any? #(or (get-in target [:by-id (:id %)])
@@ -119,12 +169,15 @@
   [target original latest stamp]
   (let [owner (:fn-id stamp)
         definition (get-in target [:fns owner])
-        members (get-in target [:members (:input-type-fn-id definition)])]
+        members (get-in target [:members (:input-type-fn-id definition)])
+        bindings (get-in target [:bindings owner])]
     (when (and (= latest (:change-revision stamp)) (nil? (:deleted-at stamp))
                (:name definition) (:namespace-id definition) (nil? (:org-id definition))
                (seq (:parent-ids definition)) (seq members)
-               (some :ref-fn-id (get-in target [:bindings owner]))
-               (not-any? :public-name (get-in target [:bindings owner])))
+               (or (some :ref-fn-id bindings)
+                   (and (empty? bindings) (= 1 (count (:parent-ids definition)))
+                        (some #(some :ref-fn-id (get-in target [:bindings %])) (:parent-ids definition))))
+               (not-any? :public-name bindings))
       (let [ports (index-ports (surface/public-free-entries owner original))
             local (set (map :slot-id members))]
         (when (and (seq ports) (not-every? local (keys ports))

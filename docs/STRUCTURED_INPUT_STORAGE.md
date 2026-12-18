@@ -330,6 +330,35 @@ tombstones; it does not invent historical parent sets that v1 never stored.
 rows only. Nested paths and projection expressions fail explicitly.
 For interactive editing use the versioned commands below.
 
+## Reading the installed examples
+
+In a development release, open `modules/external-packages/examples/resources/packages/examples/`.
+The following excerpts are from the linked V2 files. Leave the pinned files
+unchanged when trying the examples.
+
+In `basics/fns.edn`, `ex-status-keyword` returns the literal keyword `:ok`
+through `:bind {:value [:value :ok]}`. The length example uses
+`:bind {:string [:ref :examples.basics/ex-greeting]}`. It calls the greeting
+function and counts the 15 characters in its result.
+
+In `free-args/fns.edn`, `ex-double-greet` uses the same uppercase function
+twice. The list positions distinguish the two calls.
+
+```clojure
+{:bind {:parts [:list-builder
+                {:tail :append-only
+                 :items [[:ref :examples.free-args/_ex-greet-name-up]
+                         [:value " & "]
+                         [:ref :examples.free-args/_ex-greet-name-up]]}]}
+ :public-names {[:parts :item-0 :name] :name
+                [:parts :item-2 :name] [:project [:parts :item-0 :name]]}}
+```
+
+The first call exposes `:name`. The second reads that same input, so
+`{:name "bob"}` produces `"BOB & BOB"`. Compare `ex-pair-greet`, which
+exposes the two positions independently as `:first` and `:second`.
+Passing `{:first "a" :second "b"}` produces `"A meets B"`.
+
 ## Editing function inputs
 
 Select a function in the editor. **Remaining inputs** shows the fields
@@ -549,8 +578,11 @@ clojure -J-Xmx6g -M:dev -m graphden.packages.structured-editor-smoke \
 ```
 
 The runner creates a disposable PostgreSQL database, installs the image
-and four lesson packages, starts a loopback server with a random token
-and imports the sample below. It runs the Chromium scenario, reads back
+and four lesson packages, then executes the installed examples using their
+qualified function IDs. The checks cover literal and reference bindings,
+shared and renamed inputs, higher-order functions and lazy branches.
+The runner starts a loopback server with a random token and imports the
+sample below. It runs the Chromium scenario, reads back
 the stored bindings and exercises MCP preview and apply on another branch.
 A successful run ends with `:status :passed`. The original release files
 remain unchanged.

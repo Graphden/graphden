@@ -1,7 +1,8 @@
 (ns graphden.input.offline-public-inputs-test
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.input.offline-public-inputs :as inputs]))
+    [graphden.input.offline-public-inputs :as inputs]
+    [graphden.input.source-env-routes :as env]))
 
 
 (deftest recovered-labels-preserve-physical-identities
@@ -29,3 +30,39 @@
       (is (nil? (inputs/labels owner (assoc ports body :different) analysis)))
       (is (nil? (inputs/labels owner (assoc ports status :body) analysis)))
       (is (nil? (inputs/labels owner (assoc ports status :bad/name) analysis))))))
+
+
+(deftest shared-name-needs-archived-evidence-for-every-physical-reader
+  (let [[owner list-id left right a b] (repeatedly 6 random-uuid)
+        field (fn [item slot type]
+                {:kind :input-field :address [[owner [list-id item]] [slot]]
+                 :type type :whole-bindable? true :required false})
+        original [{:uses [left] :slot-id a} {:uses [right] :slot-id b}]
+        routes {[:items :item-0 :n] (field left a :any)
+                [:items :item-1 :n] (field right b :int)}
+        recover (fn [entries sites]
+                  (with-redefs [env/supplied-reader-ownership (fn [_ id label]
+                                                                (when (= [owner :n] [id label]) {:readers sites}))]
+                    (#'inputs/named-readers owner {a :n} {:status :checked :public-input {:routes entries}}
+                                            {:original {} :uses {left {:path [list-id left]}
+                                                                 right {:path [list-id right]}}})))
+        {:keys [ports readers]} (recover routes original)]
+    (is (= {b :n} ports))
+    (is (= 1 (count readers)))
+    (is (= {:scope-path [list-id left] :target-path [a]
+            :projection-scope-path [list-id right] :projection-path [b]}
+           (select-keys (first readers) [:scope-path :target-path :projection-scope-path :projection-path])))
+    (testing "a matching leaf label cannot join readers in separate frames"
+      (let [path [[:items :item-0 :n] :address 0 1]]
+        (is (nil? (recover (assoc-in routes path [(random-uuid) left]) original)))
+        (is (nil? (recover (update-in routes path conj (random-uuid)) original)))
+        (is (nil? (recover (assoc-in routes path [list-id (random-uuid)]) original)))))
+    (is (thrown? clojure.lang.ExceptionInfo (recover routes (rest original))))
+    (is (thrown? clojure.lang.ExceptionInfo (recover (assoc-in routes [[:items :item-0 :n] :type] :text) original)))
+    (let [local (random-uuid)
+          direct {:kind :input-field :address [[owner []] [local]] :type :any :whole-bindable? true}
+          shared (recover (-> routes (assoc [:n] direct) (assoc-in [[:items :item-1 :n] :type] 'v))
+                          (conj original {:uses [] :slot-id local}))]
+      (is (= {local :n} (:ports shared)))
+      (is (= 2 (count (:readers shared))))
+      (is (every? #(= [[] [local]] ((juxt :projection-scope-path :projection-path) %)) (:readers shared))))))

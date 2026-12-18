@@ -4,6 +4,7 @@
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
     [graphden.input.source-joint :as joint]
     [graphden.packages.records.ids :as ids]
@@ -14,7 +15,7 @@
 
 (defn- read-module
   [path]
-  (let [{ns-id :namespace :keys [fns]} (edn/read-string (slurp (io/resource path)))]
+  (let [{ns-id :namespace :keys [fns]} (migration-fixture/original-module path)]
     (mapv #(assoc % :namespace ns-id) fns)))
 
 

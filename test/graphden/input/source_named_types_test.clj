@@ -1,10 +1,9 @@
 (ns graphden.input.source-named-types-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
     [graphden.input.source-named-types :as named-types]
     [graphden.packages.records.ids :as ids]
@@ -16,7 +15,7 @@
 
 (defn- declarations
   [file names]
-  (let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource file)))]
+  (let [{module-ns :namespace :keys [fns]} (migration-fixture/original-module file)]
     (into [] (comp (filter #(names (:name %))) (map #(assoc % :namespace module-ns))) fns)))
 
 

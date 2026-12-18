@@ -1,8 +1,6 @@
 (ns ^:serial graphden.input.package-execution-test
   "Package replay tests replace shared lookup proof readers."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
@@ -968,7 +966,7 @@
 
 (deftest staged-legacy-rename-keeps-omission-and-nil-at-the-original-reader
   (let [path "packages/examples/regression/migrate-on-fn-ref/fns.edn"
-        module (edn/read-string (slurp (io/resource path)))
+        module (migration-fixture/original-module path)
         module-ns (:namespace module)
         core (declarations "packages/core/collections/fns.edn" #{:list :conj})
         source (into core (map #(assoc % :namespace module-ns)) (:fns module))

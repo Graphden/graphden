@@ -1,8 +1,6 @@
 (ns ^:integration ^#:clj-kondo{:config (quote {:lint-as #:graphden.input.storage-test{with-storage clojure.core/let}})} graphden.input.storage-test
   "Real PostgreSQL checks of offline v2 storage, using the normal decorators."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.byo :as byo]
@@ -24,6 +22,7 @@
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.offline :as offline]
     [graphden.input.read-view :as input-view]
     [graphden.input.references :as input-refs]
@@ -1628,7 +1627,7 @@
 
 (defn- install-retry-pause!
   [storage]
-  (let [module (edn/read-string (slurp (io/resource "packages/core/concurrency/fns.edn")))
+  (let [module (migration-fixture/original-module "packages/core/concurrency/fns.edn")
         defs (into [] (comp (filter #(contains? #{:sleep :_retry-pause} (:name %)))
                             (map #(assoc % :namespace (:namespace module)))) (:fns module))
         records (parse/parse-prepared-module (parse/prepare-module defs {} {}))]

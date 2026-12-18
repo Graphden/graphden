@@ -1,7 +1,5 @@
 (ns graphden.input.list-builder-execution-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.runtime :as runtime]
@@ -11,6 +9,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-execution :as execution]
     [graphden.input.list-records :as list-records]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -107,7 +106,7 @@
   (let [selected #{:zipmap :os-info :os-info-shape :os-name :os-arch :os-processors :os-load-average}
         originals (into [] (mapcat (fn [module]
                                      (let [path (str "packages/core/" module "/fns.edn")
-                                           {ns-id :namespace :keys [fns]} (edn/read-string (slurp (io/resource path)))]
+                                           {ns-id :namespace :keys [fns]} (migration-fixture/original-module path)]
                                        (into [] (comp (filter #(contains? selected (:name %)))
                                                       (map #(assoc % :namespace ns-id))) fns)))) ["system" "collections"])
         ctx (parse/prepare-module originals {} {})

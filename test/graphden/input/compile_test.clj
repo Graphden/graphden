@@ -83,6 +83,24 @@
                   (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
 
 
+(deftest structured-owner-never-uses-an-archived-slot-closure
+  (let [root (fixture/id :root)
+        invoked (atom false)
+        ctx (execute-context :root (fn [_ _] (reset! invoked true)))]
+    (swap! (:graph-cache ctx) assoc-in [:fns 0 :input-type-fn-id] (random-uuid))
+    (doseq [invoke [executor/free-arg-ext-names executor/free-arg-accepted-names
+                    executor/make-single-arg-callable #(executor/execute %1 %2 {})
+                    #(interface/execute-with-named-args %1 %2 {:old true})]]
+      (is (= :execution-error/missing-input-surface
+             (try (invoke ctx root)
+                  (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))
+    (is (false? @invoked))
+    (let [prepared (executor/named-input-closure (fn [args _] (:new args)) [:new])
+          ready (assoc ctx ::executor/named-root [root prepared])]
+      (is (= [:new] (executor/free-arg-ext-names ready root)))
+      (is (= "ok" (interface/execute-with-named-args ready root {:new "ok"}))))))
+
+
 (defn- compiled
   [definitions functions]
   (let [{:keys [context analysis]} (fixture/model definitions :root)]

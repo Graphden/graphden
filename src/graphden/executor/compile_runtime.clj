@@ -1097,6 +1097,17 @@
     (::named-input-arguments (meta closure))))
 
 
+(defn- slot-lookups
+  "Archived slots cannot describe a structured owner, even if a stale
+   registry still holds its pre-conversion closure."
+  [ctx fn-id]
+  (let [lookups (lookups-for-ctx ctx)]
+    (when (some? (get-in lookups [:fn-map fn-id :input-type-fn-id]))
+      (throw (ex-info "Structured function requires a prepared input surface"
+                      {:type :execution-error/missing-input-surface :fn-id fn-id})))
+    lookups))
+
+
 (defn free-arg-ext-names
   "Ordered vector of external names for fn-id's free args reachable
    through its ref-chain — propagates names through non-HOF refs and
@@ -1112,7 +1123,7 @@
    fast-path in `hof-lambda-params`."
   [ctx fn-id]
   (or (named-input-arguments ctx fn-id)
-      (:names (surface/surface-names fn-id (lookups-for-ctx ctx)))))
+      (:names (surface/surface-names fn-id (slot-lookups ctx fn-id)))))
 
 
 (defn free-arg-accepted-names
@@ -1120,7 +1131,7 @@
   [ctx fn-id]
   (if-let [names (named-input-arguments ctx fn-id)]
     (set names)
-    (:accepted (surface/surface-names fn-id (lookups-for-ctx ctx)))))
+    (:accepted (surface/surface-names fn-id (slot-lookups ctx fn-id)))))
 
 
 ;; =============================================================================
@@ -1640,7 +1651,7 @@
                 ;; Legacy readers need the slot-ID companions as well.
                 args (if (::named-input-arguments (meta closure))
                        args
-                       (translate-named-args fn-id args (lookups-for-ctx ctx)))]
+                       (translate-named-args fn-id args (slot-lookups ctx fn-id)))]
             (closure args ctx)))))))
 
 
@@ -1705,7 +1716,7 @@
       (if-let [arguments (::named-input-arguments (meta closure))]
         (let [execution-context (assoc ctx ::named-root [fn-id closure])]
           (ce/tagged-callable fn-id arguments (fn [args] (execute execution-context fn-id args))))
-        (let [lookups (lookups-for-ctx ctx)
+        (let [lookups (slot-lookups ctx fn-id)
               free-names (vec (r/deep-free-ext-names fn-id lookups))]
           (ce/tagged-callable fn-id free-names
                               (fn [args]

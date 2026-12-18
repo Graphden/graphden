@@ -79,10 +79,7 @@
         bindings (mapv #(cond-> (dissoc % :kind)
                           (tenancy/tenancy-addon-active?) (assoc :org-id (tenancy/current-org)))
                        (:input-binding groups))]
-    (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
-            row (sort-by (comp boolean :input-type-fn-id) (groups entity))]
-      (when-not (cohort/with-creation storage :write row #(sp/create-entity storage entity (dissoc row :kind)))
-        (refuse! :write-refused)))
+    (cohort/create-declarations! storage groups)
     (when (seq bindings)
       (let [branch (versioned/current-branch-id storage)
             write! #(sp/create-entities storage :input-binding bindings)

@@ -10,6 +10,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.source-contract :as contract]
     [graphden.input.access :as access]
+    [graphden.input.authority :as authority]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
     [graphden.input.editor-types :as editor-types]
@@ -128,17 +129,39 @@
     records))
 
 
+(defn- checked-input
+  [row]
+  (when-let [input (:input-type-fn-id row)]
+    (when-not (or (= row (get (meta row) generated-key))
+                  (browser-input/inherited? source/*installed-inputs* row))
+      (refuse! :type-source-mismatch))
+    input))
+
+
 (defn with-creation
   "Scope extension authority to the validated row and the current branch."
   [storage phase row f]
-  (if-let [input (:input-type-fn-id row)]
-    (do
-      (when-not (or (= row (get (meta row) generated-key))
-                    (browser-input/inherited? source/*installed-inputs* row))
-        (refuse! :type-source-mismatch))
-      (inputs/authorized-call storage {:operation :extend :phase phase :child (dissoc row :kind)}
-                              #(binding [access/*package-input-types* {(:id row) input}] (f))))
+  (if-let [input (checked-input row)]
+    (inputs/authorized-call storage {:operation :extend :phase phase :child (dissoc row :kind)}
+                            #(binding [access/*package-input-types* {(:id row) input}] (f)))
     (f)))
+
+
+(defn create-declarations!
+  "Keep tenant grants scoped to a single child. In a standalone installation
+   bind only the independently checked identities in the current CRUD batch."
+  [storage groups]
+  (let [batch? (and source/*installed-inputs* (not (authority/operations (versioned/unwrap storage))))]
+    (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
+            rows (partition-all (min 512 sp/*max-batch-size*) (sort-by (comp boolean :input-type-fn-id) (groups entity)))]
+      (if batch?
+        (let [types (into {} (keep (fn [row] (when-let [input (checked-input row)] [(:id row) input]))) rows)
+              created (binding [access/*package-input-types* types]
+                        (sp/create-entities storage entity (mapv #(dissoc % :kind) rows)))]
+          (when-not (= (mapv :id rows) (mapv :id created)) (refuse! :write-refused)))
+        (doseq [row rows]
+          (when-not (with-creation storage :write row #(sp/create-entity storage entity (dissoc row :kind)))
+            (refuse! :write-refused)))))))
 
 
 (defn prepare

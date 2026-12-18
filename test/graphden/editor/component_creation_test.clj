@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.editor.component-creation :as creation]
     [graphden.tenancy.context :as tenancy]
+    [graphden.util.abort-shield :as shield]
     [graphden.versioning.storage.core :as versioned]))
 
 
@@ -35,3 +36,15 @@
   (is (= {:ok false :failure-type nil :failure-reason nil
           :failure-status nil :server-stale? false}
          (creation/failure-facts (Exception. "Unexpected failure")))))
+
+
+(deftest publication-timeout-retains-the-committed-cleanup-manifest
+  (let [result {:ok true :committed true :manifest {:functions [{:id (str (random-uuid))}]}}
+        attempts (atom 0)
+        timeout (ex-info "Timed out" {:type :abort-shield/timeout})]
+    (with-redefs-fn {#'creation/commit-copy! (fn [& _] result)
+                     #'shield/run! (fn [f] (if (= 1 (swap! attempts inc)) (f) (throw timeout)))}
+      #(do
+         (is (= (assoc result :publication-incomplete? true) (creation/apply! {:storage {}} {})))
+         (is (= 2 @attempts))
+         (is (thrown? clojure.lang.ExceptionInfo (creation/apply! {:storage {}} {})))))))

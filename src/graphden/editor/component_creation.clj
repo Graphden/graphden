@@ -291,26 +291,37 @@
         (assoc result :publication-incomplete? true)))))
 
 
+(defn- commit-copy!
+  [ctx storage input]
+  (let [epoch (context/invalidation-epoch ctx)
+        policy (snapshot/capture-context-policy ctx)]
+    (try
+      (tx/assert-owns-commit! storage)
+      (let [command (parse-command storage input false)]
+        (writer/with-write [storage :graph]
+                           (binding [source/*installed-inputs* (source/installed-catalog ctx)]
+                             (resolution/call-with-fresh-memos
+                               #(let [prepared (plan storage command policy)]
+                                  (when-not (= epoch (context/invalidation-epoch ctx))
+                                    (refuse! :policy-refresh-required 409))
+                                  (when-not (= (:expected-state input) (:expected-state prepared))
+                                    (refuse! :stale-preview 409))
+                                  (create! storage prepared))))))
+      (catch Exception error
+        (failure-facts error)))))
+
+
 (defn apply!
   [ctx input]
-  (shield/run!
-    (fn []
-      (let [storage (request/require-storage ctx)
-            epoch (context/invalidation-epoch ctx)
-            policy (snapshot/capture-context-policy ctx)
-            result (try
-                     (tx/assert-owns-commit! storage)
-                     (let [command (parse-command storage input false)]
-                       (writer/with-write [storage :graph]
-                                          (resolution/call-with-fresh-memos
-                                            #(let [prepared (binding [source/*installed-inputs* (source/installed-catalog ctx)]
-                                                              (plan storage command policy))]
-                                               (when-not (= epoch (context/invalidation-epoch ctx))
-                                                 (refuse! :policy-refresh-required 409))
-                                               (when-not (= (:expected-state input) (:expected-state prepared))
-                                                 (refuse! :stale-preview 409))
-                                               (binding [source/*installed-inputs* (source/installed-catalog ctx)]
-                                                 (create! storage prepared))))))
-                     (catch Exception error
-                       (failure-facts error)))]
-        (if (:committed result) (publish ctx storage result) result)))))
+  (let [storage (request/require-storage ctx)
+        result (shield/run! #(commit-copy! ctx storage input))]
+    ;; Registry publication is a separate, bounded post-commit operation.
+    ;; Keep the cleanup receipt even if the derived view cannot be refreshed.
+    (if (:committed result)
+      (try
+        (shield/run! #(publish ctx storage result))
+        (catch clojure.lang.ExceptionInfo error
+          (if (= :abort-shield/timeout (:type (ex-data error)))
+            (assoc result :publication-incomplete? true)
+            (throw error))))
+      result)))

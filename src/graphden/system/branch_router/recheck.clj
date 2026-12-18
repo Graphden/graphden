@@ -136,13 +136,36 @@
                          error (assoc :exception-class (Class/.getName (class error))))))))))
 
 
+(defn- projected-inputs
+  [{:keys [fns bindings fn-slots list-items]}]
+  (let [operations (group-by :fn-id bindings)
+        members (group-by :fn-id fn-slots)
+        items (group-by :binding-id list-items)]
+    (into {} (for [{:keys [id]} fns
+                   :let [own (operations id)]]
+               [id {:bindings own :fn-slots (members id)
+                    :list-items (mapcat (comp items :id) own)}]))))
+
+
 (defn- input-reader
-  [{:keys [storage] :as ctx}]
+  [{:keys [storage] :as ctx} snapshot-ids]
   (when-let [stock-source (source/installed-catalog ctx)]
-    (fn [{:keys [id]}]
-      (when-not (contains? (:fns stock-source) id)
-        (binding [source/*installed-inputs* stock-source]
-          (source/capture-nodes storage [id] (tenancy/browser-source-policy storage)))))))
+    (let [stock? #(contains? (:fns stock-source) %)
+          capture (fn [ids]
+                    (binding [source/*installed-inputs* stock-source]
+                      (source/capture-nodes storage ids (tenancy/browser-source-policy storage))))
+          ;; Only a single repeatable-read import may share a projection.
+          ;; A refused batch must not suppress unrelated owner diagnostics.
+          batches (into {}
+                        (mapcat (fn [ids]
+                                  (let [batch (delay (try (projected-inputs (capture ids))
+                                                          (catch clojure.lang.ExceptionInfo _ nil)))]
+                                    (map #(vector % batch) ids))))
+                        (partition-all 128 (remove stock? snapshot-ids)))]
+      (fn [{:keys [id]}]
+        (when-not (stock? id)
+          (or (some-> (batches id) deref (get id))
+              (capture [id])))))))
 
 
 (defn- record-fn-types!
@@ -153,7 +176,7 @@
    (record-fn-types! branch-ctx branch-id fn-ids nil))
   ([branch-ctx branch-id fn-ids options]
    (when (seq fn-ids)
-     (let [reader (input-reader branch-ctx)
+     (let [reader (input-reader branch-ctx (when (::import-snapshot? options) fn-ids))
            options (cond-> options reader (assoc :input-source reader))
            summary (when (:collect-outcomes? options)
                      (atom {:checked-count 0 :diagnostic-count 0 :exception-count 0 :issues []}))
@@ -168,7 +191,7 @@
          (try
            (let [result (if options
                           (type-check/type-check-fn-after-mutation!
-                            (:storage branch-ctx) id (dissoc options :preserve-order? :collect-outcomes?))
+                            (:storage branch-ctx) id (dissoc options :preserve-order? :collect-outcomes? ::import-snapshot?))
                           (type-check/type-check-fn-after-mutation! (:storage branch-ctx) id))]
              (record-check-outcome! summary id result nil))
            (catch Exception error
@@ -197,7 +220,8 @@
   (call-with-read-snapshot
     (:storage branch-ctx)
     (fn [snapshot]
-      (let [options {:namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {})))}]
+      (let [options {::import-snapshot? (not (identical? snapshot (:storage branch-ctx)))
+                     :namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {})))}]
         (type-check/call-with-reconstruction-memo
           snapshot
           #(do

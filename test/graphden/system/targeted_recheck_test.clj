@@ -7,6 +7,7 @@
     [clojure.tools.logging :as log]
     [clojure.tools.logging.impl :as log-impl]
     [graphden.crud.type-check :as type-check]
+    [graphden.executor.browser-source :as source]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.system.branch-router.recheck-lifecycle :as lifecycle]))
 
@@ -124,3 +125,31 @@
         (when (= failure :exception)
           (is (= "clojure.lang.ExceptionInfo" (:exception-class receipt)))
           (is (= :warn (:level (last lines)))))))))
+
+
+(deftest import-snapshot-reads-only-the-checked-owner-inputs
+  (let [[a b pinned] (repeatedly 3 random-uuid)
+        ctx {:storage {} :stock-source {:fns {pinned {:id pinned}}}}
+        calls (atom [])
+        edge {:id (random-uuid) :fn-id a}
+        item {:binding-id (:id edge) :position 0}
+        member {:fn-id b :slot-id (random-uuid)}]
+    (with-redefs [source/capture-nodes
+                  (fn [_ ids _]
+                    (is (identical? (:stock-source ctx) source/*installed-inputs*))
+                    (swap! calls conj (vec ids))
+                    {:fns (mapv #(hash-map :id %) ids)
+                     :bindings [edge] :fn-slots [member] :list-items [item]})]
+      (let [read! (#'recheck/input-reader ctx [a b pinned])]
+        (is (nil? (read! {:id pinned})))
+        (is (= {:bindings [edge] :list-items [item] :fn-slots nil} (read! {:id a})))
+        (is (= {:bindings nil :list-items [] :fn-slots [member]} (read! {:id b})))
+        (is (= [[a b]] @calls))))
+    (with-redefs [source/capture-nodes
+                  (fn [_ ids _]
+                    (if (= [b] (vec ids))
+                      {:fns [{:id b}]}
+                      (throw (ex-info "Refused" {:type :authz/forbidden}))))]
+      (let [read! (#'recheck/input-reader ctx [a b])]
+        (is (thrown? clojure.lang.ExceptionInfo (read! {:id a})))
+        (is (= {:fns [{:id b}]} (read! {:id b})))))))

@@ -7,6 +7,22 @@ signatures. The fixture compiler below exercises record views independently.
 Run these tests on the JVM because Babashka cannot create the
 `APersistentMap` and `AMapEntry` proxy subclasses used here.
 
+## Installed calls and branches
+
+For an installed application, the executor refreshes graph rows, type aliases
+and dependency indexes without building slot closures. A prepared root
+publishes an ordered vector of public field names. Name validation, direct
+calls and higher-order calls use that same vector. A fully bound root
+publishes `[]`. Missing metadata on a prepared root raises
+`:execution-error/missing-input-surface` before an old closure can run.
+
+On a fork, the editor compares installed rows against the inherited package
+catalog. It reads personal inputs and checks permissions on the selected
+branch. A change to a field descriptor on one branch can invalidate that
+branch’s configuration while the original configuration remains valid on
+main. Server calls from the browser also check the current target, authorized
+snapshot and permitted effects before execution.
+
 ## Cells and record lookup
 
 `field-cell` wraps an explicit resolver with the existing executor
@@ -106,9 +122,9 @@ ABI. The frozen root entry's argument names must match the ABI paths.
 `:compile-time-value?` and nonempty `:lazy-seq-args` require separate lowering
 and are explicitly rejected. `compile-named` marks its closure as accepting the
 original named input. The ordinary `compile-runtime/execute` entry point
-passes that map to the checked surface router and continues to translate
-legacy closures to name and slot-ID keys. Both share authorization, effect
-and cancellation guards. A real package test runs the shipped
+passes that map to the checked surface router. In a separate fixture with
+unconverted rows, the executor translates names to slot IDs. Both paths
+share authorization, effect and cancellation guards. A real package test runs the shipped
 `web.crud/_parse-fn-form-pid-trim-item` through both compilers with the
 `:item` alias. Dependencies enter the existing `call-with-cache`
 through `compile-eager/invoke-compiled`, preserving its tracing, always-fresh

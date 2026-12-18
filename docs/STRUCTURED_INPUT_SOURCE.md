@@ -742,10 +742,10 @@ authored source meaning and declaration identities. The requested root must
 belong to the staged module. Its compiled closure checks executable visibility
 and uses the same staged forms in the checked JVM path.
 
-This still depends on legacy preparation and explicit package visibility.
-Production activation requires resolving packages, imports and visibility
-from version-2 source and selecting its compiler in the loader. Import,
-storage migration and registration are separate operations.
+This offline comparison needs the original preparation data and explicit
+package visibility. To run the application, [stage the installed package set](#staging-an-installed-package-set).
+At startup the loader checks the linked V2 modules and their installation
+receipt. It does not replay the original source files.
 
 `compile-staged-primitive` prepares one independent root directly from the
 pinned version-2 file. It derives the declaration and field UUIDs from the

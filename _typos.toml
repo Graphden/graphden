@@ -11,7 +11,18 @@
 # Per-file extension defaults — see [files] for path-glob ignores
 # (binary artifacts, vendored payloads).
 
+[default.extend-identifiers]
+# Exact hexadecimal suffixes of anonymous functions in the migration ledger.
+# The same IDs identify their original callers and ports during replay.
+2b5d2d948351dbe5 = "2b5d2d948351dbe5"
+42a978ba0ecf466f = "42a978ba0ecf466f"
+b4ba34f64b78d65f = "b4ba34f64b78d65f"
+d51777c52ba94d00 = "d51777c52ba94d00"
+
 [default.extend-words]
+# clojure.core/eduction applies transducers to a reducible collection.
+eduction = "eduction"
+
 # Clojure's data-notation file extension — appears in filenames
 # (`bb.edn`, `*.edn`) and code references ("see bb.edn", "*.edn
 # files"). ~1200 sites; not a typo. A lowercase entry also covers

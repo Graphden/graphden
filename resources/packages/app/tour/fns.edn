@@ -3327,7 +3327,7 @@
             {:id "45"
              :slug "optional-input-default"
              :chapter "Structured input"
-             :version 1
+             :version 2
              :requires "structured-input-run"
              :template-id "439a518d-2a0e-50ef-8abf-d8c5e96c9f7e"
              :title "Run with a default or supply nil"

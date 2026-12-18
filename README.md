@@ -15,11 +15,11 @@ You can bind part of a record in the editor, see which fields remain
 open and supply those fields for a single run. The compiler checks
 types and effects against the selected branch.
 
-![The Graphden editor: the app.server.web-server fn-def as a graph — typed slots (handler, port 1..65535), bound refs, and the inspector showing parent, return type, and the tracked effect set](docs/editor-screenshot.png)
+![Graphden showing the web-server card, its handler connection to app-error-bounded and the inspector on the right](docs/editor-screenshot.png)
 
-<sub>The editor showing this repo's own application root: `web-server`
-is a fn-def over `http-server`, its `handler` slot typed
-`(request)→ring-response`, its effect set tracked in the inspector.
+<sub>Open <code>app.server/web-server</code> and select <strong>Direct inputs (read-only)</strong>
+or the inspector’s <strong>Bindings</strong> tab. The handler points to a function.
+The port has a saved value.
 [Try it live — no sign-up.](https://app.graphden.dev/?demo=1)</sub>
 
 ---

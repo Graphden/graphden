@@ -6,6 +6,7 @@
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.stock-catalog :as stock]
+    [graphden.packages.loader :as loader]
     [graphden.packages.structured-layout :as layout]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
@@ -55,7 +56,7 @@
 
 
 (defn verify-release-command!
-  "Check the image, receipt, ordered packages and linked module graph offline."
+  "Check the image, receipt, ordered packages, graph and type signatures offline."
   [[directory layout-pin image-pin receipt-pin & packages]]
   (when-not (and (seq directory) (seq packages)
                  (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %)) [layout-pin image-pin receipt-pin]))
@@ -67,6 +68,8 @@
         catalog (stock/installed-catalog (read! "receipt.edn") receipt-pin (vec packages)
                                          (get-in image [:branch 0 :id]))]
     (stock/verify-image-catalog! image catalog)
-    (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))]
-      (stock/verify-linked! catalog (layout/load-pinned payload layout-pin files))
+    (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))
+          linked (layout/load-sources payload layout-pin files)]
+      (stock/verify-linked! catalog (:graph linked))
+      (loader/verify-linked-declarations! linked)
       {:status :verified :module-count (count files) :exit-code 0})))

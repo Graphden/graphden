@@ -704,6 +704,19 @@
                                             (admitted-native-source package module admissions)))]) (:modules (metas package)))}) ordered)))
 
 
+(defn verify-linked-declarations!
+  "Check the signatures of the linked module set without loading any
+   implementations or mutating the package registry. Native declarations
+   have their own ABI checks at startup."
+  [{:keys [graph modules signatures]}]
+  (structured-types/verify!
+    graph
+    (for [{ns-path :namespace :keys [fns]} (vals modules)
+          definition fns :when (not (base-fn? definition))]
+      (assoc definition :namespace ns-path))
+    (or signatures {})))
+
+
 (defn- load-packages*
   [package-names admissions structured]
   (let [{:keys [ordered metas]} (resolve-package-set package-names)
@@ -720,14 +733,7 @@
                                           [package-name module]))]
               (when-not (= (set (keys admissions)) admitted-modules)
                 (throw (ex-info "Admitted primitive module missing" {:type :package-error/primitive-admission})))))
-        _ (when structured
-            (structured-types/verify!
-              (:graph structured)
-              (for [{:keys [modules]} sources [_ {:keys [ns-path fns primitive]}] modules
-                    :when (nil? primitive)
-                    definition fns :when (not (base-fn? definition))]
-                (assoc definition :namespace ns-path))
-              (or (:signatures structured) {})))
+        _ (when structured (verify-linked-declarations! structured))
         results (mapv load-single-package sources)
         ;; Single pass over results to build all aggregations
         combined (reduce (fn [acc result]

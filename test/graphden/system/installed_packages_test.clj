@@ -204,3 +204,18 @@
         (is (thrown? clojure.lang.ExceptionInfo
               (ig/init-key :exec/base-fns (unpinned (:exec/base-fns system))))))
       (is (empty? @called)))))
+
+
+(deftest release-check-requires-signatures-for-type-rows-as-well-as-compositions
+  (let [id (ids/fn-id "app.example" :label)
+        linked {:modules {"example" {:namespace "app.example"
+                                     :fns [{:name :native :input {}}
+                                           {:name :label :refine :text}]}}
+                :graph {:fns {id {:name "label"}}}
+                :signatures {id {:namespace "app.example" :name :label
+                                 :input-types {} :return :text :execution :unknown :effects #{}}}}]
+    (is (true? (loader/verify-linked-declarations! linked)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (loader/verify-linked-declarations! (dissoc linked :signatures))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (loader/verify-linked-declarations! (assoc-in linked [:signatures id :input-types] nil))))))

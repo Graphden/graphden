@@ -255,7 +255,10 @@ clojure -J-Xmx6g -M:dev:input-source-migration verify-release \
 
 The check resolves the image’s main branch in memory, compares its rows with
 the receipt, links the module files and compares the resulting graph with
-the same receipt. It requires no database credentials. Success returns
+the same receipt. It also checks the identities and completeness of the
+type signatures for compositions and type declarations before installation.
+Native implementation checks run at startup. Offline verification requires
+no database credentials. Success returns
 `:status :verified` and a module count. A mismatch stops the command before
 any database connection. Keep the verified directory unchanged during installation.
 

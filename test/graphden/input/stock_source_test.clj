@@ -61,6 +61,25 @@
         (is (not (identical? main-cache (stock/with-snapshot {:storage storage :stock-source fresh} cache))))))))
 
 
+(deftest branch-local-http-server-is-limited-to-the-installed-listener
+  (let [branch (random-uuid)
+        storage {:branch-id branch}
+        server {:id (ids/fn-id "web.http" :http-server) :name "http-server" :branch-local? true :parent-ids []}
+        unrelated (assoc server :id (random-uuid))
+        catalog {:branch branch :fn [server unrelated] :slot [] :fn-slot [] :input-binding []}
+        ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)}]
+    (with-redefs [source/with-read-snapshot (fn [storage f] (f storage))
+                  sp/read-entity (fn [_ _ id] {:id id :name "main"})]
+      (stock/with-listener-snapshot
+        ctx
+        (fn [_ listener! application!]
+          (is (nil? (listener! server)))
+          (is (thrown? clojure.lang.ExceptionInfo (application! server)))
+          (doseq [row [unrelated (assoc server :org-id "tenant") (assoc server :name "other")
+                       (assoc server :return-type-fn-id (random-uuid))]]
+            (is (thrown? clojure.lang.ExceptionInfo (listener! row)))))))))
+
+
 (deftest exact-public-deployment-setting-reader-remains-available-in-stock-application
   (let [branch (random-uuid)
         storage {:branch-id branch}

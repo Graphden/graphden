@@ -89,16 +89,17 @@
   (let [rich-types (or (:rich-types-atom ctx) (registry/active-rich-types-atom))
         per-org-rich (or (:per-org-rich-atom ctx) (registry/active-per-org-rich-atom))
         [segments build-ring]
-        (stock-source/with-snapshot
+        (stock-source/with-listener-snapshot
           ctx
-          (fn [storage authorize!]
+          (fn [storage authorize-listener! authorize!]
             (loop [owner listener seen #{} segments []]
               (if (= owner application)
                 [segments (prepare-application storage authorize!)]
                 (do
                   (when (seen owner) (reject! owner))
-                  (let [edge (handler-edge storage authorize! owner)
-                        prepared (prepare-segment ctx storage authorize! owner edge)]
+                  (let [check! (if (= listener owner) authorize-listener! authorize!)
+                        edge (handler-edge storage check! owner)
+                        prepared (prepare-segment ctx storage check! owner edge)]
                     (recur (:ref-fn-id edge) (conj seen owner) (conj segments prepared))))))))
         [{start :run request? :request?} & wrappers] segments]
     (when-not (and start (not request?) (fn? build-ring)) (reject! listener))

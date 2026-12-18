@@ -76,11 +76,21 @@
                 (empty? parent-ids) (nil? base-fn-id)))))
 
 
+(def ^:private http-server (ids/fn-id "web.http" :http-server))
+
+
+(defn- listener-owner?
+  [{:keys [id name org-id parent-ids base-fn-id] :as row}]
+  (or (stock-owner? row)
+      (and (= id http-server) (= name "http-server") (tenancy/platform-tier? org-id)
+           (empty? parent-ids) (nil? base-fn-id))))
+
+
 (defn- policy
-  [{:keys [fns slots members bindings] :as catalog}]
+  [{:keys [fns slots members bindings] :as catalog} owner?]
   (with-meta
     (fn [{:keys [id] :as row}]
-      (when-not (and (stock-owner? row) (migration/same-edn? (fns id) (row-data :fn row)))
+      (when-not (and (owner? row) (migration/same-edn? (fns id) (row-data :fn row)))
         (reject!))
       (when (contracts/bare-primitive-owner? row) :bare-type))
     {::factories (::factories (meta catalog))
@@ -119,7 +129,7 @@
                  (every? #(every? (fn [[id row]] (= id (:id row))) %) [fns fields bindings])
                  (every? (fn [[id rows]] (every? #(= id (:fn-id %)) rows)) members))
     (reject!))
-  (let [check (policy (expanded-catalog catalog (keys fns)))
+  (let [check (policy (expanded-catalog catalog (keys fns)) stock-owner?)
         verify! (::view/verify-rows! (meta check))]
     (doseq [[id row] fns]
       (if (= {:id id} row)
@@ -138,7 +148,7 @@
    as data only and never grant execution or Ring source access."
   [catalog storage authorize! check-ref!]
   (when-not (instance? StockSource catalog) (reject!))
-  (let [verify! (::view/verify-rows! (meta (policy catalog)))
+  (let [verify! (::view/verify-rows! (meta (policy catalog stock-owner?)))
         installed (set (keys (:fns catalog)))]
     (view/visit-installed-rows!
       storage installed authorize!
@@ -174,8 +184,17 @@
             (when-not (and (= branch (:id row)) (= "main" (:name row))
                            (nil? (:base-branch-id row)) (public-rows? [row]))
               (reject!))
-            (f snapshot (policy stock-source))))))
+            (f snapshot (policy stock-source stock-owner?))))))
     (source/with-snapshot storage f)))
+
+
+(defn with-listener-snapshot
+  "Only the listener segment needs the branch-local HTTP primitive. Keep
+   wrappers and the application on the regular policy in the same snapshot."
+  [{:keys [stock-source] :as ctx} f]
+  (with-snapshot ctx
+    (fn [storage authorize!]
+      (f storage (if stock-source (policy stock-source listener-owner?) authorize!) authorize!))))
 
 
 (defn with-shared-application-snapshot

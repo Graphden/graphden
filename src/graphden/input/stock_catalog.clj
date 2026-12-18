@@ -97,11 +97,9 @@
     owner-ids))
 
 
-(defn- resolve-catalog
-  [{:keys [source plan] :as artifact} {:keys [branch-id] :as admission}]
-  (let [owner-ids (installation-owners artifact admission)
-        target (migration/target-snapshot source plan)
-        [branch & duplicates] (filter #(= branch-id (:id %)) (:branch target))]
+(defn- snapshot-catalog
+  [target branch-id owner-ids]
+  (let [[branch & duplicates] (filter #(= branch-id (:id %)) (:branch target))]
     (when-not (and (= "main" (:name branch)) (nil? (:base-branch-id branch))
                    (not (:branch-local? branch)) (empty? duplicates) (public-rows? [branch]))
       (reject! :stock-main-branch-mismatch))
@@ -120,6 +118,23 @@
        :slot (vec (sort-by :id (vals slots)))
        :fn-slot (vec (sort-by :id members))
        :input-binding (vec (sort-by :id bindings))})))
+
+
+(defn- resolve-catalog
+  [{:keys [source plan] :as artifact} {:keys [branch-id] :as admission}]
+  (let [owners (installation-owners artifact admission)]
+    (snapshot-catalog (migration/target-snapshot source plan) branch-id owners)))
+
+
+(defn verify-image-catalog!
+  "Verify the resolved rows of an independently checked fresh image against
+   the complete installer catalog. No database or package implementation is required."
+  [image catalog]
+  (let [owners (into #{} (map :id) (:fn image))
+        actual (snapshot-catalog image (get-in image [:branch 0 :id]) owners)]
+    (when-not (migration/same-edn? actual catalog)
+      (reject! :stock-image-mismatch))
+    true))
 
 
 (defn from-checked-artifact

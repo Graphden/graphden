@@ -5,6 +5,8 @@
     [clojure.string :as str]
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.fresh-stock :as fresh]
+    [graphden.input.stock-catalog :as stock]
+    [graphden.packages.structured-layout :as layout]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.init.storage]
@@ -50,3 +52,21 @@
                 :password (System/getenv "GRAPHDEN_DB_PASSWORD")}
         image (artifact/read-one (io/reader file :encoding "UTF-8"))]
     (assoc (provision! config image pin) :exit-code 0)))
+
+
+(defn verify-release-command!
+  "Check the image, receipt, ordered packages and linked module graph offline."
+  [[directory layout-pin image-pin receipt-pin & packages]]
+  (when-not (and (seq directory) (seq packages)
+                 (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %)) [layout-pin image-pin receipt-pin]))
+    (throw (ex-info "Expected directory, three approved pins and ordered package names"
+                    {:code :invalid-release-arguments})))
+  (let [read! #(artifact/read-one (io/reader (io/file directory %) :encoding "UTF-8"))
+        image (read! "image.edn")
+        _ (fresh/verify-image! image image-pin)
+        catalog (stock/installed-catalog (read! "receipt.edn") receipt-pin (vec packages)
+                                         (get-in image [:branch 0 :id]))]
+    (stock/verify-image-catalog! image catalog)
+    (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))]
+      (stock/verify-linked! catalog (layout/load-pinned payload layout-pin files))
+      {:status :verified :module-count (count files) :exit-code 0})))

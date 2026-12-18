@@ -237,6 +237,22 @@ Store the returned pins independently of that directory.
 | `receipt.edn` | `:installation-digest` | Installed public catalog without archived bindings |
 | `modules/` | `:sha256` | Linked V2 package sources |
 
+Before provisioning, verify that the three filesets belong together. Pass
+the pins from the independent report and the expected packages in startup
+order. For production, omit `examples` from the following command.
+
+```sh
+clojure -J-Xmx6g -M:dev:input-source-migration verify-release \
+  /private/new-release "$LAYOUT_SHA256" "$IMAGE_FINGERPRINT" "$INSTALLATION_DIGEST" \
+  core storage web app-base app registry mcp examples mathx
+```
+
+The check resolves the image’s main branch in memory, compares its rows with
+the receipt, links the module files and compares the resulting graph with
+the same receipt. It requires no database credentials. Success returns
+`:status :verified` and a module count. A mismatch stops the command before
+any database connection. Keep the verified directory unchanged during installation.
+
 For a **new empty PostgreSQL schema**, stop the executor and set
 `GRAPHDEN_JDBC_URL`, `GRAPHDEN_DB_USER` and `GRAPHDEN_DB_PASSWORD`
 in the command environment. The command has no connection defaults.

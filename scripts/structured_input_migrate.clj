@@ -84,11 +84,13 @@
                      (binding [*out* *err*]
                        (case (first args)
                          "stage-stock" ((requiring-resolve 'structured-input-stock-replay/stage-command!) (next args))
+                         "verify-release" ((requiring-resolve 'graphden.input.provision/verify-release-command!) (next args))
                          "provision-empty" ((requiring-resolve 'graphden.input.provision/provision-command!) (next args))
                          "stage-fresh" ((requiring-resolve 'structured-input-stock-replay/stage-fresh-command!) (next args))
                          (migrate! (cli-options args))))
                      (finally (System/setOut stdout)))]
         (print (inventory/report-text result))
+        (flush)
         (System/exit (:exit-code result)))
       (catch Exception error
         (binding [*out* *err*] (let [{:keys [code] :as data} (ex-data error)]

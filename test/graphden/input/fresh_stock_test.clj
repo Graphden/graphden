@@ -4,6 +4,7 @@
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
+    [graphden.input.stock-catalog :as stock]
     [graphden.packages.records :as records]
     [graphden.storage.postgres.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
@@ -45,6 +46,13 @@
     (try
       (is (= {} (get-in receipt [:catalog :archive])))
       (is (not (contains? snapshot :binding)))
+      (is (stock/verify-image-catalog! snapshot (:catalog receipt)))
+      (doseq [changed [(assoc (:catalog receipt) :branch (random-uuid))
+                       (update (:catalog receipt) :fn pop)
+                       (assoc-in (:catalog receipt) [:fn 0 :name] "changed")]]
+        (is (= :stock-image-mismatch
+               (try (stock/verify-image-catalog! snapshot changed)
+                    (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
       (is (= :image-mismatch (attempt snapshot "wrong")))
       (is (= :image-mismatch (attempt (assoc snapshot :binding []) fingerprint)))
       (doseq [changed [(update snapshot :branch conj (assoc (first (:branch snapshot)) :id (random-uuid)))

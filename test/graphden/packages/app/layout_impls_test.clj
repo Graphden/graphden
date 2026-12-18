@@ -3,6 +3,8 @@
    Graph request validation and annotation are tested by layout-semantic-test."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.crud.structured-input :as structured]
+    [graphden.crud.types-api :as types-api]
     [graphden.test-infra.impls :as impls]))
 
 
@@ -61,3 +63,22 @@
       (is (= {} (:grid-pos placed)))
       (is (true? (get-in placed [:validation :valid])))
       (is (empty? (get-in placed [:validation :issues]))))))
+
+
+(deftest direct-layout-calls-cannot-supply-their-own-visibility
+  (let [root (random-uuid)
+        row {:id root :name "local-root" :input-type-fn-id (random-uuid)}
+        graph {:fns [row] :args []}
+        reads (atom [])
+        build (fn [viewer]
+                (with-redefs [types-api/cached-or-load-graph (constantly viewer)
+                              structured/direct-inputs (fn [_ id] (swap! reads conj id) [])]
+                  ((impls/impl-of :_layout-build-apply)
+                   {:graph (delay graph) :parsed (delay {:root-id root :expansions {}})}
+                   {:storage :fixture})))]
+    (build {:fns []})
+    (build {:fns [(assoc row :org-id (random-uuid))]})
+    (build {:fns [row {:id (random-uuid)}]})
+    (is (empty? @reads))
+    (build graph)
+    (is (= [root] @reads))))

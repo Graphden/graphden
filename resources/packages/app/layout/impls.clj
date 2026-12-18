@@ -94,7 +94,12 @@
   [graph parsed]
   (cr/record-effect! :db)
   (let [root (:root-id parsed)
-        view (:graph (entity-list/root-input-view ctx graph root))]
+        ;; The native can also be called directly. Never authorize a DB
+        ;; read from a caller-supplied owner or target list.
+        viewer (when (:storage ctx) (types-api/cached-or-load-graph ctx))
+        view (if (and viewer (= (:fns viewer) (:fns graph)))
+               (:graph (entity-list/root-input-view ctx graph root))
+               graph)]
     (layout/build-elements-for-viewer
       (if (identical? view graph) graph (data/resynth-args view))
       root (:expansions parsed))))

@@ -41,6 +41,19 @@ export GRAPHDEN_STOCK_DIGEST="$INSTALLATION_DIGEST"
 docker-compose config -q
 ```
 
+For a local worktree, export the Compose settings above and run
+`bb wt up`. For an empty database, also export
+`GRAPHDEN_STOCK_IMAGE_FINGERPRINT="$IMAGE_FINGERPRINT"` from the independent
+release report. The local tasks check the read-only mounts and release
+settings before building. They verify the complete production package set,
+then seed the empty schema on the PostgreSQL port published by that instance.
+The image stays on the host. An ordinary restart with an existing schema skips
+seeding. Use the history-preserving installer to upgrade an existing graph.
+
+Only use `bb instance-reset` and `bb deploy` with disposable databases.
+Both operations erase the local schema after verifying the fresh release.
+The same verification applies to a pending demo reset recorded by the landing gate.
+
 For isolated browser and fleet container tests, also export
 `GRAPHDEN_STOCK_IMAGE_FINGERPRINT="$IMAGE_FINGERPRINT"`. Each test stack
 installs the approved production image into its disposable database before

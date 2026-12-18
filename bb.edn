@@ -6,6 +6,7 @@
              [ci-fast :as fast]
              [ci-priority-core :as priority]
              [ci-staged :as staged]
+             [structured-instance :as instance]
              [clojure.string :as str])
 
   :init (do
@@ -141,31 +142,14 @@
                       (System/exit 1))))))
 
           (defn instance-up!
-            "(Re)start the instance from the image that is ALREADY built, then
-             wait + verify + smoke. Lets the landing gate refresh the develop
-             instance from the image it built in the feature worktree, without
-             paying for a second uberjar.
-
-             Honours `.git/wtq/demo-needs-reset`: the gate leaves it when a
-             `--deploy` landed while the demo was down (the schema behind the
-             stopped instance is stale) — the database is dropped + re-seeded
-             here, before the executor starts, and the marker is cleared."
-            []
+            "Start from an existing image. A deferred reset is complete only
+             after the verified image has been provisioned successfully."
+            [release explicit-reset?]
             (let [marker (fs/file ".git/wtq/demo-needs-reset")
-                  reset? (fs/exists? marker)]
-              (when reset?
-                (println "demo-needs-reset marker found (a --deploy landed while the demo was down) — dropping the schema first")
-                (p/shell "docker-compose up -d postgres")
-                (loop [n 0]
-                  (when (and (< n 30)
-                             (not (zero? (:exit (p/shell {:continue true :out nil :err nil}
-                                                         (str "docker exec " gd-instance "-postgres pg_isready -U graphden"))))))
-                    (Thread/sleep 1000)
-                    (recur (inc n))))
-                (p/shell (str "docker exec " gd-instance "-postgres"
-                              " psql -U graphden -d graphden -c"
-                              " \"DROP SCHEMA public CASCADE; CREATE SCHEMA public;\""))
-                (fs/delete marker))
+                  deferred? (fs/exists? marker)
+                  reset? (or explicit-reset? deferred?)]
+              (instance/prepare! gd-instance release reset?)
+              (when deferred? (fs/delete marker))
               (p/shell (if reset?
                          "docker-compose up -d --force-recreate executor"
                          "docker-compose up -d executor"))
@@ -1281,58 +1265,44 @@
    :task (do
            (assert-not-clobbering-shared-stack! "bb rebuild")
 
-           (println "1. Building uberjar...")
-           (p/shell (ssh-env) "clojure -T:build uber")
-
-           (println "2. Rebuilding docker image...")
-           (p/shell "docker-compose build executor")
-
-           (println "3. Restarting container + waiting for server...")
-           (instance-up!))}
+           (let [release (instance/preflight! gd-instance)]
+             (println "1. Building uberjar...")
+             (p/shell (ssh-env) "clojure -T:build uber")
+             (println "2. Rebuilding docker image...")
+             (p/shell "docker-compose build executor")
+             (println "3. Preparing the database and starting the executor...")
+             (instance-up! release false)))}
 
   instance-up
-  {:doc "Start/refresh the instance from the ALREADY-BUILT image, then wait for health + `bb verify` + `bb smoke`. No jar, no docker build. The landing gate uses this to advance the develop instance onto the image it built in the feature worktree, under the queue lock."
+  {:doc "Start the built image with a pinned release, verify it and run smoke checks."
    :task (do
            (assert-not-clobbering-shared-stack! "bb instance-up")
-           (instance-up!))}
+           (instance-up! (instance/preflight! gd-instance) false))}
 
   instance-reset
-  {:doc "Drop the instance's schema, then force-recreate it from the ALREADY-BUILT image so the graph re-seeds. The gate's `--deploy` path uses this when a branch changes the schema; a plain landing keeps the data."
+  {:doc "Verify the fresh release, reset the local schema and provision it before starting the built image."
    :task (do
            (assert-not-clobbering-shared-stack! "bb instance-reset")
-           (println "1. Resetting database schema...")
-           (p/shell (str "docker exec " gd-instance "-postgres"
-                         " psql -U graphden -d graphden -c"
-                         " \"DROP SCHEMA public CASCADE; CREATE SCHEMA public;\""))
-           (println "2. Force-recreating container + waiting for server...")
-           ;; --force-recreate: the image may be byte-identical to the running
-           ;; one, and compose would then do nothing — but the schema underneath
-           ;; it was just dropped, so the executor MUST re-bootstrap.
-           (p/shell "docker-compose up -d --force-recreate executor")
-           (await-healthy-then-verify!))}
+           (instance-up! (instance/preflight! gd-instance) true))}
 
   deploy
-  {:doc "Build and deploy to docker (clean rebuild with DB truncate). Same worktree guard as `bb rebuild`."
+  {:doc "Build and deploy locally with a verified release and a fresh database. Same worktree guard as bb rebuild."
    :task (do
            (assert-not-clobbering-shared-stack! "bb deploy")
+           (let [release (instance/preflight! gd-instance)]
+             (println "1. Cleaning target...")
+             (fs/delete-tree "target")
+             (fs/create-dirs "target")
+             (println "2. Building uberjar...")
+             (p/shell "clojure -T:build uber")
+             (println "3. Rebuilding docker image...")
+             (p/shell "docker-compose build --no-cache executor")
+             (println "4. Verifying the release and resetting the instance...")
+             (instance-up! release true)))}
 
-           (println "1. Cleaning target...")
-           (fs/delete-tree "target")
-           (fs/create-dirs "target")
-
-           (println "2. Building uberjar...")
-           (p/shell "clojure -T:build uber")
-
-           (println "3. Resetting database schema...")
-           (p/shell (str "docker exec " gd-instance "-postgres"
-                         " psql -U graphden -d graphden -c"
-                         " \"DROP SCHEMA public CASCADE; CREATE SCHEMA public;\""))
-
-           (println "4. Rebuilding docker image...")
-           (p/shell "docker-compose build --no-cache executor")
-
-           (println "5. Restarting container + waiting for server...")
-           (instance-up!))}
+  structured-instance-test
+  {:doc "Check local release preflight and database reset ordering without starting containers."
+   :task (load-file "scripts/structured_instance_test.clj")}
 
   support-bundle
   {:doc "Collect safe support metadata: validated build hashes, git revision, health status and known configuration presence booleans. No credentials, dotenv contents or raw logs. Writes target/support-bundle-*.tgz. Usage: bb support-bundle [http://host:port]"

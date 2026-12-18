@@ -126,6 +126,8 @@
   :relevant ["^dev/wtq/"]}
  ;; The scoping mechanism guards itself: selector partition semantics +
  ;; checks.edn shape/regex validity + the canonical path→check drift table.
+ {:name "structured-instance-test" :bb "structured-instance-test" :timeout 30000 :group :infra :stage :affected
+  :relevant ["^scripts/structured_instance" "^bb\\.edn$" "^docker-compose" "^src/graphden/input/provision\\.clj$"]}
  {:name "support-bundle-test" :bb "support-bundle-test" :timeout 30000 :group :infra
   :relevant ["^scripts/support_bundle" "^bb\\.edn$"]}
  ;; The full priority/runner fixture suite takes ~114s on this host; 60s

@@ -161,7 +161,12 @@ function buildEdgeLabelOverlay(edge, container, label, overlayId) {
     overlay.classList.add('edge-label-diff');
     overlay.title = 'Differs vs the compared branch — see the digest in the Explorer';
   }
-  const argEditable = editArg&& implementationFnIds?.has(editArg['fn-id'])
+  // A structured wire is a display path, even when its first segment
+  // has an inherited slot ID. Its commands belong to the checked input.
+  const ownerId = editArg?.['fn-id'];
+  const structured = ownerId && (lookups?.fnMap?.get(ownerId)?.['input-type-fn-id']
+    || window.gdStructuredInputFor?.(ownerId));
+  const argEditable = !!ownerId && !structured && implementationFnIds?.has(ownerId)
                    && (typeof isAuthenticated === 'function' && isAuthenticated());
   // Sequence-item edges encode an element/container relationship:
   // the leaf chip is the element type (from the slot's `:of`), and the
@@ -196,7 +201,7 @@ function buildEdgeLabelOverlay(edge, container, label, overlayId) {
       // slot's inherited type. Lives on the edge-label overlay (the
       // arg's primary surface) so the user sees the narrowing source
       // inline without expanding the chip.
-      if (typeof getTypeNarrowingInfo === 'function'
+      if (!structured && typeof getTypeNarrowingInfo === 'function'
           && typeof createProvenanceBadge === 'function') {
         const badge = createProvenanceBadge(getTypeNarrowingInfo(editArg), editArg);
         if (badge) {
@@ -231,7 +236,7 @@ function buildEdgeLabelOverlay(edge, container, label, overlayId) {
       editable: argEditable,
       onEdit: argEditable ? () => enterArgTypeEditMode(editArg, leafChip) : null,
       bindingId: editArg?.['binding-id'],
-      arg: editArg,
+      arg: structured ? null : editArg,
       anonymousFnId: (typeof findAnonymousTypeFnId === 'function')
                      ? findAnonymousTypeFnId(editArg) : null,
     });

@@ -318,6 +318,18 @@ the declaration. **Bound value** means a saved literal exists. **Function
 reference** means the field points to a function. Neither label grants
 permission to edit or run the function.
 
+**Declared inputs (read-only)** appears when the public field types are
+known but a value check must wait for a read. Expand a function type to
+inspect its arguments and result. For a field narrowed directly on a
+child, the arrow beside its type can show the override and link back
+to the parent declaration. Edit a binding from the card or inspector.
+A wire label never edits the inherited slot.
+
+Open the card details and select the arrow next to a computed return
+type to see the rule, result and input types when available. For example,
+`app.common/health-status` uses `assoc` to produce a record with `status`
+and `timestamp`. The explanation omits the saved values.
+
 On a pinned installation, start with **Extend** on an eligible native
 function. The server checks its installed implementation, live input
 schema, effects and your branch permissions. Edit the new child. Installed

@@ -620,6 +620,8 @@
                    (map? (:substitution result)) (map? (:argument-proofs result)))
       (context/reject! :invalid-signature-result {:scope scope}))
     {:operand-reads operand-reads :disjunction-reads guarded-reads
-     :signature signature :signature-source (select-keys implementation [:base-fn-id :root-entry :argument-paths :generated-list])
+     :signature signature
+     :signature-source (cond-> (select-keys implementation [:base-fn-id :root-entry :argument-paths :generated-list])
+                         (:return-type-rule inferred-entry) (assoc :return-rule? true))
      :substitution (checking/merge-solutions (:substitution result) nullable-list)
      :argument-proofs (:argument-proofs result)}))

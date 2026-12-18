@@ -73,7 +73,7 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
       'editor-canvas-type-structure-graph.js', 'editor-canvas-bindings-graph.js',
       'editor-data.js', 'editor-literal-types.js', 'editor-type-format.js', 'editor-type-expand-render.js',
       'editor-overlay-type-expand.js', 'editor-edit-modes.js', 'editor-overlay-seal.js', 'editor-overlay-arg.js',
-      'editor-overlay-strips.js']) {
+      'editor-mismatch-explainer.js', 'editor-provenance-popover.js', 'editor-overlay-strips.js']) {
       await page.addScriptTag({path: path.join(source, 'resources/packages/app/editor', file)});
     }
     await page.evaluate(() => {
@@ -132,6 +132,8 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     const sender = argPanel.getByRole('button', {name: /^sender — Type:/});
     const recipient = argPanel.getByRole('button', {name: /^recipient — Type:/});
     await page.keyboard.press('Tab');
+    assert.equal(await argPanel.locator('.type-inline-header-provenance').evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Tab');
     assert.equal(await sender.evaluate(el => el === document.activeElement), true);
     await page.keyboard.press('Space');
     assert.equal(await sender.getAttribute('aria-expanded'), 'true');
@@ -186,6 +188,45 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     assert.match(await directPanel.innerText(), /Bound value/);
     assert.equal(await directPanel.getByRole('button').count(), 0);
     await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      lookups.fnMap.set('structured', {id: 'structured', name: 'child'});
+      lookups.fnMap.set('parent', {id: 'parent', name: 'parent'});
+      fixture.structuredInput = {status: 'unavailable', 'declared-fields': [
+        {name: 'value', type: ['fn', {arg: 'T0'}, 'T1'], 'bind-path': ['value'], 'rename-path': ['value'],
+          'type-origin': {'parent-id': 'parent', type: 'any'}},
+      ]};
+      appendStructuredInputStrip(document.getElementById('canvas'), 'structured');
+    });
+    const declaredName = 'Declared inputs (read-only)';
+    await page.getByRole('button', {name: declaredName}).press('Enter');
+    const declaredPanel = page.getByRole('group', {name: declaredName});
+    assert.deepEqual(await declaredPanel.locator('.type-inline-label').allTextContents(), ['value']);
+    await declaredPanel.getByRole('button', {name: /value — Type/}).press('Enter');
+    assert.match(await declaredPanel.innerText(), /T0/);
+    assert.equal(await declaredPanel.getByRole('button', {name: /Bind|Rename/}).count(), 0);
+    const origin = declaredPanel.locator('.arg-type-provenance');
+    await origin.press('Enter');
+    const narrowing = page.getByRole('dialog', {name: 'Type narrowing'});
+    assert.match(await narrowing.innerText(), /child/);
+    assert.equal(await narrowing.locator('a').getAttribute('data-fn-id'), 'parent');
+    await narrowing.getByRole('button', {name: 'Close'}).press('Enter');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const strip = document.createElement('div');
+      document.getElementById('canvas').appendChild(strip);
+      const returnRule = {owner: 'make-record', result: {count: 'int'}, inputs: [{name: 'count', type: 'int'}]};
+      fixture.structuredInput = {status: 'available', 'return-rule': returnRule};
+      appendRuleProvenanceButton(strip, {cardFnEntity: lookups.fnMap.get('structured'), returnRule, stripFacts: {}});
+    });
+    const trigger = page.locator('.return-type-strip-provenance');
+    await trigger.press('Enter');
+    const rule = page.getByRole('dialog', {name: 'Type rule'});
+    assert.match(await rule.innerText(), /make-record/);
+    assert.match(await rule.locator('.type-inline-resolution-row').innerText(), /count.*int/);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { fixture.structuredInput = null; });
+    await trigger.press('Enter');
+    assert.equal(await rule.count(), 0);
     console.log('PASS direct inputs remain readable without offering edits on an unavailable contract');
     await page.evaluate(() => {
       fixture.structuredInput = {status: 'available', fields: [], 'bound-fields': [

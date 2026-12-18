@@ -65,6 +65,15 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
         {type: 'text', fns: ['child'], source: 'binding-override'}]};
       fixture.edge = buildEdgeLabelOverlay({id: () => 'edge', data: key => key === undefined ? edge : edge[key]},
         container, 'value', 'edge');
+      const rename = '[aria-label="Rename slot value"]';
+      check(fixture.edge.querySelector(rename), 'an editable slot keeps its own action');
+      window.gdStructuredInputFor = id => id === 'own' ? {status: 'unavailable'} : null;
+      const direct = buildEdgeLabelOverlay({id: () => 'direct', data: key => key === undefined ? edge : edge[key]},
+        container, 'value', 'direct');
+      check(!direct.querySelector(rename) && direct.querySelector('.arg-type-chip'),
+        'a direct wire shows its type without a slot command');
+      direct.remove();
+      delete window.gdStructuredInputFor;
       fixture.historyHost = fixture.edge.querySelector('.edge-type-chain .gd-canvas-body-host');
       const hosts = [...container.querySelectorAll('.gd-canvas-body-host')]
         .filter(host => host.querySelector('.gd-canvas-values-label, .gd-canvas-values-primary, .gd-canvas-values-history'));

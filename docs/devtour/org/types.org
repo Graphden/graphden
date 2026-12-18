@@ -326,7 +326,7 @@ Includes checked named residual routes and the wire type for each supported supp
 :CUSTOM_ID: types/infer-use
 :FILE: src/graphden/input/signatures.clj
 :LINE: 542
-:MINS: 6.2
+:MINS: 6.3
 :END:
 
 Feeds canonical scoped input facts through the existing type-rule engine using explicit implementation argument paths. Frozen registry views preserve rule lookup isolation; implementation functions never run here. Returned substitutions and proofs must join graph checking before the inferred signature can be treated as checked.

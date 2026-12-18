@@ -161,22 +161,61 @@ async function showProvenancePopover(arg, anchorEl, structured) {
 }
 
 
-// NOTE: every section of both provenance popovers ships pre-rendered
-// from the server partials — there are no client-side section builders.
+// Use only the selected subtree's checked facts. No secondary read
+// can replace the type while the user is inspecting its origin.
+function beginInputProvenance(title) {
+  hideProvenancePopover();
+  const el = ensureProvenancePopoverEl();
+  el.replaceChildren();
+  el.setAttribute('aria-label', title);
+  const add = (parent, tag, className, text) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    parent.appendChild(node);
+    return node;
+  };
+  const header = add(el, 'div', 'provenance-popover-header', '');
+  add(header, 'span', 'provenance-popover-title', title);
+  const close = add(header, 'button', 'provenance-popover-close', '×');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Close');
+  close.onclick = hideProvenancePopover;
+  return {el, add};
+}
 
-// Return-type variant — anchored to the `↳` glyph on a fn-card's
-// return-type strip when an ancestor base-fn's :return-type-rule
-// computed this fn's return type. Server-rendered at
-// `GET /partials/return-type-rule?fn-id=<uuid>` — the rule-owner walk,
-// the per-rule narrative prose, and the Inputs table all ship from
-// the partial (the rule narratives live in the graph, as
-// `:_rtr-narratives`). JS mounts + anchors only, reusing the same
-// singleton element and dismiss handler as the slot-narrowing
-// popover above.
-// By id, never by name: a bare name can live in several namespaces, and
-// the partial would then explain a different fn.
-async function showReturnTypeRulePopover(fnId, anchorEl) {
+function showInputTypeOrigin(anchor, owner, parent, field) {
+  const {el, add} = beginInputProvenance('Type narrowing');
+  const current = add(el, 'div', 'type-inline-resolution-row type-inline-resolution-active',
+    'Binding type-override · ' + owner.name + ' · ' + formatTypeHint(field.type));
+  current.setAttribute('aria-current', 'true');
+  const base = add(el, 'div', 'type-inline-resolution-row',
+    'Slot declaration · ' + formatTypeHint(field['type-origin'].type));
+  const link = add(base, 'a', 'type-inline-resolution-link', parent.name);
+  link.href = '#fn:' + parent.id;
+  link.dataset.fnId = parent.id;
+  bindExplainerCloseAndFnLinks(el, hideProvenancePopover);
+  attachAndShow(anchor);
+}
+
+// A checked structured rule travels with the active subtree. The
+// server partial handles registry-backed cards by function identity.
+async function showReturnTypeRulePopover(fnId, anchorEl, rule) {
   if (!fnId || !anchorEl) return;
+  if (rule) {
+    if (!anchorEl.isConnected || window.gdStructuredInputFor?.(fnId)?.['return-rule'] !== rule) return;
+    const {el, add} = beginInputProvenance('Type rule');
+    add(el, 'div', 'provenance-popover-intro', 'Return type computed by :' + rule.owner);
+    const record = rule.result && typeof rule.result === 'object' && !Array.isArray(rule.result);
+    add(el, 'div', 'provenance-popover-narrative',
+      (record ? 'Result fields · ' : 'Result · ') + formatTypeHint(rule.result));
+    add(el, 'strong', 'type-inline-resolution-tier', 'Inputs');
+    for (const input of rule.inputs) {
+      add(el, 'div', 'type-inline-resolution-row', input.name + ' · ' + formatTypeHint(input.type));
+    }
+    attachAndShow(anchorEl);
+    return;
+  }
   const req = _provenanceBegin('rule|' + fnId);
   if (req == null) return;
   let html;

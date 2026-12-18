@@ -54,7 +54,8 @@ function appendFnMetadataStrips(overlay, originalFnId, isNavRoot, stripFacts) {
   const flagEditable = isNavRoot && !isTypeRow
                     && typeof gdFlagEditable === 'function' && gdFlagEditable(cardFnEntity);
 
-  const c = { overlay, cardFnEntity, originalFnId, isNavRoot, stripFacts,
+  const returnRule = isNavRoot && window.gdStructuredInputFor?.(originalFnId)?.['return-rule'];
+  const c = { overlay, cardFnEntity, originalFnId, isNavRoot, stripFacts, returnRule,
               rt, rtEditable, flagEditable };
   appendReturnTypeStrip(c);
   if (isNavRoot) appendStructuredInputStrip(overlay, originalFnId);
@@ -70,7 +71,8 @@ function appendFnMetadataStrips(overlay, originalFnId, isNavRoot, stripFacts) {
 }
 
 function structuredInputDisclosure(fnId, input, host) {
-  const direct = input.status === 'unavailable' && input['direct-inputs']?.length;
+  const declared = input.status === 'unavailable' && input['declared-fields']?.length;
+  const direct = declared || (input.status === 'unavailable' && input['direct-inputs']?.length);
   const hasOccupied = !!(input.occupied?.length || input['bound-fields']?.length);
   if (!direct && (input.status !== 'available' || (!input.fields?.length && !hasOccupied))) {
     host.textContent = input.status === 'available' ? 'No visible input fields' : 'Input fields unavailable';
@@ -79,12 +81,16 @@ function structuredInputDisclosure(fnId, input, host) {
   const isCurrent = () => window.gdStructuredInputFor?.(fnId) === input;
   return {
     inputDescriptor: direct ? {
-      fields: input['direct-inputs'].map(({label, kind}) => ({
-        name: label, type: kind === 'ref' ? 'Function reference' : 'Bound value',
-      })),
+      fields: [
+        ...(input['declared-fields'] || []),
+        ...(input['direct-inputs'] || []).map(({label, kind}) => ({
+          name: label, type: kind === 'ref' ? 'Function reference' : 'Bound value',
+        })),
+      ],
     } : input,
-    inputGroupName: direct ? 'Direct inputs (read-only)' : hasOccupied ? 'Structured inputs' : 'Remaining inputs',
+    inputGroupName: declared ? 'Declared inputs (read-only)' : direct ? 'Direct inputs (read-only)' : hasOccupied ? 'Structured inputs' : 'Remaining inputs',
     structuredBind: direct ? null : {fnId, isCurrent},
+    inputOwner: fnId,
     isCurrent,
   };
 }
@@ -157,6 +163,7 @@ function appendReturnTypeStrip(c) {
   // more compactly. The parent-chain walk that resolves the
   // (possibly inherited) `return-type-fn-id` to a non-primitive
   // type-row name runs SERVER-side now (layout strip-facts).
+  if (c.returnRule) displayRich = formatTypeHint(c.returnRule.result);
   if (stripFacts.returnTypeAlias) {
     displayRich = ':' + stripFacts.returnTypeAlias;
   }
@@ -241,7 +248,7 @@ function appendRuleProvenanceButton(strip, c) {
   // source and lists the resolved bindings that fed into it. The
   // rule-owner walk itself runs SERVER-side (layout strip-facts →
   // `registry/rule-owner-info-of-id`).
-  const ruleOwner = stripFacts.ruleOwner || null;
+  const ruleOwner = c.returnRule?.owner || stripFacts.ruleOwner || null;
   if (ruleOwner && typeof showReturnTypeRulePopover === 'function') {
     const provBtn = document.createElement('button');
     provBtn.type = 'button';
@@ -258,9 +265,7 @@ function appendRuleProvenanceButton(strip, c) {
     provBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      // Server partial owns the rule-owner walk, narrative and
-      // Inputs table; it only needs the fn's id.
-      showReturnTypeRulePopover(cardFnEntity.id, provBtn);
+      showReturnTypeRulePopover(cardFnEntity.id, provBtn, c.returnRule);
     });
     strip.appendChild(provBtn);
   }

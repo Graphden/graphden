@@ -465,7 +465,7 @@ function getTypeNarrowingInfo(arg) {
 // click opens the provenance popover with the FULL narrowing chain
 // (every ancestor that contributed an override + the 4-tier resolution
 // + clickable navigation to each source fn).
-function createProvenanceBadge(narrowingInfo, arg) {
+function createProvenanceBadge(narrowingInfo, arg, showOrigin) {
   if (!narrowingInfo?.narrowed) return null;
   const badge = document.createElement('button');
   badge.type = 'button';
@@ -514,7 +514,8 @@ function createProvenanceBadge(narrowingInfo, arg) {
   badge.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (typeof showProvenancePopover === 'function' && arg) {
+    if (showOrigin) showOrigin(badge);
+    else if (typeof showProvenancePopover === 'function' && arg) {
       showProvenancePopover(arg, badge);
     }
   });

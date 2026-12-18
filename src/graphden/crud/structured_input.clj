@@ -14,6 +14,7 @@
     [graphden.input.read-view :as read-view]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
+    [graphden.input.variables :as variables]
     [graphden.input.wire-values :as wire-values]
     [graphden.storage.graph-writer :as writer]
     [graphden.types.check :as check]
@@ -90,14 +91,38 @@
   (and compiled-input? (= :graph-callable mode) (contains? closures from)))
 
 
-(defn- checked-projection?
+(defn- checked-surface?
   [graph]
   (and (= :checked (:status graph))
-       (or (:compiled-input? graph) (empty? (:obligations graph)))
        (get-in graph [:coverage :recursive-availability])
        (every? #(or (not (#{:graph-callable :callable-producer} (:mode %)))
                     (verified-callable-reference? graph %))
                (:dependencies graph))))
+
+
+(defn- checked-projection?
+  [graph]
+  (and (checked-surface? graph)
+       (or (:compiled-input? graph) (empty? (:obligations graph)))))
+
+
+(defn- deferred-public-fields
+  "A deferred field read can still describe a public input. Keep these
+   labels out of the executable surface and omit every command path."
+  [{:keys [obligations public-input] :as graph}]
+  (when (and (seq obligations)
+             (every? #(and (= :value-type (:kind %)) (= :field-read (:trigger %))) obligations)
+             (checked-surface? graph))
+    (when-let [root (:root public-input)]
+      (let [names (volatile! {})
+            rename (fn [kind variable]
+                     (let [key [kind variable]]
+                       (or (get @names key)
+                           (let [label (symbol (str "T" (count @names)))]
+                             (vswap! names assoc key label)
+                             label))))
+            declared (variables/map-descriptor-types #(types/freshen-with % rename) root)]
+        (:fields (wire-node nil [] declared))))))
 
 
 (defn project-analysis
@@ -110,7 +135,9 @@
        (let [{:keys [root routes]} (:public-input graph)]
          (when root
            (some-> (wire-node (when editable? routes) [] root) (assoc :status :available))))
-       {:status :unavailable}))))
+       (let [fields (deferred-public-fields graph)]
+         (cond-> {:status :unavailable}
+           (seq fields) (assoc :declared-fields fields)))))))
 
 
 (defn project
@@ -353,6 +380,57 @@
         (throw error)))))
 
 
+(defn- return-rule
+  "Only describe an applied native rule on a checked derived function.
+   Keep the evidence local to this snapshot. No literal or reference IDs."
+  [ctx {:keys [fn-id compiled-input? hidden-input-addresses] :as graph}]
+  (let [{:keys [signature-source signature]} (get-in graph [:scopes []])
+        {:keys [return-rule? root-entry base-fn-id]} signature-source
+        {:keys [return resolved-bindings]} signature
+        owner (get-in ctx [:fns base-fn-id])
+        visible? (fn [type]
+                   (and type (not (or (concealed-type? type) (types/type-any? types/type-var? type)
+                                      (types/has-execution-vars? type)))))]
+    (when (and compiled-input? return-rule? (checked-projection? graph)
+               (not= fn-id base-fn-id) (= base-fn-id (:fn-id root-entry))
+               (some? (:name owner)) (= (:name owner) (some-> (:name root-entry) name))
+               (empty? hidden-input-addresses) (visible? return)
+               (seq resolved-bindings) (every? (comp visible? :type val) resolved-bindings))
+      {:owner (:name owner) :result return
+       :inputs (mapv (fn [[key info]] {:name key :type (:type info)}) (sort-by (comp name key) resolved-bindings))})))
+
+
+(defn- with-type-origins
+  "Explain a public field narrowed directly on a single derived function.
+   Inherited joins and use-site overrides need their own provenance."
+  [ctx {:keys [fn-id public-input] :as graph} view]
+  (let [{:keys [declaration-order metadata-proofs]} (get-in graph [:scopes []])
+        [base owner] declaration-order
+        fields (if (= :available (:status view)) :fields :declared-fields)]
+    (if (and (seq (get view fields)) (seq metadata-proofs) (= [base fn-id] declaration-order)
+             (= [base] (get-in ctx [:fns owner :parent-ids])) (empty? (get-in ctx [:fns base :parent-ids])))
+      (let [parent (descriptor/resolve-contract ctx base)
+            proofs (group-by :address (vals metadata-proofs))
+            origins (into {}
+                          (keep (fn [{:keys [address type name]}]
+                                  (let [[scope path] address
+                                        [proof & others] (proofs address)
+                                        original (:type (descriptor/find-node parent path))]
+                                    (when (and (= [owner []] scope) (= 1 (count path)) (empty? others)
+                                               (= :accepted (:type-policy proof))
+                                               (= owner (get-in proof [:policy-row :origin-fn-id]))
+                                               (= type (:asserted-type proof)) original (not= type original)
+                                               (not (or (concealed-type? original) (types/type-any? types/type-var? original))))
+                                      [name {:parent-id base :type original}]))))
+                          (get-in public-input [:root :fields]))]
+        (update view fields (fn [items]
+                              (mapv (fn [item]
+                                      (if-let [origin (get origins (:name item))]
+                                        (assoc item :type-origin origin)
+                                        item)) items))))
+      view)))
+
+
 (defn- read-projection
   [storage root editor? exec-ctx links?]
   (try
@@ -369,6 +447,8 @@
                                 ctx
                                 (fn []
                                   (let [view (project-analysis graph editable?)
+                                        view (if links? (with-type-origins ctx graph view) view)
+                                        rule (when (and links? (= :available (:status view))) (return-rule ctx graph))
                                         runnable? (and runnable (= :available (:status view)))
                                         basis (when runnable? (repeat-basis snapshot runnable (:fields view)))
                                         fields (when (and editor? (= :available (:status view))) (visible-occupied-fields ctx graph))
@@ -376,6 +456,7 @@
                                                  (mapv #(select-keys % [:path :type]) fields))]
                                     {:links (when links? (checked-links ctx fields))
                                      :input (cond-> view
+                                              rule (assoc :return-rule rule)
                                               runnable? (assoc :run-available true)
                                               (and reference-offer (= :available (:status view)))
                                               (assoc :run-reference-paths (:paths reference-offer))

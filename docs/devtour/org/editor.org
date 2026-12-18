@@ -393,13 +393,13 @@ The argument type popover reads names and field types from the resolved record s
 :PROPERTIES:
 :CUSTOM_ID: editor/appendStructuredInputStrip
 :FILE: resources/packages/app/editor/editor-overlay-strips.js
-:LINE: 92
+:LINE: 98
 :MINS: 1.4
 :END:
 
 The current root card opens the server's remaining input projection in the existing type popover. A captured projection is usable only while its root is current. Nested reference inputs have their own group. A writable declaration supplies named paths for free fields and checked path and version facts for its occupied fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function appendStructuredInputStrip(overlay, fnId) {][resources/packages/app/editor/editor-overlay-strips.js:92]]
+- source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function appendStructuredInputStrip(overlay, fnId) {][resources/packages/app/editor/editor-overlay-strips.js:98]]
 - see also :: [[file:editor.org::#editor/recordExpansionFields][recordExpansionFields]], [[file:crud.org::#crud/read-input][read-input]]
 - referenced from :: [[file:crud.org::#crud/read-input][read-input]], [[file:layout.org::#layout/build-graph-elements][build-graph-elements]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 

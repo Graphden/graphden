@@ -653,12 +653,24 @@ function appendStructuredInputAction(row, target, action, verb, field) {
   row.insertBefore(button, row.querySelector('.type-inline-child'));
 }
 
-function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes, structuredBind}) {
+function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes, structuredBind, inputOwner, isCurrent}) {
   for (const field of inputDescriptor.fields) {
     const label = field.required === false ? field.name + ' (optional)' : field.name;
     const type = field.fields ? (field.kind === 'reference-inputs' ? 'Reference inputs' : 'Record') : field.type;
     const row = buildInlineTypeRow(label, type, path + '/input/' + encodeURIComponent(field.name), ancestorTypes,
       {fieldLabel: label, inputDescriptor: field.fields ? field : null, structuredBind});
+    const origin = field['type-origin'];
+    if (origin && inputOwner && typeof showInputTypeOrigin === 'function') {
+      const owner = lookups.fnMap.get(inputOwner);
+      const parent = lookups.fnMap.get(origin['parent-id']);
+      if (owner?.name && parent?.name) {
+        const info = {narrowed: true, kind: 'override', sourceFnName: owner.name,
+          baseTypeName: formatTypeHint(origin.type)};
+        row.appendChild(createProvenanceBadge(info, null, badge => {
+          if (isCurrent?.() && badge.isConnected) showInputTypeOrigin(badge, owner, parent, field);
+        }));
+      }
+    }
     appendStructuredInputAction(row, structuredBind, 'bind', 'Bind', {
       path: field['bind-path'], type: field.type, scalarModes: field['scalar-input-modes'],
     });

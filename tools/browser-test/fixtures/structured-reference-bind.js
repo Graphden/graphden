@@ -193,6 +193,9 @@ async function exercise() {
     const change = page.getByRole('dialog', {name: 'Edit ' + label});
     const summary = page.locator('.structured-bound-row').filter({has: edit}).locator('.structured-bound-value');
     assert.equal(await summary.textContent(), 'Function · ' + targetName);
+    const wire = page.locator('.edge-label-overlay[data-arg-name="' + label + '"]');
+    await wire.waitFor();
+    assert.equal(await wire.getByRole('button', {name: 'Rename slot ' + label}).count(), 0);
     if (label === 'profile.name') {
       await page.locator('[data-insp-tab="bindings"]').click();
       const inspector = page.locator('#gd-insp-tabbody [data-inspector-inputs]');

@@ -187,3 +187,60 @@
         (is (empty? (:links (read! true)))))
       (with-redefs [read-view/collect (fn [& _] (throw (ex-info "denied" {:type :authz/forbidden})))]
         (is (= {:input nil :links nil} (read! true)))))))
+
+
+(deftest deferred-public-fields-are-display-only
+  (let [field {:name :value :kind :input-field :type '[:fn {:arg b} c] :whole-bindable? true}
+        graph {:status :checked :coverage {:recursive-availability true}
+               :obligations [{:kind :value-type :trigger :field-read}]
+               :public-input {:root {:kind :input-record :fields [field (assoc field :name :hidden :type [:secret :text])]}
+                              :routes {[:value] field}}}
+        view (structured/project-analysis graph true)]
+    (is (= #{:status :declared-fields} (set (keys view))))
+    (is (= :unavailable (:status view)))
+    (is (= [:value] (mapv :name (:declared-fields view))))
+    (is (= '[T0 T1] (let [[_ {:keys [arg]} result] (get-in view [:declared-fields 0 :type])] [arg result])))
+    (is (not-any? (first (:declared-fields view)) [:bind-path :rename-path]))
+    (doseq [unsafe [(assoc graph :status :incomplete)
+                    (assoc graph :coverage {})
+                    (assoc graph :dependencies [{:mode :graph-callable}])
+                    (assoc-in graph [:obligations 0 :kind] :unsupported)]]
+      (is (= {:status :unavailable} (structured/project-analysis unsafe true))))))
+
+
+(deftest checked-return-rule-only-exposes-types
+  (let [[base child] (repeatedly 2 random-uuid)
+        ctx (context/build-context {:fns {base {:id base :name "make-record"}}})
+        scope {:signature-source {:return-rule? true :base-fn-id base
+                                  :root-entry {:fn-id base :name :make-record}}
+               :signature {:return {:age :int}
+                           :resolved-bindings {:age {:type :int :value 41 :address :private}}}}
+        graph {:fn-id child :compiled-input? true :status :checked :coverage {:recursive-availability true}
+               :scopes {[] scope}}
+        read-rule #(context/call-with-types ctx (fn [] (#'structured/return-rule ctx %)))]
+    (is (= {:owner "make-record" :result {:age :int} :inputs [{:name :age :type :int}]} (read-rule graph)))
+    (doseq [unsafe [(assoc graph :compiled-input? false)
+                    (assoc graph :hidden-input-addresses #{[[child []] []]})
+                    (assoc-in graph [:scopes [] :signature :return] [:secret :int])
+                    (assoc-in graph [:scopes [] :signature :resolved-bindings :age :type] [:secret :int])
+                    (assoc-in graph [:scopes [] :signature-source :return-rule?] false)
+                    (assoc-in graph [:scopes [] :signature-source :root-entry :fn-id] child)]]
+      (is (nil? (read-rule unsafe))))))
+
+
+(deftest type-origin-requires-one-authorized-declaration
+  (let [[base owner field] (repeatedly 3 random-uuid)
+        address [[owner []] [field]]
+        ctx (context/build-context {:fns {owner {:id owner :parent-ids [base]} base {:id base}}})
+        parent {:fields [{:id field :type :any}]}
+        proof {:address address :type-policy :accepted :policy-row {:origin-fn-id owner} :asserted-type :text}
+        graph {:fn-id owner :public-input {:root {:fields [{:name :text :address address :type :text}]}}
+               :scopes {[] {:declaration-order [base owner] :metadata-proofs {:one proof}}}}
+        view {:status :available :fields [{:name :text :type :text}]}
+        project #(context/call-with-types ctx (fn [] (#'structured/with-type-origins ctx % view)))]
+    (with-redefs [descriptor/resolve-contract (constantly parent)]
+      (is (= {:type :any :parent-id base} (get-in (project graph) [:fields 0 :type-origin])))
+      (is (= view (project (assoc-in graph [:scopes [] :metadata-proofs :two] proof))))
+      (is (= view (project (assoc-in graph [:scopes [] :declaration-order] [base (random-uuid) owner])))))
+    (with-redefs [descriptor/resolve-contract (constantly (assoc-in parent [:fields 0 :type] [:secret :any]))]
+      (is (= view (project graph))))))

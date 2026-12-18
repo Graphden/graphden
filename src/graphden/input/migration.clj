@@ -354,6 +354,18 @@
   (get-in migration-plan [:mapping :binding-origins [scope path]]))
 
 
+(defn- compare-row-ids
+  "UUID strings have fixed-width hex groups. Unsigned halves preserve their
+   lexical order without allocating strings at every sort comparison."
+  [a b]
+  (if (and (uuid? a) (uuid? b))
+    (let [high (Long/compareUnsigned (UUID/.getMostSignificantBits a) (UUID/.getMostSignificantBits b))]
+      (if (zero? high)
+        (Long/compareUnsigned (UUID/.getLeastSignificantBits a) (UUID/.getLeastSignificantBits b))
+        high))
+    (compare (str a) (str b))))
+
+
 (defn target-snapshot
   "Expected raw rows after apply, used for exact no-op retries and restore."
   [source {:keys [changes additions]}]
@@ -362,7 +374,7 @@
                   merged (merge all
                                 (into {} (map (juxt :id identity)) (get changes entity))
                                 (into {} (map (juxt :id identity)) (get additions entity)))]
-              (assoc snapshot entity (vec (sort-by (comp str :id) (vals merged))))))
+              (assoc snapshot entity (mapv val (sort-by key compare-row-ids merged)))))
           source (set/union (set (keys changes)) (set (keys additions)))))
 
 

@@ -226,7 +226,7 @@
         changes {:fn [{:id callback :constraint constraint}]
                  :fn-version [{:id (random-uuid) :fn-id callback :constraint constraint}]}
         plan {:changes changes :additions {:input-binding [lookup row]}}]
-    (with-redefs-fn {#'maps/source-context (fn [_ _] {})
+    (with-redefs-fn {#'maps/source-context (fn [_ _ _] {})
                      #'maps/late-form-selection (fn [_ forms candidate]
                                                   (when (and (forms old) (= selection (:id candidate)))
                                                     [selection old]))}
@@ -341,3 +341,20 @@
     (is (= {:constraint (callback-map/declaration edge owner carrier #{old-reader new-reader}
                                                   {old-reader old-source})}
            (callback-map/without-local-bindings row #{new-source})))))
+
+
+(deftest refreshed-target-retains-only-the-source-index-and-replay-options
+  (let [[owner target slot] (repeatedly 3 random-uuid)
+        source {:branch [{:id (random-uuid)}] :fn [{:id owner :parent-ids []} {:id target :parent-ids []}]}
+        first-view (assoc (#'maps/planned-source-context source {}) :stable-targets #{target})
+        row {:id (random-uuid) :fn-id owner :scope-path [] :target-path [slot]
+             :expression-kind "ref" :ref-fn-id target}
+        plan {:additions {:input-binding [row]}}
+        after (#'maps/refresh-target first-view source plan)]
+    (is (identical? (:graph first-view) (:graph after)))
+    (is (= #{target} (:stable-targets after)))
+    (is (empty? (:rows first-view)))
+    (is (= [row] (get-in after [:by-port [owner [] [slot]]])))
+    (is (= [row] (get-in after [:ref-scopes [owner []]])))
+    (is (= (dissoc (#'maps/planned-source-context source plan) :graph :relocated)
+           (dissoc after :graph :stable-targets :relocated)))))

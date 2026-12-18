@@ -158,3 +158,15 @@
       (is (= data read-back))
       (is (list? (get-in read-back [:catalog :fn 0 :history])))
       (is (= (migration/canonical-sha256 data) (migration/canonical-sha256 read-back))))))
+
+
+(deftest target-snapshot-orders-ids-lexically-after-overlays
+  (let [early #uuid "10000000-0000-0000-8000-000000000000"
+        late #uuid "f0000000-0000-0000-0000-000000000000"
+        first-row {:id early :name "changed"}
+        last-row {:id late :name "added"}
+        source {:fn [{:id late} {:id early}] :ns [{:id early}]}
+        plan {:changes {:fn [first-row {:id late :name "superseded"}]}
+              :additions {:fn [last-row]}}]
+    (is (= {:fn [first-row last-row] :ns (:ns source)}
+           (migration/target-snapshot source plan)))))

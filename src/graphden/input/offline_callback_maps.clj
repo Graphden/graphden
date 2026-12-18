@@ -258,30 +258,43 @@
                                (filter #(= "ref" (:expression-kind %)) (vals rows)))))
 
 
+(defn- source-index
+  "Each accepted callback changes the target. The original source rows and
+   their lookup caches stay fixed for one replay over that source."
+  [source]
+  {:graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                         :bindings (:binding source) :list-items (:binding-list-item source)})
+                 :namespace-paths (ns-path/path-map (:ns source)))
+   :source-rows (into {} (map (juxt :id identity)) (:binding source))})
+
+
 (defn- source-context
-  [source target]
+  [source target index]
   (let [rows (into {} (map (juxt :id identity)) (:input-binding target))
-        list-ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
+        list-ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+        members (group-by :fn-id (:fn-slot target))]
     (index-rows
-      {:graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
-                                             :bindings (:binding source) :list-items (:binding-list-item source)})
-                     :namespace-paths (ns-path/path-map (:ns source)))
-       :fields (into {} (map (fn [[owner members]] [owner (set (map :slot-id members))]))
-                     (group-by :fn-id (:fn-slot target)))
-       :functions (into {} (map (juxt :id identity)) (:fn target))
-       :stored-fields (into {} (map (juxt :id identity)) (:slot target))
-       :members (group-by :fn-id (:fn-slot target))
-       :source-rows (into {} (map (juxt :id identity)) (:binding source))
-       :list-uses (scoped/list-uses source rows list-ids (:id (first (:branch source))))
-       :relocated (constantly nil)}
+      (assoc index
+             :fields (update-vals members #(into #{} (map :slot-id) %))
+             :functions (into {} (map (juxt :id identity)) (:fn target))
+             :stored-fields (into {} (map (juxt :id identity)) (:slot target))
+             :members members
+             :list-uses (scoped/list-uses source rows list-ids (:id (first (:branch source))))
+             :relocated (constantly nil))
       rows)))
 
 
 (defn- planned-source-context
-  [source plan]
-  (let [entities [:fn :fn-slot :slot :input-binding]
-        plan (select-keys plan [:changes :additions])]
-    (source-context source (migration/target-snapshot source (update-vals plan #(select-keys % entities))))))
+  ([source plan] (planned-source-context source plan (source-index source)))
+  ([source plan index]
+   (let [entities [:fn :fn-slot :slot :input-binding]
+         plan (select-keys plan [:changes :additions])]
+     (source-context source (migration/target-snapshot source (update-vals plan #(select-keys % entities))) index))))
+
+
+(defn- refresh-target
+  [base source plan]
+  (merge base (planned-source-context source plan (select-keys base [:graph :source-rows]))))
 
 
 (defn- writer-trace
@@ -1029,7 +1042,7 @@
               (reduce (fn [[current context :as state] row]
                         (if-let [accepted (candidate @context row)]
                           (let [updated (install current @context accepted)]
-                            [updated (delay (merge base (planned-source-context source updated)))])
+                            [updated (delay (refresh-target base source updated))])
                           state))
                       [plan (delay base)]
                       (sort-by :id (filter (comp single :ref-fn-id) possible))))))
@@ -1057,7 +1070,7 @@
                 single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target)))
                              (group-by :ref-fn-id (:binding source)))
                 base (assoc original :selector-declaration selector-declaration :stable-targets single)
-                view #(query-view (merge base (planned-source-context source %)) proof)]
+                view #(query-view (refresh-target base source %) proof)]
             (with-schema
               #(let [[after] (reduce
                                (fn [[current context :as state] row]

@@ -5,6 +5,7 @@
     [clojure.set :as set]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.browser-contracts :as contracts]
+    [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-plan :as plan]
     [graphden.executor.browser-source :as source]
     [graphden.executor.checked-source-data :as checker-data]
@@ -265,12 +266,15 @@
 (defn- prepare-checked-definition
   [{:keys [storage fingerprints]} original-rich recovery id]
   (when-let [definition (type-check/reconstruct-fn-def storage id)]
-    (when-not (let [signature (get-in original-rich [:by-id id])]
-                (if-let [installed source/*installed-inputs*]
-                  (let [approved (get-in installed [:browser-inputs id :fingerprint])]
-                    (and signature (string? approved) (= approved (get fingerprints id))))
-                  (or (provenance/matches? signature (check/checker-view definition))
-                      (provenance/matches-storage-input? signature (get fingerprints id)))))
+    (when-not (let [signature (get-in original-rich [:by-id id])
+                    installed source/*installed-inputs*
+                    approved (get-in installed [:browser-inputs id :fingerprint])]
+                (if (and installed (contains? (:fns installed) id))
+                  (and signature (string? approved) (= approved (get fingerprints id)))
+                  (and (or (nil? installed)
+                           (browser-input/inherited? installed (sp/read-entity storage :fn id)))
+                       (or (provenance/matches? signature (check/checker-view definition))
+                           (provenance/matches-storage-input? signature (get fingerprints id))))))
       (let [{:keys [status pending-ids]} recovery]
         (if (and (contains? #{:pending :running} status)
                  (not (owned/owned-fn-id? id))

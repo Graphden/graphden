@@ -2,8 +2,16 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.crud.entities.invalidation :as invalidation]
+    [graphden.editor.cohort-preparation :as cohort]
     [graphden.editor.config-preparation :as preparation]
+    [graphden.editor.config-templates :as templates]
+    [graphden.executor.browser-input :as browser-input]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.context :as context]
+    [graphden.executor.source-contract :as contract]
+    [graphden.input.access :as access]
+    [graphden.input.storage :as inputs]
+    [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.epoch :as epoch]))
 
 
@@ -47,3 +55,43 @@
       (reset! calls [])
       (is (= {:setup true} (#'preparation/publish! {} ::storage {:setup true})))
       (is (empty? @calls)))))
+
+
+(deftest personal-editor-inherits-only-the-approved-input
+  (let [row (assoc (first (:records (templates/parse "editor-config.test" nil nil))) :namespace-id (random-uuid))
+        parent (first (:parent-ids row))
+        input (random-uuid)
+        descriptor {:id input}
+        base {:id parent :parent-ids [(random-uuid)] :input-type-fn-id input}
+        external {:fns [base]}
+        installed {:fns {parent base input descriptor} :members {} :bindings {}
+                   :browser-inputs {parent {:fingerprint (get (contract/fingerprints external) parent)}}}
+        child (assoc row :input-type-fn-id input)
+        stored (dissoc child :kind)
+        graph {:fns [stored]}
+        collect (fn [owner entity]
+                  (browser-input/collect installed [owner] (constantly nil)
+                                         (fn [_ _] [descriptor])
+                                         (fn [kind _] (if (= kind entity) [{:id (random-uuid) :fn-id (:id row)}] []))))]
+    (binding [source/*installed-inputs* installed]
+      (is (= [child] (cohort/inherit-input [row] external)))
+      (is (thrown? clojure.lang.ExceptionInfo (cohort/inherit-input [child] external)))
+      (is (thrown? clojure.lang.ExceptionInfo (cohort/inherit-input [row] {:fns []})))
+      (with-redefs [inputs/authorized-call (fn [_ facts f]
+                                             (is (= {:operation :extend :phase :write :child stored} facts))
+                                             (f))
+                    sp/create-entity (fn [_ entity data]
+                                       (is (= [:fn stored] [entity data]))
+                                       (is (= {(:id row) input} access/*package-input-types*))
+                                       data)]
+        (is (= [(:id row)] (preparation/create-records! {} [child]))))
+      (is (= [[] [] []] (collect stored nil)))
+      (is (= graph (browser-input/check! installed graph)))
+      (doseq [changed [(assoc stored :constraint [:fn]) (assoc stored :parent-ids [parent parent])
+                       (assoc stored :input-type-fn-id (random-uuid)) (dissoc stored :input-type-fn-id)]]
+        (is (thrown? clojure.lang.ExceptionInfo (collect changed nil)))
+        (is (thrown? clojure.lang.ExceptionInfo (browser-input/check! installed {:fns [changed]}))))
+      (doseq [entity [:fn-slot :input-binding]]
+        (is (thrown? clojure.lang.ExceptionInfo (collect stored entity))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (browser-input/check! installed (assoc graph :bindings [{:id (random-uuid) :fn-id (:id row)}])))))))

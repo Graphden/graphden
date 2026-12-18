@@ -6,6 +6,7 @@
     [graphden.executor.source-contract :as contract]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -75,12 +76,42 @@
       (assoc :ref-fn-id nil :list-append true ::builder target))))
 
 
+(defn inherited-input
+  "Derive a personal extension from one pinned parent. Only the identity,
+   name and namespace may vary. Source ACL and type checks remain separate."
+  [installed {:keys [id parent-ids namespace-id] :as row}]
+  (let [[parent] parent-ids
+        input (get-in installed [:fns parent :input-type-fn-id])]
+    (when (and (uuid? id) (uuid? namespace-id) (uuid? input)
+               (= [parent] parent-ids) (not= parent id)
+               (not (contains? (:fns installed) id)) (not (owned/owned-fn-id? id))
+               (string? (get-in installed [:browser-inputs parent :fingerprint]))
+               (= input (get-in installed [:fns input :id]))
+               (contract/matches? {:fns [(select-keys row [:id :name :namespace-id :parent-ids
+                                                           :branch-local? :input-type-fn-id])]}
+                                  {:fns [row]} #{id}))
+      input)))
+
+
+(defn inherited?
+  [installed row]
+  (and (uuid? (:input-type-fn-id row))
+       (= (:input-type-fn-id row) (inherited-input installed row))))
+
+
+(defn- expected-owner
+  [installed row]
+  (or (get-in installed [:fns (:id row)])
+      (when (inherited? installed row) row)
+      (reject!)))
+
+
 (defn collect
   "Read all owners in a frontier under the caller's row budget. Generated
    constructors and input types require their own metadata authorization."
   [installed functions authorize! read! query!]
   (let [owners (set (map :id functions))
-        _ (verify! (map (:fns installed) owners) functions)
+        _ (verify! (map (partial expected-owner installed) functions) functions)
         members (query! :fn-slot owners)
         _ (verify! (mapcat (:members installed) owners) members)
         inputs (mapv rows/normalize (query! :input-binding owners))
@@ -113,9 +144,14 @@
 (defn check!
   "Prove exact browser source equality, including identities and literals."
   [installed graph]
-  (let [digests (contract/fingerprints graph)]
+  (let [digests (contract/fingerprints graph)
+        functions (index (:fns graph))]
     (doseq [[id digest] digests
             :when (not (contains? (:identity-target-ids graph) id))]
-      (when-not (= digest (get-in installed [:browser-inputs id :fingerprint]))
-        (reject!)))
+      (let [row (functions id)]
+        (when-not (if (contains? (:fns installed) id)
+                    (= digest (get-in installed [:browser-inputs id :fingerprint]))
+                    (and (inherited? installed row)
+                         (= digest (get (contract/fingerprints {:fns [row]}) id))))
+          (reject!))))
     graph))

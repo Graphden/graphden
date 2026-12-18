@@ -3,11 +3,14 @@
    template never grants source or write authority over installed definitions."
   (:require
     [graphden.editor.component-bundle :as bundle]
+    [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.composition.deps :as deps]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.source-contract :as contract]
+    [graphden.input.access :as access]
+    [graphden.input.storage :as inputs]
     [graphden.packages.rebase :as rebase]
     [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
@@ -68,6 +71,32 @@
   (mapcat (fn [[kind key]] (map #(assoc % :kind kind) (get source key)))
           [[:fn :fns] [:slot :slots] [:fn-slot :fn-slots]
            [:binding :bindings] [:binding-list-item :list-items]]))
+
+
+(defn inherit-input
+  "Only a single unmodified extension may reuse its authorized parent's input."
+  [records external]
+  (let [[row] records
+        parent (first (:parent-ids row))]
+    (if (and source/*installed-inputs* (= 1 (count records)) (= :fn (:kind row)))
+      (let [input (browser-input/inherited-input source/*installed-inputs* row)]
+        (when-not (and input (nil? (:input-type-fn-id row))
+                       (some #(and (= parent (:id %)) (= input (:input-type-fn-id %))) (:fns external)))
+          (refuse! :type-source-mismatch))
+        [(assoc row :input-type-fn-id input)])
+      records)))
+
+
+(defn with-creation
+  "Scope extension authority to the validated row and the current branch."
+  [storage phase row f]
+  (if-let [input (:input-type-fn-id row)]
+    (do
+      (when-not (browser-input/inherited? source/*installed-inputs* row)
+        (refuse! :type-source-mismatch))
+      (inputs/authorized-call storage {:operation :extend :phase phase :child (dissoc row :kind)}
+                              #(binding [access/*package-input-types* {(:id row) input}] (f))))
+    (f)))
 
 
 (defn prepare
@@ -138,7 +167,8 @@
                                         :classes (merge (:classes policy)
                                                         (select-keys (:classes derived) new-ids)))))]
           (doseq [row (filter #(= :fn (:kind %)) records)]
-            (writer/assert-creation-authorized! storage row (versioned/current-branch-id storage)))
+            (with-creation storage :check row
+              #(writer/assert-creation-authorized! storage (dissoc row :kind) (versioned/current-branch-id storage))))
           ;; Resolved absence hides tombstones. A replayed nonce must fail here.
           (let [base (versioned/unwrap storage)]
             (when (some (fn [[entity rows]]

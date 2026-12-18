@@ -64,6 +64,7 @@
                   (templates/parse parser-root (:id selected) (:record? selected) (:prior-id selected)))]
      (cohort/prepare storage home parsed
                      {:authorize! authorize! :policy policy :source-root resolution/defaults-id
+                      :normalize-records cohort/inherit-input
                       :validate-result! (fn [graph root-id] (config/configuration graph root-id))
                       :root-metadata selected :derive-policy? derive-policy?}))))
 
@@ -73,7 +74,7 @@
   [storage records]
   (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
           row (filter #(= entity (:kind %)) records)]
-    (when-not (sp/create-entity storage entity (dissoc row :kind))
+    (when-not (cohort/with-creation storage :write row #(sp/create-entity storage entity (dissoc row :kind)))
       (refuse! :write-refused)))
   (mapv :id (filter #(= :fn (:kind %)) records)))
 
@@ -154,7 +155,8 @@
                                                               (cond-> {:setup true :home (select-keys home [:id :name])}
                                                                 (::personal-home/created? (meta home))
                                                                 (assoc :changed-namespaces [(:id home)])))
-                                                            (prepare-in-transaction storage (:create input) policy))]
+                                                            (binding [source/*installed-inputs* (:stock-source ctx)]
+                                                              (prepare-in-transaction storage (:create input) policy)))]
                                                (when-not (= context-epoch (context/invalidation-epoch ctx))
                                                  (refuse! :policy-refresh-required))
                                                result))))))]

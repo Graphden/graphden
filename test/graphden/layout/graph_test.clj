@@ -971,13 +971,17 @@
                   (assoc :bindings [] :list-items [])
                   (assoc-in [:fns 2 :name] "root")
                   (assoc-in [:fns 2 :input-type-fn-id] (random-uuid))
-                  (assoc-in [:fns 3 :name] "handler"))
+                  (assoc-in [:fns 3 :name] "handler")
+                  (assoc-in [:fns 3 :input-type-fn-id] (random-uuid)))
         fields [{:label :next :kind "ref" :slot-id slot :ref-fn-id target}]
         build (fn []
                 (let [{:keys [graph]} (entities/root-input-view {:storage :fixture} graph root)]
                   (lc/build-elements-for-viewer (lg/ensure-synth-args graph) root {})))]
     (with-redefs [structured/direct-inputs (constantly fields)]
-      (is (some #(= (str target) (get-in % [:data :originalFnId])) (:nodes (build))))
+      (let [{:keys [nodes edges]} (build)]
+        (is (some #(= (str target) (get-in % [:data :originalFnId])) nodes))
+        (is (not-any? (comp :isUnset :data) edges))
+        (is (not-any? (comp :isPlaceholder :data) nodes)))
       (with-redefs [entities/impl-visible? (constantly false)]
         (is (empty? (:edges (build)))))
       (is (empty? (:bindings graph))))))

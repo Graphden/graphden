@@ -991,11 +991,18 @@
                   nodes)}))
 
 
-(defn- without-structured-root-placeholders
-  [{:keys [nodes edges] :as graph} root-id]
-  (let [source-id (str "fn-" root-id)
+(defn- without-structured-placeholders
+  "An absent slot binding says nothing about a structured field, including
+   on a child card. Preserve lambda annotations supplied by the caller."
+  [{:keys [nodes edges] :as graph} fn-map]
+  (let [structured (into #{}
+                         (keep (fn [{:keys [data]}]
+                                 (when-let [fid (some-> (:originalFnId data) parse-uuid)]
+                                   (when (get-in fn-map [fid :input-type-fn-id])
+                                     (:id data)))))
+                         nodes)
         obsolete (into #{} (keep (fn [{:keys [data]}]
-                                   (when (and (= source-id (:source data)) (:isUnset data) (not (:lambdaArg data)))
+                                   (when (and (contains? structured (:source data)) (:isUnset data) (not (:lambdaArg data)))
                                      (:target data))))
                        edges)]
     (if (seq obsolete)
@@ -1083,6 +1090,6 @@
                         (:captured-edge-migrations @state))
           graph (dedup-overlays final-nodes final-edges (:arg-map lookups))
           graph (if (get-in fn-map [root-fn-id :input-type-fn-id])
-                  (without-structured-root-placeholders graph root-fn-id)
+                  (without-structured-placeholders graph fn-map)
                   graph)]
       (group-sequence-edges graph lookups))))

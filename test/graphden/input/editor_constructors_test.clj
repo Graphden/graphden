@@ -9,7 +9,31 @@
     [graphden.input.access :as access]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
+
+
+(defn- signed-fields
+  [type-id]
+  (let [signatures (into {}
+                         (for [[label args] {:list {:items [:list :any]}
+                                             :zipmap {:keys '[:list k] :vals '[:list v]}
+                                             :merge {:maps '[:list [:union :null [:map a :any]]]}}
+                               :let [parent (ids/fn-id "core.collections" label)]]
+                           [parent {:args args
+                                    :physical-abi {:arguments (into {} (for [key (keys args)]
+                                                                         [key {:field-id (ids/slot-id parent key)
+                                                                               :type-id type-id}]))}}]))]
+    (constructors/native-list-fields (with-meta {} {::owned/native-signatures signatures}))))
+
+
+(def ^:private list-fields (signed-fields (ids/primitive-fn-id :sequence)))
+
+
+(deftest native-lists-require-the-boot-field-receipts
+  (is (= 4 (count list-fields)))
+  (is (empty? (signed-fields (random-uuid))))
+  (is (empty? (constructors/native-list-fields {}))))
 
 
 (defn- check-lists!
@@ -20,7 +44,7 @@
       (let [input (random-uuid)
             owner (assoc (owners fn-id) :namespace-id (random-uuid) :input-type-fn-id input)
             parent (first (:parent-ids owner))
-            installed {:fns {parent {:input-type-fn-id input}}
+            installed {:native-list-fields list-fields :fns {parent {:input-type-fn-id input}}
                        :slots {slot-id {:type-fn-id (ids/primitive-fn-id :sequence)}}
                        :members {input [{:slot-id slot-id}]}}
             [link & declarations] (constructors/materialize installed owner edge (reverse (items id)))
@@ -63,7 +87,7 @@
                                   (assoc-in [:members input-type-fn-id] fields)
                                   (update :slots (fnil into {}) (for [{:keys [slot-id]} fields]
                                                                   [slot-id {:type-fn-id (ids/primitive-fn-id :sequence)}])))))
-                          {} owners)
+                          {:native-list-fields list-fields} owners)
         physical (constructors/storage-rows installed owners (:binding groups) (:binding-list-item groups))
         rows (group-by :kind physical)
         select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))

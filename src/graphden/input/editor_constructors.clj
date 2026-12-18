@@ -2,12 +2,11 @@
   "Reversible storage of the ordered arguments of a prepared editor expression.
    Compiler projections are never accepted as database evidence."
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -17,22 +16,38 @@
                   {:type :browser-plan/unsupported :reason :type-source-mismatch})))
 
 
-(def ^:private list-fields
-  (delay
-    (let [module (edn/read-string (slurp (io/resource "packages/core/collections/fns.edn")))]
-      (into {}
-            (for [{:keys [name args]} (:fns module)
-                  [label spec] args
-                  :let [type (:type spec)]
-                  :when (and (vector? type) (= :list (first type)))
-                  :let [parent (ids/fn-id (:namespace module) name)]]
-              [(ids/slot-id parent label)
-               {:parent parent :type type :type-id (ids/primitive-fn-id :sequence)}])))))
+(def ^:private const-id (ids/fn-id "core.logic" :const))
+(def ^:private value-id (ids/slot-id const-id :value))
+
+
+(def ^:private parameters
+  (into {const-id #{value-id}}
+        (for [[name labels] {:zipmap [:keys :vals] :list [:items] :merge [:maps]}
+              :let [id (ids/fn-id "core.collections" name)]]
+          [id (set (map #(ids/slot-id id %) labels))])))
+
+
+(defn native-list-fields
+  "Derive constructor types from this boot's trusted native signatures.
+   The physical field receipt and installed ownership must agree separately."
+  [implementations]
+  (let [signatures (::owned/native-signatures (meta implementations))
+        sequence-id (ids/primitive-fn-id :sequence)]
+    (into {}
+          (for [[parent fields] (dissoc parameters const-id)
+                :let [{:keys [args physical-abi]} (get signatures parent)]
+                [label {:keys [field-id type-id]}] (:arguments physical-abi)
+                :let [type (get args label)]
+                :when (and (contains? fields field-id)
+                           (= field-id (ids/slot-id parent label))
+                           (= sequence-id type-id)
+                           (vector? type) (= :list (first type)) (= 2 (count type)))]
+            [field-id {:parent parent :type type :type-id type-id}]))))
 
 
 (defn- field!
   [installed owner field-id]
-  (let [field (get @list-fields field-id)
+  (let [field (get-in installed [:native-list-fields field-id])
         [parent] (:parent-ids owner)
         input (:input-type-fn-id owner)]
     (when-not (and field (uuid? input) (= [(:parent field)] (:parent-ids owner))
@@ -157,17 +172,6 @@
                                  (tagged :slot (map (comp slot-by-id :slot-id) links))
                                  (tagged :input-binding (arguments ref-fn-id))))))
             edges))))
-
-
-(def ^:private const-id (ids/fn-id "core.logic" :const))
-(def ^:private value-id (ids/slot-id const-id :value))
-
-
-(def ^:private parameters
-  (into {const-id #{value-id}}
-        (for [[name labels] {:zipmap [:keys :vals] :list [:items] :merge [:maps]}
-              :let [id (ids/fn-id "core.collections" name)]]
-          [id (set (map #(ids/slot-id id %) labels))])))
 
 
 (defn native?

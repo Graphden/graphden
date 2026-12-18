@@ -108,7 +108,8 @@
                       {:kind :binding-list-item :binding-id binding-id :position position
                        :id (ids/binding-list-item-id binding-id position) :value value})
                     (range) [:view false nil "text"])
-        installed {:fns {parent native input {:id input}} :slots {field {:type-fn-id sequence-id}}
+        installed {:native-list-fields {field {:parent parent :type [:list :any] :type-id sequence-id}}
+                   :fns {parent native input {:id input}} :slots {field {:type-fn-id sequence-id}}
                    :members {input [{:slot-id field}]}}
         records (into [(assoc child :kind :fn) edge] items)]
     (when-not (sp/read-entity storage :fn sequence-id) (sp/create-entity storage :fn {:id sequence-id :name "sequence"}))

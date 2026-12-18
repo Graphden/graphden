@@ -10,6 +10,8 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.crud.entities.list :as entities]
+    [graphden.crud.structured-input :as structured]
     [graphden.executor.test-setup :as setup]
     [graphden.layout.builder-helpers :as bh]
     [graphden.layout.core :as lc]
@@ -960,3 +962,22 @@
           (is (= (str (:id r)) (:fnId node)))
           (is (= (str (:id path)) (:slotId node)) "keyed by the rename-view slot"))
         (finally (sp/close storage))))))
+
+
+(deftest direct-input-wire-on-inherited-slot
+  (let [{:keys [chain slot entities]} (anonymous-chain 2)
+        [root target] chain
+        graph (-> entities
+                  (assoc :bindings [] :list-items [])
+                  (assoc-in [:fns 2 :name] "root")
+                  (assoc-in [:fns 2 :input-type-fn-id] (random-uuid))
+                  (assoc-in [:fns 3 :name] "handler"))
+        fields [{:label :next :kind "ref" :slot-id slot :ref-fn-id target}]
+        build (fn []
+                (let [{:keys [graph]} (entities/root-input-view {:storage :fixture} graph root)]
+                  (lc/build-elements-for-viewer (lg/ensure-synth-args graph) root {})))]
+    (with-redefs [structured/direct-inputs (constantly fields)]
+      (is (some #(= (str target) (get-in % [:data :originalFnId])) (:nodes (build))))
+      (with-redefs [entities/impl-visible? (constantly false)]
+        (is (empty? (:edges (build)))))
+      (is (empty? (:bindings graph))))))

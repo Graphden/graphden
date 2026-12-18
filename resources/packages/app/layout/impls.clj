@@ -31,6 +31,7 @@
     [graphden.executor.defbase :refer [defbase]]
     [graphden.layout.builder-helpers :as bh]
     [graphden.layout.core :as layout]
+    [graphden.layout.data :as data]
     [graphden.layout.graph :as lgraph]
     [graphden.layout.strip-facts :as strip-facts]))
 
@@ -91,7 +92,12 @@
    found`) when `:root-id` doesn't resolve; the graph's `:try` turns
    that into `{:ok false :error}`."
   [graph parsed]
-  (layout/build-elements-for-viewer graph (:root-id parsed) (:expansions parsed)))
+  (cr/record-effect! :db)
+  (let [root (:root-id parsed)
+        view (:graph (entity-list/root-input-view ctx graph root))]
+    (layout/build-elements-for-viewer
+      (if (identical? view graph) graph (data/resynth-args view))
+      root (:expansions parsed))))
 
 
 (defbase _layout-place-apply

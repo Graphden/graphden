@@ -173,6 +173,21 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     assert.equal(await projected.isVisible(), false);
     console.log('PASS authorized graph card renders read-only residual input and fences stale disclosures');
     await page.evaluate(() => {
+      fixture.structuredInput = {status: 'unavailable', 'direct-inputs': [
+        {label: 'handler', kind: 'ref', 'bind-path': ['handler']}, {label: 'port', kind: 'value'},
+      ]};
+      appendStructuredInputStrip(document.getElementById('canvas'), 'structured');
+    });
+    const directName = 'Direct inputs (read-only)';
+    await page.getByRole('button', {name: directName}).press('Enter');
+    const directPanel = page.getByRole('group', {name: directName});
+    assert.deepEqual(await directPanel.locator('.type-inline-label').allTextContents(), ['handler', 'port']);
+    assert.match(await directPanel.innerText(), /Function reference/);
+    assert.match(await directPanel.innerText(), /Bound value/);
+    assert.equal(await directPanel.getByRole('button').count(), 0);
+    await page.keyboard.press('Escape');
+    console.log('PASS direct inputs remain readable without offering edits on an unavailable contract');
+    await page.evaluate(() => {
       const bound = (name, value, type = 'text') => ({
         path: ['profile', name], type, 'binding-id': name, 'version-id': 'v1', 'edit-value': value,
       });

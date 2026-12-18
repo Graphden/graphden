@@ -75,22 +75,27 @@ function appendStructuredInputStrip(overlay, fnId) {
   const strip = document.createElement('div');
   strip.className = 'structured-input-strip';
   overlay.appendChild(strip);
+  const direct = input.status === 'unavailable' && input['direct-inputs']?.length;
   const hasOccupied = !!input.occupied?.length;
-  if (input.status !== 'available' || (!input.fields?.length && !hasOccupied)) {
+  if (!direct && (input.status !== 'available' || (!input.fields?.length && !hasOccupied))) {
     strip.textContent = input.status === 'available' ? 'No visible input fields' : 'Input fields unavailable';
     return;
   }
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'arg-type-chip arg-type-chip-readonly';
-  const groupName = hasOccupied ? 'Structured inputs' : 'Remaining inputs';
+  const groupName = direct ? 'Direct inputs (read-only)' : hasOccupied ? 'Structured inputs' : 'Remaining inputs';
   button.textContent = groupName;
   strip.appendChild(button);
   const isCurrent = () => window.gdStructuredInputFor?.(fnId) === input;
   attachInlineExpand(button, null, fnId + '/structured-input', {
-    inputDescriptor: input,
+    inputDescriptor: direct ? {
+      fields: input['direct-inputs'].map(({label, kind}) => ({
+        name: label, type: kind === 'ref' ? 'Function reference' : 'Bound value',
+      })),
+    } : input,
     inputGroupName: groupName,
-    structuredBind: {fnId, isCurrent},
+    structuredBind: direct ? null : {fnId, isCurrent},
     isCurrent,
   });
 }

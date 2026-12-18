@@ -394,7 +394,7 @@ The argument type popover reads names and field types from the resolved record s
 :CUSTOM_ID: editor/appendStructuredInputStrip
 :FILE: resources/packages/app/editor/editor-overlay-strips.js
 :LINE: 72
-:MINS: 1.9
+:MINS: 2.2
 :END:
 
 The current root card opens the server's remaining input projection in the existing type popover. A captured projection is usable only while its root is current. Nested reference inputs have their own group. A writable declaration supplies named paths for free fields and checked path and version facts for its occupied fields.

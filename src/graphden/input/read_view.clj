@@ -268,6 +268,13 @@
   (collect* storage roots authorize! nil))
 
 
+(defn collect-declaration
+  "Bounded snapshot for showing declared field labels and direct wires only.
+   Detached reference bodies make this unsuitable for execution or edits."
+  [storage root authorize!]
+  (collect* storage [root] authorize! (constantly true)))
+
+
 (defn owner-bindings
   "Read one checked owner's V2 rows without opening its reference targets."
   [storage owner authorize!]

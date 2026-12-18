@@ -769,16 +769,38 @@
     (apply-view-impl-filter {:fns @roled-fns :namespaces @namespaces})))
 
 
+(defn root-input-view
+  "Add direct wires for a visible root to a request-local graph. Both
+   endpoints must belong to the viewer slice. Keep traversal separate
+   from the read-only labels and from editable slot bindings."
+  [ctx graph root-id]
+  (let [root (some #(when (= root-id (:id %)) %) (:fns graph))]
+    (if (and (:input-type-fn-id root) (impl-visible? root))
+      (let [fields (structured-input/direct-inputs (request/require-storage ctx) root-id)
+            targets (into #{} (keep :ref-fn-id) fields)
+            visible (when (seq targets) (into #{} (comp (map :id) (filter targets)) (:fns graph)))
+            fields (filterv #(or (nil? (:ref-fn-id %)) (contains? visible (:ref-fn-id %))) fields)
+            links (for [{:keys [slot-id ref-fn-id]} fields :when ref-fn-id]
+                    {:fn-id root-id :slot-id slot-id :ref-fn-id ref-fn-id ::traversal true})]
+        {:graph (cond-> graph (seq links) (update :bindings into links))
+         :labels (mapv #(select-keys % [:label :kind]) fields)})
+      {:graph graph})))
+
+
 (defn graph-subtree
-  "The fn-view slice reachable from `root-id` — empty rows for a nil or
-   unknown root."
+  "The fn-view slice reachable from root-id, empty for an unknown root."
   [ctx root-id]
-  (let [subtree (list-scope-subtree (env ctx) root-id)
+  (let [e (env ctx)
+        {:keys [graph labels]} (root-input-view ctx (:base e) root-id)
+        subtree (cond-> (list-scope-subtree (assoc e :base graph) root-id)
+                  (not (identical? graph (:base e))) (update :bindings #(filterv (complement ::traversal) %)))
         root (some #(when (= root-id (:id %)) %) (:fns subtree))]
     (if-let [input (when (:input-type-fn-id root)
                      (structured-input/read-input (:storage ctx) root-id true ctx))]
-      (update subtree :fns (fn [fns]
-                             (mapv #(cond-> % (= root-id (:id %)) (assoc :structured-input input)) fns)))
+      (let [view (cond-> input
+                   (and (= :unavailable (:status input)) (seq labels)) (assoc :direct-inputs labels))]
+        (update subtree :fns (fn [fns]
+                               (mapv #(cond-> % (= root-id (:id %)) (assoc :structured-input view)) fns))))
       subtree)))
 
 

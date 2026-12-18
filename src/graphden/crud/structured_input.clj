@@ -294,6 +294,40 @@
       {:branch-id branch-id :graph-hash graph-hash :slots slots})))
 
 
+(defn- direct-fields
+  [ctx root]
+  (let [contract (descriptor/resolve-contract ctx root)
+        owned (filter #(= root (:fn-id %)) (vals (:bindings ctx)))
+        by-address (rows/state owned)]
+    (when-not (concealed-container? (:type contract))
+      (into []
+            (keep (fn [{:keys [id name type]}]
+                    (let [binding-id (:binding-id (get by-address [[root []] [id]]))
+                          row (own-command-row root (get-in ctx [:bindings binding-id]))]
+                      (when (and row name type (not (concealed-type? type)))
+                        (cond-> {:slot-id id :label name :kind (:expression-kind row)}
+                          (:ref-fn-id row) (assoc :ref-fn-id (:ref-fn-id row)))))))
+            (:fields contract)))))
+
+
+(defn direct-inputs
+  "Show direct wires without opening the whole application. Never project
+   literal values, command identities, scoped inputs or edit authority."
+  [storage root]
+  (try
+    (source/with-snapshot
+      storage
+      (fn [snapshot authorize!]
+        (let [ctx (read-view/collect-declaration snapshot root authorize!)]
+          (context/call-with-types ctx #(direct-fields ctx root)))))
+    (catch clojure.lang.ExceptionInfo error
+      (case (:type (ex-data error))
+        (:authz/forbidden :input/unresolved-contract :input/invalid-binding :input/invalid-row
+                          :types/nominal-reference :types/check-failed :browser-plan/unsupported
+                          :storage-error/candidate-limit :storage-error/bounded-query-unsupported) []
+        (throw error)))))
+
+
 (defn read-input
   "Recheck the visible root in the same snapshot as its source permissions
    and v2 closure. Set `editor?` false for a read-only consumer."

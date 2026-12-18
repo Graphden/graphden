@@ -1,9 +1,11 @@
 (ns graphden.crud.structured-input-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.crud.entities.list :as entities]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
-    [graphden.input.context :as context]))
+    [graphden.input.context :as context]
+    [graphden.input.descriptor :as descriptor]))
 
 
 (deftest occupied-projection-concealment-test
@@ -96,3 +98,34 @@
       (is (= :available (:status view)))
       (is (= [:request] (get-in view [:fields 0 :bind-path]))))
     (is (= :unavailable (:status (structured/project-analysis (assoc compiled :status :rejected) true))))))
+
+
+(deftest direct-input-view-test
+  (let [[root target hidden slot secret port] (repeatedly 6 random-uuid)
+        field (fn [id label type] {:id id :name label :type type})
+        contract {:type {:handler :any :secret [:secret :text] :port :integer}
+                  :fields [(field slot :handler :any) (field secret :secret [:secret :text]) (field port :port :integer)]}
+        wire (fn [path id]
+               {:id (random-uuid) :fn-id root :scope-path [] :target-path path
+                :expression-kind "ref" :ref-fn-id id})
+        bindings [(wire [slot] target) (wire [secret] hidden) (wire [port (random-uuid)] hidden)
+                  (assoc (wire [slot] hidden) :scope-path [(random-uuid)])]
+        project (fn [rows]
+                  (let [ctx (context/build-context {:bindings (into {} (map (juxt :id identity)) rows)})]
+                    (with-redefs [descriptor/resolve-contract (constantly contract)]
+                      (context/call-with-types ctx #(#'structured/direct-fields ctx root)))))
+        fields (project (conj (subvec bindings 0 2)
+                              {:id (random-uuid) :fn-id root :scope-path [] :target-path [port]
+                               :expression-kind "value" :value-present true :value 8080}))
+        graph {:fns [{:id root :input-type-fn-id (random-uuid)} {:id target}] :bindings []}
+        view #(entities/root-input-view {:storage :fixture} % root)]
+    (is (= [{:label :handler :slot-id slot :kind "ref" :ref-fn-id target}] (project bindings)))
+    (is (= {:label :port :slot-id port :kind "value"} (second fields)))
+    (with-redefs [structured/direct-inputs (constantly fields)]
+      (is (= [{:label :handler :kind "ref"} {:label :port :kind "value"}] (:labels (view graph))))
+      (is (= [target] (mapv :ref-fn-id (:bindings (:graph (view graph))))))
+      (is (= [{:label :port :kind "value"}] (:labels (view (update graph :fns pop)))))
+      (is (empty? (:bindings graph))))
+    (with-redefs [entities/impl-visible? (constantly false)
+                  structured/direct-inputs (fn [& _] (throw (AssertionError. "concealed source read")))]
+      (is (= {:graph graph} (view graph))))))

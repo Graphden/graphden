@@ -211,6 +211,7 @@
    :return-type :_parse-layout-request-shape}
 
   {:name :_layout-build-apply
+   :effects #{:db}
    :description "Single library call — build graph `{:nodes :edges}` from the graph snapshot + parsed request. Throws ExceptionInfo on `:execution-error/not-found`."
    :args {:graph {:type :_graph-snapshot-shape}
           :parsed {:type :_parse-layout-request-shape}}

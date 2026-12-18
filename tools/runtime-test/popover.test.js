@@ -81,6 +81,21 @@ test('a popover with room below is placed below, aligned to the anchor', () => {
 });
 
 
+test('keyboard menus stay visible when the trigger has scrolled out of view', () => {
+  const { ctx, document } = makeCtx({ w: 1024, h: 768 });
+  const viewport = { offsetTop: 40, width: 1024, height: 600 };
+  for (const constrainHeight of [false, true]) {
+    const el = sized(document, 320, 351);
+    const opts = { viewport, constrainHeight };
+    ctx.anchorBelowClamped(el, anchoredAt(document, { left: 20, top: -337, bottom: -315 }), opts);
+    assert(px(el.style.top) === 48, 'menu starts inside the visible top edge');
+    ctx.anchorBelowClamped(el, anchoredAt(document, { left: 20, top: 991, bottom: 1013 }), opts);
+    assert(px(el.style.top) === 281, 'menu ends inside the visible bottom edge');
+    if (constrainHeight) assert(px(el.style.maxHeight) === 584, 'height fits the viewport');
+  }
+});
+
+
 test('no room below → it flips above the anchor', () => {
   const { ctx, document } = makeCtx({ w: 1000, h: 400 });
   const el = sized(document, 280, 120);

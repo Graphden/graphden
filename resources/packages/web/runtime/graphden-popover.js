@@ -24,7 +24,7 @@ function gdEscapeHtml(s) {
 }
 
 // Place `el` below `anchorEl`, flipping above when there is no room and
-// clamping horizontally into the viewport. `el` must already be in the DOM; it
+// clamping into the viewport. `el` must already be in the DOM; it
 // is rendered off-screen first so offsetWidth/Height can be measured before the
 // final placement is written. `constrainHeight` keeps the body outside the
 // trigger and scrolls it in the larger vertical gap; `scale` budgets CSS zoom.
@@ -49,21 +49,24 @@ function anchorBelowClamped(el, anchorEl, opts) {
   let h = (el.offsetHeight || opts?.fallbackH || 120) * scale;
   const r = anchorEl.getBoundingClientRect();
   let left = r.left;
-  let top = r.bottom + margin;
+  // Keyboard activation can target a control in a scrolled sidebar.
+  const anchorBottom = Math.max(viewportTop, r.bottom);
+  const anchorTop = Math.min(viewportBottom, r.top);
+  let top = anchorBottom + margin;
   if (opts?.constrainHeight) {
     // Keep a hover-open surface outside its trigger even when neither side
     // has room for the full body. Border-box includes the popup's chrome.
-    const below = Math.max(0, viewportBottom - r.bottom - 2 * margin);
-    const above = Math.max(0, r.top - viewportTop - 2 * margin);
+    const below = Math.max(0, viewportBottom - anchorBottom - 2 * margin);
+    const above = Math.max(0, anchorTop - viewportTop - 2 * margin);
     const useBelow = below >= h || below >= above;
     const available = useBelow ? below : above;
     el.style.boxSizing = 'border-box';
     el.style.maxHeight = available / scale + 'px';
     el.style.overflowY = 'auto';
     h = Math.min(h, available);
-    top = useBelow ? r.bottom + margin : r.top - h - margin;
+    top = useBelow ? anchorBottom + margin : anchorTop - h - margin;
   } else if (top + h + margin > viewportBottom) {
-    top = Math.max(viewportTop + margin, r.top - h - margin);
+    top = Math.max(viewportTop + margin, anchorTop - h - margin);
   }
   if (left + w + margin > viewportRight) {
     left = Math.max(viewportLeft + margin, viewportRight - w - margin);

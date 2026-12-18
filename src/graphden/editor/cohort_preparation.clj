@@ -12,6 +12,7 @@
     [graphden.input.access :as access]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
+    [graphden.input.editor-types :as editor-types]
     [graphden.input.storage :as inputs]
     [graphden.packages.rebase :as rebase]
     [graphden.storage.expected-source :as expected-source]
@@ -92,15 +93,19 @@
 
 (defn- declared-rows
   [installed groups addresses]
-  (let [owners (into {} (map (juxt :id identity)) (:fn groups))
+  (let [[groups type-rows] (editor-types/split installed groups)
+        owners (into {} (map (juxt :id identity)) (:fn groups))
         {lists true other false} (group-by #(true? (:list-append %)) (:binding groups))
         items (group-by :binding-id (:binding-list-item groups))
+        anchors (constructors/anchors groups)
+        addresses (assoc addresses ::projections/positional anchors)
+        installed (assoc installed ::constructors/parents owners ::constructors/positional anchors)
         sources (into {} (map (juxt :id :source-slot-id)) (:slot groups))
         fields (set (map (juxt :fn-id (comp sources :slot-id)) (:fn-slot groups)))]
     (when-not (and (every? (set (map :id lists)) (keys items))
                    (not-any? #(or (fields [(:fn-id %) (:slot-id %)]) (get-in addresses [(:fn-id %) (:slot-id %)])) lists))
       (refuse! :type-source-mismatch))
-    (into (projections/storage-rows (-> groups (dissoc :binding-list-item) (assoc :binding other)) addresses)
+    (into (into type-rows (projections/storage-rows (-> groups (dissoc :binding-list-item) (assoc :binding other)) addresses))
           (mapcat #(constructors/materialize installed (owners (:fn-id %)) % (items (:id %))))
           lists)))
 

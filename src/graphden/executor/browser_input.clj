@@ -6,6 +6,7 @@
     [graphden.executor.source-contract :as contract]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
+    [graphden.input.editor-types :as editor-types]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.owned :as owned]
@@ -119,7 +120,7 @@
 (defn- expected-owner
   [installed row]
   (or (get-in installed [:fns (:id row)])
-      (when (inherited? installed row) row)
+      (when (or (inherited? installed row) (editor-types/declaration? installed row)) row)
       (reject!)))
 
 
@@ -144,12 +145,23 @@
         _ (doseq [row external] (when (some? (authorize! row)) (reject!)))
         sources (merge (select-keys (:fns installed) parents) (index external))
         {lists true other false} (group-by #(= (:ref-fn-id %) (ids/uuid-v5 (:id %) "list-builder")) inputs)
-        addresses (projections/public-addresses installed sources local)
-        projection (projections/collect local other authorize! read! query! addresses)
-        pairs (constructors/collect installed local lists authorize! read! query!)]
+        {scoped true plain false} (group-by #(boolean (seq (:scope-path %))) other)
+        by-list (group-by (comp first :scope-path) scoped)
+        anchors (set (mapcat :projection-path scoped))
+        _ (when-not (every? (set (map :id lists)) (keys by-list)) (reject!))
+        addresses (assoc (projections/public-addresses installed sources local) ::projections/positional anchors)
+        projection (projections/collect local plain authorize! read! query! addresses)
+        parents (into local (for [row external :when (declared? installed row)] [(:id row) row]))
+        installed (assoc installed ::constructors/parents parents ::constructors/positional anchors
+                         ::constructors/fields (index (:slots projection)) ::constructors/scoped by-list)
+        pairs (constructors/collect installed local lists authorize! read! query!)
+        items (vec (mapcat second pairs))]
+    (when-not (= anchors (constructors/anchors {:binding (map first pairs) :binding-list-item items
+                                                :slot (:slots projection) :fn-slot (:fn-slots projection)}))
+      (reject!))
     (-> projection
         (update :bindings into (map first pairs))
-        (assoc :list-items (vec (mapcat second pairs))))))
+        (assoc :list-items items))))
 
 
 (defn collect
@@ -159,7 +171,11 @@
   (let [owners (set (map :id functions))
         _ (verify! (map (partial expected-owner installed) functions) functions)
         members (query! :fn-slot owners)
-        _ (verify! (mapcat (:members installed) owners) members)
+        types (into {} (for [row functions :when (editor-types/declaration? installed row)] [(:id row) row]))
+        {links true pinned false} (group-by #(contains? types (:fn-id %)) members)
+        _ (verify! (mapcat (:members installed) owners) pinned)
+        fields (when (seq links) (read! :slot (set (map :slot-id links))))
+        _ (editor-types/verify! types links fields)
         local (into {} (for [row functions :when (declared? installed row)] [(:id row) row]))
         personal (into {} (for [row functions
                                 :when (and (not (local (:id row))) (not (contains? (:fns installed) (:id row)))
@@ -168,7 +184,8 @@
         all (mapv rows/normalize (query! :input-binding owners))
         {projected true external false} (group-by #(contains? local (:fn-id %)) all)
         projection (when (seq local) (local-projection installed local projected authorize! read! query!))
-        fingerprints (when projection (contract/fingerprints (assoc projection :fns (vals local))))
+        fingerprints (merge (when projection (contract/fingerprints (assoc projection :fns (vals local))))
+                            (when (seq types) (contract/fingerprints {:fns (vals types) :fn-slots links :slots fields})))
         {custom true inputs false} (group-by #(contains? personal (:fn-id %)) external)
         [operations arguments] (when (seq personal) (applications installed personal custom authorize! read! query!))
         _ (verify! (mapcat (:bindings installed) owners) inputs)
@@ -199,10 +216,10 @@
     (cond-> [(into (vec members) (:fn-slots projection))
              (into (mapv #(dissoc % ::builder) edges) (concat operations (:bindings projection)))
              (into (vec items) (concat arguments (:list-items projection)))]
-      projection (conj (mapv (fn [row]
-                               (if-let [digest (fingerprints (:id row))]
-                                 (vary-meta row assoc proof-key digest)
-                                 row)) functions)))))
+      fingerprints (conj (mapv (fn [row]
+                                 (if-let [digest (fingerprints (:id row))]
+                                   (vary-meta row assoc proof-key digest)
+                                   row)) functions)))))
 
 
 (defn check!
@@ -217,13 +234,15 @@
       (let [row (functions id)]
         (when-not (if (contains? (:fns installed) id)
                     (= digest (get-in installed [:browser-inputs id :fingerprint]))
-                    (and (inherited? installed row)
-                         (cond
-                           (declared? installed row) (= digest (proofs id))
-                           (constructors/native? installed row)
-                           (and (seq (operations id))
-                                (every? #(= digest (get (meta %) proof-key)) (operations id)))
-                           :else (= digest (get (contract/fingerprints {:fns [row]}) id)))))
+                    (if (editor-types/declaration? installed row)
+                      (= digest (proofs id))
+                      (and (inherited? installed row)
+                           (cond
+                             (declared? installed row) (= digest (proofs id))
+                             (constructors/native? installed row)
+                             (and (seq (operations id))
+                                  (every? #(= digest (get (meta %) proof-key)) (operations id)))
+                             :else (= digest (get (contract/fingerprints {:fns [row]}) id))))))
           (reject!))))
     graph))
 

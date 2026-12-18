@@ -18,7 +18,9 @@
     [graphden.executor.browser-source :as source]
     [graphden.executor.context :as context]
     [graphden.executor.source-contract :as contract]
+    [graphden.input.editor-captures :as captures]
     [graphden.input.editor-projections :as projections]
+    [graphden.input.editor-types :as editor-types]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as sync]
     [graphden.storage.expected-source :as expected-source]
@@ -130,12 +132,12 @@
 (defn- declare-records
   [records external]
   (if-let [installed source/*installed-inputs*]
-    (let [declared (projections/declare-inputs records)
+    (let [declared (projections/declare-inputs records (partial editor-types/declaration? installed))
           parents (into {} (map (juxt :id identity)) (:fns external))
           owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) declared))]
-      (when-not (every? #(browser-input/inherited? installed %) (vals owners))
+      (when-not (every? #(or (editor-types/declaration? installed %) (browser-input/inherited? installed %)) (vals owners))
         (refuse! :type-source-mismatch 422))
-      (vary-meta declared assoc ::cohort/addresses (projections/public-addresses installed parents owners)))
+      (vary-meta (captures/resolve-receivers installed owners declared) assoc ::cohort/addresses (projections/public-addresses installed parents owners)))
     records))
 
 
@@ -250,12 +252,19 @@
     ;; Decorated batch CRUD retains each row's ACL/branch checks, projected
     ;; quota and uniqueness guards while avoiding a round trip per record.
     (if source/*installed-inputs*
-      (let [expected (or (expected-source/canonical-graph storage (bundle/graph records))
-                         (refuse! :expected-source-unavailable 422))
-            ids (set (preparation/create-records! storage records))
-            actual (source/capture-nodes storage ids (tenancy/browser-source-policy storage))]
-        (when-not (contract/matches? expected actual ids)
-          (refuse! :write-source-mismatch 422)))
+      (let [graph (bundle/graph records)
+            stored (or (expected-source/canonical-graph storage graph)
+                       (refuse! :expected-source-unavailable 422))
+            ;; The V2 codec retains exact literal keys. The old binding columns
+            ;; would coerce string keys to keywords before comparison.
+            expected (merge stored (select-keys graph [:bindings :list-items]))
+            ids (preparation/create-records! storage records)
+            authorize! (tenancy/browser-source-policy storage)]
+        ;; A whole UI contains more owners than a single browser closure.
+        ;; Verify the fixed manifest in bounded reads inside the writer.
+        (doseq [batch (partition-all chunk-size ids)]
+          (when-not (contract/matches? expected (source/capture-nodes storage batch authorize!) (set batch))
+            (refuse! :write-source-mismatch 422))))
       (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
               chunk (partition-all chunk-size (get by-entity entity))]
         (let [expected (mapv :id chunk)

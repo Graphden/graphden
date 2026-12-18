@@ -3,6 +3,7 @@
    Compiler projections are never accepted as database evidence."
   (:require
     [graphden.input.list-builder :as builder]
+    [graphden.input.list-positions :as positions]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
@@ -66,10 +67,15 @@
 (defn- field!
   [installed owner field-id]
   (let [field (get-in installed [:native-list-fields field-id])
-        [parent] (:parent-ids owner)
+        [direct] (:parent-ids owner)
+        parent (:parent field)
         input (get-in installed [:fns parent :input-type-fn-id])
-        declared? (= (:input-type-fn-id owner) (migration/derived-id :input-type (:id owner)))]
-    (when-not (and field (uuid? input) (= [(:parent field)] (:parent-ids owner))
+        declared? (= (:input-type-fn-id owner) (migration/derived-id :input-type (:id owner)))
+        wrapper (or (get-in installed [:fns direct]) (get-in installed [::parents direct]))]
+    (when-not (and field (uuid? input) (= [direct] (:parent-ids owner))
+                   (or (= direct parent)
+                       (and declared? (= direct (:id wrapper)) (= [parent] (:parent-ids wrapper))
+                            (= parent (ids/fn-id "core.collections" :zipmap))))
                    (or (and (parameters parent) (= (:input-type-fn-id owner) input))
                        (and declared? (not (contains? (:fns installed) (:id owner)))
                             (not (contains? (:fns installed) (:input-type-fn-id owner)))))
@@ -89,17 +95,36 @@
     (:org-id owner) (assoc :org-id (:org-id owner))))
 
 
+(defn anchors
+  "Validate every positional marker against its own public field and membership."
+  [groups]
+  (let [bindings (into {} (map (juxt :id :fn-id)) (:binding groups))
+        owners (into #{} (keep #(when (positions/marker? (:value %)) (bindings (:binding-id %))))
+                     (:binding-list-item groups))]
+    (into #{} (mapcat #(map :id (vals (positions/inputs % groups {})))) owners)))
+
+
+(defn- position-key
+  [installed owner {:keys [value literal] :as item}]
+  (if (and (not literal) (positions/marker? value))
+    (let [label (:as value)
+          id (ids/slot-id (:id owner) label)]
+      (when-not (contains? (::positional installed) id) (reject!))
+      (assoc item :read-key [id label]))
+    item))
+
+
 (defn materialize
   "Emit the edge, generated constructor, input descriptor and operand rows.
    The inherited field is independently pinned by the installed declaration."
   [installed owner {:keys [id fn-id slot-id] :as edge} items]
   (let [field (field! installed owner slot-id)
-        fragment (builder/resolved-fragment edge (sort-by :position items))]
+        fragment (builder/resolved-fragment edge (map (partial position-key installed owner) (sort-by :position items)))]
     (when-not (and (uuid? (:namespace-id owner)) (= fn-id (:id owner))
                    (= id (ids/binding-id fn-id slot-id))
                    (= :append-only (:tail fragment))
                    (every? (fn [{:keys [position kind] item-id :id}]
-                             (and (#{:value :ref} kind)
+                             (and (#{:value :ref :projection} kind)
                                   (= item-id (ids/binding-list-item-id id position))))
                            (:items fragment)))
       (reject!))
@@ -123,12 +148,18 @@
 
 
 (defn- operand
-  [binding position row]
+  [installed binding position row]
   (let [item {:id (ids/binding-list-item-id binding position)
               :kind :binding-list-item :binding-id binding :position position}]
     (case (:expression-kind row)
       "value" (assoc item :value (:value row))
       "ref" (assoc item :ref-fn-id (:ref-fn-id row))
+      "projection" (let [[field] (:projection-path row)
+                         {:keys [name type-fn-id]} (get-in installed [::fields field])
+                         type (get (into {} (map (fn [[k v]] [v k])) (ids/primitive-fn-ids)) type-fn-id)]
+                     (when-not (and (string? name) type) (reject!))
+                     (assoc item :value (merge (cond-> {:as (keyword name)} (not= type :any) (assoc :type type))
+                                               (positions/occurrence-policy (comparable row)))))
       (reject!))))
 
 
@@ -139,11 +170,10 @@
   (let [binding (:id edge)
         edge (rows/normalize edge)
         field (first (:target-path edge))
-        target (:ref-fn-id edge)
-        operands (filter #(and (= :input-binding (:kind %)) (= target (:fn-id %))) declarations)
+        operands (filter #(= :input-binding (:kind %)) declarations)
         by-id (into {} (map (juxt :id identity)) operands)
         items (mapv (fn [position]
-                      (operand binding position (by-id (ids/binding-list-item-id binding position))))
+                      (operand installed binding position (by-id (ids/binding-list-item-id binding position))))
                     (range (count operands)))
         operation {:kind :binding :id binding :fn-id (:id owner) :slot-id field
                    :list-append true :value-present false}]
@@ -194,7 +224,8 @@
                          (concat (tagged :fn [(by-id ref-fn-id) (by-id descriptor)])
                                  (tagged :fn-slot links)
                                  (tagged :slot (map (comp slot-by-id :slot-id) links))
-                                 (tagged :input-binding (arguments ref-fn-id))))))
+                                 (tagged :input-binding (arguments ref-fn-id))
+                                 (tagged :input-binding (get-in installed [::scoped (:id edge)]))))))
             edges))))
 
 

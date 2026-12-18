@@ -5,9 +5,12 @@
     [graphden.crud.entities.function-batch-budget :as budget]
     [graphden.crud.entities.invalidation :as invalidation]
     [graphden.crud.type-check :as type-check]
+    [graphden.executor.browser-input :as browser-input]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.storage.protocol.core :as sp]
-    [graphden.storage.tx :as tx]))
+    [graphden.storage.tx :as tx]
+    [graphden.tenancy.context :as tenancy]))
 
 
 (deftest transaction-local-delete-requires-live-writer-test
@@ -85,3 +88,26 @@
     (is (= ids (invalidation/affected-fn-ids nil :fn {:ids ids})))
     (is (= #{} (invalidation/affected-fn-ids nil :fn {:ids []})))
     (is (nil? (invalidation/affected-fn-ids nil :fn {})))))
+
+
+(deftest full-component-cleanup-authorizes-each-generated-owner-in-bounded-reads
+  (let [home (random-uuid)
+        rows (into {} (repeatedly 2594 #(let [id (random-uuid)]
+                                          [id {:id id :namespace-id home :input-type-fn-id (random-uuid)}])))
+        calls (atom [])
+        policy (constantly nil)
+        installed {:branch (random-uuid)}]
+    (with-redefs [tenancy/browser-source-policy (constantly policy)
+                  source/capture-nodes (fn [_ ids authorize!]
+                                         (is (identical? policy authorize!))
+                                         (swap! calls conj (vec ids))
+                                         {:fns (mapv rows ids)})
+                  browser-input/generated-owners (fn [catalog graph]
+                                                   (is (identical? installed catalog))
+                                                   (into {} (map (juxt :input-type-fn-id :namespace-id)) (:fns graph)))]
+      (binding [source/*installed-inputs* installed]
+        (with-redefs-fn {#'batch/validate-identities! (fn [_ expected] (into {} (map (juxt :id identity)) expected))}
+          #(let [all (#'batch/include-implementations {} rows)]
+             (is (= (* 2 (count rows)) (count all)))
+             (is (= (set (keys rows)) (set (mapcat identity @calls))))
+             (is (every? (fn [ids] (<= (count ids) 512)) @calls))))))))

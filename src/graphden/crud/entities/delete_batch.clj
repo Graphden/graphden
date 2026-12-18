@@ -107,9 +107,11 @@
   [storage rows]
   (if-let [installed source/*installed-inputs*]
     (let [owners (keep #(when (:input-type-fn-id %) (:id %)) (vals rows))
-          graph (when (seq owners)
-                  (source/capture-nodes storage owners (tenancy/browser-source-policy storage)))
-          generated (when graph (browser-input/generated-owners installed graph))]
+          authorize! (when (seq owners) (tenancy/browser-source-policy storage))
+          generated (into {}
+                          (mapcat #(browser-input/generated-owners installed
+                                                                   (source/capture-nodes storage % authorize!)))
+                          (partition-all (min 512 sp/*max-batch-size*) owners))]
       (if (seq generated)
         (let [expected (mapv (fn [[id home]] {:id id :namespace-id home :name nil}) generated)
               helpers (validate-identities! storage expected)]
@@ -200,7 +202,8 @@
         (let [storage (request/require-storage ctx)
               _ (tx/assert-owns-commit! storage)
               {:keys [rows result]}
-              (writer/with-write [storage :graph]
-                                 (resolution/call-with-fresh-memos #(delete-locked! storage receipts)))]
+              (binding [source/*installed-inputs* (source/installed-catalog ctx)]
+                (writer/with-write [storage :graph]
+                                   (resolution/call-with-fresh-memos #(delete-locked! storage receipts))))]
           (publish! ctx storage rows)
           result)))))

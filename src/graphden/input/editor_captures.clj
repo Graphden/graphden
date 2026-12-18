@@ -1,0 +1,88 @@
+(ns graphden.input.editor-captures
+  "Addresses shared by composed editor calls. A captured field is declared
+   once and linked from the input type of each caller that supplies it."
+  (:require
+    [graphden.packages.records.ids :as ids]))
+
+
+(defn- reject!
+  []
+  (throw (ex-info "Invalid editor input capture"
+                  {:type :browser-plan/unsupported :reason :type-source-mismatch})))
+
+
+(defn- native-field
+  [installed parent field]
+  (let [owner (get-in installed [:fns parent])]
+    (when (and owner (empty? (:parent-ids owner))
+               (some #(= field (:slot-id %)) (get-in installed [:members (:input-type-fn-id owner)])))
+      (get-in installed [:slots field]))))
+
+
+(defn resolve-receivers
+  "A reference can be compiled with the callee's occupied field as its
+   argument key. Rebind only when both native declarations prove the exact
+   parser identities and the callee itself supplies the borrowed argument."
+  [installed owners records]
+  (let [bound (into #{} (for [r records :when (= :binding (:kind r))] [(:fn-id r) (:slot-id r)]))]
+    (mapv
+      (fn [{:keys [kind fn-id slot-id ref-fn-id] :as edge}]
+        (if (and (= :binding kind) ref-fn-id (bound [ref-fn-id slot-id]))
+          (let [[parent :as parents] (:parent-ids (owners fn-id))
+                [callee :as targets] (:parent-ids (owners ref-fn-id))
+                field (native-field installed callee slot-id)
+                label (some-> (:name field) keyword)
+                target (when (and label parent) (ids/slot-id parent label))]
+            (if (and target (not= slot-id target) (= parents [parent]) (= targets [callee])
+                     (= slot-id (ids/slot-id callee label))
+                     (= (:name field) (:name (native-field installed parent target))))
+              (do
+                (when (or (bound [fn-id target]) (not= (:id edge) (ids/binding-id fn-id slot-id))) (reject!))
+                (assoc edge :slot-id target :id (ids/binding-id fn-id target)))
+              edge))
+          edge))
+      records)))
+
+
+(defn- member
+  [owner slot position]
+  (let [input (:input-type-fn-id owner)]
+    (cond-> {:kind :fn-slot :fn-id input :slot-id slot :id (ids/fn-slot-id input slot) :position position}
+      (:org-id owner) (assoc :org-id (:org-id owner)))))
+
+
+(defn links
+  [owners groups]
+  (let [fields (into #{} (keep #(when (:source-slot-id %) (:id %))) (:slot groups))
+        origins (into {} (map (juxt :slot-id :fn-id)) (:fn-slot groups))
+        by-owner (group-by :fn-id (:fn-slot groups))]
+    (for [{:keys [id fn-id slot-id ref-fn-id value-present]} (:binding groups)
+          :when (and (fields slot-id) (not= fn-id (origins slot-id)))
+          :let [owner (owners fn-id)]]
+      (do (when-not (and owner (owners (origins slot-id)) (or ref-fn-id value-present)
+                         (= id (ids/binding-id fn-id slot-id)) (empty? (by-owner fn-id)))
+            (reject!))
+          (member owner slot-id 0)))))
+
+
+(defn projected-members
+  "Only the exact shared membership of a bound argument can be omitted from
+   compiler aliases. Reject missing fields, defaults, and partial captures."
+  [owners by-type inputs members read!]
+  (let [{shared true direct false} (group-by #(= (:id %) (ids/fn-slot-id (:fn-id %) (:slot-id %))) members)]
+    (when (seq shared)
+      (let [ids (set (map :slot-id shared))
+            fields (into {} (map (juxt :id identity)) (read! :slot ids))
+            edges (into {} (map (juxt :id identity)) inputs)]
+        (when-not (= (count shared) (count (set (map :fn-id shared)))) (reject!))
+        (doseq [{:keys [fn-id slot-id] :as link} shared
+                :let [owner (owners (by-type fn-id))
+                      edge (edges (ids/binding-id (:id owner) slot-id))]]
+          (when-not (and (uuid? (:source-slot-id (fields slot-id)))
+                         (= (:id owner) (:fn-id edge)) (= [slot-id] (:target-path edge))
+                         (#{"value" "ref"} (:expression-kind edge))
+                         (not-any? #(= fn-id (:fn-id %)) direct)
+                         (= (member owner slot-id 0)
+                            (assoc (into {} (remove (comp nil? val)) (dissoc link :author-id :author-label)) :kind :fn-slot)))
+            (reject!)))))
+    (mapv #(update % :fn-id by-type) direct)))

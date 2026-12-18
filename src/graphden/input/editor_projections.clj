@@ -2,6 +2,7 @@
   "Local input declarations of checked editor wrappers. Store each alias
    once on the descriptor and reconstruct compiler membership on read."
   (:require
+    [graphden.input.editor-captures :as captures]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]))
 
@@ -51,14 +52,15 @@
 
 
 (defn declare-inputs
-  [records]
-  (mapv (fn [row]
-          (if (= :fn (:kind row))
-            (do
-              (when (:input-type-fn-id row) (reject!))
-              (assoc row :input-type-fn-id (:id (descriptor row))))
-            row))
-        records))
+  ([records] (declare-inputs records (constantly false)))
+  ([records data-type?]
+   (mapv (fn [row]
+           (if (and (= :fn (:kind row)) (not (data-type? row)))
+             (do
+               (when (:input-type-fn-id row) (reject!))
+               (assoc row :input-type-fn-id (:id (descriptor row))))
+             row))
+         records)))
 
 
 (defn- clean
@@ -74,13 +76,15 @@
 
 
 (defn- aliases
-  [owners members fields]
+  [owners members fields positional]
   (let [slots (index fields)
         result (into {}
                      (map (fn [{:keys [fn-id slot-id]}]
                             (let [source (:source-slot-id (slots slot-id))]
-                              (when-not (and (owners fn-id) (uuid? source)) (reject!))
-                              [[fn-id source] slot-id])))
+                              (when-not (and (owners fn-id)
+                                             (or (uuid? source) (contains? positional slot-id)))
+                                (reject!))
+                              [[fn-id (or source [:item slot-id])] slot-id])))
                      members)]
     (when-not (and (= (count result) (count members) (count fields))
                    (= (set (vals result)) (set (keys slots)))) (reject!))
@@ -90,7 +94,12 @@
 (defn- expression
   [names {:keys [fn-id slot-id ref-fn-id value-present] :as edge}]
   (let [alias-id (names [fn-id slot-id])
-        kind (cond alias-id "projection" ref-fn-id "ref" value-present "value" :else (reject!))]
+        kind (cond
+               alias-id "projection"
+               ref-fn-id "ref"
+               value-present "value"
+               (uuid? (:type-override-fn-id edge)) nil
+               :else (reject!))]
     (rows/normalize
       (cond-> (-> edge clean (dissoc :slot-id)
                   (assoc :kind :input-binding :expression-kind kind :scope-path [] :target-path [slot-id]))
@@ -102,7 +111,7 @@
   ([groups] (storage-rows groups {}))
   ([groups addresses]
    (let [owners (index (:fn groups))
-         names (aliases owners (:fn-slot groups) (:slot groups))
+         names (aliases owners (:fn-slot groups) (:slot groups) (::positional addresses))
          operations (:binding groups)]
      (when-not (and (every? #{:fn :binding :slot :fn-slot} (keys groups))
                     (every? #(owners (:fn-id %)) operations)
@@ -111,6 +120,7 @@
      (into [] cat
            [(map #(assoc (descriptor %) :kind :fn) (vals owners))
             (:slot groups)
+            (captures/links owners groups)
             (map #(update % :fn-id (comp :input-type-fn-id owners)) (:fn-slot groups))
             (map (fn [edge]
                    (let [row (expression names edge)
@@ -132,10 +142,10 @@
     (when-not (= (index (map descriptor (vals owners))) (index descriptors)) (reject!))
     (doseq [row descriptors] (when (some? (authorize! row)) (reject!)))
     (when (seq (query! :input-binding types)) (reject!))
-    (let [members (mapv #(update % :fn-id by-type) (query! :fn-slot types))
+    (let [members (captures/projected-members owners by-type inputs (query! :fn-slot types) read!)
           slots (set (map :slot-id members))
           fields (when (seq slots) (read! :slot slots))
-          names (aliases owners members fields)
+          names (aliases owners members fields (::positional addresses))
           projected (mapv (fn [edge]
                             (let [field (first (:target-path edge))
                                   paths (get addresses (:fn-id edge))]

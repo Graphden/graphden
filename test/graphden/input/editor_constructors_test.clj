@@ -4,14 +4,17 @@
     [graphden.editor.cohort-preparation :as cohort]
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
+    [graphden.editor.component-templates :as components]
     [graphden.editor.config-templates :as templates]
     [graphden.editor.root-legacy :as legacy]
     [graphden.editor.root-migration-parse :as root]
     [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-source :as source]
     [graphden.input.access :as access]
+    [graphden.input.editor-captures :as captures]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
+    [graphden.input.editor-types :as editor-types]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
@@ -188,33 +191,81 @@
         domain [:union :text :int [:list :any]]
         receipt {:args {:children [:list domain]} :return domain
                  :physical-abi {:return-type-id node :arguments {:children {:field-id children :type-id sequence-id}}}}
-        fields (merge list-fields (constructors/native-list-fields (with-meta {} {::owned/native-signatures {parent receipt}})))
+        signatures (into {parent receipt}
+                         (for [[ns-name label field type] [["core.strings" :str :parts :any]
+                                                           ["core.collections" :concat :colls [:list :any]]
+                                                           ["core.arithmetic" :add :nums :numeric]
+                                                           ["core.arithmetic" :lte :nums :numeric]]
+                               :let [id (ids/fn-id ns-name label)]]
+                           [id {:args {field [:list type]}
+                                :physical-abi {:arguments {field {:field-id (ids/slot-id id field)
+                                                                  :type-id sequence-id}}}}]))
+        fields (merge list-fields (constructors/native-list-fields (with-meta {} {::owned/native-signatures signatures})))
         installed (reduce-kv (fn [m field {:keys [parent]}]
                                (let [input (ids/uuid-v5 parent "input")]
                                  (-> m
                                      (assoc-in [:fns parent] {:id parent :input-type-fn-id input})
                                      (assoc-in [:slots field] {:type-fn-id sequence-id})
                                      (update-in [:members input] (fnil conj []) {:slot-id field}))))
-                             {:native-list-fields fields :fns {node {:id node}} :bindings {}} fields)
-        home (random-uuid)
-        records (->> (:records (bundle/parse "personal.ui" :fn-picker nil nil {}))
-                     (mapv #(cond-> % (= :fn (:kind %)) (assoc :namespace-id home)))
-                     projections/declare-inputs)
-        groups (group-by :kind records)
-        store #(binding [source/*installed-inputs* %] (cohort/storage-rows records))
-        rows (group-by :kind (store installed))
-        select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))
-        capture (fn [authorize!]
-                  (browser-input/collect installed (:fn groups) authorize! (partial select :id) (partial select :fn-id)))
-        [members operations items functions] (capture (constantly nil))
-        graph {:fns functions :slots (:slot groups) :fn-slots members :bindings operations :list-items items}
-        clean #(set (map (fn [row] (into {} (remove (comp nil? val)) (dissoc row :kind))) %))]
-    (is (seq items))
-    (is (= (clean (:binding-list-item groups)) (clean items)))
-    (is (= (clean (:binding groups)) (clean operations)))
-    (is (= graph (browser-input/check! installed graph)))
-    (is (= (set (map :id (:fn rows)))
-           (into (set (map :id functions)) (keys (browser-input/generated-owners installed graph)))))
-    (is (thrown? clojure.lang.ExceptionInfo (store (update installed :fns dissoc node))))
-    (is (thrown? clojure.lang.ExceptionInfo (capture #(when (:constraint %) :denied))))
-    (is (thrown? clojure.lang.ExceptionInfo (browser-input/check! installed (update graph :list-items pop))))))
+                             {:native-list-fields fields
+                              :fns {node {:id node}
+                                    (ids/fn-id "app.ui-canvas" :canvas-view-fields)
+                                    {:id (ids/fn-id "app.ui-canvas" :canvas-view-fields)
+                                     :parent-ids [(ids/fn-id "core.collections" :zipmap)]}}
+                              :bindings {}} fields)
+        home (random-uuid)]
+    (doseq [component (conj (keys components/groups) nil)]
+      (let [raw (:records (bundle/parse "personal.ui" component nil nil {}))
+            records (projections/declare-inputs (mapv #(cond-> % (= :fn (:kind %)) (assoc :namespace-id home)) raw)
+                                                (partial editor-types/declaration? installed))
+            groups (group-by :kind records)
+            store #(binding [source/*installed-inputs* %] (cohort/storage-rows records))
+            rows (group-by :kind (store installed))
+            select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))
+            capture (fn [authorize!]
+                      (browser-input/collect installed (:fn groups) authorize! (partial select :id) (partial select :fn-id)))
+            [members operations items functions] (capture (constantly nil))
+            graph {:fns functions :slots (:slot groups) :fn-slots members :bindings operations :list-items items}
+            clean #(set (map (fn [row] (into {} (remove (comp nil? val)) (dissoc row :kind))) %))]
+        (is (= (clean (:fn-slot groups)) (clean members)))
+        (when-let [scoped (first (filter #(seq (:scope-path %)) (:input-binding rows)))]
+          (is (thrown? clojure.lang.ExceptionInfo
+                (browser-input/collect installed (:fn groups) (constantly nil) (partial select :id)
+                                       (fn [kind ids]
+                                         (map #(if (= scoped %) (assoc % :projection-path [(random-uuid)]) %)
+                                              (select :fn-id kind ids)))))))
+        (when-let [row (first (filter #(editor-types/declaration? installed %) functions))]
+          (is (not (editor-types/declaration? installed (assoc row :return-type-fn-id node))))
+          (is (not (editor-types/declaration? installed (assoc row :constraint [:fn {} :int])))))
+        (is (seq items))
+        (is (= (clean (:binding-list-item groups)) (clean items)))
+        (is (= (clean (:binding groups)) (clean operations)))
+        (is (= graph (browser-input/check! installed graph)))
+        (is (= (set (map :id (:fn rows)))
+               (into (set (map :id functions)) (keys (browser-input/generated-owners installed graph)))))
+        (when (= :fn-picker component)
+          (is (thrown? clojure.lang.ExceptionInfo (store (update installed :fns dissoc node)))))
+        (is (thrown? clojure.lang.ExceptionInfo (capture #(when (:constraint %) :denied))))
+        (is (thrown? clojure.lang.ExceptionInfo (browser-input/check! installed (update graph :list-items pop))))))))
+
+
+(deftest borrowed-native-arguments-require-both-receipts-and-the-callee-binding
+  (let [[parent callee caller child p-type c-type] (repeatedly 6 random-uuid)
+        receiver (ids/slot-id parent :text)
+        borrowed (ids/slot-id callee :text)
+        installed {:fns {parent {:input-type-fn-id p-type} callee {:input-type-fn-id c-type}}
+                   :slots {receiver {:name "text"} borrowed {:name "text"}}
+                   :members {p-type [{:slot-id receiver}] c-type [{:slot-id borrowed}]}}
+        owners {caller {:parent-ids [parent]} child {:parent-ids [callee]}}
+        argument {:kind :binding :fn-id caller :slot-id borrowed :ref-fn-id child
+                  :id (ids/binding-id caller borrowed)}
+        value {:kind :binding :fn-id child :slot-id borrowed :value-present true :value "hello"}
+        resolve-edge #(first (captures/resolve-receivers % owners %2))]
+    (is (= (assoc argument :slot-id receiver :id (ids/binding-id caller receiver))
+           (resolve-edge installed [argument value])))
+    (is (= argument (resolve-edge installed [argument])))
+    (doseq [descriptor [p-type c-type]]
+      (is (= argument (resolve-edge (update installed :members dissoc descriptor) [argument value]))))
+    (is (thrown? clojure.lang.ExceptionInfo (resolve-edge installed [(assoc argument :id (random-uuid)) value])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (resolve-edge installed [argument value (assoc value :fn-id caller :slot-id receiver)])))))

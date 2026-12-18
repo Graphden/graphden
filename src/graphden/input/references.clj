@@ -1,5 +1,5 @@
 (ns graphden.input.references
-  "Conservative retention for UUIDs stored inside offline JSONB paths."
+  "Retention for stored paths and live structured input references."
   (:require
     [graphden.storage.protocol.core :as sp]))
 
@@ -20,3 +20,20 @@
                          (sp/query-entities storage % {}))
                       [:input-binding :input-binding-version])))
       #{})))
+
+
+(defn live-input-use?
+  "Check resolved references outside the complete deletion set. Only a
+   boolean crosses the authorization boundary. Detached binding identities
+   whose owner is tombstoned no longer keep a target live."
+  [query ids]
+  (let [targets (vec ids)]
+    (boolean
+      (and (seq targets)
+           (or (some #(not (contains? ids (:id %))) (query :fn {:input-type-fn-id targets}))
+               (let [owners (into #{}
+                                  (comp (mapcat #(query :input-binding {% targets}))
+                                        (map :fn-id)
+                                        (remove ids))
+                                  [:ref-fn-id :resolver-fn-id :type-override-fn-id])]
+                 (and (seq owners) (seq (query :fn {:id (vec owners)})))))))))

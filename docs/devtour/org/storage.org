@@ -82,13 +82,13 @@ Matches an expression-free rename to its native field, alias membership and orig
 :PROPERTIES:
 :CUSTOM_ID: storage/validate-view!
 :FILE: src/graphden/versioning/storage/input.clj
-:LINE: 178
+:LINE: 184
 :MINS: 2.9
 :END:
 
 Checks scoped field paths, occupied prefixes and public name collisions, including inherited rows. The writer and merge transaction call this validator under locks. The input analyzer checks recursive reference availability and callable types.
 
-- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:178]]
+- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:184]]
 - see also :: [[file:types.org::#types/remaining-input][remaining-input]]
 - referenced from :: [[file:storage.org::#storage/apply!][apply!]]
 

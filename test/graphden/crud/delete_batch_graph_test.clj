@@ -5,12 +5,14 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [clojure.tools.logging.test :refer [logged? with-log]]
+    [graphden.crud.entities :as entities]
     [graphden.crud.entities.delete-batch :as batch]
     [graphden.crud.entities.invalidation :as invalidation]
     [graphden.crud.test-autorun :as autorun]
     [graphden.executor.context :as context]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.postgres.crud :as pg-crud]
     [graphden.storage.protocol.core :as sp]
@@ -243,3 +245,41 @@
     (is (nil? (sp/read-entity storage :fn (:id a))))
     (is (= [{:id (str (:id a)) :invalidate-origin? true}]
            (mapv #(select-keys % [:id :invalidate-origin?]) @events)))))
+
+
+(deftest live-structured-references-protect-exact-receipt-deletion
+  (let [storage (:storage ga/*bootstrap*)]
+    (doseq [field [:input-type-fn-id :ref-fn-id :resolver-fn-id :type-override-fn-id]]
+      (let [target (fresh-fn)
+            owner (fresh-fn)
+            binding-id (random-uuid)
+            field-id (:slot-id (first (sp/query-entities storage :fn-slot {:fn-id (ga/fn-id :const)})))]
+        (let [input (if (= field :input-type-fn-id)
+                      (:id target)
+                      (:id (sp/create-entity storage :fn {:name (str "descriptor-" binding-id)})))]
+          (binding [access/*package-input-types* {(:id owner) input}]
+            (sp/update-entity storage :fn (:id owner) {:input-type-fn-id input}))
+          (sp/create-entity storage :fn-slot {:fn-id input :slot-id field-id :position 0})
+          (sp/update-entity storage :fn (:id owner) {:name "renamed"})
+          (is (= input (:input-type-fn-id (sp/read-entity storage :fn (:id owner))))))
+        (when-not (= field :input-type-fn-id)
+          (access/with-binding-write
+            (:id owner) binding-id
+            #(sp/create-entity storage :input-binding
+                               (merge {:id binding-id :fn-id (:id owner) :scope-path [] :target-path [field-id]
+                                       field (:id target)}
+                                      (if (= field :ref-fn-id)
+                                        {:expression-kind "ref" :value-present false}
+                                        {:expression-kind "value" :value-present true :value "example"})))))
+        (is (= :graph-write/functions-in-use (refusal #(delete! [target]))) (name field))
+        (is (= :graph-write/functions-in-use
+               (refusal #(entities/delete-entity "fn" (:id target) (:ctx ga/*bootstrap*)))) (name field))
+        (is (some? (sp/read-entity storage :fn (:id target))))
+        (let [renamed (sp/read-entity storage :fn (:id owner))]
+          (is (= [(:id owner)] (:deleted (delete! [renamed])))))
+        (is (= [(:id target)] (:deleted (delete! [target]))))
+        (is (= :input/invalid-row (refusal #(versioned/revive-entity! storage :fn (:id owner)))))
+        (is (nil? (sp/read-entity storage :fn (:id owner))))
+        (is (true? (versioned/revive-entity! storage :fn (:id target))))
+        (is (true? (versioned/revive-entity! storage :fn (:id owner))))
+        (is (= :graph-write/functions-in-use (refusal #(delete! [target]))))))))

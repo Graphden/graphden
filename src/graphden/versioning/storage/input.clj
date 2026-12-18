@@ -24,10 +24,16 @@
 (defn read-view
   "Batch-read a branch-resolved v2 graph; never fall back to legacy bindings."
   [storage branch-id]
-  {:fns (index-by-id (res/resolve-all-entities storage :fn branch-id {}))
-   :fields (index-by-id (sp/query-entities storage :slot {}))
-   :members (group-by :fn-id (res/resolve-all-entities storage :fn-slot branch-id {}))
-   :bindings (index-by-id (res/resolve-all-entities storage :input-binding branch-id {}))})
+  (let [fns (index-by-id (res/resolve-all-entities storage :fn branch-id {}))
+        bindings (res/resolve-all-entities storage :input-binding branch-id {})
+        ;; A tombstone hides the owner's body until revival. Keep unknown
+        ;; owners in the validation set so a broken reference still fails.
+        missing (into #{} (comp (map :fn-id) (remove #(contains? fns %))) bindings)
+        deleted (res/tombstoned-ids storage :fn (vec missing) branch-id)]
+    {:fns fns
+     :fields (index-by-id (sp/query-entities storage :slot {}))
+     :members (group-by :fn-id (res/resolve-all-entities storage :fn-slot branch-id {}))
+     :bindings (index-by-id (remove #(contains? deleted (:fn-id %)) bindings))}))
 
 
 (defn- ancestor-ids
@@ -211,6 +217,20 @@
           (reject! :terminal-seal))
         (rows/state (map #(assoc % :fn-id fn-id) (callback-map/effective-action-rows view fn-id inherited own)))))
     snapshot))
+
+
+(defn validate-revival!
+  "Recheck the revived owner's contract and body before commit. Restoring
+   history must not resurrect dangling references to a now-deleted target."
+  [storage branch id]
+  (let [{:keys [fns] :as view} (read-view storage branch)
+        owner (get fns id)
+        targets (concat [(:input-type-fn-id owner)] (:parent-ids owner)
+                        (keep owner [:return-type-fn-id :base-fn-id :element-fn-id]))]
+    (when-not (and owner (every? #(valid-reference? owner (get fns %)) targets))
+      (reject! :invalid-reference))
+    (validate-view! view)
+    nil))
 
 
 (defn validate-candidates!

@@ -22,6 +22,7 @@
     [clojure.set]
     [clojure.string :as str]
     [clojure.tools.logging :as log]
+    [graphden.crud.entities.input-references :as input-refs]
     [graphden.crud.entities.invalidation :as inval]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.entities.record-type :as record-type]
@@ -305,7 +306,13 @@
         ;; branch actually hides it, not a silent no-op). Sync / rollback deletes
         ;; keep the default hard-delete.
         (binding [vcore/*tombstone-delete?* true]
-          (sp/delete-entity storage et id))
+          (if (and (= et :fn) (vcore/versioned-storage? storage))
+            (writer/with-write [storage :graph]
+                               (when-let [row (sp/read-entity storage :fn id)]
+                                 (writer/assert-write-authorized! storage :fn row id)
+                                 (input-refs/assert-unused! storage #{id}))
+                               (sp/delete-entity storage :fn id))
+            (sp/delete-entity storage et id)))
         ;; rich-types-registry entry survives the storage delete unless
         ;; we explicitly drop it. Without this the registry grows
         ;; monotonically as fn-defs are created and deleted across an

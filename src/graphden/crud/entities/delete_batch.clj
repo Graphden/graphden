@@ -5,6 +5,7 @@
     [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.crud.entities.function-batch-budget :as batch-budget]
+    [graphden.crud.entities.input-references :as input-refs]
     [graphden.crud.entities.invalidation :as invalidation]
     [graphden.crud.package-guard :as package-guard]
     [graphden.crud.request :as request]
@@ -95,7 +96,8 @@
                     (some #(not (contains? ids %))
                           (sp/query-ref-many-owners storage :fn :parent-ids id))) ids)
             (external-referrers storage ids))
-    (refuse! :graph-write/functions-in-use)))
+    (refuse! :graph-write/functions-in-use))
+  (input-refs/assert-unused! storage ids))
 
 
 (defn validate-locked!

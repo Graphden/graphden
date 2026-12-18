@@ -188,11 +188,11 @@
   {:input-binding {:version-entity :input-binding-version
                    :version-id-field :input-binding-id
                    :version-data-fields (vts/version-data-fields :input-binding)
-                   :candidate-bound-keys #{:fn-id :ref-fn-id :type-override-fn-id}}
+                   :candidate-bound-keys #{:fn-id :ref-fn-id :type-override-fn-id :resolver-fn-id}}
    :fn {:version-entity :fn-version
         :version-id-field :fn-id
         :version-data-fields (vts/version-data-fields :fn)
-        :candidate-bound-keys #{:name :anonymous-hash :base-fn-id
+        :candidate-bound-keys #{:name :anonymous-hash :base-fn-id :input-type-fn-id
                                 :element-fn-id :return-type-fn-id}}
 
    :fn-slot {:version-entity :fn-slot-version
@@ -907,6 +907,15 @@
     #{}
     (let [winners (winning-versions base-storage entity-name ids branch-id)]
       (into #{} (remove #(contains? winners %)) ids))))
+
+
+(defn tombstoned-ids
+  "Return only proven deletion winners, never identities missing a version."
+  [storage entity ids branch]
+  (if (seq ids)
+    (into #{} (keep (fn [[id version]] (when (tombstone? version) id)))
+          (winning-versions storage entity ids branch))
+    #{}))
 
 
 (defn resolve-version-ids

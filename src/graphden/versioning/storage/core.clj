@@ -163,6 +163,20 @@
     result))
 
 
+(defn- write-retaining-input!
+  "Only the locked winner can supply the input on a metadata-only version
+   or tombstone. Explicit changes still require the original writer."
+  [storage entity current version]
+  (let [input (:input-type-fn-id current)
+        owner (:fn-id version)]
+    (if (and (= entity :fn) (uuid? input) (= input (:input-type-fn-id version)))
+      (input-authority/call storage (:branch-id version)
+                            {:operation :retain-input :phase :write :version version}
+                            #(binding [input-access/*package-input-types* {owner input}]
+                               (sp/create-entity storage :fn-version version)))
+      (sp/create-entity storage (:version-entity (res/entity-config entity)) version))))
+
+
 (defn- tombstone-version!
   "Write a tombstone version (current resolved data + `:deleted-at`) on
    `branch-id`, so the entity resolves ABSENT here and on descendants while
@@ -176,7 +190,7 @@
       (let [ts (now)
             version-data (-> (stamp/version-record config id branch-id ts current)
                              (assoc :deleted-at ts))]
-        (sp/create-entity base-storage (:version-entity config) version-data)))
+        (write-retaining-input! base-storage entity-name current version-data)))
     (some? current)))
 
 
@@ -408,7 +422,11 @@
         ;; needs the explicit versionless guard it carries.)
         (when (not= (select-keys current version-data-fields)
                     (select-keys merged version-data-fields))
-          (create-version-record! st entity-name id branch-id merged))
+          (if (and (= :fn entity-name) (:input-type-fn-id current)
+                   (every? #{:name :description} (keys data)))
+            (write-retaining-input! st entity-name current
+                                    (stamp/version-record (res/entity-config entity-name) id branch-id (now) merged))
+            (create-version-record! st entity-name id branch-id merged)))
         ;; Apply non-versioned fields directly. base-storage's
         ;; update-entity handles columnar identity columns AND ref-many
         ;; junction replacement.
@@ -1578,6 +1596,21 @@
                                                 branch-id {}))}))
 
 
+(defn- restore-input!
+  [storage branch id data]
+  (let [version (stamp/version-record (res/entity-config :fn) id branch (now) data)
+        operations (input-authority/operations storage)
+        validate! (if operations
+                    (or (:validate-revival! operations)
+                        (throw (ex-info "Cannot validate restored inputs" {:type :authz/forbidden})))
+                    input-storage/validate-revival!)]
+    (input-authority/call
+      storage branch {:operation :restore-input :phase :write :version version}
+      #(binding [input-access/*package-input-types* {id (:input-type-fn-id data)}]
+         (sp/create-entity storage :fn-version version)
+         (validate! storage branch id)))))
+
+
 (defn revive-entity!
   "Bring back an entity a user-facing delete tombstoned on THIS branch:
    write a fresh live version from the tombstone's own data (the pre-delete
@@ -1616,6 +1649,8 @@
                 (uniq/check-fn-name-collision! st branch-id entity-name shape)
                 (uniq/check-resource-override-path-collision! st branch-id entity-name shape)
                 (uniq/check-list-item-position-collision! st branch-id entity-name shape)
-                (create-version-record! st entity-name id branch-id data)
+                (if (and (= entity-name :fn) (:input-type-fn-id data))
+                  (restore-input! st branch-id id data)
+                  (create-version-record! st entity-name id branch-id data))
                 true)
               false)))))))

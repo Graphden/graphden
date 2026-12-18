@@ -30,7 +30,7 @@
 
 (deftest boot-primitives-shape
   (let [recs (r/boot-primitive-records)]
-    (is (= 15 (count recs)))
+    (is (= (mapv name r/primitive-names) (mapv :name recs)))
     (is (every? #(= :fn (:kind %)) recs))
     (is (every? #(empty? (:parent-ids %)) recs))
     (is (every? #(nil? (:base-fn-id %)) recs))
@@ -41,7 +41,10 @@
   (let [m1 (r/primitive-fn-ids)
         m2 (r/primitive-fn-ids)]
     (is (= m1 m2))
-    (is (= 15 (count m1)))
+    (is (= #{:null :uuid :text :int :bool :numeric :timestamptz :jsonb :bytes :any
+             :fn :sequence :keyword :float :fn-ref :hiccup-raw-string}
+           (set (keys m1))))
+    (is (= 16 (count (set (vals m1)))))
     (is (contains? m1 :fn-ref))
     (is (contains? m1 :int))
     (is (contains? m1 :text))

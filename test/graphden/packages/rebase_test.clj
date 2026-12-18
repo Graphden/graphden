@@ -58,3 +58,26 @@
         definitions [{:name :value :namespace "lib" :parent :const :args {:value literal}}]
         moved (rebase/rebase-bundle definitions (constantly "copy"))]
     (is (= literal (get-in moved [0 :args :value])))))
+
+
+(deftest moving-structured-inputs-preserves-literals-and-paths
+  (let [literal {:parent :lib/data :bind {:x [:ref :lib/data]}}
+        root {:namespace "lib" :name :root :parent :core.logic/const
+              :input {:x {:type [:list :lib/shape] :default :lib/data}}
+              :configure {[:x] {:type :lib/shape :default [:project [:lib/data]]}}
+              :bind {:record {:nested [:ref :lib/leaf]}
+                     :items [:list-builder {:tail :append-only
+                                            :items [[:value literal] [:ref :lib/child]
+                                                    [:ref {:parent :lib/leaf :bind {:x [:ref :lib/child]}}]
+                                                    [:project [:lib/data]]]}]}}
+        definitions (into [root] (map #(hash-map :name % :namespace "lib")) [:shape :leaf :child :data])
+        selected (rebase/definition-closure definitions [:lib/root])
+        moved (first (rebase/rebase-bundle definitions (constantly "copy")))]
+    (is (= [:root :shape :leaf :child] (mapv :name selected)))
+    (is (= {:type [:list :copy/shape] :default :lib/data} (get-in moved [:input :x])))
+    (is (= {:type :copy/shape :default [:project [:lib/data]]} (get-in moved [:configure [:x]])))
+    (is (= [:ref :copy/leaf] (get-in moved [:bind :record :nested])))
+    (is (= [[:value literal] [:ref :copy/child]
+            [:ref {:parent :copy/leaf :bind {:x [:ref :copy/child]}}]
+            [:project [:lib/data]]]
+           (get-in moved [:bind :items 1 :items])))))

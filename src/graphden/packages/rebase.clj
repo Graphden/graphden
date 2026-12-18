@@ -60,6 +60,33 @@
     :else value))
 
 
+(defn- map-binding-refs
+  "Only tagged references name functions. A value may contain an entire
+   quoted declaration, and projection paths always belong to their scope."
+  [ref-fn form]
+  (cond
+    (map? form) (update-vals form (partial map-binding-refs ref-fn))
+    (not (and (vector? form) (= 2 (count form)))) form
+    :else
+    (let [[op operand] form]
+      (case op
+        :ref (cond
+               (keyword? operand) [:ref (ref-fn operand)]
+               (map? operand) [:ref (map-definition-refs ref-fn operand)]
+               :else form)
+        :list-builder (if (vector? (:items operand))
+                        (update-in form [1 :items] #(mapv (partial map-binding-refs ref-fn) %))
+                        form)
+        form))))
+
+
+(defn- map-field-refs
+  [ref-fn field]
+  (if (keyword? field)
+    (ref-fn field)
+    (update-present field :type #(map-type-refs ref-fn %))))
+
+
 (defn- map-definition-refs
   "Follow the fn-def grammar, never a general postwalk: :value, :as,
    descriptions, field names, variant tags and refinement constraints are data."
@@ -68,6 +95,11 @@
       (update-present :parent ref-fn)
       (update-present :parents #(mapv ref-fn %))
       (update-present :args #(update-vals % (partial map-argument-refs ref-fn)))
+      (update-present :input #(update-vals % (partial map-field-refs ref-fn)))
+      (update-present :bind #(update-vals % (partial map-binding-refs ref-fn)))
+      (update-present :configure #(update-vals % (partial map-field-refs ref-fn)))
+      (update-present :alias-sources #(update-vals % (partial map-field-refs ref-fn)))
+      (update-present :reader-policy #(-> % (update-present :handler ref-fn) (update-present :decoder ref-fn)))
       (update-present :return-type #(map-type-refs ref-fn %))
       (update-present :type #(map-type-refs ref-fn %))
       (update-present :list #(map-type-refs ref-fn %))

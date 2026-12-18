@@ -188,6 +188,25 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     await page.keyboard.press('Escape');
     console.log('PASS direct inputs remain readable without offering edits on an unavailable contract');
     await page.evaluate(() => {
+      fixture.structuredInput = {status: 'available', fields: [], 'bound-fields': [
+        {path: ['profile', 'name'], type: 'text', 'edit-value': 'private', 'binding-id': 'discard'},
+      ]};
+      const canvas = document.getElementById('canvas');
+      const host = document.createElement('div');
+      host.id = 'readonly-bound-card';
+      canvas.appendChild(host);
+      appendStructuredInputStrip(host, 'structured');
+    });
+    const readOnlyCard = page.locator('#readonly-bound-card');
+    await readOnlyCard.getByRole('button', {name: 'Structured inputs'}).press('Enter');
+    const readOnlyPanel = page.getByRole('group', {name: 'Bound inputs', exact: true});
+    assert.deepEqual(await readOnlyPanel.locator('.type-inline-label').allTextContents(), ['profile.name']);
+    assert.doesNotMatch(await readOnlyPanel.innerText(), /private|discard/);
+    assert.equal(await readOnlyPanel.getByRole('button').count(), 0);
+    await page.keyboard.press('Escape');
+    await readOnlyCard.evaluate(el => el.remove());
+    console.log('PASS read-only checked paths survive a fully bound input without edit controls');
+    await page.evaluate(() => {
       const bound = (name, value, type = 'text') => ({
         path: ['profile', name], type, 'binding-id': name, 'version-id': 'v1', 'edit-value': value,
       });

@@ -76,7 +76,7 @@ function appendStructuredInputStrip(overlay, fnId) {
   strip.className = 'structured-input-strip';
   overlay.appendChild(strip);
   const direct = input.status === 'unavailable' && input['direct-inputs']?.length;
-  const hasOccupied = !!input.occupied?.length;
+  const hasOccupied = !!(input.occupied?.length || input['bound-fields']?.length);
   if (!direct && (input.status !== 'available' || (!input.fields?.length && !hasOccupied))) {
     strip.textContent = input.status === 'available' ? 'No visible input fields' : 'Input fields unavailable';
     return;

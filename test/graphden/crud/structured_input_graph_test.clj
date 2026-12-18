@@ -130,7 +130,9 @@
                   (fn [_] (fn [row & _] (when (= input (:id row)) (throw (ex-info "Denied" {:type :authz/forbidden}))))))
                 (check-hidden-type app token owner id version)))
             (binding [access/*offline?* false]
-              (is (not (contains? (input-view app token owner) :occupied)))
+              (let [read-only (input-view app token owner)]
+                (is (not (contains? read-only :occupied)))
+                (is (= [{:path ["profile" "name"] :type "text"}] (:bound-fields read-only))))
               (check-hidden-type app token owner id version))))
         (let [prepared (prepare! app token edit)
               version (:expected-version prepared)

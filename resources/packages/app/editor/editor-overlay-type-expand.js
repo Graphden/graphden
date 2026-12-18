@@ -625,7 +625,7 @@ document.addEventListener('keydown', (e) => {
 function attachInlineExpand(chipEl, rich, path, ctx) {
   const c = ctx || {};
   const expandable = c.inputDescriptor
-    ? !!(c.inputDescriptor.fields.length || c.inputDescriptor.occupied?.length) : isTypeExpandable(rich);
+    ? !!(c.inputDescriptor.fields.length || c.inputDescriptor.occupied?.length || c.inputDescriptor['bound-fields']?.length) : isTypeExpandable(rich);
   const editable = !!c.editable && typeof c.onEdit === 'function';
   const generation = !c.inputDescriptor && typeof graphTypeGeneration === 'function' ? graphTypeGeneration() : null;
   const pending = generation != null && !graphTypesReady();

@@ -260,6 +260,13 @@
                            (assoc :edit-ref (select-keys target [:id :name]))))))) fields)))
 
 
+(defn- bound-labels
+  "Use the same checked public paths as the editor. Do not expose command
+   identities, reference targets or saved values to read-only viewers."
+  [ctx graph]
+  (mapv #(select-keys % [:path :type]) (visible-occupied-fields ctx graph)))
+
+
 (defn editable-binding?
   "Recheck this exact own field against an authorized current analysis."
   [ctx graph id]
@@ -349,7 +356,9 @@
                                  (fn []
                                    (let [view (project-analysis graph editable?)
                                          runnable? (and runnable (= :available (:status view)))
-                                         basis (when runnable? (repeat-basis snapshot runnable (:fields view)))]
+                                         basis (when runnable? (repeat-basis snapshot runnable (:fields view)))
+                                         labels (when (and editor? (not editable?) (= :available (:status view)))
+                                                  (bound-labels ctx graph))]
                                      (cond-> view
                                        runnable? (assoc :run-available true)
                                        (and reference-offer (= :available (:status view)))
@@ -357,6 +366,7 @@
                                        (and exec-ctx editor? (= :available (:status view)))
                                        (merge (authoring/root-extend-offer exec-ctx snapshot ctx root runnable?))
                                        basis (assoc :run-repeat basis)
+                                       (seq labels) (assoc :bound-fields labels)
                                        (and editable? (= :available (:status view)))
                                        (assoc :occupied (occupied-editor-fields snapshot ctx graph)))))))))
      (catch clojure.lang.ExceptionInfo error

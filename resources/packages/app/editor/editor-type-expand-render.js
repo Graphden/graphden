@@ -695,14 +695,22 @@ function structuredBindingSummary(field) {
 }
 
 function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTypes, structuredBind}) {
-  if (!structuredBind || !inputDescriptor.occupied?.length) return;
+  const labels = inputDescriptor['bound-fields'] || [];
+  const editable = structuredBind && inputDescriptor.occupied;
+  if (!labels.length && !editable?.length) return;
   const group = document.createElement('div');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', 'Bound inputs');
   const heading = document.createElement('strong');
   heading.textContent = 'Bound inputs';
   group.appendChild(heading);
-  for (const field of inputDescriptor.occupied) {
+  for (const [index, field] of labels.entries()) {
+    if (!Array.isArray(field.path) || !field.path.length || field.type == null) continue;
+    const row = buildInlineTypeRow(field.path.join('.'), field.type, path + '/bound/' + index, ancestorTypes);
+    row.classList.add('structured-bound-row');
+    group.appendChild(row);
+  }
+  for (const field of editable || []) {
     if (!Array.isArray(field.path) || !field.path.length || !field['binding-id'] || !field['version-id'] || field.type == null) continue;
     const label = field.path.join('.');
     const row = buildInlineTypeRow(label, field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);

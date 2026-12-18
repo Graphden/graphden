@@ -15,24 +15,6 @@ assert.ok(token);
 const expected = {id: '1', name: 'Second browser edit', email: 'second@example.org'};
 const alias = {'display-name': 'Ada', 'contact-email': 'a@example.org', id: '1'};
 
-function fieldsFromDraft(text) {
-  const [type, pairs] = JSON.parse(text);
-  assert.equal(type, 'map');
-  return Object.fromEntries(pairs.map(([key, value]) => {
-    assert.equal(key[0], 'keyword');
-    assert.equal(value[0], 'string');
-    return [key[2], value[1]];
-  }));
-}
-
-function replaceDraftValue(text, keyName, value) {
-  const draft = JSON.parse(text);
-  const target = draft[1].find(([key]) => key[2] === keyName);
-  assert.ok(target, keyName);
-  target[1] = ['string', value];
-  return JSON.stringify(draft, null, 2);
-}
-
 async function change(page, dialog, button) {
   const postTo = path => item => new URL(item.url()).pathname === path && item.request().method() === 'POST';
   const applied = page.waitForResponse(postTo('/api/structured-input/apply')).catch(error => error);
@@ -110,10 +92,10 @@ async function main() {
       await page.getByRole('button', {name: 'Edit profile', exact: true}).press('Enter');
       const dialog = page.getByRole('dialog', {name: 'Edit profile', exact: true});
       const textarea = dialog.getByRole('textbox', {name: 'New value for profile'});
-      const prefilled = await textarea.inputValue();
-      assert.deepEqual(fieldsFromDraft(prefilled), before);
-      const draft = Object.entries(replacements).reduce((text, [key, value]) => replaceDraftValue(text, key, value), prefilled);
-      await textarea.fill(draft);
+      const draft = JSON.parse(await textarea.inputValue());
+      assert.deepEqual(draft, before);
+      for (const key of Object.keys(replacements)) assert.ok(Object.hasOwn(draft, key), key);
+      await textarea.fill(JSON.stringify({...draft, ...replacements}, null, 2));
       const saved = await change(page, dialog, 'Save');
       assert.equal(saved['binding-id'], bindingId);
     };

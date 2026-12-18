@@ -7,6 +7,7 @@
     [clojure.test :as test :refer [is]]
     [graphden.auth.provider :as auth]
     [graphden.executor.context :as context]
+    [graphden.executor.test-setup :as executor-setup]
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.stock-source :as installed]
@@ -116,15 +117,15 @@
   (binding [test/*report-counters* (ref test/*initial-report-counters*)
             epoch/*epoch-heal-sync?* true]
     (try
-      ((setup/container-fixture)
+      ((test/join-fixtures [executor-setup/ensure-build-hashes-fixture
+                            (setup/container-fixture)
+                            seams/isolated-seams-fixture])
        (fn []
-         (seams/isolated-seams-fixture
-           (fn []
-             (let [db (pg/create-storage (assoc (setup/get-container-config) :pool-size 6))]
-               (try
-                 (sp/initialize db (schemas/full-schema {:packages? true :stats? true}))
-                 (apply exercise! db args)
-                 (finally (sp/close db))))))))
+         (let [db (pg/create-storage (assoc (setup/get-container-config) :pool-size 6))]
+           (try
+             (sp/initialize db (schemas/full-schema {:packages? true :stats? true}))
+             (apply exercise! db args)
+             (finally (sp/close db))))))
       (let [{:keys [fail error] :as report} @test/*report-counters*]
         (when (pos? (+ fail error)) (throw (ex-info "Installed editor smoke failed" report)))
         (prn (assoc (select-keys report [:pass :fail :error]) :status :passed)))

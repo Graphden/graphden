@@ -100,7 +100,7 @@
       (into (vec (:fn groups))
             (map #(vary-meta % assoc generated-key %))
             (if (some #(= (:input-type-fn-id %) (:id (projections/descriptor %))) (:fn groups))
-              (projections/storage-rows groups)
+              (projections/storage-rows groups (::addresses (meta records)))
               (do
                 (when-not (every? #{:fn :binding :binding-list-item} (keys groups))
                   (refuse! :type-source-mismatch))
@@ -151,6 +151,12 @@
     (doseq [id (or source-roots [source-root])]
       (snapshot/validate-source! captured id policy))
     (let [records (if normalize-records (normalize-records initial-records external) initial-records)
+          records (if (and source/*installed-inputs* (some #(= :fn-slot (:kind %)) records))
+                    (vary-meta records assoc ::addresses
+                               (projections/public-addresses source/*installed-inputs*
+                                                             (into {} (map (juxt :id identity)) (:fns external))
+                                                             (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) records))))
+                    records)
           expected (or (expected-source/canonical-graph storage (bundle/graph records))
                        (refuse! :expected-source-unavailable))]
       (validate-result! (merge-with into external expected) (:root-id parsed))

@@ -17,6 +17,39 @@
   (assoc (migration/input-type-record row) :namespace-id (:namespace-id row)))
 
 
+(defn- routes
+  "Only a single destination shared by every occurrence of an exposed
+   argument is reversible. Never use display names to infer an address."
+  [installed parent]
+  (let [pinned (:fns installed)
+        [base] (:parent-ids parent)
+        origin (or (pinned (:id parent))
+                   (when (and (= [base] (:parent-ids parent))
+                              (= (:input-type-fn-id parent) (:input-type-fn-id (pinned base))))
+                     (pinned base)))
+        public (set (map :slot-id (get-in installed [:members (:input-type-fn-id origin)])))
+        paths (group-by :projection-path
+                        (filter #(and (= "projection" (:expression-kind %))
+                                      (seq (:scope-path %)) (empty? (:projection-scope-path %)))
+                                (get-in installed [:bindings (:id origin)])))
+        pairs (for [[[source :as path] uses] paths
+                    :let [targets (set (map :target-path uses))
+                          [destination] (first targets)]
+                    :when (and (= 1 (count path)) (public source)
+                               (= #{[destination]} targets) (uuid? destination) (not (public destination)))]
+                [source destination])]
+    (when-not (= (count pairs) (count (set (map second pairs)))) (reject!))
+    (into {} pairs)))
+
+
+(defn public-addresses
+  [installed parents owners]
+  (into {} (for [[id row] owners
+                 :let [parent (get parents (first (:parent-ids row)))]
+                 :when parent]
+             [id (routes installed parent)])))
+
+
 (defn declare-inputs
   [records]
   (mapv (fn [row]
@@ -66,25 +99,33 @@
 
 
 (defn storage-rows
-  [groups]
-  (let [owners (index (:fn groups))
-        names (aliases owners (:fn-slot groups) (:slot groups))
-        operations (:binding groups)]
-    (when-not (and (every? #{:fn :binding :slot :fn-slot} (keys groups))
-                   (every? #(owners (:fn-id %)) operations)
-                   (every? #(= (:input-type-fn-id %) (:id (descriptor %))) (vals owners)))
-      (reject!))
-    (into [] cat
-          [(map #(assoc (descriptor %) :kind :fn) (vals owners))
-           (:slot groups)
-           (map #(update % :fn-id (comp :input-type-fn-id owners)) (:fn-slot groups))
-           (map #(expression names %) operations)])))
+  ([groups] (storage-rows groups {}))
+  ([groups addresses]
+   (let [owners (index (:fn groups))
+         names (aliases owners (:fn-slot groups) (:slot groups))
+         operations (:binding groups)]
+     (when-not (and (every? #{:fn :binding :slot :fn-slot} (keys groups))
+                    (every? #(owners (:fn-id %)) operations)
+                    (every? #(= (:input-type-fn-id %) (:id (descriptor %))) (vals owners)))
+       (reject!))
+     (into [] cat
+           [(map #(assoc (descriptor %) :kind :fn) (vals owners))
+            (:slot groups)
+            (map #(update % :fn-id (comp :input-type-fn-id owners)) (:fn-slot groups))
+            (map (fn [edge]
+                   (let [row (expression names edge)
+                         field (:slot-id edge)
+                         paths (get addresses (:fn-id edge))
+                         source (some (fn [[source target]] (when (= target field) source)) paths)]
+                     (when (contains? paths field) (reject!))
+                     (cond-> row source (assoc :target-path [source]))))
+                 operations)]))))
 
 
 (defn collect
   "Authorize every local descriptor before inspecting its declarations.
    Re-encode the recovered operations to verify both sides of each alias."
-  [owners inputs authorize! read! query!]
+  [owners inputs authorize! read! query! addresses]
   (let [by-type (into {} (map (juxt :input-type-fn-id :id)) (vals owners))
         types (set (keys by-type))
         descriptors (read! :fn types)]
@@ -95,9 +136,15 @@
           slots (set (map :slot-id members))
           fields (when (seq slots) (read! :slot slots))
           names (aliases owners members fields)
+          projected (mapv (fn [edge]
+                            (let [field (first (:target-path edge))
+                                  paths (get addresses (:fn-id edge))]
+                              (when (or (not= 1 (count (:target-path edge))) (some #{field} (vals paths))) (reject!))
+                              (assoc edge :target-path [(get paths field field)])))
+                          inputs)
           operations (mapv (fn [edge]
                              (assoc (select-keys edge [:id :fn-id :org-id :value-present :value :ref-fn-id :type-override-fn-id])
-                                    :slot-id (first (:target-path edge)))) inputs)]
-      (when-not (migration/same-edn? (index inputs) (index (map #(expression names %) operations)))
+                                    :slot-id (first (:target-path edge)))) projected)]
+      (when-not (migration/same-edn? (index projected) (index (map #(expression names %) operations)))
         (reject!))
       {:fn-slots members :bindings operations :slots fields})))

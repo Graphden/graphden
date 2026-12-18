@@ -136,6 +136,16 @@
      (mapv #(dissoc % :kind) items)]))
 
 
+(defn- local-projection
+  [installed local inputs authorize! read! query!]
+  (let [parents (set (mapcat :parent-ids (vals local)))
+        ids (remove #(or (contains? (:fns installed) %) (local %)) parents)
+        external (when (seq ids) (read! :fn (set ids)))
+        _ (doseq [row external] (when (some? (authorize! row)) (reject!)))
+        sources (merge (select-keys (:fns installed) parents) (index external))]
+    (projections/collect local inputs authorize! read! query! (projections/public-addresses installed sources local))))
+
+
 (defn collect
   "Read all owners in a frontier under the caller's row budget. Generated
    constructors and input types require their own metadata authorization."
@@ -151,7 +161,7 @@
                             [(:id row) row]))
         all (mapv rows/normalize (query! :input-binding owners))
         {projected true external false} (group-by #(contains? local (:fn-id %)) all)
-        projection (when (seq local) (projections/collect local projected authorize! read! query!))
+        projection (when (seq local) (local-projection installed local projected authorize! read! query!))
         fingerprints (when projection (contract/fingerprints (assoc projection :fns (vals local))))
         {custom true inputs false} (group-by #(contains? personal (:fn-id %)) external)
         [operations arguments] (when (seq personal) (applications installed personal custom authorize! read! query!))

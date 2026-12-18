@@ -129,3 +129,25 @@
                      (map #(if (= "projection" (:expression-kind %))
                              (assoc % :projection-path [(random-uuid)]) %)
                           (query! kind ids))))))))
+
+
+(deftest repeated-use-of-one-callback-argument-keeps-one-public-address
+  (let [[parent type-id callback owner home public internal target] (repeatedly 8 random-uuid)
+        projection {:expression-kind "projection" :target-path [internal] :scope-path [(random-uuid)]
+                    :projection-path [public] :projection-scope-path []}
+        installed {:fns {parent {:id parent :input-type-fn-id type-id}}
+                   :members {type-id [{:slot-id public}]}
+                   :bindings {parent [projection (assoc projection :scope-path [(random-uuid)])]}}
+        parent-row {:id callback :parent-ids [parent] :input-type-fn-id type-id}
+        [row] (projections/declare-inputs [{:kind :fn :id owner :namespace-id home :parent-ids [callback]}])
+        edge {:kind :binding :id (random-uuid) :fn-id owner :slot-id internal :value-present false :ref-fn-id target}
+        groups {:fn [row] :binding [edge]}
+        paths #(projections/public-addresses % {callback parent-row} {owner row})
+        rows (group-by :kind (projections/storage-rows groups (paths installed)))
+        inputs (:input-binding rows)
+        recover #(projections/collect {owner row} % (constantly nil)
+                                      (fn [_ _] (:fn rows)) (constantly []) (paths installed))]
+    (is (= [[public]] (mapv :target-path inputs)))
+    (is (= [(dissoc edge :kind)] (:bindings (recover inputs))))
+    (is (thrown? clojure.lang.ExceptionInfo (recover [(assoc (first inputs) :target-path [internal])])))
+    (is (= {} (get (paths (assoc-in installed [:bindings parent 0 :target-path] [(random-uuid)])) owner)))))

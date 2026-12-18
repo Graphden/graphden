@@ -48,9 +48,15 @@
 (deftest broad-data-sink-is-diagnostic-and-retains-the-source-contract
   (checked! {:name :color-view :parent :as-ui-view
              :args {:hiccup {:value ["span" "Color"]}}})
-  (doseq [sink [:any :jsonb]]
+  ;; Hiccup can include a JVM raw string. Keep the diagnostic for a
+  ;; JSON-compatible view and reject the wider contract at a JSON sink.
+  (registry/record-rich-types-raw! :text-view {:args {} :return [:ui-view :text]})
+  (registry/record-rich-types! :json-sink {:args {:value :jsonb} :return-type :bool})
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Type-check failed"
+        (checked! {:name :raw-view-as-json :parent :json-sink :args {:value :color-view}})))
+  (doseq [[sink view] [[:any :color-view] [:jsonb :text-view]]]
     (registry/record-rich-types! :data-sink {:args {:value sink} :return-type :bool})
-    (let [entry (checked! {:name :broad-view :parent :data-sink :args {:value :color-view}})]
+    (let [entry (checked! {:name :broad-view :parent :data-sink :args {:value view}})]
       (is (= [:types/view-to-broad-sink] (mapv :code (:type-hints entry))))
       (is (true? (shapes/type-any? #(and (types/marker-type? %) (= :ui-view (types/marker-tag %)))
                                    (get-in entry [:resolved-bindings :value :type])))))))

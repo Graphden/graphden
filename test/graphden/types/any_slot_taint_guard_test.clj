@@ -14,7 +14,8 @@
    This guard closes that: every base-fn with a wide value slot — `:any`,
    `:jsonb`, or a list / map / union / record / alias that contains one, or
    a callable slot whose RETURN is one (`:pg-tx`'s body) — must either
-   carry `:taint-propagate?`, declare a marked (`[:secret …]`) return, or
+   carry `:taint-propagate?`, prove selective Vault receipt propagation,
+   declare a marked (`[:secret …]`) return, or
    sit in `allow-list` below WITH the reason its return carries none of
    the slot's content. A new wide-slotted base-fn trips it until the author
    decides. Packages load as pure data (no DB), so it runs in the unit
@@ -124,6 +125,22 @@
         (:args base-def)))
 
 
+(defn- vault-receipt-propagates?
+  "Only the Vault payload is consumed. Probe every other field and every
+   argument through the checker, including the rollback journal."
+  [label {:keys [args return-type return-type-rule] :as entry}]
+  (when (and (#{:_create-secret-facts :_inline-secret-facts} label) return-type-rule)
+    (let [parsed (get-in args [:parsed :type])
+          inputs (update-vals args #(select-keys % [:type]))
+          marked (fn [path]
+                   (= [:secret return-type]
+                      (check/rule-return-for-entry entry (update-in inputs path #(vector :secret %)) return-type)))]
+      (and (map? parsed) (marked-return? (:value parsed)) (contains? args :journal)
+           (= return-type (check/rule-return-for-entry entry inputs return-type))
+           (every? #(marked [% :type]) (keys args))
+           (every? #(marked [:parsed :type %]) (keys (dissoc parsed :value)))))))
+
+
 (deftest every-wide-slotted-base-fn-propagates-or-is-allow-listed
   (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages package-set)
         aliases (alias-map fn-defs)
@@ -132,7 +149,8 @@
                            (let [slots (wide-slots aliases d)]
                              (when (and (seq slots)
                                         (not (:taint-propagate? d))
-                                        (not (marked-return? (:return-type d))))
+                                        (not (marked-return? (:return-type d)))
+                                        (not (vault-receipt-propagates? nm d)))
                                [nm {:slots slots :return (:return-type d)}]))))
                    base-fn-defs)
         unclassified (set/difference (set (keys wide)) (set (keys allow-list)))

@@ -86,6 +86,16 @@
                 (catch clojure.lang.ExceptionInfo error (ex-data error)))))))
 
 
+(deftest repeated-key-validation-is-local-to-the-map-and-type
+  (let [check (validator/build [:map :keyword :any])
+        registry (zipmap (map #(keyword (str "f" %)) (range 20)) (repeat nil))
+        invalid (assoc registry "unexpected" nil)]
+    (dotimes [_ 2]
+      (is (identical? registry (check registry)))
+      (is (thrown? clojure.lang.ExceptionInfo (check invalid)))
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! [:map :text :any] registry))))))
+
+
 (deftest unconstrained-map-validation-does-not-enumerate-keys
   (let [unread (proxy [clojure.lang.APersistentMap] []
                  (seq [] (throw (ex-info "Enumerated an unconstrained map" {}))))

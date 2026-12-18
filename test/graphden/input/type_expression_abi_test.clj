@@ -55,6 +55,29 @@
         (is (thrown? clojure.lang.ExceptionInfo (validate #{})))
         (is (nil? (type-expression/read-check analysis (assoc-in expressions [candidate :op] :supplied)
                                               scopes candidate nullable))))
+      (let [nullable (types/make-union [:null declared])
+            reader (abi "web.crud" :subtype? {:candidate nullable :expected declared} :bool)
+            getter (abi "core.collections" :get
+                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any)
+            candidate [scope (get-in reader [:argument-paths :candidate])]
+            key-address [child (get-in getter [:argument-paths :key])]
+            target (:base-fn-id getter)
+            scopes {scope reader child getter}
+            analysis {:scopes {[] {:signature-source reader
+                                   :bindings {candidate {:binding-id edge :expression {:kind :ref :fn-id target}
+                                                         :reference {:mode :value :actual-type nullable}}}}
+                               [edge] {:fn-id target :signature-source getter}}}
+            expressions {candidate {:op :invoke :type nullable :binding-id edge :target-id target :scope child}
+                         key-address {:op :literal :value :return}
+                         [child (get-in getter [:argument-paths :default])] {:op :literal :value nil}}
+            check (fn [exprs]
+                    (let [receipt (type-expression/read-check analysis exprs scopes candidate nullable)]
+                      (or (type-expression/build-check receipt) (validator/build receipt))))
+            validate (check expressions)]
+        (is (= 'b (validate 'b)))
+        (is (nil? (validate nil)))
+        (is (thrown? clojure.lang.ExceptionInfo (validate 52)))
+        (is (thrown? clojure.lang.ExceptionInfo ((check (assoc-in expressions [key-address :value] :name)) 'b))))
       (let [projection (random-uuid)
             source [scope [(random-uuid)]]
             annotation (ids/fn-id "core.refinements" :type-expression)

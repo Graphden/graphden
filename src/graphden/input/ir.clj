@@ -3390,6 +3390,29 @@
                               {:fns [:list [:map :keyword :any]] :truncated? :bool} #{:db}))))
 
 
+(defn- local-collection-callback?
+  "Native eager map and filter finish each pure row callback before the next
+   one starts. Keep its intermediate cells local instead of retaining a
+   request-wide memo entry for every operation on every row."
+  [analysis scopes [scope path] callable-type]
+  (when (= #{} (types/fn-effects callable-type))
+    (let [id (get-in scopes [scope :base-fn-id])]
+      (cond
+        (= id (ids/fn-id "core.hof" :map))
+        (and (= [(ids/slot-id id :func)] path)
+             (list-domain/native? analysis scopes scope id
+                                  '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                                  '[:list b] #{}))
+
+        (= id (ids/fn-id "core.hof" :filter))
+        (and (= [(ids/slot-id id :pred)] path)
+             (list-domain/native? analysis scopes scope id
+                                  '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                  '[:list a] #{}))
+
+        :else false))))
+
+
 (defn- local-map-projection?
   "update-vals consumes each entry synchronously. An isolated pure field
    projection can use its own frame cells without building shared memo keys
@@ -3559,6 +3582,7 @@
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-arguments (assoc :opaque-arguments opaque-arguments)
                                 (or (local-cohort-selector? analysis scopes address callable-type)
+                                    (local-collection-callback? analysis scopes address callable-type)
                                     (and (empty? external) (empty? captures)
                                          (local-map-projection? analysis scopes address callable-type)))
                                 (assoc :invocation-local-memo? true)

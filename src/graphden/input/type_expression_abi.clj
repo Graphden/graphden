@@ -13,6 +13,10 @@
   [])
 
 
+(defrecord RegistryReturn
+  [domain])
+
+
 (defrecord DecodedOperands
   [checks])
 
@@ -159,6 +163,9 @@
 (defn build-check
   [receipt]
   (cond
+    (instance? RegistryReturn receipt)
+    (let [check (validator/build (:domain receipt))]
+      (fn [value] (if (types/type-var? value) value (check value))))
     (instance? DecodedType receipt) validate!
     (instance? DecodedOperands receipt)
     (let [checks (mapv #(if (instance? DecodedType %) validate! (validator/build %)) (:checks receipt))]
@@ -275,6 +282,22 @@
          (= get-id (get-in scopes [producer :base-fn-id])))))
 
 
+(defn- return-type-lookup?
+  "A generic signature can return a bare type variable. Only the candidate
+   operand of native subtype comparison consumes this lookup as a type."
+  [analysis expressions scopes [scope path :as address]]
+  (let [getter (domain/value-scope analysis expressions address)
+        paths (get-in scopes [getter :argument-paths])]
+    (and getter
+         (= :subtype? (get-in scopes [scope :root-entry :name]))
+         (= path (get-in scopes [scope :argument-paths :candidate]))
+         (domain/native? analysis scopes getter get-id
+                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+                         :any #{})
+         (= [:literal :return] ((juxt :op :value) (expressions [getter (:key paths)])))
+         (= [:literal nil] ((juxt :op :value) (expressions [getter (:default paths)]))))))
+
+
 (defn read-check
   "Retain the decoder's actual wire domain along a verified closed-record
    operand, an unchanged projection, or a native type inspection."
@@ -321,4 +344,6 @@
           (->DecodedType)
           (when (and (= type expected) (domain/value-scope analysis expressions address)
                      (= expected (validator/checked-type expected)))
-            expected))))))
+            (if (return-type-lookup? analysis expressions scopes address)
+              (->RegistryReturn expected)
+              expected)))))))

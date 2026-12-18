@@ -2796,6 +2796,25 @@
     (is (nil? (proof {:rows {:value :text}})))))
 
 
+(deftest only-pure-native-eager-collection-callbacks-use-local-memo
+  (doseq [[op port args result] [[:map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
+                                 [:filter :pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]]]
+    (let [id (ids/fn-id "core.hof" op)
+          scope [(random-uuid) []]
+          abi {:base-fn-id id
+               :root-entry {:fn-id id :namespace "core.hof" :name op :args args :return result :effects #{}}
+               :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}
+          check (fn [model argument effects]
+                  (#'ir/local-collection-callback? {:scopes {[] {:signature-source model}}}
+                                                   {scope abi} [scope [(ids/slot-id id argument)]]
+                                                   [:fn {:item :keyword} :bool effects :unknown]))]
+      (is (check abi port #{}))
+      (is (not (check abi :coll #{})))
+      (is (not (check abi port #{:db})))
+      (is (not (check abi port :any)))
+      (is (not (check (assoc-in abi [:root-entry :effects] #{:io}) port #{}))))))
+
+
 (deftest only-pure-dictionary-projections-can-use-update-vals-local-cells
   (let [id (ids/fn-id "core.collections" :update-vals)
         scope [(random-uuid) []]

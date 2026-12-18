@@ -4,7 +4,12 @@
   (:require
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
-    [graphden.types.expansion :as expansion]))
+    [graphden.types.expansion :as expansion])
+  (:import
+    (clojure.lang
+      PersistentHashMap)
+    (java.lang.ref
+      WeakReference)))
 
 
 (defn- unsupported!
@@ -83,10 +88,28 @@
         (error p :type-mismatch)))))
 
 
+(defn- map-key-validator
+  "A callback can look up thousands of entries in one immutable registry.
+   Remember only the last successful key check by identity. The weak reference
+   neither retains request data nor hashes or realizes any map values."
+  [key-type check]
+  (let [stable? (every? #{:keyword :text :uuid} (or (types/union-members key-type) [key-type]))
+        last-valid (volatile! (WeakReference. nil))]
+    (fn [value p]
+      (if (identical? value (.get ^WeakReference @last-valid))
+        []
+        (let [errors (into [] (mapcat (fn [[i key]] (check key (conj p i :key))))
+                           (map-indexed vector (keys value)))]
+          (when (and stable? (empty? errors) (= PersistentHashMap (class value)))
+            (vreset! last-valid (WeakReference. value)))
+          errors)))))
+
+
 (defn- compile-map
   [t path seen]
   (let [key-type (types/map-key t)
         key-check (compile-type key-type (conj path :key) seen)
+        check-keys (map-key-validator key-type key-check)
         value-type (types/map-val t)
         val-check (when-not (= :any value-type) (compile-type value-type (conj path :value) seen))]
     (fn [value p]
@@ -101,8 +124,7 @@
                 (map-indexed vector value))
 
           (not= :any key-type)
-          (into [] (mapcat (fn [[i key]] (key-check key (conj p i :key))))
-                (map-indexed vector (keys value)))
+          (check-keys value p)
 
           :else [])
         (error p :type-mismatch)))))

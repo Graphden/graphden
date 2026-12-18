@@ -7,6 +7,8 @@
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
+    [graphden.packages.loader :as loader]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as sync]
     [graphden.test-infra.seams :as seams]
     [graphden.versioning.storage.core :as versioned])
@@ -17,6 +19,13 @@
       FileAttribute)
     (java.util.zip
       GZIPOutputStream)))
+
+
+(defn- stock-namespace-id
+  "Namespace identities are part of the executable factory seal. Use a
+   separate UUID domain for the disposable platform graph only."
+  [path]
+  (ids/uuid-v5 #uuid "70bc968c-90b3-41cb-8a57-31b7b20799b0" path))
 
 
 (defn snapshot!
@@ -32,8 +41,12 @@
      (fn []
        (seams/isolated-seams-fixture
          (fn []
-           (let [storage (setup/create-versioned-test-storage nil {:package-capture? true})]
-             (sync/bootstrap-from-packages! storage package-names {:skip-type-check? true})
+           (let [storage (setup/create-versioned-test-storage nil {:package-capture? true})
+                 packages (loader/load-packages package-names)]
+             (loader/sync-namespaces! storage (:namespaces packages) (:ns-descriptions packages) stock-namespace-id)
+             (sync/sync-fn-entities-from-packages! storage packages
+                                                   (sync/register-base-fns-from-packages! storage packages)
+                                                   {:skip-type-check? true})
              (vreset! result (offline/snapshot (versioned/unwrap storage))))))))
     @result))
 

@@ -372,7 +372,7 @@
             graphden.storage.protocol.core/StorageCRUD
             (create-entity
               [_ entity-type data]
-              (let [id (random-uuid)
+              (let [id (or (:id data) (random-uuid))
                     record (assoc data :id id)]
                 (swap! state update-in [:entities entity-type] (fnil conj []) record)
                 record))
@@ -399,7 +399,13 @@
           "receipt names only actual newly created namespace UUIDs")
       (is (empty? (:created-namespaces
                     (meta (loader/sync-namespaces! mock-storage #{"core.arithmetic" "web"}))))
-          "a retry never claims existing namespaces"))))
+          "a retry never claims existing namespaces")
+      (let [leaf (random-uuid)
+            fresh (loader/sync-namespaces! mock-storage #{"core.new"} {} {"core.new" leaf})]
+        (is (= {"core" (get result "core") "core.new" leaf} fresh))
+        (is (= [{:id leaf :name "new" :parent-id (get result "core")}]
+               (:created-namespaces (meta fresh))))
+        (is (= fresh (loader/sync-namespaces! mock-storage #{"core.new"} {} (fn [_] (random-uuid)))))))))
 
 
 (deftest sync-namespaces-empty-input-returns-empty-map

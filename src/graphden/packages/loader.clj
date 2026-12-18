@@ -856,10 +856,13 @@
 
    Returns a map {ns-path-string → ns-entity-id} for downstream use. Metadata
    :created-namespaces contains only rows this call actually created, for
-   installer receipts; an existing/public namespace is never claimed."
+   installer receipts; an existing/public namespace is never claimed.
+   A disposable stock capture may supply an ID function for new paths only."
   ([storage namespace-paths]
    (sync-namespaces! storage namespace-paths {}))
   ([storage namespace-paths descriptions]
+   (sync-namespaces! storage namespace-paths descriptions nil))
+  ([storage namespace-paths descriptions new-id]
    (if (empty? namespace-paths)
      {}
      (let [;; Expand each path to all its prefixes so the parent chain
@@ -901,6 +904,7 @@
              (let [new-entity (sp/create-entity storage :ns
                                                 (cond-> {:name seg-name
                                                          :parent-id parent-id}
+                                                  new-id (assoc :id (new-id ns-path))
                                                   description (assoc :description description)))]
                (swap! created conj (select-keys new-entity [:id :name :parent-id]))
                (swap! result assoc ns-path (:id new-entity))))))

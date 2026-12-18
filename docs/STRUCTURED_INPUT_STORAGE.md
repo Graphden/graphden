@@ -208,6 +208,12 @@ list and omit `--external-package graphden examples` from staging. Keep
 `mathx` last in both profiles. Match the native implementation checkout
 to the version bundled in the server.
 
+Disposable captures derive namespace UUIDs from full package paths. This
+keeps the same method and middleware graph sealed identically when a
+development installation adds examples. Branch IDs, history and release
+digests still belong to each installation. Always verify its own pins.
+Existing databases keep their original namespace IDs.
+
 The capture uses `:package-capture? true` so string keys in package literals
 survive the database round trip. Keep the compressed snapshot intact.
 Restoring its rows through the ordinary legacy binding codec can turn string

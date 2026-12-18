@@ -221,6 +221,32 @@
     (is (nil? (cr/registry {:storage :mock})))))
 
 
+(deftest installed-branches-refresh-the-graph-without-compiling-slots
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [root (:id (:composed-fn (setup/setup-add-function! storage)))
+            source (exec/create-context {:storage storage})
+            old (cr/rebuild! source)]
+        (is (contains? old root))
+        (doseq [marker [:stock-source :stock-application-source]]
+          (let [ctx (assoc (exec/create-context {:storage storage}) marker :installed)
+                holder (:compiled-registry ctx)]
+            (is (= {} (cr/rebuild! ctx)))
+            (is (seq (:fns @(:graph-cache ctx))))
+            (is (map? (:reverse-deps @(:compile-deps ctx))))
+            (is (true? (cr/rebuild-optimistic! ctx (constantly true))))
+            (is (= {} @holder))
+            (is (= {} (cr/delta-recompile! ctx [root])))
+            (is (contains? (cr/load-cell! ctx root) root))
+            (is (= {} @holder))
+            (reset! holder old)
+            (is (= :execution-error/missing-input-surface
+                   (try (cr/execute ctx root {:a 1 :b 2})
+                        (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
+            (is (= {} (cr/delta-recompile! ctx [root]))))))
+      (finally (sp/close storage)))))
+
+
 (deftest rebuild-replaces-current-registry
   (testing "manual `rebuild!` re-reads storage and installs into ctx"
     (let [storage (setup/create-test-storage)]

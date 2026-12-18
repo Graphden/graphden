@@ -88,7 +88,7 @@
                    :auth-provider (auth/single-token-provider token))]
     (is (= (:fn catalog) (ig/init-key :exec/fn-entities (assoc opts :base-fns registered))))
     (is (seq (get-in ctx [:stock-source :browser-inputs])))
-    (ig/init-key :exec/compiled-registry {:context ctx})
+    (is (= {} (ig/init-key :exec/compiled-registry {:context ctx})))
     (check-router! ctx token)))
 
 

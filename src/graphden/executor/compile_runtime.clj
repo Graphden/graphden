@@ -604,6 +604,22 @@
       :lookups (assoc (l/cached-build-lookups graph) :base-fns (:base-fns ctx))})))
 
 
+(defn- installed-inputs?
+  "Main holds the verified source. Forks inherit the application source.
+   Both prepare named roots against an authorized snapshot on demand."
+  [ctx]
+  (boolean (or (:stock-source ctx) (:stock-application-source ctx))))
+
+
+(defn- compile-registry
+  "Keep the graph, type aliases and dependency indexes warm on installed
+   branches. Their empty registry marks a completed refresh."
+  ([ctx lookups]
+   (if (installed-inputs? ctx) {} (ce/compile-all lookups)))
+  ([ctx lookups current changed]
+   (if (installed-inputs? ctx) {} (ce/compile-subset lookups current changed))))
+
+
 (defn rebuild-optimistic!
   "Stale-while-revalidate rebuild for the epoch heal: read + compile
    OUTSIDE the invalidation lock (concurrent write requests' delta
@@ -636,7 +652,7 @@
                                       (:executor-orgs ctx))
                       {:defer-aliases? true})]
                 {:graph graph :lookups lookups
-                 :compiled (ce/compile-all lookups)})))]
+                 :compiled (compile-registry ctx lookups)})))]
       (call-with-invalidation-lock
         ctx
         (fn []
@@ -695,8 +711,8 @@
                           (prep-compile-inputs
                             ctx (read-graph (compile-storage ctx)
                                             (:executor-orgs ctx)))
-                          compiled (ce/compile-all lookups)]
-                      (log-shadowed-bindings! lookups)
+                          compiled (compile-registry ctx lookups)]
+                      (when-not (installed-inputs? ctx) (log-shadowed-bindings! lookups))
                       {:graph graph :lookups lookups :compiled compiled})))]
             ;; The denominator for `:registry/delta-recompiled-fns`. Without it
             ;; "we recompiled 8000 fns via deltas" has no scale: it could be
@@ -896,7 +912,7 @@
                       (let [pruned (into {}
                                          (filter (fn [[k _]] (contains? fns-map k)))
                                          current)]
-                        (ce/compile-subset lookups pruned blast))))
+                        (compile-registry ctx lookups pruned blast))))
              (prime-graph-cache! ctx graph)
              ;; Pass changed-fn-ids so prime-compile-deps takes the
              ;; incremental delta path, and the lookups just built for the
@@ -946,7 +962,7 @@
                      (filter #(contains? fns-map %))
                      (deps/forward-closure forward-deps [root-fn-id]))]
       (when (seq cell)
-        (swap! holder (fn [current] (ce/compile-subset lookups (or current {}) cell)))
+        (swap! holder (fn [current] (compile-registry ctx lookups (or current {}) cell)))
         (prime-graph-cache-if-current! ctx graph epoch)
         (prime-compile-deps! ctx lookups (vec cell))
         ;; Record the root so `evict-cell!` can reference-count shared fns.
@@ -1101,8 +1117,8 @@
   "Archived slots cannot describe a structured owner, even if a stale
    registry still holds its pre-conversion closure."
   [ctx fn-id]
-  (let [lookups (lookups-for-ctx ctx)]
-    (when (some? (get-in lookups [:fn-map fn-id :input-type-fn-id]))
+  (let [lookups (when-not (installed-inputs? ctx) (lookups-for-ctx ctx))]
+    (when (or (nil? lookups) (some? (get-in lookups [:fn-map fn-id :input-type-fn-id])))
       (throw (ex-info "Structured function requires a prepared input surface"
                       {:type :execution-error/missing-input-surface :fn-id fn-id})))
     lookups))

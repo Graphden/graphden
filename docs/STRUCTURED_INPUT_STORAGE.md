@@ -179,6 +179,14 @@ fails before loading package implementations. An extra base function override
 also fails startup. Both application profiles require all four settings.
 Unset pins stop package initialization before any legacy package source runs.
 
+On a pinned installation, the startup message `Compiled registry built: 0 fns`
+is expected. The count covers the slot compiler. Main and its branches refresh
+the graph, type aliases and dependency indexes without compiling archived
+slots. The executor prepares each requested root from an authorized snapshot.
+Its ordered list of public field names is empty for a fully bound function.
+A missing list fails with `:execution-error/missing-input-surface`. Check the
+prepared root and its current input descriptor before retrying.
+
 ## Provisioning a new database directly from V2
 
 Use this path only for a new database with an initialized schema and no graph

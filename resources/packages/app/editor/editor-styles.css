@@ -6639,6 +6639,28 @@ button.gd-views-row:focus-visible { outline: 2px solid var(--accent); outline-of
 
 /* ---- Inspector detail (server partial /partials/inspector-detail):
  *      bindings (the 3-way literal/ref/free language) + provenance. ---- */
+/* Native button backgrounds otherwise stay light on a dark graph. */
+.structured-input-strip > button.arg-type-chip,
+.type-inline-host button.arg-type-chip,
+[data-inspector-inputs] button.arg-type-chip {
+  background: var(--gd-panel);
+  color: var(--gd-ink);
+  border-color: var(--gd-ink-3);
+}
+.structured-input-strip > button.arg-type-chip {
+  margin: 3px 4px;
+  max-width: calc(100% - 8px);
+  font-size: 0.6875rem;
+  padding: 3px 6px;
+  gap: 4px;
+}
+.structured-input-strip > button.arg-type-chip:is(:hover, :focus-visible),
+.type-inline-host button.arg-type-chip:is(:hover, :focus-visible),
+[data-inspector-inputs] button.arg-type-chip:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* Shared input rows get the inspector's text size and control spacing. */
 [data-inspector-inputs] {
   font-size: 0.75rem;

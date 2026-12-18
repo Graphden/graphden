@@ -20,14 +20,17 @@ test.beforeEach(async ({ page }) => {
   }
 });
 
-// Wait for the editor to finish first paint:
-//  - Cytoscape canvas exists (means /api/graph/layout returned)
-//  - One additional rAF so its first frame has been committed
+// A structured function with only free inputs can render without any
+// edges. Require the selected card itself, plus the real handler wire on
+// the application root, before inspecting any controls or screenshots.
 async function waitForGraphRendered(page) {
-  // Edges are SVG now; a rendered path means /api/graph/layout returned and drew.
-  // The three viewport workers can share a cold layout compile. Keep this
-  // inside the suite's 60s test budget, leaving time for theme and screenshot.
-  await page.waitForSelector('#edge-lines path', { state: 'attached', timeout: 45_000 });
+  const name = decodeURIComponent(new URL(page.url()).hash.slice(1)).split('/').pop();
+  expect(name).toBeTruthy();
+  await page.waitForFunction(expected => {
+    const card = [...document.querySelectorAll('.node-overlay[data-fn-name]')]
+      .find(node => node.dataset.fnName === expected);
+    return !!card && (expected !== 'web-server' || !!document.querySelector('#edge-lines path'));
+  }, name, {timeout: 45_000});
   // The editor can draw a read-only graph before its stored bearer has been
   // accepted. Capturing then records the sign-in card instead of the editor
   // that the gate exercises. Wait for the same authenticated state in every
@@ -40,6 +43,7 @@ async function waitForGraphRendered(page) {
 }
 
 async function setTheme(page, theme) {
+  await page.waitForSelector('#gd-insp-overview .gd-insp-runs-loading', {state: 'detached'});
   await page.waitForFunction(() => window.gdPrefsReady && window.gdShellMenuGraph?.ready);
   await page.evaluate((t) => {
     applyTheme(t === 'dark');
@@ -72,25 +76,16 @@ async function domClick(locator) {
   await locator.evaluate((el) => el.click());
 }
 
-async function clickForPartial(page, trigger, pathname, expectedClass) {
-  const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === pathname,
-    { timeout: 30_000 });
-  await domClick(trigger);
-  const reply = await response;
-  expect(reply.status()).toBe(200);
-  expect(await reply.text()).toContain(expectedClass);
-}
-
 test.describe('Editor — visual baselines', () => {
   test('web-server loaded, light theme', async ({ page }) => {
-    await page.goto('/#web-server');
+    await page.goto('/#app.server/web-server');
     await waitForGraphRendered(page);
     await setTheme(page, 'light');
     await expect(page).toHaveScreenshot('01-web-server-light.png');
   });
 
   test('web-server loaded, dark theme', async ({ page }) => {
-    await page.goto('/#web-server');
+    await page.goto('/#app.server/web-server');
     await waitForGraphRendered(page);
     await setTheme(page, 'dark');
     await expect(page).toHaveScreenshot('02-web-server-dark.png');
@@ -100,7 +95,7 @@ test.describe('Editor — visual baselines', () => {
   //
   // Two click-driven popovers anchored to ↳ glyphs:
   //   (a) `.arg-type-provenance` next to a type-chip → "Type narrowing"
-  //       popover with 4-tier resolution + inheritance chain.
+  //       popover with the field override and its originating declaration.
   //   (b) `.return-type-strip-provenance` on a fn-card's return-type strip
   //       → "Type rule" popover naming the base-fn whose :return-type-rule
   //       computed the return type, with the resolved input bindings.
@@ -109,24 +104,26 @@ test.describe('Editor — visual baselines', () => {
   // don't churn the baseline.
 
   test('type narrowing popover — opens and renders the resolution chain', async ({ page }) => {
-    await page.goto('/#core.collections.assoc-fn');
+    await page.goto('/#core.collections/assoc-fn');
     await waitForGraphRendered(page);
 
-    // `:assoc-fn` narrows `:value` from `:any` to `[:fn …]` via a binding
-    // type-override — one ↳ badge appears on the value's edge-label.
+    // A public callable argument can be inspected before a value exists.
+    await domClick(page.getByRole('button', {name: 'Declared inputs (read-only)'}));
+    const fields = page.getByRole('group', {name: 'Declared inputs (read-only)'});
+    await expect(fields.locator('.type-inline-label')).toHaveText(['map', 'key', 'value']);
+    await expect(fields.getByRole('button', {name: /Bind|Rename/})).toHaveCount(0);
     const badge = page.locator('.arg-type-provenance').first();
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAttribute(
       'title', /Narrowed at :assoc-fn .* click for full chain/);
 
-    await clickForPartial(page, badge, '/partials/provenance', 'type-inline-resolution-tier');
+    await domClick(badge);
     const popover = page.locator('.provenance-popover.visible');
     await expect(popover).toBeVisible();
     await expect(popover.locator('.provenance-popover-title'))
       .toHaveText('Type narrowing');
 
-    // "Resolved via" surfaces the 4 tiers; the winning one is ✓-marked
-    // and the slot tier names the originating base-fn (`:assoc`).
+    // The override and its originating declaration share one snapshot.
     const winningRow = popover.locator('.type-inline-resolution-active');
     await expect(winningRow).toContainText('Binding type-override');
     await expect(winningRow).toContainText('assoc-fn');
@@ -144,7 +141,7 @@ test.describe('Editor — visual baselines', () => {
     // `:health-status` has primary-parent `:assoc-timestamp` which itself
     // descends from `:assoc` — the rule-owner walk should surface the
     // ↳ trigger pointing at `:assoc`.
-    await page.goto('/#app.common.health-status');
+    await page.goto('/#app.common/health-status');
     await waitForGraphRendered(page);
     await revealCardDetails(page);
 
@@ -153,7 +150,7 @@ test.describe('Editor — visual baselines', () => {
     await expect(trigger).toHaveAttribute(
       'title', /Computed by :assoc's :return-type-rule/);
 
-    await clickForPartial(page, trigger, '/partials/return-type-rule', 'provenance-popover-intro');
+    await domClick(trigger);
     const popover = page.locator('.provenance-popover.visible');
     await expect(popover).toBeVisible();
     await expect(popover.locator('.provenance-popover-title'))
@@ -176,13 +173,11 @@ test.describe('Editor — visual baselines', () => {
     expect(rowTexts.some(t => t.includes('key'))).toBe(true);
     expect(rowTexts.some(t => t.includes('value'))).toBe(true);
 
-    // Per-rule narrative line — Wave 2 added a one-sentence
-    // interpretation of what the rule did, sandwiched between the
-    // intro and the Inputs table. For an :assoc-descendant the
-    // sentence names the literal key.
+    // The checked result exposes field types without saved values.
     const narrative = popover.locator('.provenance-popover-narrative');
     await expect(narrative).toBeVisible();
-    await expect(narrative).toContainText('field');
+    await expect(narrative).toContainText('timestamp');
+    await expect(narrative).toContainText('status');
   });
 
 
@@ -193,7 +188,7 @@ test.describe('Editor — visual baselines', () => {
     //   - Kind tag in the header (REFINEMENT)
     // Drive the expansion programmatically via the helper — no need to
     // click through arg overlays to hit a refinement-typed chip.
-    await page.goto('/#core.refinements.user-port');
+    await page.goto('/#core.refinements/user-port');
     await waitForGraphRendered(page);
 
     const result = await page.evaluate(() => {
@@ -233,7 +228,7 @@ test.describe('Editor — visual baselines', () => {
     // alias in the standard registry, so trigger it directly by
     // seeding ancestorTypes with a name the panel would otherwise
     // expand.
-    await page.goto('/#web-server');
+    await page.goto('/#app.server/web-server');
     await waitForGraphRendered(page);
 
     const result = await page.evaluate(() => {
@@ -260,7 +255,7 @@ test.describe('Editor — visual baselines', () => {
   });
 
   test('sidebar with namespaces expanded — verifies entity list rendering', async ({ page }) => {
-    await page.goto('/#web-server');
+    await page.goto('/#app.server/web-server');
     await waitForGraphRendered(page);
     await setTheme(page, 'light');
     // Selecting #web-server opens the inspector; on narrow viewports (≤1100)
@@ -322,7 +317,7 @@ test.describe('Editor — visual baselines', () => {
   // filter is switched on first so the save form is present; it is
   // cleared after — the baselines must be instance-independent.
   test('views popover — saved filter sets + save form', async ({ page }) => {
-    await page.goto('/#web-server');
+    await page.goto('/#app.server/web-server');
     await waitForGraphRendered(page);
     await setTheme(page, 'light');
     await page.evaluate(() => { gdClearFilters(); gdToggleNamespace('web'); });
@@ -336,7 +331,7 @@ test.describe('Editor — visual baselines', () => {
   });
 
   test('add-filter menu — namespaces / uses / effects / unused', async ({ page }) => {
-    await page.goto('/#web-server');
+    await page.goto('/#app.server/web-server');
     await waitForGraphRendered(page);
     await setTheme(page, 'light');
     await page.evaluate(() => gdClearFilters());
@@ -351,12 +346,16 @@ test.describe('Editor — visual baselines', () => {
       return namespaces.map((n) => n.name).sort();
     }, roots);
     expect(presentRoots).toEqual(roots);
-    await domClick(page.locator('#gd-filter-add'));
+    // Selecting a graph can scroll the sidebar past the filter controls.
+    const add = page.locator('#gd-filter-add');
+    if (await add.isVisible()) await add.scrollIntoViewIfNeeded();
+    await domClick(add);
     await page.waitForSelector('.gd-filter-add-pop [data-action="add-uses"]',
                               { state: 'visible', timeout: 10000 });
     await page.evaluate(() => new Promise(requestAnimationFrame));
     await expect(page.locator('.gd-filter-add-pop [data-ws]'))
       .toHaveCount(roots.length);
+    await expect(page.locator('.gd-filter-add-pop')).toBeInViewport({ ratio: 0.99 });
     await expect(page.locator('.gd-filter-add-pop')).toHaveScreenshot('05b-add-filter-menu.png');
   });
 });

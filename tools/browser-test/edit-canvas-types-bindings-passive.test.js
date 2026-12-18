@@ -4,6 +4,16 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '../..');
+// These theme tokens are opaque sRGB colors in Chromium.
+function luminance(color) {
+  assert.match(color, /^rgb\(\d+, \d+, \d+\)$/);
+  const [r, g, b] = color.match(/\d+/g).map(channel => {
+    const n = Number(channel) / 255;
+    return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 (async () => {
   const browser = await chromium.launch({headless: true});
   const page = await browser.newPage({hasTouch: !!process.env.GRAPHDEN_VIEWPORT,
@@ -181,7 +191,21 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
       appendStructuredInputStrip(document.getElementById('canvas'), 'structured');
     });
     const directName = 'Direct inputs (read-only)';
-    await page.getByRole('button', {name: directName}).press('Enter');
+    const directButton = page.getByRole('button', {name: directName});
+    for (const focused of [false, true]) {
+      if (focused) await directButton.focus();
+      for (const dark of [true, false]) {
+        const {color, backgroundColor} = await directButton.evaluate((button, dark) => {
+          document.body.classList.toggle('theme-dark', dark);
+          const {color, backgroundColor} = getComputedStyle(button);
+          return {color, backgroundColor};
+        }, dark);
+        const ink = luminance(color), panel = luminance(backgroundColor);
+        const ratio = (Math.max(ink, panel) + 0.05) / (Math.min(ink, panel) + 0.05);
+        assert(ratio >= 4.5, 'Input label contrast ' + ratio + ' for ' + color + ' on ' + backgroundColor);
+      }
+    }
+    await directButton.press('Enter');
     const directPanel = page.getByRole('group', {name: directName});
     assert.deepEqual(await directPanel.locator('.type-inline-label').allTextContents(), ['handler', 'port']);
     assert.match(await directPanel.innerText(), /Function reference/);

@@ -113,6 +113,15 @@
                         :vals [{:value role} (reference (str (name role) "-id"))]})]) roles))))
 
 
+(defn- color-value
+  [definition value]
+  (if (contains? definition :bind)
+    (-> definition
+        (dissoc :public-names)
+        (assoc :bind {:value [(if (keyword? value) :ref :value) value]}))
+    (assoc definition :args {:value value})))
+
+
 (defn- personal-menu-definitions
   [theme menu]
   (let [color-parent (keyword theme "color-const")]
@@ -121,9 +130,9 @@
                                definition #(if (= :core.refinements/color-const %)
                                              color-parent %))]
               (case (:name definition)
-                :theme-accent (assoc definition :args {:value (keyword theme "theme-accent-color")})
-                :theme-canvas-background (assoc definition :args {:value (keyword theme "theme-canvas-color")})
-                :account-menu-hover (assoc definition :args {:value "#f8fafc"})
+                :theme-accent (color-value definition (keyword theme "theme-accent-color"))
+                :theme-canvas-background (color-value definition (keyword theme "theme-canvas-color"))
+                :account-menu-hover (color-value definition "#f8fafc")
                 definition)))
           (copy-module "app/ui-account-menu" menu))))
 

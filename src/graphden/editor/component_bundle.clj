@@ -4,6 +4,7 @@
   (:require
     [clojure.set :as set]
     [graphden.editor.component-templates :as templates]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.executor.composition.core :as composition]
     [graphden.packages.records.ids :as ids]
     [graphden.tenancy.context :as tenancy]))
@@ -40,7 +41,7 @@
          names (merge fixed-names retained-names)
          shapes (indexed-interfaces interfaces identity)
          records (tenancy/with-org tenancy/public-org
-                                   (composition/fn-defs->records definitions names shapes))
+                                   (composition/fn-defs->records (mapv compiler/component definitions) names shapes))
          expected (into #{} (map #(ids/fn-id (:namespace %) (:name %))) definitions)
          functions (filter #(= :fn (:kind %)) records)
          actual (into #{} (map :id) functions)

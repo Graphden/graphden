@@ -9,6 +9,7 @@
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
     [graphden.editor.component-templates :as templates]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.packages.rebase :as rebase]))
 
 
@@ -40,6 +41,12 @@
         by-name (into {} (map (juxt (juxt :namespace :name) identity)) definitions)
         theme (str root ".theme")
         menu (str root ".menu")
+        color (fn [leaf]
+                (let [definition (get by-name [menu leaf])]
+                  (if (contains? definition :bind)
+                    (get-in definition [:bind :value])
+                    (let [v (get-in definition [:args :value])]
+                      [(if (keyword? v) :ref :value) v]))))
         manifest-items (get-in by-name [[root :ui] :args :items])]
     (is (= :core.refinements/color
            (get-in by-name [[theme :color-const] :return-type])))
@@ -47,11 +54,9 @@
            (get-in by-name [[theme :theme-accent-color] :parent])))
     (is (= (keyword theme "color-const")
            (get-in by-name [[menu :account-menu-hover] :parent])))
-    (is (= (keyword theme "theme-accent-color")
-           (get-in by-name [[menu :theme-accent] :args :value])))
-    (is (= (keyword theme "theme-canvas-color")
-           (get-in by-name [[menu :theme-canvas-background] :args :value])))
-    (is (= "#f8fafc" (get-in by-name [[menu :account-menu-hover] :args :value]))
+    (is (= [:ref (keyword theme "theme-accent-color")] (color :theme-accent)))
+    (is (= [:ref (keyword theme "theme-canvas-color")] (color :theme-canvas-background)))
+    (is (= [:value "#f8fafc"] (color :account-menu-hover))
         "The local hover leaf has its own literal; shared canvas edits do not replace it")
     (is (= :core.collections/zipmap
            (get-in by-name [[menu :account-menu-key-map] :parent])))
@@ -174,3 +179,33 @@
     (is (not (contains? by-ref :app.ui-canvas-type-structure/_view-body)))
     (is (not (contains? by-ref :app.ui-canvas-bindings/_body)))
     (is (not (contains? by-ref :app.ui-canvas-inheritance/_body)))))
+
+
+(deftest lexical-readers-use-one-reference-without-exposing-a-synthetic-input
+  (let [source :$lexical-e7a5afb1-bc82-56c0-bc2f-b3e31a400b92
+        base {:parent :core.collections/count
+              :input {source {:type :sequence} :coll {:type :sequence}}
+              :bind {source [:ref :personal/items] :coll [:project [source]]}}
+        inherited (assoc base :bind {source [:ref :personal/items]
+                                     [:a :coll] [:project [source]]
+                                     [:b :coll] [:project [source]]})]
+    (doseq [definition [base inherited]]
+      (is (= {:coll {:ref :personal/items}} (:args (compiler/component definition)))))
+    (doseq [invalid [(assoc-in inherited [:bind [:b :other]] [:project [source]])
+                     (assoc-in inherited [:bind [:a :coll]] [:value "unexpected"])
+                     (assoc-in base [:bind source] [:value :personal/items])
+                     (assoc base :args {})]]
+      (is (thrown? clojure.lang.ExceptionInfo (compiler/component invalid))))))
+
+
+(deftest component-compiler-follows-declared-order-and-list-item-type
+  (let [source {:parent :example/base
+                :input {:test {} :then {} :else {} :label {:type :text}}
+                :bind {:else [:list-builder {:tail :append-only :items [[:project [:label]]]}]
+                       :then [:value :example/tag]
+                       :test [:ref :example/test]}}
+        args (:args (compiler/component source))]
+    (is (= [:test :then :else] (keys args)))
+    (is (= [{:as :label :type :text}] (:else args)))
+    (is (= {:value :example/tag} (:then args)))
+    (is (= {:ref :example/test} (:test args)))))

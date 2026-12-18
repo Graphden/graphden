@@ -12,6 +12,7 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.diagnostics :as diag]
@@ -274,6 +275,26 @@
           (setup/attach-slot! storage (:id child) (:id view) 0)
           (is (= {:handlers {:as :handlers :type :int}}
                  (:args (tc/reconstruct-fn-def storage (:id child))))))
+        (finally (sp/close storage)))))
+
+  (testing "a checked structured projection supplies the renamed membership as well as the binding"
+    (let [storage (setup/create-test-storage)]
+      (try
+        (let [base (setup/create-base-fn! storage "rfd-structured-parent")
+              source (setup/create-slot! storage "handlers" :any)
+              _ (setup/attach-slot! storage (:id base) (:id source) 0)
+              descriptor (setup/create-base-fn! storage "rfd-structured-input")
+              id (random-uuid)
+              child (binding [access/*package-input-types* {id (:id descriptor)}]
+                      (sp/create-entity storage :fn {:id id :name "rfd-structured-child" :parent-ids [(:id base)]
+                                                     :input-type-fn-id (:id descriptor)}))
+              view (sp/create-entity storage :slot {:name "callbacks" :source-slot-id (:id source)
+                                                    :type-fn-id (ids/primitive-fn-id :int)})
+              member (setup/attach-slot! storage (:id descriptor) (:id view) 0)
+              projected {:fn-slots [(assoc member :fn-id (:id child))]
+                         :bindings [{:id (random-uuid) :fn-id (:id child) :slot-id (:id source) :value-present false}]}]
+          (is (= {:handlers {:as :callbacks :type :int}}
+                 (:args (#'tc/reconstruct-fn-def* storage (:id child) nil (constantly projected))))))
         (finally (sp/close storage)))))
 
   (testing "ref binding surfaces as the bound fn's name keyword"

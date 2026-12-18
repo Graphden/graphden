@@ -5,17 +5,23 @@
     [graphden.crud.entities.function-batch-budget :as batch-budget]
     [graphden.crud.entities.invalidation :as invalidation]
     [graphden.crud.request :as request]
+    [graphden.editor.cohort-preparation :as cohort]
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
     [graphden.editor.component-selection :as selection]
     [graphden.editor.component-templates :as templates]
     [graphden.editor.components :as components]
+    [graphden.editor.config-preparation :as preparation]
     [graphden.executor.browser-contracts :as contracts]
+    [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.context :as context]
+    [graphden.executor.source-contract :as contract]
+    [graphden.input.editor-projections :as projections]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as sync]
+    [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -121,6 +127,18 @@
         (refuse! :identity-conflict 409)))))
 
 
+(defn- declare-records
+  [records external]
+  (if-let [installed source/*installed-inputs*]
+    (let [declared (projections/declare-inputs records)
+          parents (into {} (map (juxt :id identity)) (:fns external))
+          owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) declared))]
+      (when-not (every? #(browser-input/inherited? installed %) (vals owners))
+        (refuse! :type-source-mismatch 422))
+      (vary-meta declared assoc ::cohort/addresses (projections/public-addresses installed parents owners)))
+    records))
+
+
 (defn- plan
   [storage command policy]
   (let [authorize! (tenancy/browser-source-policy storage)
@@ -155,6 +173,8 @@
                           (select-keys external [:fns :slots :fn-slots :bindings :list-items])
                           (select-keys (:graph selected) [:fns :slots :fn-slots :bindings :list-items]))
               (ids/fn-id root :ui)))
+        records (declare-records records external)
+        physical (cohort/storage-rows records)
         functions (mapv #(select-keys % [:id :name :namespace-id])
                         (identity-order (filter #(= :fn (:kind %)) records)))
         all-roots (templates/descriptor root)
@@ -162,7 +182,7 @@
         manifest (cond-> {:namespaces rows :functions functions
                           :roots (if group (into {} (filter #(contains? owned (val %))) all-roots) all-roots)}
                    group (assoc :component (:component command) :expected-preference (:expected selected)))
-        expected (digest {:command command :manifest manifest :records (identity-order records)
+        expected (digest {:command command :manifest manifest :records (identity-order physical)
                           :selection (when selected
                                        (-> selected
                                            (update :graph #(when % (update-vals % (fn [rows]
@@ -173,12 +193,11 @@
     ;; The namespace does not exist yet. Its parent's write grant is proven
     ;; freshly above; this equivalent existing destination also proves branch
     ;; admission before a preview can stage any identities.
-    (writer/assert-creation-authorized!
-      storage (assoc (first (filter #(and (= :fn (:kind %))
-                                          (= (ids/fn-id root :ui) (:id %))) records))
-                     :namespace-id (:namespace-id command))
-      (versioned/current-branch-id storage))
-    (existing-identities! storage records rows)
+    (let [root-id (ids/fn-id root :ui)
+          owner (first (filter #(and (= :fn (:kind %)) (= root-id (:id %))) records))
+          target (assoc (dissoc owner :input-type-fn-id) :namespace-id (:namespace-id command))]
+      (writer/assert-creation-authorized! storage target (versioned/current-branch-id storage)))
+    (existing-identities! storage physical rows)
     {:records records :manifest manifest :expected-state expected :command command}))
 
 
@@ -206,7 +225,8 @@
           command (parse-command storage input true)]
       (writer/with-write [storage :graph]
                          (resolution/call-with-fresh-memos
-                           #(let [prepared (plan storage command policy)]
+                           #(let [prepared (binding [source/*installed-inputs* (source/installed-catalog ctx)]
+                                             (plan storage command policy))]
                               (when-not (= epoch (context/invalidation-epoch ctx))
                                 (refuse! :policy-refresh-required 409))
                               {:ok true :request (-> command (update :namespace-id (fn [id] (some-> id str)))
@@ -229,14 +249,21 @@
     ;; Keep the same entity order under the caller's ONE writer transaction.
     ;; Decorated batch CRUD retains each row's ACL/branch checks, projected
     ;; quota and uniqueness guards while avoiding a round trip per record.
-    (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
-            chunk (partition-all chunk-size (get by-entity entity))]
-      (let [expected (mapv :id chunk)
-            created (vec (sp/create-entities storage entity (mapv #(dissoc % :kind) chunk)))
-            actual (mapv :id created)]
-        (when-not (and (= (count expected) (count actual))
-                       (= (set expected) (set actual)))
-          (refuse! :write-refused 403))))
+    (if source/*installed-inputs*
+      (let [expected (or (expected-source/canonical-graph storage (bundle/graph records))
+                         (refuse! :expected-source-unavailable 422))
+            ids (set (preparation/create-records! storage records))
+            actual (source/capture-nodes storage ids (tenancy/browser-source-policy storage))]
+        (when-not (contract/matches? expected actual ids)
+          (refuse! :write-source-mismatch 422)))
+      (doseq [entity [:fn :slot :fn-slot :binding :binding-list-item]
+              chunk (partition-all chunk-size (get by-entity entity))]
+        (let [expected (mapv :id chunk)
+              created (vec (sp/create-entities storage entity (mapv #(dissoc % :kind) chunk)))
+              actual (mapv :id created)]
+          (when-not (and (= (count expected) (count actual))
+                         (= (set expected) (set actual)))
+            (refuse! :write-refused 403)))))
     {:ok true :committed true :manifest (wire-manifest (:manifest prepared))}))
 
 
@@ -267,12 +294,14 @@
                      (let [command (parse-command storage input false)]
                        (writer/with-write [storage :graph]
                                           (resolution/call-with-fresh-memos
-                                            #(let [prepared (plan storage command policy)]
+                                            #(let [prepared (binding [source/*installed-inputs* (source/installed-catalog ctx)]
+                                                              (plan storage command policy))]
                                                (when-not (= epoch (context/invalidation-epoch ctx))
                                                  (refuse! :policy-refresh-required 409))
                                                (when-not (= (:expected-state input) (:expected-state prepared))
                                                  (refuse! :stale-preview 409))
-                                               (create! storage prepared)))))
+                                               (binding [source/*installed-inputs* (source/installed-catalog ctx)]
+                                                 (create! storage prepared))))))
                      (catch Exception error
                        (failure-facts error)))]
         (if (:committed result) (publish ctx storage result) result)))))

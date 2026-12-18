@@ -27,6 +27,21 @@
           [id (set (map #(ids/slot-id id %) labels))])))
 
 
+(def ^:private hiccup-id (ids/fn-id "web.html" :hiccup))
+(def ^:private node-id (ids/fn-id "web.html" :hiccup-node))
+
+
+(def ^:private declared-fields
+  (into (dissoc parameters const-id)
+        (for [[ns-name label field] [["web.html" :hiccup :children]
+                                     ["core.collections" :concat :colls]
+                                     ["core.strings" :str :parts]
+                                     ["core.arithmetic" :add :nums]
+                                     ["core.arithmetic" :lte :nums]]
+              :let [id (ids/fn-id ns-name label)]]
+          [id #{(ids/slot-id id field)}])))
+
+
 (defn native-list-fields
   "Derive constructor types from this boot's trusted native signatures.
    The physical field receipt and installed ownership must agree separately."
@@ -34,24 +49,33 @@
   (let [signatures (::owned/native-signatures (meta implementations))
         sequence-id (ids/primitive-fn-id :sequence)]
     (into {}
-          (for [[parent fields] (dissoc parameters const-id)
-                :let [{:keys [args physical-abi]} (get signatures parent)]
+          (for [[parent fields] declared-fields
+                :let [{:keys [args return physical-abi]} (get signatures parent)]
                 [label {:keys [field-id type-id]}] (:arguments physical-abi)
                 :let [type (get args label)]
                 :when (and (contains? fields field-id)
                            (= field-id (ids/slot-id parent label))
                            (= sequence-id type-id)
+                           (or (not= parent hiccup-id)
+                               (and (= node-id (:return-type-id physical-abi))
+                                    (= type [:list return])))
                            (vector? type) (= :list (first type)) (= 2 (count type)))]
-            [field-id {:parent parent :type type :type-id type-id}]))))
+            [field-id {:parent parent :type (if (= parent hiccup-id) [:list :hiccup-node] type) :type-id type-id}]))))
 
 
 (defn- field!
   [installed owner field-id]
   (let [field (get-in installed [:native-list-fields field-id])
         [parent] (:parent-ids owner)
-        input (:input-type-fn-id owner)]
+        input (get-in installed [:fns parent :input-type-fn-id])
+        declared? (= (:input-type-fn-id owner) (migration/derived-id :input-type (:id owner)))]
     (when-not (and field (uuid? input) (= [(:parent field)] (:parent-ids owner))
-                   (= input (get-in installed [:fns parent :input-type-fn-id]))
+                   (or (and (parameters parent) (= (:input-type-fn-id owner) input))
+                       (and declared? (not (contains? (:fns installed) (:id owner)))
+                            (not (contains? (:fns installed) (:input-type-fn-id owner)))))
+                   (or (not= parent hiccup-id)
+                       (and declared? (= [:list :hiccup-node] (:type field))
+                            (= node-id (get-in installed [:fns node-id :id]))))
                    (= (:type-id field) (get-in installed [:slots field-id :type-fn-id]))
                    (some #(= field-id (:slot-id %)) (get-in installed [:members input])))
       (reject!))
@@ -80,7 +104,7 @@
                            (:items fragment)))
       (reject!))
     (mapv (partial scoped owner)
-          (records/materialize-chain [(dissoc fragment :resolved-identity?)] field {}))))
+          (records/materialize-chain [(dissoc fragment :resolved-identity?)] field (if (= hiccup-id (:parent field)) {:hiccup-node node-id} {})))))
 
 
 (defn- comparable

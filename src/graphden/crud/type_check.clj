@@ -532,7 +532,8 @@
               ;; `binding.rename_to` text). Pull them so
               ;; `binding-shape-for-edn` can reconstruct
               ;; `{:as :renamed :type T}` shapes from the slot side.
-              own-fn-slots (reconstruction-read storage :query :fn-slot {:fn-id fn-id})
+              own-fn-slots (if projected (:fn-slots projected)
+                               (reconstruction-read storage :query :fn-slot {:fn-id fn-id}))
               ;; Batch the parent fn-slot fetch: the vector-valued
               ;; `:fn-id` filter folds into a single IN-clause instead
               ;; of one round-trip per parent (3 for a typical MI chain).

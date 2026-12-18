@@ -142,8 +142,14 @@
         ids (remove #(or (contains? (:fns installed) %) (local %)) parents)
         external (when (seq ids) (read! :fn (set ids)))
         _ (doseq [row external] (when (some? (authorize! row)) (reject!)))
-        sources (merge (select-keys (:fns installed) parents) (index external))]
-    (projections/collect local inputs authorize! read! query! (projections/public-addresses installed sources local))))
+        sources (merge (select-keys (:fns installed) parents) (index external))
+        {lists true other false} (group-by #(= (:ref-fn-id %) (ids/uuid-v5 (:id %) "list-builder")) inputs)
+        addresses (projections/public-addresses installed sources local)
+        projection (projections/collect local other authorize! read! query! addresses)
+        pairs (constructors/collect installed local lists authorize! read! query!)]
+    (-> projection
+        (update :bindings into (map first pairs))
+        (assoc :list-items (vec (mapcat second pairs))))))
 
 
 (defn collect
@@ -192,7 +198,7 @@
     ;; snapshot witness on the function even when it has no operation.
     (cond-> [(into (vec members) (:fn-slots projection))
              (into (mapv #(dissoc % ::builder) edges) (concat operations (:bindings projection)))
-             (into (vec items) arguments)]
+             (into (vec items) (concat arguments (:list-items projection)))]
       projection (conj (mapv (fn [row]
                                (if-let [digest (fingerprints (:id row))]
                                  (vary-meta row assoc proof-key digest)
@@ -235,7 +241,7 @@
             (for [{:keys [fn-id id list-append]} (:bindings graph)
                   :let [owner (owners fn-id)]
                   :when (and list-append (not (contains? (:fns installed) fn-id))
-                             (constructors/native? installed owner))
+                             (or (declared? installed owner) (constructors/native? installed owner)))
                   :let [builder (ids/uuid-v5 id "list-builder")]
                   generated [builder (migration/derived-id :input-type builder)]]
               [generated (:namespace-id owner)])))))

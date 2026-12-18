@@ -1,11 +1,14 @@
 (ns graphden.input.editor-constructors-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.editor.cohort-preparation :as cohort]
+    [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
     [graphden.editor.config-templates :as templates]
     [graphden.editor.root-legacy :as legacy]
     [graphden.editor.root-migration-parse :as root]
     [graphden.executor.browser-input :as browser-input]
+    [graphden.executor.browser-source :as source]
     [graphden.input.access :as access]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
@@ -175,3 +178,43 @@
     (is (= [(dissoc edge :kind)] (:bindings (recover inputs))))
     (is (thrown? clojure.lang.ExceptionInfo (recover [(assoc (first inputs) :target-path [internal])])))
     (is (= {} (get (paths (assoc-in installed [:bindings parent 0 :target-path] [(random-uuid)])) owner)))))
+
+
+(deftest component-copy-preserves-ordered-children-and-declared-inputs
+  (let [parent (ids/fn-id "web.html" :hiccup)
+        node (ids/fn-id "web.html" :hiccup-node)
+        children (ids/slot-id parent :children)
+        sequence-id (ids/primitive-fn-id :sequence)
+        domain [:union :text :int [:list :any]]
+        receipt {:args {:children [:list domain]} :return domain
+                 :physical-abi {:return-type-id node :arguments {:children {:field-id children :type-id sequence-id}}}}
+        fields (merge list-fields (constructors/native-list-fields (with-meta {} {::owned/native-signatures {parent receipt}})))
+        installed (reduce-kv (fn [m field {:keys [parent]}]
+                               (let [input (ids/uuid-v5 parent "input")]
+                                 (-> m
+                                     (assoc-in [:fns parent] {:id parent :input-type-fn-id input})
+                                     (assoc-in [:slots field] {:type-fn-id sequence-id})
+                                     (update-in [:members input] (fnil conj []) {:slot-id field}))))
+                             {:native-list-fields fields :fns {node {:id node}} :bindings {}} fields)
+        home (random-uuid)
+        records (->> (:records (bundle/parse "personal.ui" :fn-picker nil nil {}))
+                     (mapv #(cond-> % (= :fn (:kind %)) (assoc :namespace-id home)))
+                     projections/declare-inputs)
+        groups (group-by :kind records)
+        store #(binding [source/*installed-inputs* %] (cohort/storage-rows records))
+        rows (group-by :kind (store installed))
+        select (fn [k kind ids] (filter #((set ids) (k %)) (rows kind)))
+        capture (fn [authorize!]
+                  (browser-input/collect installed (:fn groups) authorize! (partial select :id) (partial select :fn-id)))
+        [members operations items functions] (capture (constantly nil))
+        graph {:fns functions :slots (:slot groups) :fn-slots members :bindings operations :list-items items}
+        clean #(set (map (fn [row] (into {} (remove (comp nil? val)) (dissoc row :kind))) %))]
+    (is (seq items))
+    (is (= (clean (:binding-list-item groups)) (clean items)))
+    (is (= (clean (:binding groups)) (clean operations)))
+    (is (= graph (browser-input/check! installed graph)))
+    (is (= (set (map :id (:fn rows)))
+           (into (set (map :id functions)) (keys (browser-input/generated-owners installed graph)))))
+    (is (thrown? clojure.lang.ExceptionInfo (store (update installed :fns dissoc node))))
+    (is (thrown? clojure.lang.ExceptionInfo (capture #(when (:constraint %) :denied))))
+    (is (thrown? clojure.lang.ExceptionInfo (browser-input/check! installed (update graph :list-items pop))))))

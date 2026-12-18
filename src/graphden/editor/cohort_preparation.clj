@@ -90,6 +90,21 @@
 (def ^:private generated-key (Object.))
 
 
+(defn- declared-rows
+  [installed groups addresses]
+  (let [owners (into {} (map (juxt :id identity)) (:fn groups))
+        {lists true other false} (group-by #(true? (:list-append %)) (:binding groups))
+        items (group-by :binding-id (:binding-list-item groups))
+        sources (into {} (map (juxt :id :source-slot-id)) (:slot groups))
+        fields (set (map (juxt :fn-id (comp sources :slot-id)) (:fn-slot groups)))]
+    (when-not (and (every? (set (map :id lists)) (keys items))
+                   (not-any? #(or (fields [(:fn-id %) (:slot-id %)]) (get-in addresses [(:fn-id %) (:slot-id %)])) lists))
+      (refuse! :type-source-mismatch))
+    (into (projections/storage-rows (-> groups (dissoc :binding-list-item) (assoc :binding other)) addresses)
+          (mapcat #(constructors/materialize installed (owners (:fn-id %)) % (items (:id %))))
+          lists)))
+
+
 (defn storage-rows
   "Keep compiler source and physical declarations separate for fresh cohorts."
   [records]
@@ -100,7 +115,7 @@
       (into (vec (:fn groups))
             (map #(vary-meta % assoc generated-key %))
             (if (some #(= (:input-type-fn-id %) (:id (projections/descriptor %))) (:fn groups))
-              (projections/storage-rows groups (::addresses (meta records)))
+              (declared-rows installed groups (::addresses (meta records)))
               (do
                 (when-not (every? #{:fn :binding :binding-list-item} (keys groups))
                   (refuse! :type-source-mismatch))

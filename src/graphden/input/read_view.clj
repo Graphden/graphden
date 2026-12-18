@@ -272,7 +272,19 @@
   "Bounded snapshot for showing declared field labels and direct wires only.
    Detached reference bodies make this unsuitable for execution or edits."
   [storage root authorize!]
-  (collect* storage [root] authorize! (constantly true)))
+  (let [ctx (collect* storage [root] authorize! (constantly true))
+        targets (into #{}
+                      (keep (fn [{:keys [fn-id ref-fn-id scope-path]}]
+                              (when (and (= root fn-id) (empty? scope-path)) ref-fn-id)))
+                      (vals (:bindings ctx)))]
+    (when (> (count targets) max-functions) (context/reject! :stored-input-function-limit {}))
+    ;; Recheck endpoints under the same branch and source policy as the
+    ;; owner. Do not fetch any of their bindings or attach them to ctx.
+    (when (seq targets)
+      (let [rows (exact-rows storage :fn targets)]
+        (when-not (= targets (:owners (authorized-source storage authorize! rows)))
+          (context/reject! :input-source-interface-only {}))))
+    ctx))
 
 
 (defn owner-bindings

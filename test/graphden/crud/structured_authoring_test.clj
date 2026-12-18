@@ -316,6 +316,27 @@
           (remove-hidden-reference! origin token storage seams denied owner (parse-uuid (:binding-id reference)) target))))))
 
 
+(defn- check-reference-layout!
+  [origin token child seams]
+  (let [original @seams
+        load-view (fn []
+                    (let [response (request origin token :post "/api/graph/layout"
+                                            {:content-type "application/json"
+                                             :body (json/generate-string {:root-id child :expansions {}})})]
+                      (is (= 200 (:status response)))
+                      (json/parse-string (:body response) true)))
+        shown (load-view)
+        targets (fn [layout] (into #{} (keep #(get-in % [:data :originalFnId])) (:nodes layout)))]
+    (is (contains? (targets shown) (str uppercase)))
+    (is (some #(= "profile.name" (get-in % [:data :argName])) (:edges shown)))
+    (try
+      (binding [tenancy/*seams-override* seams]
+        (tenancy/install-browser-source-policy!
+          (fn [_] (fn [row & _] (when (= uppercase (:id row)) (throw (ex-info "Denied" {:type :authz/forbidden})))))))
+      (is (not (contains? (targets (load-view)) (str uppercase))))
+      (finally (reset! seams original)))))
+
+
 (defn- exercise-reference!
   [origin token storage seams denied]
   (let [name "profile-with-uppercase-name"
@@ -357,6 +378,7 @@
       (is (true? (:committed bound)) (pr-str bound))
       (is (= [child [] [profile (ids/slot-id record :name)] "ref" false uppercase]
              ((juxt :fn-id :scope-path :target-path :expression-kind :value-present :ref-fn-id) row)))
+      (check-reference-layout! origin token child seams)
       (is (= ["reference-inputs" ["string"]] [(:kind group) (mapv :name (:fields group))]))
       (is (= 409 (:http (command origin token "preview" action))))
       (is (= 409 (:http (command origin token "apply" apply-args))))

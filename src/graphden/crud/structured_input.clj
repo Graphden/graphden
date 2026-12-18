@@ -1,6 +1,7 @@
 (ns graphden.crud.structured-input
   "Viewer-safe structured input projection for the standard graph subtree."
   (:require
+    [clojure.string :as str]
     [graphden.crud.package-guard :as pkg]
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-run :as run]
@@ -306,15 +307,22 @@
   (let [contract (descriptor/resolve-contract ctx root)
         owned (filter #(= root (:fn-id %)) (vals (:bindings ctx)))
         by-address (rows/state owned)]
-    (when-not (concealed-container? (:type contract))
-      (into []
-            (keep (fn [{:keys [id name type]}]
-                    (let [binding-id (:binding-id (get by-address [[root []] [id]]))
-                          row (own-command-row root (get-in ctx [:bindings binding-id]))]
-                      (when (and row name type (not (concealed-type? type)))
-                        (cond-> {:slot-id id :label name :kind (:expression-kind row)}
-                          (:ref-fn-id row) (assoc :ref-fn-id (:ref-fn-id row)))))))
-            (:fields contract)))))
+    (letfn [(visit
+              [node path names]
+              (let [binding-id (:binding-id (get by-address [[root []] path]))
+                    row (own-command-row root (get-in ctx [:bindings binding-id]))]
+                (cond
+                  (or (nil? (:type node)) (concealed-container? (:type node))) []
+                  binding-id
+                  (when (and row (seq path) (not (concealed-type? (:type node))))
+                    [(cond-> {:target-path path :label (str/join "." names) :kind (:expression-kind row)}
+                       (:ref-fn-id row) (assoc :ref-fn-id (:ref-fn-id row))
+                       (next path) (assoc :field-type (:type node)))])
+                  :else
+                  (mapcat (fn [{:keys [id] :as field}]
+                            (visit field (conj path id) (conj names (name (:name field)))))
+                          (:fields node)))))]
+      (vec (visit contract [] [])))))
 
 
 (defn direct-inputs

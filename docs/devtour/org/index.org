@@ -25,7 +25,7 @@ The same source generates this standalone page, the Emacs data, and the Org read
 - [[file:packages.org][Packages — loading and distribution]] (33 · ~82 min) :: Declarations, implementations, synchronization, import, and lint.
 - [[file:boot.org][Boot — starting the system]] (12 · ~23 min) :: Configuration, component dependencies, startup, and shutdown.
 - [[file:web.org][Web — HTTP handlers and rendering]] (20 · ~29 min) :: Requests, routing, markup, and graph-backed APIs.
-- [[file:layout.org][Layout — graph structure and coordinates]] (6 · ~20 min) :: From graph rows and expansion state to nodes, edges, and a grid.
+- [[file:layout.org][Layout — graph structure and coordinates]] (6 · ~21 min) :: From graph rows and expansion state to nodes, edges, and a grid.
 - [[file:editor.org][Editor — browser behavior]] (62 · ~222 min) :: Loading, graph-backed controls, actions, forms, and preferences.
 - [[file:services.org][Services — instances and placement]] (22 · ~56 min) :: Reconciliation, service discovery, tracing, and executor placement.
 - [[file:platform.org][Platform — extension interfaces and isolation]] (12 · ~31 min) :: Access policy, safe rendering, monitoring, and remote executors.

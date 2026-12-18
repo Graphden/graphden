@@ -973,7 +973,7 @@
                   (assoc-in [:fns 2 :input-type-fn-id] (random-uuid))
                   (assoc-in [:fns 3 :name] "handler")
                   (assoc-in [:fns 3 :input-type-fn-id] (random-uuid)))
-        fields [{:label :next :kind "ref" :slot-id slot :ref-fn-id target}]
+        fields [{:label "next" :kind "ref" :target-path [slot] :ref-fn-id target}]
         build (fn []
                 (let [{:keys [graph]} (entities/root-input-view {:storage :fixture} graph root)]
                   (lc/build-elements-for-viewer (lg/ensure-synth-args graph) root {})))]
@@ -985,3 +985,30 @@
       (with-redefs [entities/impl-visible? (constantly false)]
         (is (empty? (:edges (build)))))
       (is (empty? (:bindings graph))))))
+
+
+(deftest nested-input-links-distinguish-two-uses-of-one-record
+  (let [{:keys [chain entities]} (anonymous-chain 3)
+        [root left] chain
+        leaf (random-uuid)
+        graph (-> entities
+                  (assoc :bindings [] :list-items [])
+                  (assoc-in [:fns 2 :name] "root")
+                  (assoc-in [:fns 2 :input-type-fn-id] (random-uuid))
+                  (assoc-in [:fns 3 :name] "left")
+                  (assoc-in [:fns 4 :name] "right"))
+        fields (mapv (fn [target label]
+                       {:label label :kind "ref" :target-path [(random-uuid) leaf] :ref-fn-id target :field-type :text})
+                     [left left] ["sender.name" "recipient.name"])]
+    (with-redefs [structured/direct-inputs (constantly fields)]
+      (let [view (:graph (entities/root-input-view {:storage :fixture} graph root))
+            build #(lc/build-elements-for-viewer (lg/ensure-synth-args view) root {})
+            refs (fn [rendered]
+                   (into {} (keep (fn [{:keys [data]}]
+                                    (when (= (str "fn-" root) (:source data))
+                                      [(:argName data) (:sourceArgId data)]))) (:edges rendered)))
+            links (refs (build))]
+        (is (= #{"sender.name" "recipient.name"} (set (keys links))))
+        (is (= 2 (count (set (vals links)))))
+        (is (= links (refs (build))))
+        (is (empty? (:bindings view)))))))

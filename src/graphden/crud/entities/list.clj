@@ -780,9 +780,10 @@
             targets (into #{} (keep :ref-fn-id) fields)
             visible (when (seq targets) (into #{} (comp (map :id) (filter targets)) (:fns graph)))
             fields (filterv #(or (nil? (:ref-fn-id %)) (contains? visible (:ref-fn-id %))) fields)
-            links (for [{:keys [slot-id ref-fn-id]} fields :when ref-fn-id]
-                    {:fn-id root-id :slot-id slot-id :ref-fn-id ref-fn-id ::traversal true})]
-        {:graph (cond-> graph (seq links) (update :bindings into links))
+            links (for [{:keys [target-path label field-type ref-fn-id]} fields :when ref-fn-id]
+                    {:fn-id root-id :target-path target-path :ref-fn-id ref-fn-id
+                     :layout-label label :layout-type field-type})]
+        {:graph (cond-> graph (seq links) (assoc :input-bindings (vec links)))
          :labels (mapv #(select-keys % [:label :kind]) fields)})
       {:graph graph})))
 
@@ -792,8 +793,7 @@
   [ctx root-id]
   (let [e (env ctx)
         {:keys [graph labels]} (root-input-view ctx (:base e) root-id)
-        subtree (cond-> (list-scope-subtree (assoc e :base graph) root-id)
-                  (not (identical? graph (:base e))) (update :bindings #(filterv (complement ::traversal) %)))
+        subtree (dissoc (list-scope-subtree (assoc e :base graph) root-id) :input-bindings)
         root (some #(when (= root-id (:id %)) %) (:fns subtree))]
     (if-let [input (when (:input-type-fn-id root)
                      (structured-input/read-input (:storage ctx) root-id true ctx))]

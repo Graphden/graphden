@@ -119,13 +119,32 @@
                                :expression-kind "value" :value-present true :value 8080}))
         graph {:fns [{:id root :input-type-fn-id (random-uuid)} {:id target}] :bindings []}
         view #(entities/root-input-view {:storage :fixture} % root)]
-    (is (= [{:label :handler :slot-id slot :kind "ref" :ref-fn-id target}] (project bindings)))
-    (is (= {:label :port :slot-id port :kind "value"} (second fields)))
+    (is (= [{:label "handler" :target-path [slot] :kind "ref" :ref-fn-id target}] (project bindings)))
+    (is (= {:label "port" :target-path [port] :kind "value"} (second fields)))
     (with-redefs [structured/direct-inputs (constantly fields)]
-      (is (= [{:label :handler :kind "ref"} {:label :port :kind "value"}] (:labels (view graph))))
-      (is (= [target] (mapv :ref-fn-id (:bindings (:graph (view graph))))))
-      (is (= [{:label :port :kind "value"}] (:labels (view (update graph :fns pop)))))
+      (is (= [{:label "handler" :kind "ref"} {:label "port" :kind "value"}] (:labels (view graph))))
+      (is (= [target] (mapv :ref-fn-id (:input-bindings (:graph (view graph))))))
+      (is (= [{:label "port" :kind "value"}] (:labels (view (update graph :fns pop)))))
       (is (empty? (:bindings graph))))
     (with-redefs [entities/impl-visible? (constantly false)
                   structured/direct-inputs (fn [& _] (throw (AssertionError. "concealed source read")))]
       (is (= {:graph graph} (view graph))))))
+
+
+(deftest shared-leaf-identity-keeps-each-visible-parent-path
+  (let [[root leaf left right secret] (repeatedly 5 random-uuid)
+        field (fn [id label type]
+                {:id id :name label :type type :fields [{:id leaf :name :name :type :text}]})
+        contract {:type {:sender {:name :text} :recipient {:name :text} :internal [:secret {:name :text}]}
+                  :fields [(field left :sender {:name :text}) (field right :recipient {:name :text})
+                           (field secret :internal [:secret {:name :text}])]}
+        bindings (for [parent [left right secret]]
+                   {:id (random-uuid) :fn-id root :scope-path [] :target-path [parent leaf]
+                    :expression-kind "ref" :ref-fn-id (random-uuid)})
+        ctx (context/build-context {:bindings (into {} (map (juxt :id identity)) bindings)})]
+    (with-redefs [descriptor/resolve-contract (constantly contract)]
+      (let [visible (context/call-with-types ctx #(#'structured/direct-fields ctx root))]
+        (is (= [:text :text] (mapv :field-type visible)))
+        (is (= ["sender.name" "recipient.name"] (mapv :label visible)))
+        (is (= [[left leaf] [right leaf]] (mapv :target-path visible)))
+        (is (= (mapv :ref-fn-id (take 2 bindings)) (mapv :ref-fn-id visible)))))))

@@ -17,6 +17,7 @@
    that hierarchy (only on the executor's `compile.lookups` index helpers). The `ctx`-aware cache wrapper around
    `load-graph-entities-uncached` lives in the defbase shim, not here."
   (:require
+    [clojure.string :as str]
     [graphden.executor.compile.lookups :as compile.lookups]
     [graphden.packages.records.types :as record-types]
     [graphden.versioning.graph-rows :as graph-rows]))
@@ -263,6 +264,15 @@
       sorted)))
 
 
+(defn- nested-reference
+  "A leaf field can occur under several record parents. Keep the entire
+   address in the display identity without inventing an editable slot."
+  [{:keys [fn-id target-path ref-fn-id layout-label layout-type]}]
+  (let [key (str "input/" fn-id "/" (str/join "/" target-path))]
+    {:id (java.util.UUID/nameUUIDFromBytes (String/.getBytes key java.nio.charset.StandardCharsets/UTF_8))
+     :fn-id fn-id :name layout-label :type (record-types/storage-kind layout-type) :ref-id ref-fn-id}))
+
+
 (defn derive-fn-slot-views
   "Flatten {fns slots fn-slots bindings list-items} into the row shape
    layout's helpers walk. Each `(fn, slot)` pair contributes one anchor
@@ -282,8 +292,12 @@
    Top-level assembler: builds the indexes once, then delegates per-fn
    anchor construction to `anchor-rows-for-fn` and per-binding item
    construction to `item-rows-for-binding`."
-  [{:keys [fns slots fn-slots bindings list-items]}]
-  (let [fn-by-id (into {} (map (juxt :id identity)) fns)
+  [{:keys [fns slots fn-slots bindings list-items input-bindings]}]
+  (let [links (filter :layout-label input-bindings)
+        direct (for [{:keys [target-path] :as link} links :when (= 1 (count target-path))]
+                 (assoc link :slot-id (first target-path)))
+        bindings (into (vec bindings) direct)
+        fn-by-id (into {} (map (juxt :id identity)) fns)
         slot-by-id (into {} (map (juxt :id identity)) slots)
         ;; Single pass over fn-slots populates both indexes via
         ;; transients — the previous code walked the vector twice
@@ -326,7 +340,9 @@
                                    anchor-rows)
         item-rows (vec (mapcat #(item-rows-for-binding % items-by-binding anchor-id-by-binding)
                                bindings))]
-    (into anchor-rows item-rows)))
+    (into (into anchor-rows item-rows)
+          (comp (filter #(next (:target-path %))) (map nested-reference))
+          links)))
 
 
 (defn load-graph-entities-uncached

@@ -38,10 +38,10 @@
 
 (deftest bare-route-handlers-declare-request-or-empty-params
   (let [fn-defs (:fn-defs (loader/load-packages package-set))
-        by-name (into {} (map (juxt :name identity)) fn-defs)
+        by-name (route-shape/handler-index fn-defs)
         bare-routes (filter #(route-shape/bare-route-parents (:parent %)) fn-defs)
         offenders (for [r bare-routes
-                        :let [h (get-in r [:args :handler])
+                        :let [h (route-shape/handler-ref r)
                               handler (when (keyword? h) (by-name h))
                               lp (:lambda-params handler)]
                         ;; nil lambda-params = derived; the compile pipeline
@@ -51,6 +51,8 @@
                                    (not (route-shape/valid-handler-lambda-params? lp)))]
                     {:route (:name r) :handler h :lambda-params (vec lp)})]
     (is (seq bare-routes) "sanity: the loader surfaced bare routes to check")
+    (is (every? #(by-name (route-shape/handler-ref %)) bare-routes)
+        "Every shipped bare route must resolve to a checked handler")
     (is (empty? offenders)
         (str "bare (middleware-less) route handlers MUST declare :lambda-params"
              " [] or [:request] — the raw-ring positional call breaks any other"

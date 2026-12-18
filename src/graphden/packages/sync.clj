@@ -263,7 +263,7 @@
    when it names the owning module (`app.routes.method`)."
   [packages]
   (let [fn-defs (:fn-defs packages)
-        by-name (into {} (keep (fn [d] (when (:name d) [(:name d) d]))) fn-defs)
+        by-name (route-shape/handler-index fn-defs)
         bare? (fn [p]
                 (and (keyword? p)
                      (contains? route-shape/bare-route-parents
@@ -274,11 +274,8 @@
         offenders (for [r fn-defs
                         :when (or (bare? (:parent r))
                                   (some bare? (:parents r)))
-                        :let [h (get-in r [:args :handler])
-                              h (if (map? h) (:ref h) h)
-                              handler (when (keyword? h)
-                                        (or (by-name h)
-                                            (by-name (keyword (name h)))))
+                        :let [h (route-shape/handler-ref r)
+                              handler (by-name h)
                               lp (:lambda-params handler)]
                         :when (and handler
                                    (not (route-shape/valid-handler-lambda-params? lp)))]

@@ -296,3 +296,20 @@
                        {owner [:list :text]} {} row))]
     (is (= descriptor (:return-type-fn-id (resolve-row :text))))
     (is (= row (resolve-row :int)))))
+
+
+(deftest structured-bare-route-handlers-are-checked-by-qualified-reference
+  (let [path [:items :item-1 :value :handler]
+        validate (fn [bindings]
+                   (validate-routes!
+                     (routes-pkg
+                       {:name :r :namespace "a" :parent :get-route :bind bindings}
+                       {:name :h :namespace "a" :lambda-params [:body]}
+                       {:name :h :namespace "b" :lambda-params [:request]})))]
+    (doseq [bindings [{path [:ref :a/h]}
+                      {path [:project [:local]] :local [:ref :a/h]}
+                      {:handler [:ref :a/h]}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Bare-route handlers" (validate bindings))))
+    (is (nil? (validate {path [:ref :b/h]
+                         (conj path :handler) [:ref :a/h]})))
+    (is (nil? (validate {path [:value :a/h]})))))

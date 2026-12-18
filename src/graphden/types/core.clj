@@ -356,7 +356,7 @@
 
 
 (defn call-with-union-cache
-  "Share small canonical unions while checking an isolated input snapshot.
+  "Share canonical unions and compound alias expansions within one input snapshot.
    The caller binds private alias and marker registries for that snapshot."
   [f]
   (if (and *type-aliases-override* shapes/*marker-registry-override*)
@@ -367,7 +367,7 @@
       (if (and *union-cache* (identical? aliases (:aliases *union-cache*))
                (identical? markers (:markers *union-cache*)))
         (f)
-        (binding [*union-cache* {:aliases aliases :markers markers :entries (atom {})}]
+        (binding [*union-cache* {:aliases aliases :markers markers :entries (atom {}) :resolved (atom {})}]
           (f))))
     (f)))
 
@@ -646,7 +646,24 @@
    stack-overflowing — the offending name passes through
    unresolved, and the surrounding `well-formed?` check turns it
    into a clean error."
-  ([t] (resolve-alias t #{}))
+  ([t]
+   ;; A compound input may be normalized repeatedly by subtype checks.
+   ;; Only reuse the identical source object at an empty alias path. Equal
+   ;; maps may have different field order and equal symbols different metadata.
+   (if (and *union-cache* (or (vector? t) (map? t))
+            *type-aliases-override* (identical? (:aliases *union-cache*) @*type-aliases-override*)
+            (or (nil? *alias-view*) (identical? (:aliases *union-cache*) *alias-view*))
+            shapes/*marker-registry-override* (identical? (:markers *union-cache*) (shapes/markers-snapshot)))
+     (let [entries (:resolved *union-cache*)
+           k [*type-compare-depth* (System/identityHashCode t)]
+           [source result] (get @entries k)]
+       (if (identical? source t)
+         result
+         (let [expanded (resolve-alias t #{})]
+           (when (< (count @entries) 512)
+             (swap! entries #(if (< (count %) 512) (assoc % k [t expanded]) %)))
+           expanded)))
+     (resolve-alias t #{})))
   ([t seen]
    (cond
      (or (primitive? t) (type-var? t)) t

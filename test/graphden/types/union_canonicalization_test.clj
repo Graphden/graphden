@@ -106,3 +106,24 @@
           (binding [types/*type-compare-depth* 513]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"recursion limit exceeded"
                   (types/make-union members)))))))))
+
+
+(deftest compound-expansion-cache-preserves-identity-and-snapshot-boundaries
+  (let [members [:union :alias :numeric]
+        row (array-map :left members :right :text)
+        reordered (array-map :right :text :left members)]
+    (binding [types/*type-aliases-override* (atom {:alias :int})
+              shapes/*marker-registry-override* (atom {})]
+      (types/call-with-union-cache
+        (fn []
+          (let [expanded (types/resolve-alias row)]
+            (is (= {:left :numeric :right :text} expanded))
+            (is (identical? expanded (types/resolve-alias row)))
+            (is (= [:right :left] (vec (keys (types/resolve-alias reordered)))))
+            (binding [shapes/*marker-registry-override* (atom {:private {}})]
+              (is (not (identical? expanded (types/resolve-alias row)))))
+            (binding [types/*type-compare-depth* 513]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"recursion limit exceeded"
+                    (types/resolve-alias row))))
+            (swap! types/*type-aliases-override* assoc :alias :text)
+            (is (= [:union :numeric :text] (:left (types/resolve-alias row))))))))))

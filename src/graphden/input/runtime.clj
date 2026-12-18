@@ -36,6 +36,8 @@
   (FieldCell. (runtime/thunk resolver)))
 
 
+;; FieldCell stores resolver as a generated field. Class/.-resolver would look up a method.
+^{:splint/disable [#_{:clj-kondo/ignore [:unresolved-namespace]} lint/prefer-method-values]}
 (defn field-thunk
   "Pass the existing once-only resolver to a native argument without
    forcing the field or wrapping the cell in another delay."

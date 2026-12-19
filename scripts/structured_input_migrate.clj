@@ -86,6 +86,7 @@
                          "stage-stock" ((requiring-resolve 'structured-input-stock-replay/stage-command!) (next args))
                          "verify-release" ((requiring-resolve 'graphden.input.provision/verify-release-command!) (next args))
                          "provision-empty" ((requiring-resolve 'graphden.input.provision/provision-command!) (next args))
+                         "stage-subset" ((requiring-resolve 'structured-input-subset/stage!) (next args))
                          "stage-fresh" ((requiring-resolve 'structured-input-stock-replay/stage-fresh-command!) (next args))
                          (migrate! (cli-options args))))
                      (finally (System/setOut stdout)))]

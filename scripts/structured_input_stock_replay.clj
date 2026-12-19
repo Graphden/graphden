@@ -484,7 +484,8 @@
              :status :complete :exit-code 0))))
 
 
-(defn- publish-fresh!
+(defn publish-fresh!
+  "Publish a verified fresh image and its matching linked modules atomically."
   [output closure {:keys [snapshot receipt fingerprint]}]
   (let [destination (fs/absolutize output)
         temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".structured-release-"})]

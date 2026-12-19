@@ -1,0 +1,145 @@
+(ns structured-input-subset
+  "Derive a closed set of unchanged modules from a verified fresh release."
+  (:require
+    [clojure.java.io :as io]
+    [clojure.set :as set]
+    [graphden.input.artifact-edn :as artifact]
+    [graphden.input.fresh-stock :as fresh]
+    [graphden.input.migration :as migration]
+    [graphden.input.provision :as provision]
+    [graphden.input.stock-catalog :as stock]
+    [graphden.packages.loader :as loader]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-layout :as layout]
+    [graphden.util.ns-path :as ns-path]
+    [structured-input-stock-replay :as replay]))
+
+
+(defn- reject!
+  [code]
+  (throw (ex-info "Cannot extract an independent package set" {:code code})))
+
+
+(defn- package-name
+  [path]
+  (or (second (re-matches #"(?:external-packages/[^/]+/)?resources/packages/([^/]+)/.+/fns\.edn" path))
+      (reject! :invalid-module-path)))
+
+
+(defn- ownership
+  [{:keys [modules graph]}]
+  (let [generated (::codec/generated-owners graph)
+        definitions (for [[file {ns-label :namespace :keys [fns private-fns]}] modules
+                          {:keys [name]} (concat fns private-fns)]
+                      [(get generated [ns-label name] (ids/fn-id ns-label name)) (package-name file)])
+        owners (into {} definitions)]
+    (when-not (and (= (count owners) (count definitions))
+                   (every? (:fns graph) (keys owners)))
+      (reject! :ambiguous-ownership))
+    owners))
+
+
+(defn retained-ids
+  "Follow physical IDs, including type fields and nested binding addresses.
+   Any dependency on an excluded module invalidates the extraction."
+  [catalog owners requested]
+  (let [rows (into {} (map (juxt :id identity)) (mapcat catalog [:fn :slot :fn-slot :input-binding]))
+        children (group-by :fn-id (concat (:fn-slot catalog) (:input-binding catalog)))
+        roots (into (set (filter rows (vals (ids/primitive-fn-ids))))
+                    (keep (fn [[id package]] (when (requested package) id))) owners)]
+    (loop [seen #{} pending roots]
+      (if (empty? pending)
+        seen
+        (let [known (into seen pending)
+              dependencies (fn [id]
+                             (when (and (owners id) (not (requested (owners id))))
+                               (reject! :outside-package-reference))
+                             (let [row (rows id)]
+                               (concat (map :id (children id))
+                                       (filter #(and (uuid? %) (contains? rows %))
+                                               (tree-seq coll? seq row))
+                                       ;; JSONB callback and list receipts store physical
+                                       ;; identifiers as strings in the constraint.
+                                       (keep (fn [value]
+                                               (when (and (string? value) (= 36 (count value)))
+                                                 (let [ref (parse-uuid value)]
+                                                   (when (contains? rows ref) ref))))
+                                             (tree-seq coll? seq (:constraint row))))))]
+          (recur known (into #{} (comp (mapcat dependencies) (remove known)) pending)))))))
+
+
+(def ^:private table-keys
+  {:fn :id :slot :id :fn-slot :id :input-binding :id
+   :fn-version :fn-id :fn-slot-version :fn-slot-id :input-binding-version :input-binding-id})
+
+
+(defn- restrict-rows
+  [data retained]
+  (reduce-kv (fn [result table column]
+               (if (contains? result table)
+                 (update result table #(filterv (comp retained column) %))
+                 result))
+             data table-keys))
+
+
+(defn- restrict-image
+  [image retained]
+  (let [filtered (restrict-rows image retained)
+        parents (into {} (map (juxt :id :parent-id)) (:ns image))
+        used (into #{} (keep :namespace-id) (:fn filtered))
+        namespaces (loop [seen used]
+                     (let [more (into seen (keep parents) seen)]
+                       (if (= seen more) seen (recur more))))]
+    (update filtered :ns #(filterv (comp namespaces :id) %))))
+
+
+(defn- restrict-graph
+  [graph retained]
+  (let [select #(select-keys % retained)]
+    (-> graph
+        (update :fns select)
+        (update :fields select)
+        (update :members select)
+        (update :bindings select)
+        (update ::codec/generated-owners #(into {} (filter (comp retained val)) %))
+        (update ::codec/generated-labels select))))
+
+
+(defn- extract
+  [{:keys [image catalog files linked]} packages]
+  (let [requested (set packages)
+        selected (into {} (filter (comp requested package-name key)) files)
+        retained (retained-ids catalog (ownership linked) requested)
+        snapshot (restrict-image image retained)
+        subset (restrict-rows catalog retained)
+        receipt {:format :graphden/stock-installation-v1 :package-names packages :catalog subset}
+        fingerprint (migration/fingerprint snapshot)
+        modules (mapv (fn [path] {:path path :admission (get-in linked [:admissions path])}) (keys selected))
+        {:keys [payload sha256] :as packed}
+        (layout/pack (restrict-graph (:graph linked) retained) (ns-path/path-map (:ns snapshot)) modules
+                     (select-keys (:signatures linked) retained))
+        checked (layout/load-sources payload sha256 selected)]
+    (when-not (= requested (set (map package-name (keys selected)))) (reject! :missing-packages))
+    (fresh/verify-image! snapshot fingerprint)
+    (stock/verify-image-catalog! snapshot subset)
+    (stock/verify-linked! subset (:graph checked))
+    (loader/verify-linked-declarations! checked)
+    {:closure (assoc packed :files selected :installation-digest (stock/installation-digest receipt))
+     :release {:snapshot snapshot :fingerprint fingerprint :receipt receipt}}))
+
+
+(defn stage!
+  "stage-subset SOURCE-MANIFEST NEWDIR PACKAGE ... . The manifest must
+   contain exactly one independently approved source installation."
+  [[manifest output & names]]
+  (when-not (and manifest output (seq names)) (reject! :missing-stage-arguments))
+  (let [pins (artifact/read-one (io/reader manifest :encoding "UTF-8"))
+        _ (when-not (and (map? pins) (= 1 (count pins))) (reject! :invalid-source-manifest))
+        [source {:keys [directory sha256 image-fingerprint installation-digest]}] (first pins)
+        packages (loader/resolve-dependencies (vec names))]
+    (when-not (and (vector? source) (set/subset? (set packages) (set source))) (reject! :missing-packages))
+    (let [verified (provision/verified-release (into [directory sha256 image-fingerprint installation-digest] source))
+          {:keys [closure release]} (extract verified packages)]
+      (assoc (replay/publish-fresh! output closure release)
+             :package-names packages :status :complete :exit-code 0))))

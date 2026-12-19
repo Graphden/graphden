@@ -55,7 +55,7 @@
     (assoc (provision! config image pin) :exit-code 0)))
 
 
-(defn verify-release-command!
+(defn verified-release
   "Check the image, receipt, ordered packages, graph and type signatures offline."
   [[directory layout-pin image-pin receipt-pin & packages]]
   (when-not (and (seq directory) (seq packages)
@@ -72,4 +72,10 @@
           linked (layout/load-sources payload layout-pin files)]
       (stock/verify-linked! catalog (:graph linked))
       (loader/verify-linked-declarations! linked)
-      {:status :verified :module-count (count files) :exit-code 0})))
+      {:image image :catalog catalog :files files :linked linked})))
+
+
+(defn verify-release-command!
+  [args]
+  (let [{:keys [files]} (verified-release args)]
+    {:status :verified :module-count (count files) :exit-code 0}))

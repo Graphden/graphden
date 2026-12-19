@@ -225,10 +225,11 @@
         (reject! :module-paths))
       (let [{:keys [graph] :as result} (link-sources data (mapv (fn [[path admission]] {:path path :payload (get files path) :admission admission}) modules))]
         (when-not (= graph-sha256 (graph-digest graph)) (reject! :graph-mismatch))
-        (if-let [{:keys [text sha256]} (:signature-source data)]
-          (let [content (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)]
-            (assoc result :signatures (staged/read-pinned-package content sha256)))
-          result)))))
+        (let [result (assoc result :admissions modules)]
+          (if-let [{:keys [text sha256]} (:signature-source data)]
+            (let [content (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)]
+              (assoc result :signatures (staged/read-pinned-package content sha256)))
+            result))))))
 
 
 (defn load-pinned

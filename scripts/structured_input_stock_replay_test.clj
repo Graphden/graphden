@@ -9,7 +9,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-layout :as layout]
     [structured-input-inventory :as inventory]
-    [structured-input-stock-replay :as replay]))
+    [structured-input-stock-replay :as replay]
+    [structured-input-subset :as subset]))
 
 
 (deftest replay-preserves-absent-and-empty-inputs
@@ -189,3 +190,26 @@
             :owners (vec (repeat 10 (dissoc owner :proposed)))
             :modules [(select-keys blocked [:path :reason])]}
            failure))))
+
+
+(deftest package-extraction-follows-structural-rows-and-refuses-foreign-references
+  (let [[owner input member field element writer native foreign] (repeatedly 8 random-uuid)
+        catalog {:fn [{:id owner :input-type-fn-id input} {:id input}
+                      {:id native} {:id foreign} {:id element}]
+                 :fn-slot [{:id member :fn-id input :slot-id field}]
+                 :slot [{:id field :type-fn-id element}]
+                 :input-binding [{:id writer :fn-id owner :ref-fn-id native :target-path [field]}]}
+        owners {owner "web" native "core" foreign "app"}
+        retained #(subset/retained-ids % owners #{"core" "web"})]
+    (is (= #{owner input member field element writer native} (retained catalog)))
+    (let [carrier (random-uuid)
+          encoded (-> catalog
+                      (update :fn conj {:id carrier})
+                      (assoc-in [:fn 0 :constraint] ["graphden.input/callback-envelope/2" [[(str writer) (str native) (str carrier) [(str writer)]]]]))]
+      (is (contains? (retained encoded) carrier))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (retained (assoc-in encoded [:fn 0 :constraint 1 0 1] (str foreign))))))
+    (doseq [location [[:fn 0 :return-type-fn-id] [:slot 0 :type-fn-id]
+                      [:input-binding 0 :ref-fn-id] [:input-binding 0 :resolver-fn-id]]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"independent package set"
+            (retained (assoc-in catalog location foreign)))))))

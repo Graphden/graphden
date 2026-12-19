@@ -919,3 +919,24 @@ a native arithmetic function and builds a Ring response through composed
 bindings. Tests using shared golden databases use the same manifest.
 With the variable set, a missing package set or incomplete pin fails the
 run. A larger release cannot stand in for a smaller dependency set.
+
+### Extracting a smaller package set
+
+Use `stage-subset` when a fresh installation needs only part of a verified
+release. Put the **single** source entry with its approved package vector
+and three independent pins in a manifest as above. Specify a new output
+directory. For example, to extract the application and its dependencies
+from a release that also contains the registry and examples, run
+
+```sh
+clojure -J-Xmx6g -M:dev:input-source-migration stage-subset \
+  /private/source-release.edn /private/app-release core web app
+```
+
+The command verifies the source image, receipt, modules and signatures.
+It keeps the selected module bytes, function identities, fields, bindings
+and version rows. References to excluded packages stop extraction. The
+new release must link and match its own image before publication. Keep the
+returned package vector and three new pins separately for verification
+and testing. This command handles fresh installations only. Upgrading a
+database with user changes still requires its own historical snapshot.

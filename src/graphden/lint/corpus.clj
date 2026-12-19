@@ -1,8 +1,7 @@
 (ns graphden.lint.corpus
   "The graph lint over the first-party package corpus — `bb graph-lint`.
 
-   Loads every shipped package through the same loader the system
-   boots from (no DB), runs `graphden.lint.core/lint`, prints the
+   Reads shipped declarations without evaluating implementations, runs `graphden.lint.core/lint`, prints the
    findings, and exits non-zero on a warning that is not allowlisted —
    or on an allowlist entry that no longer fires (the same two-way
    contract as the type-check sweep's allowlist: tolerance is
@@ -62,7 +61,7 @@
 (defn corpus-findings
   "Lint the loaded corpus."
   []
-  (corpus-findings-from (loader/load-packages packages)))
+  (corpus-findings-from (loader/read-declarations packages)))
 
 
 (defn similar-findings
@@ -133,7 +132,7 @@
                 (= ["--similar" "--details"] (vec args)))
     (binding [*out* *err*] (println "Usage: bb graph-lint [--similar [--details]]"))
     (System/exit 2))
-  (let [corpus (loader/load-packages packages)
+  (let [corpus (loader/read-declarations packages)
         {:keys [text ok?]} (report (corpus-findings-from corpus))]
     (println text)
     (when (= "--similar" (first args))

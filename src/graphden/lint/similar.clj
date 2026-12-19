@@ -110,6 +110,24 @@
                              (range) value)]
 
                 :else (literal value path mask?)))
+            (binding-form
+              [form seen depth path mask?]
+              (visit! path)
+              (let [child (fn [k v] (binding-form v seen depth (conj path k) mask?))]
+                (cond
+                  (map? form) [:record (ordered-map (map (fn [[k v]] [k (child k v)]) form))]
+                  (vector? form)
+                  (let [[op operand & policy] form]
+                    (case op
+                      :value [:value (literal operand path mask?)]
+                      :ref [:ref (if (map? operand)
+                                   (definition operand seen (inc depth) (conj path :inline) mask?)
+                                   (reference operand seen depth path mask?))
+                            (literal policy (conj path :policy) false)]
+                      :list-builder [:builder (mapv child (range) (:items operand))
+                                     (literal (dissoc operand :items) (conj path :policy) false)]
+                      [:exact (literal form path false)]))
+                  :else [:exact (literal form path false)])))
             (definition
               [current seen depth path mask?]
               (visit! path)
@@ -123,24 +141,26 @@
                 (let [seen (cond-> seen key (conj key))
                       parents (if (:parent current) [(:parent current)] (vec (:parents current)))
                       operation (some-> (:parent current) name)
+                      source (if (:bind current) :bind :args)
+                      template-arg (if (:bind current) binding-form argument)
                       args (ordered-map
                              (map (fn [[slot value]]
-                                    [slot (argument value seen depth (conj path :args slot)
-                                                    (and mask?
-                                                         (not (or (= slot :tag)
-                                                                  (and (= operation "if")
-                                                                       (#{:then :else} slot))
-                                                                  (and (= operation "equal?")
-                                                                       (#{:a :b} slot))))))])
-                                  (:args current)))
+                                    [slot (template-arg value seen depth (conj path source slot)
+                                                        (and mask?
+                                                             (not (or (= slot :tag)
+                                                                      (and (= operation "if")
+                                                                           (#{:then :else} slot))
+                                                                      (and (= operation "equal?")
+                                                                           (#{:a :b} slot))))))])
+                                  (source current)))
                       declaration (ordered-map
                                     (map (fn [[k v]] [k (literal v (conj path :declaration k) false)])
                                          (dissoc current :id :name :namespace :description
-                                                 :parent :parents :args)))]
+                                                 :parent :parents :args :bind)))]
                   [:fn
                    [:parents (mapv (fn [i p] (reference p seen depth (conj path :parents i) false))
                                    (range) parents)]
-                   [:args args]
+                   [source args]
                    [:declaration declaration]])))]
       (try
         {:shape (definition fd #{} 0 [] true) :literals @literals}

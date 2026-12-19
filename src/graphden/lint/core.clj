@@ -204,6 +204,42 @@
     :else [:value v]))
 
 
+(defn- canon-input
+  [idx mode memo form]
+  (cond
+    (map? form) [:record (update-vals form #(canon-input idx mode memo %))]
+    (vector? form)
+    (let [[op operand & policy] form]
+      (case op
+        :ref (let [ref (if (map? operand)
+                         [:inline (signature idx mode memo operand)]
+                         (let [[kind :as ref] (canon-ref idx mode memo operand)]
+                           (if (= kind :value) [:external operand] ref)))]
+               (if (seq policy) [:configured ref policy] ref))
+        :list-builder [:builder (mapv #(canon-input idx mode memo %) (:items operand))
+                       (dissoc operand :items)]
+        form))
+    :else [:value form]))
+
+
+(defn- input-contract
+  [fd]
+  (let [fields (fn [m] (update-vals m #(if (map? %) (dissoc % :description) %)))]
+    (cond-> (select-keys fd [:input :configure :alias-sources :alias-order :public-names :reader-policy])
+      (:input fd) (update :input fields)
+      (:configure fd) (update :configure fields))))
+
+
+(defn- canonical-bindings
+  [idx mode memo fd]
+  (if (or (:input fd) (:bind fd) (:configure fd))
+    [:bind (update-vals (:bind fd) #(canon-input idx mode memo %))
+     (input-contract fd)]
+    [:args (into (sorted-map)
+                 (map (fn [[s v]] [s (canon-value idx mode memo v)]))
+                 (:args fd))]))
+
+
 (defn signature
   "Name-free structure of a composed fn-def: resolved parents, canonical
    args (sorted by slot), and the declaration fields that change what
@@ -219,9 +255,7 @@
         (let [parents (if (:parent fd) [(:parent fd)] (vec (:parents fd)))
               sig [:fn
                    [:parents (mapv #(canon-ref idx mode memo %) parents)]
-                   [:args (into (sorted-map)
-                                (map (fn [[s v]] [s (canon-value idx mode memo v)]))
-                                (:args fd))]
+                   (canonical-bindings idx mode memo fd)
                    [:return-type (:return-type fd)]
                    [:lambda-params (:lambda-params fd)]
                    [:effects (:effects fd)]
@@ -238,7 +272,7 @@
    it."
   [[tag x]]
   (case tag
-    (:ref :base :ambiguous) 1
+    (:ref :base :ambiguous :external) 1
     ;; `:default nil` binds nothing — it spells out the absence of a
     ;; default.
     :value (if (nil? x) 0 1)
@@ -246,7 +280,9 @@
             (contains? x :ref) 1
             (contains? x :value) (if (nil? (:value x)) 0 1)
             :else 0)
-    :list (reduce + (map canon-weight x))
+    (:list :builder) (reduce + (map canon-weight x))
+    :record (reduce + (map canon-weight (vals x)))
+    :configured (canon-weight x)
     (:inline :expand) (inc (canon-weight [:sig x]))
     :sig (let [[_ _ [_ args]] x]
            (reduce + (map canon-weight (vals args))))
@@ -285,6 +321,37 @@
     :else #{}))
 
 
+(defn- binding-data-refs
+  "Registries can dispatch by name from literals. Paths and operator
+   names are never registry data."
+  [idx form]
+  (cond
+    (map? form) (mapcat #(binding-data-refs idx %) (vals form))
+    (vector? form)
+    (let [[op operand] form]
+      (case op
+        :value (walk-refs idx operand)
+        :ref (if (map? operand)
+               (binding-data-refs idx (:bind operand))
+               (walk-refs idx operand))
+        :list-builder (mapcat #(binding-data-refs idx %) (:items operand))
+        nil))))
+
+
+(defn- input-references
+  [idx fd]
+  (when (or (:input fd) (:bind fd) (:configure fd))
+    (let [refs (volatile! #{})]
+      (rebase/rewrite-references
+        (select-keys fd [:input :bind :configure :alias-sources :reader-policy])
+        (fn [reference]
+          (vswap! refs into (walk-refs idx reference))
+          reference))
+      (-> @refs
+          (into (binding-data-refs idx (:bind fd)))
+          (into (mapcat #(walk-refs idx (:default %))) (vals (:input fd)))))))
+
+
 (defn references
   "Set of fn-def keys `fd` references — parents, args, return-type and
    the type-row fields."
@@ -294,6 +361,7 @@
     (-> #{}
         (into (mapcat #(walk-refs idx %)) parents)
         (into (::input-references fd))
+        (into (input-references idx fd))
         (into (walk-refs idx (:args fd)))
         (into (walk-refs idx (:return-type fd)))
         (into (mapcat #(walk-refs idx (get fd %))) type-row-fields))))
@@ -551,6 +619,22 @@
 ;; Shadowed override — a binding that restates what the fn already inherits
 ;; -----------------------------------------------------------------------------
 
+(defn- provider-paths
+  "Prefixes that can supply a nested path's binding scope."
+  [path]
+  (when (vector? path)
+    (cons (first path) (map #(subvec path 0 %) (range 1 (count path))))))
+
+
+(defn- binding-at
+  [idx memo fd k]
+  (let [idx (assoc idx :owner-namespace (:namespace fd))]
+    (cond
+      (contains? (:bind fd) k) (canon-input idx :shallow memo (get (:bind fd) k))
+      (some #(contains? (:bind fd) %) (provider-paths k)) ::new-scope
+      (contains? (:args fd) k) (canon-value idx :shallow memo (get (:args fd) k)))))
+
+
 (defn- inherited-arg
   "The canonical value slot `k` carries at `fd` BEFORE `fd`'s own
    binding — closest-fn-wins over the parent closure, level by level.
@@ -562,10 +646,7 @@
          seen #{}]
     (if (empty? level)
       ::none
-      (let [own (into #{}
-                      (comp (filter #(contains? (:args %) k))
-                            (map #(canon-value (assoc idx :owner-namespace (:namespace %)) :shallow memo (get (:args %) k))))
-                      level)]
+      (let [own (into #{} (keep #(binding-at idx memo % k)) level)]
         (cond
           (= 1 (count own)) (first own)
           (seq own) ::ambiguous
@@ -593,6 +674,20 @@
     :else (some? v)))
 
 
+(defn- plain-binding?
+  [fd arg v]
+  (if (:bind fd)
+    (and (vector? v) (= 2 (count v)) (#{:ref :value} (first v))
+         (not (and (= :ref (first v)) (map? (second v))))
+         (not-any? #(contains? (:bind fd) %) (provider-paths arg)))
+    (restated-binding? v)))
+
+
+(defn- slot-label
+  [slot]
+  (if (keyword? slot) (name slot) (pr-str slot)))
+
+
 (defn- shadowed-override-finding
   "`fd`'s `:shadowed-override` finding, or nil: every arg it binds to
    exactly what its closest ancestors already bind — the binding changes
@@ -602,18 +697,18 @@
     (let [k (fn-key fd)
           shadowed (into []
                          (keep (fn [[arg v]]
-                                 (when (restated-binding? v)
-                                   (let [own (canon-value (assoc idx :owner-namespace (:namespace fd)) :shallow memo v)]
+                                 (when (plain-binding? fd arg v)
+                                   (let [own (binding-at idx memo fd arg)]
                                      (when (and (pos? (canon-weight own))
                                                 (= own (inherited-arg idx memo fd arg)))
                                        arg)))))
-                         (sort-by key (:args fd)))]
+                         (sort-by (comp str key) (or (:bind fd) (:args fd))))]
       (when (seq shadowed)
         {:rule :shadowed-override
          :severity :warning
          :fns [k]
          :weight (count shadowed)
-         :message (str (label k) " re-binds " (str/join ", " (map name shadowed))
+         :message (str (label k) " re-binds " (str/join ", " (map slot-label shadowed))
                        " to exactly what it already inherits — drop the binding"
                        (when (> (count shadowed) 1) "s"))}))))
 
@@ -632,7 +727,10 @@
   "A shallow signature's own args as `[arg canonical-value]` pairs, bound
    values only (a rename, a type pin or `:default nil` weighs nothing)."
   [[_ _ [_ args]]]
-  (into #{} (keep (fn [[arg c]] (when (pos? (canon-weight c)) [arg c]))) args))
+  ;; A write below a provider is extractable only with that provider.
+  (into #{} (keep (fn [[arg c]]
+                    (when (pos? (canon-weight c))
+                      [arg c (select-keys args (provider-paths arg))]))) args))
 
 
 (defn- fan-in-findings
@@ -673,7 +771,7 @@
           :when (> (count sigs) 1)
           :let [weight (set-weight S)
                 fns (vec (sort ks))
-                args (map (comp name first) (sort-by (comp str first) S))]
+                args (map (comp slot-label first) (sort-by (comp str first) S))]
           :when (>= weight warning-weight)]
       {:rule :fan-in-extract-parent
        :severity :warning

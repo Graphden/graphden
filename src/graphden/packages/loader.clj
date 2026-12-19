@@ -649,6 +649,35 @@
   (:ordered (resolve-package-set package-names)))
 
 
+(defn- authored-module
+  [package module]
+  (let [path (str "packages/" package "/" module "/fns.edn")
+        source (read-resource-edn-with-meta path)
+        definitions (:fns source)
+        helpers (:private-fns source)]
+    (when-not (and (map? source) (vector? definitions) (or (nil? helpers) (vector? helpers)))
+      (throw (ex-info "Invalid package declarations" {:type :package-error/invalid-module :path path})))
+    (if (= 2 (:input-format source))
+      (when (some #(contains? % :args) (concat definitions helpers))
+        (throw (ex-info "Mixed package input formats" {:type :package-error/input-format :path path})))
+      (input-format/require-legacy! source path))
+    (validate-fn-def-keys! (concat definitions helpers) path)
+    (mapv #(assoc % :namespace (:namespace source)) (concat definitions helpers))))
+
+
+(defn read-declarations
+  "Read package data for static analysis, including generated private
+   helpers. No implementation evaluation, registration or graph admission."
+  [package-names]
+  (let [{:keys [ordered metas]} (resolve-package-set package-names)
+        definitions (for [package ordered module (:modules (metas package))
+                          definition (authored-module package module)]
+                      definition)
+        {base-rows true others false} (group-by base-fn? definitions)]
+    {:base-fn-defs (into {} (map (juxt :name identity)) base-rows)
+     :fn-defs (vec others)}))
+
+
 (defn- primitive-admissions
   [{:keys [primitive-input primitive-inputs]}]
   (when (or (and (some? primitive-input) (some? primitive-inputs))

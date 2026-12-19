@@ -277,7 +277,7 @@
 
 (defn- run-audit
   []
-  (let [packages (pkg/load-packages ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples"])
+  (let [packages (pkg/read-declarations ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples"])
         base-defs (keep (fn [[n fd]] (when n (assoc fd :name n))) (:base-fn-defs packages))
         fn-defs (:fn-defs packages)
         ;; These indexes discover root mentions only; no selected definition

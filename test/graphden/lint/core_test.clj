@@ -424,3 +424,27 @@
     (is (empty? (get-in before [:state :refs ["c" :use]])))
     (is (= #{["c" :_label]} (get-in after [:state :refs ["c" :use]])))
     (is (= (lint/lint [a b local caller] options) (:findings after)))))
+
+
+(deftest structured-references-test
+  (let [helpers (mapv #(fd "a" % :parent :const) [:_named :_registry :_default :_path :_type])
+        idx (lint/build-index helpers base-fns)
+        f (fd "a" :root :parent :const
+              :input {:x {:type :a/_type :default :_default}}
+              :bind {:_path [:project [:_path]]
+                     :items [:list-builder {:items [[:ref :a/_named] [:value ["_registry"]]]}]})]
+    (is (= #{["a" :_named] ["a" :_registry] ["a" :_default] ["a" :_type]}
+           (lint/references idx f)))))
+
+
+(deftest structured-scope-test
+  (let [writes {[:data :a] [:value 1] [:data :b] [:value 2] [:data :c] [:value 3]}
+        sibling (fn [n provider x]
+                  (fd "a" n :parent :assoc :bind (assoc writes :data [:ref provider] :x [:value x])))
+        left (sibling :left :source 1)]
+    (is (empty? (findings-for :fan-in-extract-parent [left (sibling :right :other 2)])))
+    (is (= 4 (:weight (first (findings-for :fan-in-extract-parent [left (sibling :right :source 2)])))))
+    (is (= 3 (:weight (first (findings-for :shadowed-override
+                                           [left (fd "a" :child :parent :left :bind writes)])))))
+    (is (empty? (findings-for :shadowed-override
+                              [left (fd "a" :child :parent :left :bind (assoc writes :data [:ref :other]))])))))

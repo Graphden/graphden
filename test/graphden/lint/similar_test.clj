@@ -144,3 +144,14 @@
     (is (= :structure-size (:skipped (first (:skipped structural-size-result)))))
     (is (every? (comp empty? :groups)
                 [cycle-result depth-result size-result structural-depth-result structural-size-result]))))
+
+
+(deftest structured-template-test
+  (let [component (fn [n label]
+                    {:namespace "a" :name n :parent :list
+                     :bind {:items [:list-builder
+                                    {:items (vec (repeat 3 [:ref {:parent :const :bind {:value [:value label]}}]))}]}})
+        result (analyze [(component :one "left") (component :two "right")])]
+    (is (= [#{:one :two}] (mapv member-names (:groups result))))
+    (is (= 3 (count (-> result :groups first :difference-paths))))
+    (is (not (str/includes? (pr-str result) "left")))))

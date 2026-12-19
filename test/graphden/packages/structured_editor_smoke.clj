@@ -23,6 +23,7 @@
     [graphden.test-infra.browser-loopback :as browser]
     [graphden.test-infra.example-contracts :as examples]
     [graphden.test-infra.public-inputs :as public]
+    [graphden.test-infra.route-effects :as route-effects]
     [graphden.test-infra.schemas :as schemas]
     [graphden.test-infra.seams :as seams]
     [graphden.test-infra.structured-mcp :as mcp]
@@ -93,6 +94,7 @@
     (is (seq (get-in ctx [:stock-source :browser-inputs])))
     (is (= {} (ig/init-key :exec/compiled-registry {:context ctx})))
     (public/exercise! packages)
+    (route-effects/check-linked! packages)
     (examples/exercise! ctx)
     (check-router! ctx token)))
 

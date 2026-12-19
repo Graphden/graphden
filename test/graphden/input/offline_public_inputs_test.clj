@@ -40,18 +40,24 @@
         original [{:uses [left] :slot-id a} {:uses [right] :slot-id b}]
         routes {[:items :item-0 :n] (field left a :any)
                 [:items :item-1 :n] (field right b :int)}
-        recover (fn [entries sites]
+        recover (fn [entries sites & enclosing]
                   (with-redefs [env/supplied-reader-ownership (fn [_ id label]
                                                                 (when (= [owner :n] [id label]) {:readers sites}))]
                     (#'inputs/named-readers owner {a :n} {:status :checked :public-input {:routes entries}}
-                                            {:original {} :uses {left {:path [list-id left]}
-                                                                 right {:path [list-id right]}}})))
+                                            {:original {} :writers (#'inputs/enclosing-writers enclosing)
+                                             :uses {left {:path [list-id left]}
+                                                    right {:path [list-id right]}}})))
         {:keys [ports readers]} (recover routes original)]
     (is (= {b :n} ports))
     (is (= 1 (count readers)))
     (is (= {:scope-path [list-id left] :target-path [a]
             :projection-scope-path [list-id right] :projection-path [b]}
            (select-keys (first readers) [:scope-path :target-path :projection-scope-path :projection-path])))
+    (testing "an outer writer reaching the same list operand already occupies the field"
+      (let [row {:scope-path [(random-uuid) (random-uuid) list-id left] :target-path [a]}]
+        (is (thrown? clojure.lang.ExceptionInfo (recover routes original row)))
+        (is (= readers (:readers (recover routes original (assoc row :target-path [b])))))
+        (is (= readers (:readers (recover routes original (assoc-in row [:scope-path 2] (random-uuid))))))))
     (testing "a matching leaf label cannot join readers in separate frames"
       (let [path [[:items :item-0 :n] :address 0 1]]
         (is (nil? (recover (assoc-in routes path [(random-uuid) left]) original)))

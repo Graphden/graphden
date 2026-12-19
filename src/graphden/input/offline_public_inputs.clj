@@ -99,12 +99,25 @@
                  paths))))
 
 
+(defn- enclosing-writers
+  "An enclosing call may already supply a field on an item. Index the
+   constructor and operand identities at the end of the occurrence path.
+   A projection there would occupy the same field in every caller."
+  [bindings]
+  (into #{}
+        (keep (fn [{:keys [scope-path target-path]}]
+                (let [n (count scope-path)]
+                  (when (<= 2 n)
+                    [(subvec scope-path (- n 2)) (first target-path)]))))
+        bindings))
+
+
 (defn- named-readers
   "Distinct fields reached through list items can read one supplied name.
    Keep the local field if present. Otherwise use the unique typed reader
    when all other occurrences accept any value. Require the exact archived
    reader set before introducing a projection."
-  [owner ports analysis {:keys [original uses]}]
+  [owner ports analysis {:keys [original uses writers]}]
   (let [routes (fields analysis)
         [slot label] (first ports)
         by-id (group-by (comp first second :address) routes)]
@@ -119,6 +132,7 @@
             [[_ source] [field]] (:address primary)
             others (remove #{primary} routes)]
         (paths/prove! (and (= targets (set (map :address routes)))
+                           (not-any? (fn [[[_ via] [id]]] (contains? writers [via id])) targets)
                            (every? (fn [{[[root via] path] :address :as route}]
                                      (and (= root owner) (= 1 (count path)) (seq via)
                                           (= (inc (count via)) (count (:path route)))
@@ -191,6 +205,7 @@
         latest (:latest history)
         original ((:graph history) latest)
         evidence {:original original
+                  :writers (enclosing-writers (vals (:by-id target)))
                   :uses (scoped/list-uses source (:by-id target)
                                           (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                           (get-in source [:branch 0 :id]))}]

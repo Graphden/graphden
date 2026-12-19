@@ -203,6 +203,23 @@ clojure -J-Xmx6g -M:dev -m graphden.packages.structured-stock-capture \
   /private/capture core storage web app-base app registry mcp examples mathx
 ```
 
+To exercise the writer and rollback on a disposable database, run the
+same package set in rehearsal mode. Use a new directory under a private
+parent. The command creates its own PostgreSQL container and never accepts
+a connection to an existing installation.
+
+```sh
+clojure -J-Xmx6g -M:dev -m graphden.packages.structured-stock-capture \
+  --rehearse /private/rehearsal core storage web app-base app registry mcp examples mathx
+```
+
+The rehearsal installs the captured rows, checks the target digest and
+history IDs against the plan, then reads `rollback.edn.gz` from disk and
+restores the original rows. Expect `:status :restored` with both fingerprints
+and history counts. Allow time for two plans because restore independently
+validates the artifact. The backup belongs only to the disposable database.
+An existing installation still needs a rehearsal on its own stopped copy.
+
 For the default production manifest, omit `examples` from the package
 list and omit `--external-package graphden examples` from staging. Keep
 `mathx` last in both profiles. Match the native implementation checkout

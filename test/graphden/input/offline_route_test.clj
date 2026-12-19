@@ -17,6 +17,7 @@
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.structured-stock-capture :as capture]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.init.exec]
     [graphden.tenancy.context :as tenancy]
@@ -141,6 +142,10 @@
                     (is (= :stock-main-branch-mismatch
                            (try (stock-catalog/from-checked-artifact artifact (assoc admission :branch-id (random-uuid)))
                                 (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+                    (let [backup (java.io.File/createTempFile "route-rollback" ".edn.gz")]
+                      (try
+                        (is (= :restored (:status (#'capture/rehearse-storage! base (:package-names fresh) backup))))
+                        (finally (.delete backup))))
                     (is (= {:artifact artifact :receipt receipt
                             :digest (:expected-digest boot) :status :applied}
                            (offline/install-stock! base original admission)))

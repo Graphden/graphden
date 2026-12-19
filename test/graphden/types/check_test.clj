@@ -16,9 +16,11 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [clojure.tools.logging :as log]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.packages.loader :as loader]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.check.literals :as lit]
     [graphden.types.check.narrowing :as narrowing]
@@ -32,7 +34,7 @@
 ;; HOF tests need. No DB / sync; `load-packages` only eval's the
 ;; package resources.
 (defonce ^:private core-base-fns
-  (:base-fn-defs (loader/load-packages ["core"])))
+  (:base-fn-defs (native-packages/load-native ["core"])))
 
 
 ;; `with-isolated-rich-types` keeps the synthetic `:map` / `:filter`
@@ -62,7 +64,7 @@
     ;; `record-rich-types!` reseed doesn't reject any return-type
     ;; that names a `core/refinements`-declared alias.
     ((requiring-resolve 'graphden.packages.sync/register-type-aliases!)
-     (:fn-defs (loader/load-packages ["core"])))
+     (:fn-defs (native-packages/load-native ["core"])))
     (test-fn))
   (fn [t]
     ;; Real core base-fns first — their per-base-fn type-rules ride in
@@ -2571,7 +2573,9 @@
 
 
 (deftest assoc-fn-keeps-map-keys-independent-of-callback-inputs
-  (let [assoc-fn (first (filter #(= :assoc-fn (:name %)) (:fn-defs (loader/load-packages ["core"]))))]
+  (let [module (#'loader/read-resource-edn-with-meta "packages/core/collections/fns.edn")
+        declaration (first (filter #(= :assoc-fn (:name %)) (:fns module)))
+        assoc-fn (compiler/interface (assoc declaration :namespace (:namespace module)))]
     (check/check-fn-def! assoc-fn)
     (check/check-fn-def! {:name :record-callback :parent :get
                           :args {:coll {:as :input :type {:label :text}}

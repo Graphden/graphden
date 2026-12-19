@@ -8,14 +8,14 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as t]))
 
 
 ;; Eval the core package's impls.clj resources so their namespaces
 ;; (and the type-rule fns inside them) exist.
-(defonce ^:private _core-loaded (loader/load-packages ["core"]))
+(defonce ^:private _core-loaded (native-packages/load-native ["core"]))
 
 
 ;; Registry snapshot for the drift guard below — isolated so the

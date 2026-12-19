@@ -3,13 +3,13 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
 
-(def ^:private loaded (loader/load-packages ["core"]))
+(def ^:private loaded (native-packages/load-native ["core"]))
 
 
 (use-fixtures :each

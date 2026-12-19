@@ -4,14 +4,14 @@
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
 
 
-(defonce ^:private packages (delay (loader/load-packages ["core" "web"])))
+(defonce ^:private packages (delay (native-packages/load-native ["core" "web"])))
 
 
 (use-fixtures :each

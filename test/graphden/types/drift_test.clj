@@ -11,13 +11,13 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types-core]))
 
 
 (defonce ^:private core-base-fns
-  (:base-fn-defs (loader/load-packages ["core"])))
+  (:base-fn-defs (native-packages/load-native ["core"])))
 
 
 ;; Drift tests register synthetic rich-types via check-fn-def!
@@ -36,7 +36,7 @@
     ;; Same pattern as `check_test`'s :each fixture.
     (types-core/clear-aliases!)
     ((requiring-resolve 'graphden.packages.sync/register-type-aliases!)
-     (:fn-defs (loader/load-packages ["core"])))
+     (:fn-defs (native-packages/load-native ["core"])))
     (test-fn))
   (fn [t]
     (doseq [[fn-name fn-def] core-base-fns]

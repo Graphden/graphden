@@ -448,3 +448,15 @@
                                            [left (fd "a" :child :parent :left :bind writes)])))))
     (is (empty? (findings-for :shadowed-override
                               [left (fd "a" :child :parent :left :bind (assoc writes :data [:ref :other]))])))))
+
+
+(deftest structured-signature-contract-test
+  (let [left (fd "a" :left :parent :assoc
+                 :bind {:x [:value 1] :y [:value 2] :z [:value 3]}
+                 :input {:x {:type :int :description "X"}}
+                 :shared-order [:x :y])
+        right (-> left (assoc :name :right) (assoc-in [:input :x :description] "Updated"))
+        same? (fn [other] (seq (findings-for :duplicate-definition [left other])))]
+    (is (same? right))
+    (is (not (same? (assoc right :shared-order [:y :x]))))
+    (is (not (same? (assoc right :callback-input {:path [:x]}))))))

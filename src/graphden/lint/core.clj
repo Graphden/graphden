@@ -225,7 +225,7 @@
 (defn- input-contract
   [fd]
   (let [fields (fn [m] (update-vals m #(if (map? %) (dissoc % :description) %)))]
-    (cond-> (select-keys fd [:input :configure :alias-sources :alias-order :public-names :reader-policy])
+    (cond-> (select-keys fd [:input :configure :alias-sources :alias-order :shared-order :public-names :reader-policy :callback-input])
       (:input fd) (update :input fields)
       (:configure fd) (update :configure fields))))
 

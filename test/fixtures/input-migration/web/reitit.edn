@@ -1,0 +1,213 @@
+;; Reitit routing base functions + `:router` assembly fn-def
+;;
+;; `:ring-router`, `:ring-create-default-handler`, `:ring-handler` are
+;; thin wrappers around the corresponding `reitit.ring` calls. `:router`
+;; is a pure graph-level composition — filter nils, normalize keys,
+;; wrap default responses into Ring handlers, feed it all to reitit —
+;; expressed here as a fn-def so the assembly is visible in the graph.
+;;
+;; `:middleware` / `:proceed` are the middleware primitives consumed by
+;; reitit's per-route chain (see reitit/impls.clj for the per-request
+;; map-callable that injects `:request` + `:next-handler` into the body
+;; fn-graph).
+
+
+{:namespace "web.reitit"
+ :description "Reitit routing primitives (router/handler/middleware) plus the `:router` assembly that compiles routes + default-handler trio into a Ring callable."
+ :fns
+ [;; =============================================================================
+  ;; REITIT-LIBRARY WRAPPERS (base-fns)
+  ;; =============================================================================
+
+  ;; Compile routes into a reitit router. `routes` is the shape reitit
+  ;; expects: `[[path {:method {:handler …}} …] …]` with keyword keys
+  ;; at every level of the route-data map.
+  ;; `:routes` is `:jsonb`, not `:any` — it IS a JSON-shaped data
+  ;; structure (a vector of `[path method-data]` entries), not an
+  ;; opaque runtime object. `:jsonb` is the tightest verifiable type:
+  ;; the route list is built via `:list` (`:all`), whose return type
+  ;; is `:jsonb`, so a more precise `[:list …]` can't type-check.
+  ;; ---------------------------------------------------------------------
+  ;; :ring-router — `reitit.ring/router` + graph→reitit coercion
+  ;; ---------------------------------------------------------------------
+  ;; `:ring-router` is the bare `(ring/router routes)`. Route data built
+  ;; by graph primitives goes through `:_router-coerced-routes` first — a
+  ;; `:postwalk`-based deep coercion: a map → keywordize string keys
+  ;; (graph `:assoc` literals + JSONB roundtrip can leave string keys);
+  ;; a non-vector sequence → `:vec` it (graph `:list` / `:seq` bindings
+  ;; are unchunked lazy-seqs but reitit wants vectors); else pass through.
+
+  {:name :ring-router
+   :description "Compile a vector of `[path method-data]` route entries into a reitit router. Wraps `reitit.ring/router`. Reitit expects vectors + keyword keys throughout; use `:_router-coerced-routes` (a graph-level `:postwalk`-based coercer below) before binding here if your route data has string keys or lazy `:seq` bindings."
+   :args {:routes {:type [:list :any] :description "Already-shaped reitit route data — list of `[path method-data]` entries; nested values follow reitit's vector + keyword-key convention."}}
+   :return-type :any}
+
+  ;; Build a Ring handler reitit falls back to when no route matches.
+  ;; Takes the three slot-specific response maps directly — the impl
+  ;; wraps each in `constantly` for reitit's `(handler request)`
+  ;; contract. Slots are typed as response shapes so the type-checker
+  ;; sees the contract directly without going through a
+  ;; `:constantly`-per-slot intermediary.
+  {:name :ring-create-default-handler
+   :description "Build a Ring fallback handler from the three slot-specific Ring responses (404 / 405 / 406). Each response is wired into reitit's default-handler map and wrapped in `constantly` at the adapter."
+   :args {:not-found-response          {:type :ring-response-shape
+                                        :description "Response served when no route matches the request path."}
+          :method-not-allowed-response {:type :ring-response-shape
+                                        :description "Response served when the path matches but the method doesn't."}
+          :not-acceptable-response     {:type :ring-response-shape
+                                        :description "Response served when no per-method handler is configured for a matched path (reitit's `:not-acceptable` slot)."}}
+   :return-type [:fn {:request :ring-request-shape} :ring-response-shape]}
+
+  ;; Compose a compiled reitit router and a default handler into the
+  ;; final Ring callable that http-kit invokes per request.
+  ;;
+  ;; `:default-handler` is `:any` (not `:fn`): the fn-graph bound here
+  ;; evaluates to a Ring callable (built via `:constantly` + reitit's
+  ;; `create-default-handler`) and we want to pass THAT fn object
+  ;; through. `:fn` would trigger `hof-wrap` and re-wrap the fn-graph
+  ;; — wrong here, because the value IS already a callable.
+  {:name :ring-handler
+   :description "Compose a compiled reitit router and a default handler into the single Ring callable invoked per request."
+   :args {:router {:type :any :description "Compiled reitit router (e.g. from `:ring-router`)."}
+          :default-handler {:type :any :description "Already-built Ring callable invoked when no route matches (e.g. from `:ring-create-default-handler`). `:any` because the value flows through unchanged."}}
+   :return-type [:fn {:request :ring-request-shape} :ring-response-shape]}
+
+  ;; Atom-backed read of the boot-time-cached `window.API` JS
+  ;; module. `:effects #{}` is load-bearing — the editor JS asset
+  ;; reads this via `:_editor-api-routes-script-tag`, and any
+  ;; effect declared here would propagate up through the bundle's
+  ;; type-check sweep into `:editor-js-asset`'s `:expects-effects`
+  ;; contract. The cache is populated by `:exec/api-routes-js-cache`
+  ;; (Clojure init-key) AFTER `:_router` compiles; before then,
+  ;; reads return `""`.
+  {:name :cached-api-routes-js
+   :description "Return the boot-time-cached `window.API` JS module — built once after `:_router` compiles, kept in a JVM atom. Editor bundle reads this to expose every `/api/*` URL as `window.API.<key>` so JS modules never hardcode a path. Empty string when the cache hasn't been populated (test bootstraps)."
+   :args {}
+   :return-type :text
+   :effects #{}}
+
+  ;; =============================================================================
+  ;; MIDDLEWARE CHAIN
+  ;; =============================================================================
+
+  ;; Middleware factory. `:body` is a Ring-shaped fn-graph with two
+  ;; leftover free args (`:request` and `:next-handler`) — compile's
+  ;; `hof-wrap` builds a map-callable for that shape. The middleware
+  ;; impl invokes it per request as
+  ;; `(body {:request <ring-request> :next-handler <next-link>})`.
+  ;; Inside `:body`, use `:proceed` to delegate to the next link in the chain.
+  {:name :middleware
+   :description "Build a reitit middleware spec. `:body` is a Ring-shaped fn-graph with two leftover free args (`:request` and `:next-handler`) — the executor map-callable-wraps it. Inside the body, use `:proceed` to delegate to the next link."
+   :args {:name {:type :keyword-or-text :description "Identifier (keyword or string) shown in reitit's middleware chain log."}
+          :body {:type [:fn {:request :ring-request-shape :next-handler :any} :ring-response-shape] :description "Ring-shaped fn-graph; receives `:request` and `:next-handler` as free args (2-arg map-callable). Names are load-bearing — they're how `hof-wrap` routes the inputs. `:next-handler` stays `:any` because the value flows through opaquely (reitit-supplied callable)."}}
+   :return-type :keyword-map}
+
+  {:name :proceed
+   :description "Delegate the Ring request to the next handler supplied by the middleware chain."
+   :args {:request {:type :ring-request-shape :description "Request to pass through to the next handler."}
+          :next-handler {:type :any :required false :description "Ring handler supplied by Reitit."}}
+   :return-type :ring-response-shape
+   :effects #{}}
+
+  ;; =============================================================================
+  ;; ROUTER ASSEMBLY (fn-def composition)
+  ;;
+  ;; Free args (caller interface, same shape as the old monolithic
+  ;; `:router` base-fn):
+  ;;   :routes, :not-found-response, :method-not-allowed-response, :error-response
+  ;;
+  ;; Pipeline:
+  ;;
+  ;;   :routes  → filter nils  → :ring-router (deep-keywordises internally)
+  ;;                                  ↓
+  ;;                            :ring-handler → :router
+  ;;                                  ↑
+  ;;   three response slots → :ring-create-default-handler (wraps in
+  ;;                                                        constantly inside
+  ;;                                                        the adapter)
+  ;; =============================================================================
+
+  ;; Drop nils so unused slot entries can be passed in uniformly.
+  {:name :_router-non-nil-routes
+   :parent :filter
+   :args {:pred :some?
+          :coll {:as :routes}}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Route-data coercion at the graph level (was inline in the
+  ;; `ring-router-fn` base-fn). Walks `:_router-non-nil-routes`
+  ;; bottom-up; for each node:
+  ;;   - map → keywordize string keys (`:assoc` literals + JSONB
+  ;;     roundtrip can leave string keys; reitit wants keyword)
+  ;;   - non-vector sequence → `:vec` (graph `:list`/`:seq` are
+  ;;     unchunked lazy-seqs; reitit wants vectors)
+  ;;   - anything else → passthrough
+  ;; Inline anons (each `{:parent …}` map lifts to `_anon-<hash>` via
+  ;; the parser pre-pass) so the whole policy reads as one composition.
+
+  {:name :_router-coerced-routes
+   :description "Routes after the bottom-up reitit-shape coercion."
+   :parent :postwalk
+   :args {:coll :_router-non-nil-routes
+          :f {:parent :cond
+              :args {:clauses
+                     [{:parent :is-a? :args {:type {:value :map}}}
+                      {:parent :update-keys
+                       :args {:m {:as :value}
+                              :f {:parent :if
+                                  :args {:test {:parent :is-a? :args {:type {:value :text}}}
+                                         :then {:parent :str-to-keyword
+                                                :args {:string {:as :value}}}
+                                         :else {:as :value}}}}}
+                      {:parent :is-a? :args {:type {:value :sequence}}}
+                      {:parent :vec :args {:coll {:as :value}}}
+                      true
+                      {:as :value}]}}}}
+
+  {:name :_router-compiled
+   :parent :ring-router
+   :args {:routes :_router-coerced-routes}}
+
+  ;; Default-handler: three response slots flow straight into the
+  ;; adapter, which wraps each in `constantly` inside reitit's API.
+  ;; `:not-acceptable-response` is renamed to `:error-response` to match
+  ;; the public free-arg name the `:r500` preset binds.
+  {:name :_router-default-handler
+   :parent :ring-create-default-handler
+   :args {:not-acceptable-response {:as :error-response}}}
+
+  ;; Entry point. Same free-arg surface as the old `:router` base-fn,
+  ;; so all downstream fn-defs (`:router-with-text-404`, etc.) keep
+  ;; their existing bindings.
+  {:name :router
+   :description "Full router assembly — filter nils, keywordize keys, compile reitit router, and wire up a default-handler trio. Public free args: `:routes`, `:not-found-response`, `:method-not-allowed-response`, `:error-response`."
+   :parent :ring-handler
+   :args {:router :_router-compiled
+          :default-handler :_router-default-handler
+          :error-response {:type :ring-response-shape
+                           :description "Response served when reitit's no-per-method-handler slot fires."}}}
+
+  ;; Fall-through router. Same `:routes` free-arg surface as `:router`
+  ;; (reuses the `:_router-compiled` coercion+compile chain), but binds
+  ;; reitit's `default-handler` to nil: on no-match reitit's
+  ;; `ring-handler` (3-arity, gated on `(if default-handler …)`) returns
+  ;; nil instead of a 404 response. That nil is the signal a wrapping
+  ;; dispatcher uses to fall through to a base handler — the
+  ;; `:tenancy-routing-wrap` route-collection seam consumes exactly this.
+  {:name :router-or-nil
+   :description "Reitit router that returns nil on no-match (no default-handler), for fall-through composition over a base handler. Same `:routes` free arg as `:router`."
+   :parent :ring-handler
+   :return-type [:fn {:request :ring-request-shape} [:union :null :ring-response-shape]]
+   :args {:router :_router-compiled
+          :default-handler {:value nil}}}
+
+  ;; =============================================================================
+  ;; ROUTER TEXT-DEFAULT PRESETS
+  ;; Per-slot text-default presets + their body fn-defs live in
+  ;; `web.reitit.text`. The MI composition below stays here because it
+  ;; IS the canonical text-default router consumed by app.server.
+  ;; =============================================================================
+
+  {:name :text-error-router
+   :description "Router with plain-text bodies wired into all three reitit fallback slots (404, 405, 500). Multiple-inheritance composition of the per-slot presets — caller only supplies `:routes`."
+   :parents [:r404 :r405 :r500]}]}

@@ -1,0 +1,1556 @@
+;; Part of the `web.crud` namespace — see `web/crud/fns.edn` for the
+;; module layout and why the ids are unchanged.
+
+
+{:namespace "web.crud"
+ :description "The type API — `:json-to-type`, subtype / mismatch, compatible + candidates — and the record / list type-row compound stages."
+ :fns
+ [;; --- type-API handler primitives. The handlers themselves are `:if`
+  ;; graph fn-defs below; these base-fns are the parse / validate /
+  ;; apply stages. `validate-*` returns the `{:ok false :error}`
+  ;; rejection response directly (or nil), so the `:if`'s `:then` branch
+  ;; is the validation result itself; `rejected?` is shared with the
+  ;; entity create/update + type-row handlers. ---
+  ;; --- :json-to-type — atomic boundary over `types-api/json->type`.
+  {:name :json-to-type
+   :description "Decode the JSON wire-shape of a type expression back to its Clojure AST. Strings become keywords (except inside refinement constraints, where literal-string predicates like `[:not= \"\"]` stay strings — `:non-empty-text` depends on this)."
+   :args {:json {:type :jsonb :description "JSON-decoded value (post-cheshire) — string / vector / map / scalar."}}
+   :return-type :type-expression}
+
+  {:name :_types-compatible-parsed
+   :description "Stage 1 of types-compatible — JSON body → `{:expected :candidate}`, each decoded from the wire shape produced by `/api/types`."
+   :parent :zipmap
+   :args {:keys [{:value :expected} {:value :candidate}]
+          :vals [{:parent :json-to-type
+                  :args {:json {:parent :get
+                                :args {:coll :_parsed-body
+                                       :key {:value :expected}
+                                       :default nil}}}}
+                 {:parent :json-to-type
+                  :args {:json {:parent :get
+                                :args {:coll :_parsed-body
+                                       :key {:value :candidate}
+                                       :default nil}}}}]}
+   :return-type :_types-compatible-parsed-shape}
+
+  {:name :_types-compatible-validation
+   :description "Stage 2 of types-compatible — guards (both `expected` and `candidate` present). Returns the `{:ok false :error}` rejection response, or nil when well-formed."
+   :parent :cond
+   :args {:clauses
+          [{:parent :nil? :args {:value {:parent :get
+                                         :args {:coll {:as :parsed :type :_types-compatible-parsed-shape
+                                                       :description "Output of `:_types-compatible-parsed`."}
+                                                :key {:value :expected}
+                                                :default nil}}}}
+           {:parent :const :args {:value {:ok false :error "Request body must include 'expected'"}}}
+           {:parent :nil? :args {:value {:parent :get
+                                         :args {:coll {:as :parsed}
+                                                :key {:value :candidate}
+                                                :default nil}}}}
+           {:parent :const :args {:value {:ok false :error "Request body must include 'candidate'"}}}
+           {:value true} {:value nil}]}}
+
+  ;; Subtyping stays native; mismatch dispatch and wording below are graph policy.
+  {:name :subtype?
+   :description "True iff `candidate` is a subtype of `expected` under graphden's type hierarchy (refinement / list / union / record / fn-shape recursion in `types/core`)."
+   :args {:expected {:type :type-expression :description "The expected (slot-side) type expression — atomic (`:int`, `\"int\"`), vector (`[:list :text]`), or record (`{...}`)."}
+          :candidate {:type [:union :null :type-expression] :description "The candidate (binding-side) type expression."}}
+   :return-type :bool}
+
+  {:name :fn-type?
+   :description "True iff the type expression is a callable shape (`[:fn args ret]` / `[:fn args ret effects]`). Lets a graph branch on \"is this slot expecting a function?\" without reimplementing the shape test."
+   :args {:type {:type :type-expression :description "Type expression to test."}}
+   :return-type :bool}
+
+  {:name :fn-signature
+   :description "`[:fn args ret effects]` — the callable shape of the fn named `fn-name`, or nil when the registry has no entry. Single boundary over `types.check/assemble-fn-type`, the assembler the WRITE path (`check-binding!`) uses, so a callable slot's candidate list and its binding check answer the same question."
+   :args {:fn-name {:type :keyword-or-text :description "Name of the candidate fn."}}
+   :return-type [:union :null :type-expression]}
+
+  {:name :fn-type-args
+   :description "Canonical callable argument map, or nil for a non-callable type expression."
+   :args {:type {:type :type-expression}}
+   :return-type :nullable-keyword-map}
+
+  {:name :_candidate-fit-args
+   :parent :fn-type-args
+   :args {:type {:as :expected :type :type-expression}}}
+
+  {:name :_candidate-fit-expected-arity
+   :parent :count
+   :args {:coll :_candidate-fit-args}}
+
+  {:name :_candidate-fit-arity
+   :parent :const
+   :args {:value {:as :arity :type :non-negative-int}}}
+
+  {:name :_candidate-fit-identity?
+   :parent :equal?
+   :args {:a {:as :expected :type :type-expression}
+          :b {:value :fn-ref}}}
+
+  {:name :_candidate-fit-exact?
+   :parent :equal?
+   :args {:a :_candidate-fit-arity
+          :b :_candidate-fit-expected-arity}}
+
+  {:name :_candidate-fit-captures?
+   :parent :gt
+   :args {:nums [:_candidate-fit-arity :_candidate-fit-expected-arity]}}
+
+  {:name :candidate-fit
+   :description "Picker ranking only; admissibility stays with subtype?. Identity slots are exact. Callable slots compare free arity with their argument count; value slots compare with zero. Extra free arguments capture; fewer arguments ignore the supplied inputs."
+   :parent :cond
+   :args {:clauses
+          [:_candidate-fit-identity?
+           {:value :exact}
+           :_candidate-fit-exact?
+           {:value :exact}
+           :_candidate-fit-captures?
+           {:value :captures}
+           {:value true} {:value :ignores}]}
+   :return-type :keyword}
+
+  {:name :_candidate-ns-row :type {:id :uuid :namespace-id :nullable-uuid}}
+
+  {:name :_candidate-ns-path-map :map {:key :uuid :value :text}}
+
+  {:name :_candidate-ns-index-type :map {:key :uuid :value :keyword-map}}
+
+  {:name :_candidate-ns-facts-shape
+   :type {:rows [:list :_candidate-ns-row] :paths :_candidate-ns-path-map}}
+
+  {:name :_candidate-ns-facts
+   :args {}
+   :return-type :_candidate-ns-facts-shape
+   :effects #{:db}}
+
+  {:name :_candidate-ns-id
+   :parent :get
+   :args
+   {:coll {:as :row :type :_candidate-ns-row} :key {:value :namespace-id} :default nil}}
+
+  {:name :_candidate-ns-present?
+   :lambda-params [:row]
+   :parent :some?
+   :args {:value :_candidate-ns-id}}
+
+  {:name :_candidate-ns-all-rows
+   :parent :get
+   :args {:coll :_candidate-ns-facts :key {:value :rows} :default []}}
+
+  {:name :_candidate-ns-rows
+   :parent :filter
+   :args {:pred :_candidate-ns-present? :coll :_candidate-ns-all-rows}}
+
+  {:name :_candidate-ns-paths
+   :parent :get
+   :args {:coll :_candidate-ns-facts :key {:value :paths} :default {}}}
+
+  {:name :_candidate-ns-path
+   :parent :get
+   :args
+   {:coll {:as :paths :type :_candidate-ns-path-map} :key :_candidate-ns-id :default nil}}
+
+  {:name :_candidate-ns-has-path? :parent :some? :args {:value :_candidate-ns-path}}
+
+  {:name :_candidate-ns-id-text :parent :to-str :args {:value :_candidate-ns-id}}
+
+  {:name :_candidate-ns-id-value
+   :parent :zipmap
+   :args {:keys [{:value :ns-id}] :vals [:_candidate-ns-id-text]}}
+
+  {:name :_candidate-ns-named-value
+   :parent :zipmap
+   :args
+   {:keys [{:value :ns-id} {:value :ns}] :vals [:_candidate-ns-id-text :_candidate-ns-path]}}
+
+  {:name :_candidate-ns-value
+   :lambda-params [:row]
+   :parent :if
+   :args
+   {:test :_candidate-ns-has-path?
+    :then :_candidate-ns-named-value
+    :else :_candidate-ns-id-value}}
+
+  {:name :_candidate-ns-key
+   :lambda-params [:row]
+   :parent :get
+   :args {:coll {:as :row :type :_candidate-ns-row} :key {:value :id} :default nil}}
+
+  {:name :_candidate-ns-keys
+   :parent :map
+   :args {:func :_candidate-ns-key :coll :_candidate-ns-rows}}
+
+  {:name :_candidate-ns-values
+   :parent :map
+   :args {:func :_candidate-ns-value :coll :_candidate-ns-rows :paths :_candidate-ns-paths}}
+
+  {:name :fn-ns-index
+   :return-type :_candidate-ns-index-type
+   :description
+   "Namespace grouping over one scoped snapshot captured once before row projection."
+   :parent :zipmap
+   :args {:keys :_candidate-ns-keys :vals :_candidate-ns-values}}
+
+  {:name :_type-refined? :args {:type {:type :type-expression}} :return-type :bool}
+
+  {:name :_type-primitive? :args {:type {:type :type-expression}} :return-type :bool}
+
+  {:name :_type-refinement :args {:type {:type :type-expression}} :return-type :any}
+
+  {:name :_type-execution-known? :args {:type {:type :type-expression}} :return-type :bool}
+
+  {:name :_type-execution-unknown?
+   :args {:type {:type :type-expression}}
+   :return-type :bool}
+
+  {:name :_type-execution-profiles
+   :args {:type {:type :type-expression}}
+   :return-type [:list :keyword]}
+
+  {:name :_type-execution-compatible?
+   :args {:expected {:type :type-expression} :candidate {:type :type-expression}}
+   :return-type :bool}
+
+  {:name :_type-profile-browser?
+   :parent :equal?
+   :args {:a {:as :profile :type :keyword} :b {:value :browser-main}}}
+
+  {:name :_type-profile-jvm?
+   :parent :equal?
+   :args {:a {:as :profile :type :keyword} :b {:value :jvm-server}}}
+
+  {:name :_type-profile-label
+   :lambda-params [:profile]
+   :parent :cond
+   :args
+   {:clauses
+    [:_type-profile-browser?
+     {:value "Browser"}
+     :_type-profile-jvm?
+     {:value "JVM"}
+     {:value true}
+     {:value nil}]}}
+
+  {:name :_type-execution-is-unknown?
+   :parent :_type-execution-unknown?
+   :args {:type {:as :signature :type :type-expression}}}
+
+  {:name :_type-execution-is-known?
+   :parent :_type-execution-known?
+   :args {:type {:as :signature :type :type-expression}}}
+
+  {:name :_type-execution-profile-values
+   :parent :_type-execution-profiles
+   :args {:type {:as :signature :type :type-expression}}}
+
+  {:name :_type-execution-empty?
+   :parent :empty?
+   :args {:coll :_type-execution-profile-values}}
+
+  {:name :_type-profile-labels
+   :parent :map
+   :args {:func :_type-profile-label :coll :_type-execution-profile-values}}
+
+  {:name :_type-profile-labels-sorted :parent :sort :args {:coll :_type-profile-labels}}
+
+  {:name :_type-profile-labels-joined
+   :parent :str-join
+   :args {:coll :_type-profile-labels-sorted :separator {:value " + "}}}
+
+  {:name :_type-execution-known-label
+   :parent :if
+   :args
+   {:test :_type-execution-empty?
+    :then {:value "no proven runtime"}
+    :else :_type-profile-labels-joined}}
+
+  {:name :_type-execution-label
+   :lambda-params [:signature]
+   :parent :cond
+   :args
+   {:clauses
+    [:_type-execution-is-unknown?
+     {:value "unknown execution (no runtime proof)"}
+     :_type-execution-is-known?
+     :_type-execution-known-label
+     {:value true}
+     {:value "inferred execution (not yet proven)"}]}}
+
+  {:name :_mismatch-execution-signatures
+   :parent :list
+   :args {:items [{:as :expected :type :type-expression}
+                  {:as :candidate :type :type-expression}]}}
+
+  {:name :_mismatch-execution-labels
+   :description "Format both signatures through explicit callback invocations; each label owns its argument scope."
+   :parent :map
+   :args {:func :_type-execution-label :coll :_mismatch-execution-signatures}}
+
+  {:name :_mismatch-expected-text
+   :parent :pr-str
+   :args {:value {:as :expected :type :type-expression}}}
+
+  {:name :_mismatch-expected-refined?
+   :parent :_type-refined?
+   :args {:type {:as :expected :type :type-expression}}}
+
+  {:name :_mismatch-expected-primitive?
+   :parent :_type-primitive?
+   :args {:type {:as :expected :type :type-expression}}}
+
+  {:name :_mismatch-expected-fn?
+   :parent :fn-type?
+   :args {:type {:as :expected :type :type-expression}}}
+
+  {:name :_mismatch-expected-constraint
+   :parent :_type-refinement
+   :args {:type {:as :expected :type :type-expression}}}
+
+  {:name :_mismatch-expected-execution
+   :parent :first
+   :args {:coll :_mismatch-execution-labels}}
+
+  {:name :_mismatch-expected-constraint-text
+   :parent :pr-str
+   :args {:value :_mismatch-expected-constraint}}
+
+  {:name :_mismatch-candidate-text
+   :parent :pr-str
+   :args {:value {:as :candidate :type :type-expression}}}
+
+  {:name :_mismatch-candidate-refined?
+   :parent :_type-refined?
+   :args {:type {:as :candidate :type :type-expression}}}
+
+  {:name :_mismatch-candidate-primitive?
+   :parent :_type-primitive?
+   :args {:type {:as :candidate :type :type-expression}}}
+
+  {:name :_mismatch-candidate-fn?
+   :parent :fn-type?
+   :args {:type {:as :candidate :type :type-expression}}}
+
+  {:name :_mismatch-candidate-constraint
+   :parent :_type-refinement
+   :args {:type {:as :candidate :type :type-expression}}}
+
+  {:name :_mismatch-candidate-execution
+   :parent :last
+   :args {:coll :_mismatch-execution-labels}}
+
+  {:name :_mismatch-candidate-constraint-text
+   :parent :pr-str
+   :args {:value :_mismatch-candidate-constraint}}
+
+  {:name :_mismatch-expected-any?
+   :parent :equal?
+   :args {:a {:as :expected :type :type-expression} :b {:value :any}}}
+
+  {:name :_mismatch-candidate-any?
+   :parent :equal?
+   :args {:a {:as :candidate :type :type-expression} :b {:value :any}}}
+
+  {:name :_mismatch-candidate-any-text
+   :parent :str
+   :args
+   {:parts
+    [{:value ":any is not a subtype of "}
+     :_mismatch-expected-text
+     {:value " — :any can't narrow to a concrete type without an explicit cast"}]}}
+
+  {:name :_mismatch-candidate-unrefined?
+   :parent :not
+   :args {:value :_mismatch-candidate-refined?}}
+
+  {:name :_mismatch-missing-refinement?
+   :parent :and
+   :args {:values [:_mismatch-expected-refined? :_mismatch-candidate-unrefined?]}}
+
+  {:name :_mismatch-missing-refinement-text
+   :parent :str
+   :args
+   {:parts
+    [:_mismatch-candidate-text
+     {:value " lacks the refinement constraint required by "}
+     :_mismatch-expected-text]}}
+
+  {:name :_mismatch-constraints-differ?
+   :parent :neq
+   :args {:values [:_mismatch-candidate-constraint :_mismatch-expected-constraint]}}
+
+  {:name :_mismatch-different-refinement?
+   :parent :and
+   :args
+   {:values
+    [:_mismatch-candidate-refined?
+     :_mismatch-expected-refined?
+     :_mismatch-constraints-differ?]}}
+
+  {:name :_mismatch-different-refinement-text
+   :parent :str
+   :args
+   {:parts
+    [{:value "refinement constraints differ — "}
+     :_mismatch-candidate-constraint-text
+     {:value " ≠ "}
+     :_mismatch-expected-constraint-text]}}
+
+  {:name :_mismatch-primitive-pair?
+   :parent :and
+   :args {:values [:_mismatch-candidate-primitive? :_mismatch-expected-primitive?]}}
+
+  {:name :_mismatch-primitive-text
+   :parent :str
+   :args
+   {:parts
+    [:_mismatch-candidate-text
+     {:value " is not a primitive subtype of "}
+     :_mismatch-expected-text]}}
+
+  {:name :_mismatch-execution-compatible?
+   :parent :_type-execution-compatible?
+   :args
+   {:expected {:as :expected :type :type-expression}
+    :candidate {:as :candidate :type :type-expression}}}
+
+  {:name :_mismatch-execution-incompatible?
+   :parent :not
+   :args {:value :_mismatch-execution-compatible?}}
+
+  {:name :_mismatch-execution-pair?
+   :parent :and
+   :args
+   {:values
+    [:_mismatch-candidate-fn? :_mismatch-expected-fn? :_mismatch-execution-incompatible?]}}
+
+  {:name :_mismatch-execution-text
+   :parent :str
+   :args
+   {:parts
+    [{:value "Execution mismatch: requires "}
+     :_mismatch-expected-execution
+     {:value "; callback has "}
+     :_mismatch-candidate-execution
+     {:value "."}]}}
+
+  {:name :_mismatch-callable-pair?
+   :parent :and
+   :args {:values [:_mismatch-candidate-fn? :_mismatch-expected-fn?]}}
+
+  {:name :_mismatch-callable-text
+   :parent :str
+   :args
+   {:parts
+    [{:value "function signature mismatch — "}
+     :_mismatch-candidate-text
+     {:value " is not a subtype of "}
+     :_mismatch-expected-text]}}
+
+  {:name :_mismatch-generic-text
+   :parent :str
+   :args
+   {:parts
+    [:_mismatch-candidate-text {:value " is not a subtype of "} :_mismatch-expected-text]}}
+
+  {:name :describe-type-mismatch
+   :return-type :text
+   :description
+   "Shared mismatch explanation policy over canonical type predicates with editable message branches."
+   :parent :cond
+   :args
+   {:clauses
+    [:_mismatch-expected-any?
+     {:value "every type is a subtype of :any"}
+     :_mismatch-candidate-any?
+     :_mismatch-candidate-any-text
+     :_mismatch-missing-refinement?
+     :_mismatch-missing-refinement-text
+     :_mismatch-different-refinement?
+     :_mismatch-different-refinement-text
+     :_mismatch-primitive-pair?
+     :_mismatch-primitive-text
+     :_mismatch-execution-pair?
+     :_mismatch-execution-text
+     :_mismatch-callable-pair?
+     :_mismatch-callable-text
+     {:value true}
+     :_mismatch-generic-text]}}
+
+  {:name :classify-literal
+   :description "Infer the structural type expression of a literal Clojure value — `:text`, `:int`, `:bool`, `:keyword`, `:uuid`, `:null`, `[:list T]`, or a record-shape `{k T}` for keyword-keyed maps. nil for shapes the classifier can't decide (caller falls back to `:any`)."
+   :args {:value {:type :any :description "Literal value to classify (binding's `:value`, list-item's `:value`, etc.)."}}
+   :return-type :type-expression}
+
+  {:name :diff-value-against-type
+   :description "Leaf-level disagreements between `value` and `expected` — `[{:path :expected :actual}, …]`, empty when the value satisfies the type. Used by the mismatch-explainer popover to point users at the EXACT failing field / element."
+   :args {:value {:type :any :description "Literal value to diff against the expected type."}
+          :expected {:type :type-expression :description "Expected type expression — atomic, vector (`[:list T]`, `[:map K V]`, `[:tuple …]`, `[:union …]`, `[:refine base constraint]`), or record (`{k T …}`)."}}
+   :return-type [:list {:path :text :expected :type-expression :actual :any}]}
+
+  {:name :closed-enum-of
+   :description "Returns `{:base :members}` when `expected` resolves to a closed-enum refinement (`[:refine base [:in [members]]]`). Members are sorted + colon-prefixed for `:keyword`-based enums. nil for any other shape (caller suppresses the section)."
+   :args {:expected {:type [:union :null :type-expression]
+                     :description "Type expression to test for the closed-enum shape."}}
+   :return-type [:union :null {:base :type-expression
+                               :members [:list {:value :text :label :text}]}]}
+
+  {:name :fn-type-bound-effects
+   :description "Vec of effect-name strings (without leading colon) when `expected` is a `[:fn args ret eff]` with CONCRETE `eff` (not `:any`); nil otherwise. Used by the provenance popover to surface the slot-level effect constraint server-side."
+   :args {:expected {:type [:union :null :type-expression]
+                     :description "Type expression to test for the fn-type shape with a bound effect set."}}
+   :return-type [:union :null [:list :text]]}
+
+  {:name :rich-type-of-id
+   :description "Full rich-types registry entry for the fn with id `fn-id` — one registry lookup by identity (a bare name can live in several namespaces); nil for nil / unknown ids."
+   :args {:fn-id {:type :nullable-uuid :required false :description "The fn's id."}}
+   :return-type :nullable-keyword-map}
+
+  {:name :_inspector-return-type
+   :description "Result type shown for a function visible in the inspector."
+   :args {:fn-id {:type :nullable-uuid}}
+   :return-type :any
+   :effects #{:db}}
+
+  {:name :_inspector-effects
+   :description "Effects shown for a function visible in the inspector. Nil means the signature is unavailable."
+   :args {:fn-id {:type :nullable-uuid}}
+   :return-type [:union :null [:list :keyword]]
+   :effects #{:db}}
+
+  {:name :rule-owner-of-id
+   :description "`{:name :fn-id}` of the base-fn whose `:return-type-rule` computed the return type of the fn with id `fn-id` — the canonical `registry/root-base-fn-name` walk over `:primary-parent`, iff that root carries a rule; `:fn-id` is the registry entry's own id. nil for unknown ids, base-fns, and rule-less chains. Used by `/partials/return-type-rule`; the layout strip-facts `↳` badge uses the same registry walk."
+   :args {:fn-id {:type :nullable-uuid :required false :description "The fn's id."}}
+   :return-type [:union :null {:name :text :fn-id :uuid}]}
+
+  {:name :declarable-effect-categories
+   :description "Sorted declarable effect-category names — the canonical `types.check/known-effect-categories` set (what sync accepts). Roster of `/partials/expects-effects-form`'s checkboxes."
+   :args {}
+   :return-type [:list :text]}
+
+  {:name :_type-name-entry-shape
+   :description "Scoped type-picker row before its internal type reference is removed."
+   :type {:name :text :kind :text :type-ref :keyword}}
+
+  {:name :_type-name-wire-shape
+   :description "Public type-picker row."
+   :type {:name :text :kind :text}}
+
+  {:name :_type-name-entries
+   :description "One ACL-filtered, sorted picker snapshot. Selection spelling and canonical type reference remain separate, including colliding root and namespace names."
+   :args {}
+   :return-type [:list :_type-name-entry-shape]
+   :effects #{:db}}
+
+  {:name :_type-name-wire-row
+   :parent :dissoc
+   :args {:map {:as :item :type :_type-name-entry-shape}
+          :key {:value :type-ref}}
+   :return-type :_type-name-wire-shape}
+
+  {:name :type-name-kinds
+   :description "Sorted type-picker names and kinds, with qualified selection spelling for collisions."
+   :parent :map
+   :args {:func :_type-name-wire-row
+          :coll :_type-name-entries}}
+
+  {:name :_type-name-compatible?
+   :parent :subtype?
+   :lambda-params [:item]
+   :args {:candidate {:parent :get
+                      :args {:coll {:as :item :type :_type-name-entry-shape}
+                             :key {:value :type-ref} :default nil}}}}
+
+  {:name :_type-name-compatible-entries
+   :parent :filter
+   :args {:pred :_type-name-compatible?
+          :coll :_type-name-entries}}
+
+  {:name :compatible-type-names
+   :description "Filter the shared picker snapshot by canonical type identity before removing internal type refs. Expected is the type candidates must narrow."
+   :parent :map
+   :args {:func :_type-name-wire-row
+          :coll :_type-name-compatible-entries}}
+
+  ;; fn-id → registry entry (by id) → :return, all graph-visible. The row
+  ;; → name hop below feeds only the callable-shape walk (`:_rsof-*`).
+  {:name :_rrof-fn-id-nil?
+   :parent :nil?
+   :args {:value {:as :fn-id}}}
+
+  ;; Runs only in the non-nil branch of the `:if` below; `:assert-some`
+  ;; narrows the nullable free arg to `:uuid` for `:get-entity`.
+  {:name :_rrof-id-narrowed
+   :parent :assert-some
+   :args {:value {:as :fn-id :type :nullable-uuid}}}
+
+  {:name :_rrof-row
+   :parent :get-entity
+   :args {:entity-type {:value "fn"} :id {:ref :_rrof-id-narrowed :type :uuid}}}
+
+  {:name :_rrof-name
+   :parent :get
+   :args {:coll :_rrof-row :key {:value :name} :default nil}}
+
+  {:name :_rrof-entry
+   :parent :rich-type-of-id
+   :args {:fn-id :_rrof-id-narrowed}}
+
+  {:name :_rrof-return
+   :parent :get
+   :args {:coll :_rrof-entry :key {:value :return} :default nil}}
+
+  {:name :_rrof-resolved
+   :parent :if
+   :args {:test :_rrof-fn-id-nil?
+          :then {:value nil}
+          :else :_rrof-return}}
+
+  ;; `:const` wrapper carries the author `:type` assertion — the
+  ;; declared contract of the old base-fn (nil flows through consumers
+  ;; that already handled it).
+  {:name :rich-return-of-fn
+   :description "Rich-types registry view of the named fn's `:return` field. Pure graph composition: `:rich-type-of-id` → `:get :return`. nil for nil fn-id / anonymous / unregistered / unknown fns. Used by the fn-picker incompat-explainer partial."
+   :parent :const
+   :args {:value {:ref :_rrof-resolved :type :type-expression}}
+   :return-type :type-expression}
+
+  ;; The same walk, ending in the fn's callable SHAPE instead of its
+  ;; return — what a `[:fn …]` slot is actually checked against. The
+  ;; picker's "why not" explainer used to print the return type under
+  ;; "Got" for a callable slot, i.e. not the thing that was compared.
+  {:name :_rsof-signature
+   :parent :fn-signature
+   :args {:fn-name {:parent :coalesce :args {:value :_rrof-name :default ""}}}}
+
+  {:name :_rsof-resolved
+   :parent :if
+   :args {:test :_rrof-fn-id-nil?
+          :then {:value nil}
+          :else :_rsof-signature}}
+
+  {:name :rich-signature-of-fn
+   :description "The named fn's callable shape `[:fn args ret effects]` as the registry assembles it — nil for nil fn-id / unknown fn. Same fn-id → row → name walk as `:rich-return-of-fn`, ending in `:fn-signature`."
+   :parent :const
+   :args {:value {:ref :_rsof-resolved :type :type-expression}}
+   :return-type :type-expression}
+
+  ;; --- :_types-compatible-apply — pure graph composition over
+  ;; `:subtype?` + `:if`-wrapped `:describe-type-mismatch` + envelope.
+  ;; Admins can vary the response shape (e.g. add `:expected-kind`,
+  ;; rename `:reason` to `:why`) without touching Clojure.
+
+  {:name :_types-compatible-parsed-expected
+   :parent :get :args {:coll {:as :parsed} :key {:value :expected} :default nil}}
+
+  {:name :_types-compatible-parsed-candidate
+   :parent :get :args {:coll {:as :parsed} :key {:value :candidate} :default nil}}
+
+  {:name :_types-compatible-ok?
+   :description "Stage 3a — single library call to the subtype predicate."
+   :parent :subtype?
+   :args {:expected :_types-compatible-parsed-expected
+          :candidate :_types-compatible-parsed-candidate}}
+
+  {:name :_types-compatible-reason
+   :description "Stage 3b — one-line mismatch explanation; only forced on the `:not-ok` branch via `:if`'s laziness."
+   :parent :describe-type-mismatch
+   :args {:expected :_types-compatible-parsed-expected
+          :candidate :_types-compatible-parsed-candidate}}
+
+  {:name :_types-compatible-ok-shape
+   :description "Stage 3c-ok — `{:ok true :expected :candidate}` envelope."
+   :parent :zipmap
+   :return-type {:ok :bool
+                 :expected :type-expression
+                 :candidate :type-expression}
+   :args {:keys [{:value :ok} {:value :expected} {:value :candidate}]
+          :vals [{:value true}
+                 :_types-compatible-parsed-expected
+                 :_types-compatible-parsed-candidate]}}
+
+  {:name :_types-compatible-not-ok-shape
+   :description "Stage 3c-not-ok — `{:ok false :expected :candidate :reason}` envelope."
+   :parent :zipmap
+   :return-type {:ok :bool
+                 :expected :type-expression
+                 :candidate :type-expression
+                 :reason :text}
+   :args {:keys [{:value :ok} {:value :expected} {:value :candidate} {:value :reason}]
+          :vals [{:value false}
+                 :_types-compatible-parsed-expected
+                 :_types-compatible-parsed-candidate
+                 :_types-compatible-reason]}}
+
+  {:name :_types-compatible-apply
+   :description "Stage 3 of types-compatible — the single-pair subtype check between an `expected` (slot-side) and `candidate` (binding-side) type. Returns `{:ok :expected :candidate :reason?}`. Reached only after validation passes. Pure graph composition over `:subtype?` + `:if`-wrapped `:describe-type-mismatch` + envelope `:zipmap`. Computed return is opaque `:jsonb` because both `:if` branches were declared `:jsonb` to keep the case-style unify cheap."
+   :parent :if
+   :args {:test :_types-compatible-ok?
+          :then :_types-compatible-ok-shape
+          :else :_types-compatible-not-ok-shape}
+   :return-type :_types-compatible-result-shape}
+
+  ;; --- :types-compatible-many — ONE candidate against N expected types
+  ;; in one request: the wrap flow asks which of the picked parent's slots
+  ;; can take the wrapped fn's result (it used to POST /compatible once
+  ;; per slot). Same `subtype?`, mapped over the `expected` list.
+
+  {:name :_types-compatible-many-candidate
+   :description "The request's `candidate` type, decoded from the `/api/types` wire shape."
+   :parent :json-to-type
+   :args {:json {:parent :get
+                 :args {:coll :_parsed-body :key {:value :candidate} :default nil}}}}
+
+  {:name :_types-compatible-many-one?
+   :description "HOF callback — does the request's candidate fit this ONE `expected` type (wire shape)?"
+   :parent :subtype?
+   :args {:expected {:parent :json-to-type :args {:json {:as :item}}}
+          :candidate :_types-compatible-many-candidate}}
+
+  {:name :_types-compatible-many-results
+   :description "One boolean per `expected` entry, in request order."
+   :parent :vec
+   :args {:coll {:parent :map
+                 :args {:func :_types-compatible-many-one?
+                        :coll {:parent :get
+                               :args {:coll :_parsed-body :key {:value :expected} :default []}}}}}}
+
+  {:name :types-compatible-many
+   :description "POST /api/types/compatible-many — `{candidate, expected: [t …]}` (types in the `/api/types` wire shape) → `{:ok true :results [bool …]}`, one `subtype?` per expected type, in order; `{:ok false :error}` without a candidate. The batch form of `/api/types/compatible` for a caller that checks one type against many slots."
+   :parent :if
+   :args {:test {:parent :nil? :args {:value :_types-compatible-many-candidate}}
+          :then {:value {:ok false :error "Request body must include 'candidate'"}}
+          :else {:parent :zipmap
+                 :args {:keys [{:value :ok} {:value :results}]
+                        :vals [{:value true} :_types-compatible-many-results]}}}}
+
+  ;; --- :to-set — atomic boundary over `clojure.core/set`. Used to
+  ;; turn the wire's effect list into a containment predicate.
+  {:name :to-set
+   :description "Coerce a sequence into a Clojure set. Useful when the result is consumed as a containment predicate (`every? the-set xs`) — vector/list would silently mis-behave there."
+   :args {:coll {:type [:list a] :description "Source sequence."}}
+   :return-type [:set a]}
+
+  {:name :_types-candidates-effects-raw
+   :description "Stage 1b — the raw `:effects` list off the JSON body (vector of strings), or nil when omitted."
+   :parent :get
+   :args {:coll :_parsed-body :key {:value :effects} :default nil}}
+
+  {:name :_types-candidates-effect-to-keyword
+   :description "HOF callback per effect-list item — `:str-to-keyword` keeps already-keyword values intact (`(keyword :kw)` is identity)."
+   :parent :str-to-keyword
+   :args {:string {:as :item}}}
+
+  {:name :_types-candidates-effects-kws
+   :description "Keywordized effect list (`[\"db\" \"io\"]` → `[:db :io]`)."
+   :parent :map
+   :args {:func :_types-candidates-effect-to-keyword
+          :coll :_types-candidates-effects-raw}}
+
+  {:name :_types-candidates-allowed-effects
+   :description "The allowed-effects set when `:effects` was supplied, nil otherwise — preserves the original `(when-let [effs …] (set …))` semantics. Downstream `:_types-candidates-apply` consumes it as `(every? allowed-effects eff-set)` — set semantics are required."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_types-candidates-effects-raw}}
+          :then {:parent :to-set :args {:coll :_types-candidates-effects-kws}}
+          :else {:value nil}}}
+
+  {:name :_types-candidates-name-prefix-raw
+   :parent :get
+   :args {:coll :_parsed-body :key {:value :name-prefix} :default nil}}
+
+  {:name :_types-candidates-name-prefix
+   :description "Stringified `:name-prefix`, or nil when absent. Preserves the original `(some-> raw str)` shape — `:to-str` of nil would have surfaced as the empty string instead of nil."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_types-candidates-name-prefix-raw}}
+          :then {:parent :to-str :args {:value :_types-candidates-name-prefix-raw}}
+          :else {:value nil}}}
+
+  {:name :_types-candidates-parsed
+   :description "Stage 1 of types-candidates — JSON body → `{:expected :allowed-effects :name-prefix}`."
+   :parent :zipmap
+   :args {:keys [{:value :expected} {:value :allowed-effects} {:value :name-prefix}]
+          :vals [{:parent :json-to-type
+                  :args {:json {:parent :get
+                                :args {:coll :_parsed-body
+                                       :key {:value :expected}
+                                       :default nil}}}}
+                 :_types-candidates-allowed-effects
+                 :_types-candidates-name-prefix]}
+   :return-type :_types-candidates-parsed-shape}
+
+  {:name :_types-candidates-validation
+   :description "Stage 2 of types-candidates — guards `expected` present. Returns the `{:ok false :error}` rejection response, or nil when well-formed."
+   :parent :if
+   :args {:test {:parent :nil? :args {:value {:parent :get
+                                              :args {:coll {:as :parsed :type :_types-candidates-parsed-shape
+                                                            :description "Output of `:_types-candidates-parsed`."}
+                                                     :key {:value :expected}
+                                                     :default nil}}}}
+          :then {:parent :const :args {:value {:ok false :error "Request body must include 'expected'"}}}
+          :else {:value nil}}}
+
+  ;; --- _types-candidates-apply (the only implementation — a Clojure
+  ;; mirror was retired): snapshot registry → filter by
+  ;; (not-type-row, subtype, effect-subset, name-prefix) → reshape
+  ;; per-row → sort by name → envelope. Closure-captured `:parsed`
+  ;; carries the 3 filter dimensions into the per-row HOF.
+
+  {:name :_types-candidates-snapshot
+   :description "Augmented rich-types snapshot — base-fns + composed fn-defs + storage type-rows. Single source of truth for /api/types and /api/types/candidates."
+   :parent :all-rich-types
+   :args {}}
+
+  {:name :_types-candidates-fn-names
+   :parent :keys
+   :args {:map :_types-candidates-snapshot}}
+
+  ;; --- Closure-captured filter dimensions extracted from `:parsed` ---
+  {:name :_types-candidates-apply-expected
+   :parent :get :args {:coll {:as :parsed} :key {:value :expected} :default nil}}
+
+  {:name :_types-candidates-apply-allowed-effects
+   :parent :get :args {:coll {:as :parsed} :key {:value :allowed-effects} :default nil}}
+
+  {:name :_types-candidates-apply-name-prefix
+   :parent :get :args {:coll {:as :parsed} :key {:value :name-prefix} :default nil}}
+
+  ;; --- Per-row predicates + reshape. `:item` is one fn-name keyword;
+  ;; `:snapshot` (closure-captured) is the augmented rich-types map.
+
+  {:name :_types-candidates-info
+   :parent :get :args {:coll {:as :snapshot} :key {:as :item} :default nil}}
+
+  {:name :_types-candidates-return
+   :parent :get :args {:coll :_types-candidates-info :key {:value :return} :default nil}}
+
+  {:name :_types-candidates-args
+   :parent :get :args {:coll :_types-candidates-info :key {:value :args} :default {}}}
+
+  {:name :_types-candidates-apply-effects-raw
+   :parent :get :args {:coll :_types-candidates-info :key {:value :effects} :default #{}}}
+
+  {:name :_types-candidates-type-row?
+   :parent :get :args {:coll :_types-candidates-info :key {:value :type-row?} :default false}}
+
+  ;; --- Ranking fields. The picker leads with the rows
+  ;; that need nothing more and folds away the constants a 1-arg
+  ;; callable slot admits positionally; grouping by namespace needs
+  ;; the fn's ns path. Neither changes WHICH rows are candidates.
+  {:name :_types-candidates-arity
+   :parent :count
+   :args {:coll :_types-candidates-args}}
+
+  {:name :_types-candidates-fit
+   :parent :candidate-fit
+   :args {:expected {:as :expected} :arity :_types-candidates-arity}}
+
+  {:name :_types-candidates-fn-id
+   :parent :get :args {:coll :_types-candidates-info :key {:value :fn-id} :default nil}}
+
+  {:name :_types-candidates-ns-entry
+   :description "`{:ns :ns-id}` for the row's fn, from the request-wide `:ns-index` (closure-captured) — `{}` for a fn without a namespace."
+   :parent :get :args {:coll {:as :ns-index} :key :_types-candidates-fn-id :default {}}}
+
+  {:name :_types-candidates-ns-index
+   :parent :fn-ns-index
+   :args {}}
+
+  ;; --- 4 filter predicates ---
+  {:name :_types-candidates-not-type-row?
+   :parent :not :args {:value :_types-candidates-type-row?}}
+
+  ;; A CALLABLE slot (`[:fn …]`, e.g. `:future`'s `:body`) never receives
+  ;; the candidate's result — the executor hof-wraps the ref and the
+  ;; callable itself is the value. So admissibility is "signature ⊆ slot",
+  ;; the rule `check-binding!` applies on write. Comparing the RETURN there
+  ;; answered "Compatible · 0" for every ordinary fn, hiding legal binds
+  ;; behind "Other" and teaching readers to override the diagnostic.
+  {:name :_types-candidates-expected-callable?
+   :parent :fn-type?
+   :args {:type {:as :expected}}}
+
+  {:name :_types-candidates-signature
+   :parent :fn-signature
+   :args {:fn-name {:as :item}}}
+
+  ;; `:fn-signature` answers nil for a name the registry hasn't seen yet.
+  ;; `:subtype?`'s `:candidate` slot is a bare `:type-expression`, so the
+  ;; nullable form can't be handed to it — and a candidate with no signature
+  ;; must not pass anyway. `:any` is the right stand-in: it is NOT a subtype
+  ;; of any fn-type, so such a candidate falls out of the list.
+  {:name :_types-candidates-signature-or-any
+   :parent :coalesce
+   :args {:value :_types-candidates-signature :default {:value :any :literal? true}}}
+
+  ;; A `:fn-ref` slot takes a fn's IDENTITY — the bound fn is never run,
+  ;; so its return type is no filter at all. Every non-type-row fn is a
+  ;; candidate, the rule `check-one-binding`'s `:fn-ref` arm applies on
+  ;; write.
+  {:name :_types-candidates-expected-identity?
+   :parent :equal?
+   :args {:a {:as :expected} :b {:value :fn-ref :literal? true}}}
+
+  {:name :_types-candidates-subtype-ok?
+   :parent :cond
+   :args {:clauses [:_types-candidates-expected-identity?
+                    {:value true}
+                    :_types-candidates-expected-callable?
+                    {:parent :subtype?
+                     :args {:expected {:as :expected}
+                            :candidate :_types-candidates-signature-or-any}}
+                    {:value true}
+                    {:parent :subtype?
+                     :args {:expected {:as :expected}
+                            :candidate :_types-candidates-return}}]}}
+
+  {:name :_types-candidates-effects-ok?
+   :description "True iff allowed-effects is nil (no filter) OR every effect on the row is in allowed-effects."
+   :parent :or
+   :args {:values [{:parent :nil? :args {:value {:as :allowed-effects}}}
+                   {:parent :every?
+                    :args {:pred {:as :allowed-effects}
+                           :coll :_types-candidates-apply-effects-raw}}]}}
+
+  {:name :_types-candidates-name-str
+   :description "The registry stores fn-names as KEYWORDS. `:name` returns the bare name (no leading colon) so prefix matching against `\"my-fn\"` works as the user expects; `:to-str` would emit `\":my-fn\"` and break the predicate."
+   :parent :name
+   :args {:value {:as :item}}}
+
+  {:name :_types-candidates-name-prefix-ok?
+   :description "True iff name-prefix is nil OR the fn name starts with it."
+   :parent :or
+   :args {:values [{:parent :nil? :args {:value {:as :name-prefix}}}
+                   {:parent :str-starts-with?
+                    :args {:string :_types-candidates-name-str
+                           :prefix {:as :name-prefix}}}]}}
+
+  {:name :_types-candidates-row-ok?
+   :description "CHEAP FILTERS FIRST. `:and` short-circuits, so the order here is
+                 the query plan. `:_types-candidates-subtype-ok?` is a recursive
+                 walk of the type hierarchy (refinement / list / union / record /
+                 fn-shape); the other three are a map lookup and two string /
+                 set comparisons. Running the expensive one first meant every fn
+                 in the registry was type-checked before the prefix the user had
+                 already typed threw it away — the endpoint's cost was O(whole
+                 graph) even when the answer was a single fn. Measured: identical
+                 ~0.11 s whether the prefix matched 57 candidates or 1, and 45 s
+                 under concurrent load, which is what timed out the e2e type
+                 tests and got written off as GC pauses."
+   :parent :and
+   :args {:values [:_types-candidates-not-type-row?
+                   :_types-candidates-name-prefix-ok?
+                   :_types-candidates-effects-ok?
+                   :_types-candidates-subtype-ok?]}}
+
+  ;; --- Per-row candidate shape (when matched) ---
+  {:name :_types-candidates-effects-vec
+   :description "Sort the effect set into a vector for stable JSON output (mirrors `(vec (sort eff-set))`)."
+   :parent :vec
+   :args {:coll {:parent :sort :args {:coll :_types-candidates-apply-effects-raw}}}}
+
+  {:name :_types-candidates-row
+   :parent :zipmap
+   :description "One wire row. `:args` is deliberately NOT on it — the picker reads name / return / effects plus the ranking fields, and the free-arg map doubled the payload (0.5 MB for a text slot) for nothing; `/api/types` serves the full entry per fn."
+   :args {:keys [{:value :name} {:value :return} {:value :effects}
+                 {:value :arity} {:value :fit} {:value :ns} {:value :ns-id}]
+          :vals [{:as :item}
+                 :_types-candidates-return
+                 :_types-candidates-effects-vec
+                 :_types-candidates-arity
+                 :_types-candidates-fit
+                 {:parent :get :args {:coll :_types-candidates-ns-entry :key {:value :ns} :default nil}}
+                 {:parent :get :args {:coll :_types-candidates-ns-entry :key {:value :ns-id} :default nil}}]}}
+
+  {:name :_types-candidates-row-or-nil
+   :description "HOF callback per fn-name — return the reshaped candidate map when filters pass, nil otherwise."
+   :parent :if
+   :args {:test :_types-candidates-row-ok?
+          :then :_types-candidates-row
+          :else {:value nil}}}
+
+  ;; --- Narrow the SCAN, not just the result ---
+  {:name :_types-candidates-names
+   :description "The name list the scan actually walks, prefix-filtered FIRST.
+
+                 The prefix predicate needs only the name — not the snapshot,
+                 not the type — so it can run before any per-fn work at all.
+                 Previously it ran INSIDE the per-row callback, so every fn in
+                 the registry was looked up, reshaped and type-checked before a
+                 string comparison threw it away. The endpoint cost O(whole
+                 graph) even when the user had typed a prefix that matched one
+                 fn — and the picker in the editor almost always has one.
+
+                 With this, the common path is O(matching names). The no-prefix
+                 path (picker opened cold) is unchanged and still walks the
+                 registry: that one wants an index, which is a separate change."
+   :parent :filter
+   :args {:pred :_types-candidates-name-prefix-ok?
+          :coll :_types-candidates-fn-names
+          :name-prefix :_types-candidates-apply-name-prefix}}
+
+  ;; --- Map + filter-nil + sort + envelope ---
+  {:name :_types-candidates-mapped
+   :parent :map
+   :args {:func :_types-candidates-row-or-nil
+          :coll :_types-candidates-names
+          :snapshot :_types-candidates-snapshot
+          :ns-index :_types-candidates-ns-index
+          :expected :_types-candidates-apply-expected
+          :allowed-effects :_types-candidates-apply-allowed-effects
+          :name-prefix :_types-candidates-apply-name-prefix}}
+
+  {:name :_types-candidates-filtered
+   :parent :filter
+   :args {:pred :some? :coll :_types-candidates-mapped}}
+
+  {:name :_types-candidates-sort-key
+   :parent :get :args {:coll {:as :item} :key {:value :name} :default nil}}
+
+  {:name :_types-candidates-sorted
+   :parent :sort-by
+   :args {:key-fn :_types-candidates-sort-key :coll :_types-candidates-filtered}}
+
+  {:name :_types-candidates-count
+   :parent :count
+   :args {:coll :_types-candidates-sorted}}
+
+  {:name :_types-candidates-apply
+   :description "Stage 3 of types-candidates — enumerate every fn whose return type is a subtype of `expected`, narrowed by the optional allowed-effect set / name-prefix. Returns `{:ok :expected :count :candidates}` sorted alphabetically. Pure graph composition over `:all-rich-types` snapshot + per-row predicate chain + `:filter :some?` + `:sort-by` + `:zipmap` envelope."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :expected} {:value :count} {:value :candidates}]
+          :vals [{:value true}
+                 :_types-candidates-apply-expected
+                 :_types-candidates-count
+                 {:parent :vec :args {:coll :_types-candidates-sorted}}]}
+   :return-type :_types-candidates-result-shape
+   :return-type-wide? true}
+
+  {:name :_types-usages-parsed
+   :description "Stage 1 of types-usages — parse the target and optional editor root UUIDs. The editor root is a point of view, not an authorization grant."
+   :parent :zipmap
+   :args {:keys [{:value :target-id} {:value :root-id}]
+          :vals [{:parent :parse-uuid
+                  :args {:string {:parent :to-str
+                                  :args {:value {:parent :coalesce
+                                                 :args {:value {:parent :get
+                                                                :args {:coll :_parsed-body
+                                                                       :key {:value :type-fn-id}
+                                                                       :default nil}}
+                                                        :default {:parent :get
+                                                                  :args {:coll :_parsed-body
+                                                                         :key {:value :fn-id}
+                                                                         :default nil}}}}}}}}
+                 {:parent :parse-uuid
+                  :args {:string {:parent :to-str
+                                  :args {:value {:parent :get
+                                                 :args {:coll :_parsed-body
+                                                        :key {:value :root-id}
+                                                        :default nil}}}}}}]}
+   :return-type :_types-usages-parsed-shape}
+
+  {:name :_types-usages-validation
+   :description "Stage 2 of types-usages — guards a valid `type-fn-id`. Returns the `{:ok false :error}` rejection response, or nil when well-formed."
+   :parent :if
+   :args {:test {:parent :nil? :args {:value {:parent :get
+                                              :args {:coll {:as :parsed :type :_types-usages-parsed-shape
+                                                            :description "Output of `:_types-usages-parsed`."}
+                                                     :key {:value :target-id}
+                                                     :default nil}}}}
+          :then {:parent :const :args {:value {:ok false :error "Request body must include valid 'type-fn-id'"}}}
+          :else {:value nil}}}
+
+  {:name :_types-usage-link
+   :type {:fn-id :uuid :kind :keyword :target-id :nullable-uuid
+          :slot-name :nullable-text :root-kind [:union :null :keyword]}}
+  {:name :_types-usage-links :list :_types-usage-link}
+  {:name :_types-usage-fn-facts
+   :type {:id :uuid :name :nullable-text :role [:union :null :keyword]
+          :namespace-id :nullable-uuid :anonymous-hash :nullable-text}}
+  {:name :_types-usage-fn-index :map {:key :uuid :value :_types-usage-fn-facts}}
+  {:name :_types-usage-namespace-paths :map {:key :uuid :value :text}}
+  {:name :_types-usage-reachability-facts
+   :type {:state :keyword :scope :keyword :origin [:union :null :keyword]
+          :roots :_types-usage-links :path :_types-usage-links}}
+  {:name :_types-usages-facts-shape
+   :type {:target-id :nullable-uuid :target-name :nullable-text :visible? :bool
+          :fns :_types-usage-fn-index :namespace-paths :_types-usage-namespace-paths
+          :links :_types-usage-links :constraints :_types-usage-links :reachability :_types-usage-reachability-facts}}
+  {:name :_types-usages-facts
+   :description "One concealed scoped snapshot: structural edges, recursive constraint links and bounded-root shortest path."
+   :args {:parsed {:type :_types-usages-parsed-shape}}
+   :return-type :_types-usages-facts-shape :effects #{:db}}
+  {:name :_types-usages-target-id :parent :get
+   :args {:coll :_types-usages-facts :key {:value :target-id} :default nil}}
+  {:name :_types-usages-target-name :parent :get
+   :args {:coll :_types-usages-facts :key {:value :target-name} :default nil}}
+  {:name :_types-usages-visible :parent :get
+   :args {:coll :_types-usages-facts :key {:value :visible?} :default false}}
+  {:name :_types-usages-links :parent :get
+   :args {:coll :_types-usages-facts :key {:value :links} :default []}}
+  {:name :_types-usages-constraints :parent :get
+   :args {:coll :_types-usages-facts :key {:value :constraints} :default []}}
+  {:name :_types-usages-reachability :parent :get
+   :args {:coll :_types-usages-facts :key {:value :reachability} :default {}}}
+  {:name :_types-usage-fn-id :parent :get
+   :args {:coll {:as :usage :type :_types-usage-link} :key {:value :fn-id} :default nil}}
+  {:name :_types-usage-fn :parent :get
+   :args {:coll {:parent :get :args {:coll {:as :usage-facts :type :_types-usages-facts-shape} :key {:value :fns} :default {}}}
+          :key :_types-usage-fn-id :default {}}}
+  {:name :_types-usage-name :parent :get
+   :args {:coll :_types-usage-fn :key {:value :name} :default nil}}
+  {:name :_types-usage-role :parent :get
+   :args {:coll :_types-usage-fn :key {:value :role} :default nil}}
+  {:name :_types-usage-namespace-id :parent :get
+   :args {:coll :_types-usage-fn :key {:value :namespace-id} :default nil}}
+  {:name :_types-usage-anonymous-hash :parent :get
+   :args {:coll :_types-usage-fn :key {:value :anonymous-hash} :default nil}}
+  {:name :_types-usage-display-name :parent :coalesce
+   :args {:value :_types-usage-name :default "(anonymous)"}}
+  {:name :_types-usage-namespace :parent :get
+   :args {:coll {:parent :get :args {:coll {:as :usage-facts :type :_types-usages-facts-shape} :key {:value :namespace-paths} :default {}}}
+          :key :_types-usage-namespace-id :default nil}}
+  {:name :_types-usage-root-kind :parent :get
+   :args {:coll {:as :usage :type :_types-usage-link} :key {:value :root-kind} :default nil}}
+  {:name :_types-usage-kind :parent :get
+   :args {:coll {:as :usage :type :_types-usage-link} :key {:value :kind} :default nil}}
+  {:name :_types-usage-slot-name :parent :get
+   :args {:coll {:as :usage :type :_types-usage-link} :key {:value :slot-name} :default nil}}
+  {:name :_types-usage-summary :parent :merge :lambda-params [:usage] :return-type :_types-usage-summary-shape
+   :args {:maps [{:parent :zipmap
+                  :args {:keys [{:value :fn-id} {:value :fn-name} {:value :role} {:value :kind}]
+                         :vals [{:parent :to-str :args {:value :_types-usage-fn-id}}
+                                :_types-usage-display-name :_types-usage-role :_types-usage-kind]}}
+                 {:parent :if
+                  :args {:test {:parent :some? :args {:value :_types-usage-slot-name}}
+                         :then {:parent :assoc-empty :args {:key {:value :slot-name} :value :_types-usage-slot-name}}
+                         :else {}}}
+                 {:parent :if
+                  :args {:test {:parent :some? :args {:value :_types-usage-root-kind}}
+                         :then {:parent :assoc-empty :args {:key {:value :root-kind} :value :_types-usage-root-kind}}
+                         :else {}}}
+                 {:parent :if
+                  :args {:test {:parent :some? :args {:value :_types-usage-namespace-id}}
+                         :then {:parent :assoc-empty
+                                :args {:key {:value :fn-namespace}
+                                       :value {:parent :if
+                                               :args {:test {:parent :equal? :args {:a :_types-usage-namespace :b ""}}
+                                                      :then nil :else :_types-usage-namespace}}}}
+                         :else {}}}
+                 {:parent :if
+                  :args {:test {:parent :or
+                                :args {:values [{:parent :nil? :args {:value :_types-usage-name}}
+                                                :_types-usage-anonymous-hash
+                                                {:parent :str-starts-with?
+                                                 :args {:string {:parent :coalesce :args {:value :_types-usage-name :default ""}}
+                                                        :prefix "_anon-"}}]}}
+                         :then {:value {:anonymous true}} :else {}}}]}}
+  {:name :_types-usage-incoming? :parent :equal? :lambda-params [:usage]
+   :args {:a {:parent :get :args {:coll {:as :usage :type :_types-usage-link} :key {:value :target-id} :default nil}}
+          :b {:as :target-id :type :nullable-uuid}}}
+  {:name :_types-usage-target-root? :parent :and :lambda-params [:usage]
+   :args {:values [{:parent :equal? :args {:a :_types-usage-fn-id :b {:as :target-id :type :nullable-uuid}}}
+                   {:parent :or
+                    :args {:values [{:parent :equal? :args {:a :_types-usage-root-kind :b {:value :route}}}
+                                    {:parent :equal? :args {:a :_types-usage-root-kind :b {:value :service}}}]}}]}}
+  {:name :_types-usage-root-link :parent :assoc :lambda-params [:usage]
+   :args {:map {:parent :assoc :args {:map {:as :usage :type :_types-usage-link} :key {:value :root-kind} :value nil}}
+          :key {:value :kind}
+          :value {:parent :if
+                  :args {:test {:parent :equal? :args {:a :_types-usage-root-kind :b {:value :route}}}
+                         :then {:value :route-root} :else {:value :service-root}}}}}
+  {:name :_types-usage-roots :parent :get
+   :args {:coll :_types-usages-reachability :key {:value :roots} :default []}}
+  {:name :_types-usages-selected-links :parent :if :return-type :_types-usage-links
+   :args {:test :_types-usages-visible
+          :then {:parent :concat
+                 :args {:colls [{:parent :filter :args {:pred :_types-usage-incoming? :coll :_types-usages-links :target-id :_types-usages-target-id}}
+                                :_types-usages-constraints
+                                {:parent :map
+                                 :args {:func :_types-usage-root-link
+                                        :coll {:parent :filter :args {:pred :_types-usage-target-root? :coll :_types-usage-roots :target-id :_types-usages-target-id}}}}]}}
+          :else []}}
+  {:name :_types-usages-response-cap :parent :const :args {:value 400}}
+  {:name :_types-usages-summaries :parent :map :return-type :_types-usage-summaries
+   :args {:func :_types-usage-summary
+          :coll {:parent :take :args {:count 400 :coll :_types-usages-selected-links}}
+          :usage-facts :_types-usages-facts}}
+  {:name :_types-usages-count :parent :count :args {:coll :_types-usages-selected-links}}
+  {:name :_types-usages-reachability-summary :parent :merge :return-type :_types-usage-reachability-shape
+   :args {:maps [:_types-usages-reachability
+                 {:parent :zipmap
+                  :args {:keys [{:value :roots} {:value :path}]
+                         :vals [{:parent :map :args {:func :_types-usage-summary :coll :_types-usage-roots :usage-facts :_types-usages-facts}}
+                                {:parent :map
+                                 :args {:func :_types-usage-summary :usage-facts :_types-usages-facts
+                                        :coll {:parent :get :args {:coll :_types-usages-reachability :key {:value :path} :default []}}}}]}}]}}
+  {:name :_types-usages-apply
+   :description "Select incoming links, summarize identities and build the capped usages/reachability response over one concealed snapshot."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :type-fn-id} {:value :type-name} {:value :count}
+                 {:value :truncated?} {:value :usages} {:value :reachability}]
+          :vals [true {:parent :to-str :args {:value :_types-usages-target-id}} :_types-usages-target-name
+                 :_types-usages-count
+                 {:parent :gt :args {:nums [:_types-usages-count :_types-usages-response-cap]}}
+                 :_types-usages-summaries
+                 :_types-usages-reachability-summary]}
+   :return-type :_types-usages-result-shape}
+
+  ;; --- type-row compound handler primitives. The handlers themselves
+  ;; are `:if` graph fn-defs below; these base-fns are the parse /
+  ;; validate / apply stages. `validate-*` returns the `{:ok false
+  ;; :error}` rejection response directly (or nil), so the `:if`'s
+  ;; `:then` branch is the validation result itself; `rejected?` is
+  ;; shared with the entity create/update handlers. ---
+  {:name :_type-form-name-raw
+   :parent :get
+   :args {:coll :_parsed-body :key {:value :name} :default nil}}
+
+  {:name :_type-form-ns-id-raw
+   :parent :get
+   :args {:coll :_parsed-body :key {:value :namespace-id} :default nil}}
+
+  {:name :_create-record-type-parsed
+   :description "Stage 1 of create-record-type — JSON body → `{:name :ns-id :description :fields}`."
+   :parent :zipmap
+   :args {:keys [{:value :name} {:value :ns-id} {:value :description} {:value :fields}]
+          :vals [{:parent :if
+                  :args {:test {:parent :some? :args {:value :_type-form-name-raw}}
+                         :then {:parent :to-str :args {:value :_type-form-name-raw}}
+                         :else {:value nil}}}
+                 {:parent :parse-uuid
+                  :args {:string {:parent :to-str :args {:value :_type-form-ns-id-raw}}}}
+                 {:parent :get :args {:coll :_parsed-body :key {:value :description} :default nil}}
+                 {:parent :vec
+                  :args {:coll {:parent :get
+                                :args {:coll :_parsed-body :key {:value :fields} :default {:value []}}}}}]}
+   :return-type :_create-record-type-parsed-shape}
+
+  ;; --- C19: stage 2 of create-record-type as a graph `:cond`. Was a
+  ;; Clojure base-fn delegating to a since-removed
+  ;; `validate-create-record-type` helper; now decomposed into per-field
+  ;; extractors + predicates + static
+  ;; error responses, glued by a flat `:cond`. The 400-rejection
+  ;; literals live in `:_create-record-type-err-*` consts (skill §4
+  ;; "Content → fn-defs, not impls"). The `:cond` is lazy, so each
+  ;; predicate's `:_create-record-type-parsed` lookup runs at most once
+  ;; per call (shared via the cond's `:parsed` bind). ---
+
+  {:name :_create-record-type-parsed-name
+   :description "Pull the `:name` field out of `:_create-record-type-parsed`'s output. Shared by the blank-name guard and (potentially) the success response."
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :name}}}
+
+  {:name :_create-record-type-parsed-fields
+   :description "Pull the `:fields` vector out of `:_create-record-type-parsed`'s output."
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :fields}}}
+
+  {:name :_create-record-type-name-blank?
+   :description "True when the parsed `:name` is nil / empty / whitespace-only."
+   :parent :blank?
+   :args {:string :_create-record-type-parsed-name}}
+
+  {:name :_create-record-type-fields-empty?
+   :description "True when the parsed `:fields` vector is empty (a record needs at least one field)."
+   :parent :empty?
+   :args {:coll :_create-record-type-parsed-fields}}
+
+  {:name :_create-record-type-validation
+   :description "Stage 2 of create-record-type — guards (blank name, empty field list) wired as a flat `:cond`. Returns the `{:ok false :error}` rejection response from the first matching predicate, or `nil` when the request is well-formed (the `{:value true}` clause)."
+   :parent :cond
+   :args {:clauses [:_create-record-type-name-blank?    :_err-name-required
+                    :_create-record-type-fields-empty?  :_err-fields-required
+                    {:value true}                       {:value nil}]
+          :parsed :_create-record-type-parsed}}
+
+  ;; Same `:try` + shared-`:atom` journal
+  ;; pattern as `:_update-record-type-apply` below. Body throws on
+  ;; storage / type-resolve failure; on-throw replays the journal in
+  ;; reverse. The `:journal` extra arg at the `:try`-call site is the
+  ;; mechanism that hands the SAME atom instance to both body and
+  ;; on-throw via wrap-time capture.
+
+  {:name :_apply-create-record-type-body
+   :description "Phases 1-3 + invalidate + success of create-record-type-apply. Mutates `:journal` for rollback hints; throws on storage/type-resolve failure (caught by `:try`)."
+   :args {:parsed {:type :_create-record-type-parsed-shape :description "Output of `:_create-record-type-parsed`."}
+          :journal {:type :any :description "Shared rollback-journal atom (captured from `:_create-record-type-apply`'s `:journal` binding at wrap time)."}}
+   :return-type :_type-row-result-shape
+   :effects #{:db}}
+
+  {:name :_apply-create-record-type-rollback
+   :description "`:try`'s on-throw branch for create-record-type AND create-list-type. Derefs `:journal` and replays entries in reverse. Returns the `{:ok false :error :data}` shape."
+   :args {:journal {:type :any :description "Shared rollback-journal atom."}
+          :exception {:type :any :description "Caught Exception, provided by `:try` at call time."}}
+   :return-type :error-result-shape
+   :effects #{:db}}
+
+  {:name :_apply-create-record-type-journal
+   :description "Fresh atom-of-vector for create-record-type's rollback log. Body/on-throw share this instance via the `:journal` binding at `:_create-record-type-apply`'s `:try`-call site."
+   :parent :atom
+   :args {:initial-value {:value []}}}
+
+  {:name :_create-record-type-apply
+   :description "Stage 3 of create-record-type — `:try` over a shared `:atom` journal. Body runs phases 1-3 + invalidate + success; on-throw replays the journal in reverse. Returns `{:ok true :id :name}` on success or `{:ok false :error :data}` on rollback."
+   :parent :try
+   :args {:body :_apply-create-record-type-body
+          :on-throw :_apply-create-record-type-rollback
+          :journal :_apply-create-record-type-journal}}
+
+  {:name :_create-list-type-parsed
+   :description "Stage 1 of create-list-type — JSON body → `{:name :ns-id :description :element-ref}`."
+   :parent :zipmap
+   :args {:keys [{:value :name} {:value :ns-id} {:value :description} {:value :element-ref}]
+          :vals [{:parent :if
+                  :args {:test {:parent :some? :args {:value :_type-form-name-raw}}
+                         :then {:parent :to-str :args {:value :_type-form-name-raw}}
+                         :else {:value nil}}}
+                 {:parent :parse-uuid
+                  :args {:string {:parent :to-str :args {:value :_type-form-ns-id-raw}}}}
+                 {:parent :get :args {:coll :_parsed-body :key {:value :description} :default nil}}
+                 {:parent :get :args {:coll :_parsed-body :key {:value :element-type} :default nil}}]}
+   :return-type :_create-list-type-parsed-shape}
+
+  ;; --- stage 2 of create-list-type as a graph `:cond`.
+  ;; Same shape as the sibling record-type stage 2 — `:blank?` + `:nil?`
+  ;; guards, static error consts, flat :cond. Same skill §4 rationale. ---
+
+  {:name :_create-list-type-parsed-name
+   :description "Pull the `:name` field out of `:_create-list-type-parsed`'s output."
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :name}}}
+
+  {:name :_create-list-type-parsed-element-ref
+   :description "Pull the `:element-ref` field out of `:_create-list-type-parsed`'s output."
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :element-ref}}}
+
+  {:name :_create-list-type-name-blank?
+   :description "True when the parsed `:name` is nil / empty / whitespace-only."
+   :parent :blank?
+   :args {:string :_create-list-type-parsed-name}}
+
+  {:name :_create-list-type-element-ref-nil?
+   :description "True when the parsed `:element-ref` is missing (nil)."
+   :parent :nil?
+   :args {:value :_create-list-type-parsed-element-ref}}
+
+  {:name :_create-list-type-err-element-required
+   :description "Static 400 rejection payload — element-type missing."
+   :parent :const
+   :return-type :error-result-shape
+   :args {:value {:ok false :error "element-type required"}}}
+
+  {:name :_create-list-type-validation
+   :description "Stage 2 of create-list-type — guards (blank name, missing element-type) via flat `:cond`. Returns the rejection response from the first matching predicate, or `nil` when well-formed."
+   :parent :cond
+   :args {:clauses [:_create-list-type-name-blank?         :_err-name-required
+                    :_create-list-type-element-ref-nil?    :_create-list-type-err-element-required
+                    {:value true}                          {:value nil}]
+          :parsed :_create-list-type-parsed}}
+
+  ;; `:try` + shared `:atom` journal. The
+  ;; on-throw reuses the type-row-rollback defbase since the
+  ;; rollback logic is type-agnostic (replay journal in reverse).
+  {:name :_apply-create-list-type-body
+   :description "Phases 1-3 + invalidate + success of create-list-type-apply. Mutates `:journal`; throws on storage/type-resolve failure."
+   :args {:parsed {:type :_create-list-type-parsed-shape :description "Output of `:_create-list-type-parsed`."}
+          :journal {:type :any :description "Shared rollback-journal atom."}}
+   :return-type :_type-row-result-shape
+   :effects #{:db}}
+
+  {:name :_apply-create-list-type-journal
+   :description "Fresh atom-of-vector for create-list-type's rollback log."
+   :parent :atom
+   :args {:initial-value {:value []}}}
+
+  {:name :_create-list-type-apply
+   :description "Stage 3 of create-list-type — `:try` over a shared `:atom` journal. Body runs phases 1-3 + invalidate + success; on-throw replays the journal in reverse via the shared `:_apply-create-record-type-rollback` defbase. Returns `{:ok true :id :name}` on success or `{:ok false :error :data}` on rollback."
+   :parent :try
+   :args {:body :_apply-create-list-type-body
+          :on-throw :_apply-create-record-type-rollback
+          :journal :_apply-create-list-type-journal}}
+
+  {:name :_update-record-type-parsed
+   :description "Stage 1 of update-record-type — JSON body → `{:fn-id :name :has-description? :description :fields}`. `:has-description?` distinguishes a submitted-nil description (clear) from an absent key (leave untouched)."
+   :parent :zipmap
+   :args {:keys [{:value :fn-id} {:value :name} {:value :has-description?} {:value :description} {:value :fields}]
+          :vals [{:parent :parse-uuid
+                  :args {:string {:parent :to-str :args {:value {:parent :get
+                                                                 :args {:coll :_parsed-body :key {:value :id} :default nil}}}}}}
+                 {:parent :if
+                  :args {:test {:parent :some? :args {:value :_type-form-name-raw}}
+                         :then {:parent :to-str :args {:value :_type-form-name-raw}}
+                         :else {:value nil}}}
+                 {:parent :json-object-has-key?
+                  :args {:coll :_parsed-body :key {:value :description}}}
+                 {:parent :get :args {:coll :_parsed-body :key {:value :description} :default nil}}
+                 {:parent :vec
+                  :args {:coll {:parent :get
+                                :args {:coll :_parsed-body :key {:value :fields} :default {:value []}}}}}]}
+   :return-type :_update-record-type-parsed-shape}
+
+  ;; --- C21: stage 2 of update-record-type as a graph `:cond`.
+  ;; Same shape as the record/list-type stage-2 guards with one new
+  ;; wrinkle — the third guard reads storage (`:list-entities`) to
+  ;; confirm the target fn-row exists. Dynamic-error builder
+  ;; (`_update-record-type-err-not-found`) stays as a 1-line base-fn
+  ;; (same pattern as `_delete-secret-err-in-use` etc.) so the error message can
+  ;; cite the absent fn-id without an assoc-chain of intermediate
+  ;; fn-defs. ---
+
+  {:name :_update-record-type-parsed-fn-id
+   :description "Pull the `:fn-id` field out of `:_update-record-type-parsed`'s output."
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :fn-id}}}
+
+  {:name :_update-record-type-parsed-fields
+   :description "Pull the `:fields` vector out of `:_update-record-type-parsed`'s output."
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :fields}}}
+
+  {:name :_update-record-type-fn-id-nil?
+   :description "True when the parsed `:fn-id` is missing (not a valid UUID)."
+   :parent :nil?
+   :args {:value :_update-record-type-parsed-fn-id}}
+
+  {:name :_update-record-type-fields-empty?
+   :description "True when the parsed `:fields` vector is empty."
+   :parent :empty?
+   :args {:coll :_update-record-type-parsed-fields}}
+
+  {:name :_update-record-type-where
+   :description "Build the `{:id <fn-id>}` filter for the storage lookup. `:assoc-empty` writes the single field into a fresh map."
+   :parent :assoc-empty
+   :args {:key {:value :id} :value :_update-record-type-parsed-fn-id}}
+
+  ;; `:id`-only IN-clause pushes into the identity SQL.
+  ;; `:resolve-fn-rows` then overlays version data on the (at most one)
+  ;; identity row matching the id.
+  {:name :_update-record-type-fn-rows
+   :description "Look up the target fn row by parsed fn-id. Empty when the row doesn't exist."
+   :parent :resolve-fn-rows
+   :args {:identities :_update-record-type-fn-identities
+          :branch-chain :current-branch-chain}}
+
+  {:name :_update-record-type-fn-identities
+   :parent :storage-query-identities
+   :args {:entity-type {:value "fn"}
+          :where :_update-record-type-where}}
+
+  {:name :_update-record-type-fn-row
+   :description "First (and only) fn row from the lookup — nil when none."
+   :parent :first
+   :args {:coll :_update-record-type-fn-rows}}
+
+  {:name :_update-record-type-fn-not-found?
+   :description "True when the storage lookup didn't find a fn row with the parsed fn-id."
+   :parent :nil?
+   :args {:value :_update-record-type-fn-row}}
+
+  {:name :_update-record-type-err-id-required
+   :description "Static 400 rejection — id missing or not a UUID."
+   :parent :const
+   :return-type :error-result-shape
+   :args {:value {:ok false :error "id required (UUID)"}}}
+
+  {:name :_update-record-type-err-not-found
+   :description "Dynamic error builder — cites the parsed fn-id of the row that didn't exist. `:return-type` pinned to keep the parent cond's union of precise record shapes."
+   :parent :zipmap
+   :return-type :error-result-shape
+   :args {:keys [:ok :error]
+          :vals [false
+                 {:parent :str
+                  :args {:parts ["fn "
+                                 {:parent :get
+                                  :args {:coll {:as :parsed}
+                                         :key {:value :fn-id}
+                                         :default nil}}
+                                 " not found"]}}]}}
+
+  ;; A PUT against a package fn id (`:add`) would delete and re-create its
+  ;; slots — every descendant in the installation re-shaped until the next
+  ;; boot's sync. Same guard as the entity-write cores, as a 403.
+  {:name :_update-record-type-pkg-reason
+   :description "Package-guard reason for rewriting the target fn row — nil when it is not package-synced."
+   :parent :pkg-write-guard-reason
+   :args {:entity-type {:value "fn"}
+          :row :_update-record-type-fn-row}}
+
+  {:name :_update-record-type-pkg-blocked?
+   :parent :some?
+   :args {:value :_update-record-type-pkg-reason}}
+
+  {:name :_update-record-type-err-pkg
+   :description "403 rejection — the target fn is package-synced. `:http-status` is read by `:json-envelope-response`."
+   :parent :zipmap
+   :return-type :error-result-status-shape
+   :args {:keys [:ok :error {:value :http-status :literal? true}]
+          :vals [false :_update-record-type-pkg-reason 403]}}
+
+  ;; The diff-and-apply rewrites the row's OWN fn-slots — meaningful only
+  ;; for a record type-row. On a composed fn / base-fn / list / union it
+  ;; would silently re-shape something that is not a record.
+  {:name :slot-shaped-type-row?
+   :description "True when `row` is a record type-row (or a still-empty one — Create-type before its first field): no parents, no base-fn return type, no refinement / list / union / variant / fn-type marker."
+   :args {:row {:type [:union :null [:map :any :any]] :description "Resolved fn row, as `:resolve-fn-rows` yields it (the caller guards nil — a nil row reads as slot-shaped)."}}
+   :return-type :bool}
+
+  {:name :_update-record-type-not-record?
+   :parent :not
+   :args {:value {:parent :slot-shaped-type-row?
+                  :args {:row :_update-record-type-fn-row}}}}
+
+  {:name :_update-record-type-err-not-record
+   :description "400 rejection — the target fn is not a record type-row."
+   :parent :const
+   :return-type :error-result-shape
+   :args {:value {:ok false :error "not a record type — only a record type-row's fields can be edited here"}}}
+
+  {:name :_update-record-type-validation
+   :description "Stage 2 of update-record-type — guards (missing id, empty field list, fn-row not found, package-synced target → 403, target not a record type-row) wired as a flat `:cond`. The storage-reading clauses run lazily — only once the earlier guards passed."
+   :parent :cond
+   :args {:clauses [:_update-record-type-fn-id-nil?     :_update-record-type-err-id-required
+                    :_update-record-type-fields-empty?  :_err-fields-required
+                    :_update-record-type-fn-not-found?  :_update-record-type-err-not-found
+                    :_update-record-type-pkg-blocked?   :_update-record-type-err-pkg
+                    :_update-record-type-not-record?    :_update-record-type-err-not-record
+                    {:value true}                       {:value nil}]
+          :parsed :_update-record-type-parsed}}
+
+  ;; --- Stage 3 of update-record-type — journalled txn split for graph.
+  ;; Was one 141-line Clojure defn; now a `:try` (core.system) over an
+  ;; `:atom` (core.concurrency) journal so the try/catch boundary,
+  ;; rollback log, and success/failure split are visible at the graph
+  ;; level. The atom value is resolved ONCE at `:try`'s call cache and
+  ;; passed as a free arg to BOTH `:body` and `:on-throw` — so phases
+  ;; and rollback see the same instance. Phases 2-5 + invalidate +
+  ;; success live inside `:_apply-update-record-type-body` (one Clojure
+  ;; helper — atomic-or-rolled-back is one concept per skill §3 §1);
+  ;; cleanup lives inside `:_apply-update-record-type-rollback`. ---
+
+  {:name :_apply-update-record-type-journal
+   :description "Fresh atom-of-vector to collect rollback entries. Referenced from `:_update-record-type-apply` at the `:try`-call site (extra `:journal` binding); body and on-throw both see the same instance via wrap-time-capture."
+   :parent :atom
+   :args {:initial-value {:value []}}}
+
+  {:name :_apply-update-record-type-body
+   :description "Phases 2-5 + invalidate + success of update-record-type-apply. Mutates `:journal` for rollback hints; throws on storage/type-resolve failure (caught by `:try`)."
+   :args {:parsed {:type :_update-record-type-parsed-shape :description "Output of `:_update-record-type-parsed`."}
+          :journal {:type :any :description "Shared rollback-journal atom (captured from `:_update-record-type-apply`'s `:journal` binding at wrap time)."}}
+   :return-type :_type-row-result-shape
+   :effects #{:db}}
+
+  {:name :_apply-update-record-type-rollback
+   :description "`:try`'s on-throw branch — derefs `:journal` and replays entries in reverse. Returns the partial 400 response carrying the exception's message + ex-data. Both `:journal` (captured) and `:exception` (call-time) come from `:try`'s environment."
+   :args {:journal {:type :any :description "Shared rollback-journal atom (captured from `:_update-record-type-apply`'s `:journal` binding)."}
+          :exception {:type :any :description "Caught Exception, provided by `:try` at call time as the single lambda-param."}}
+   :return-type :error-result-shape
+   :effects #{:db}}
+
+  {:name :_update-record-type-apply
+   :description "Stage 3 of update-record-type — `:try` over a shared `:atom` journal. Body runs phases 2-5 + invalidate + success; on-throw runs rollback. Returns `{:ok true :id :name}` on success or `{:ok false :error :data}` on rollback. `:journal` is an extra binding at the `:try`-call site (synthetic slot owned by `:try`); HOF wrap-time-capture treats it as a captured env-binding for both `:body` and `:on-throw` callables, so they share one atom instance per request. Caveat: orphaned slots are NOT garbage-collected (slot rows are shared)."
+   :parent :try
+   :args {:body :_apply-update-record-type-body
+          :on-throw :_apply-update-record-type-rollback
+          :journal :_apply-update-record-type-journal}}]}

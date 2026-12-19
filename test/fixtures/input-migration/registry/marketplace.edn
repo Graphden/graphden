@@ -1,0 +1,763 @@
+;; The MARKETPLACE — discovery over the registry (docs/MARKETPLACE.md).
+;; This module is the API layer: the listing vocabulary + normaliser, the
+;; identity / roster / semver / moderation base-fn DECLARATIONS (impls in
+;; marketplace/impls.clj), the card aggregation and the request filters,
+;; `GET /api/marketplace`, `/categories` and `POST /api/marketplace/publish`.
+;; Its siblings share the `app.marketplace` namespace: `marketplace-surface`
+;; (the editor partials + actions), `marketplace-storefront` (the anonymous
+;; catalog bodies), `marketplace-moderation` (the operator's queue).
+;;
+;; One artifact entity serves every kind: a `:package-version` row is a
+;; fns package (`:kind` nil / "fns"), an editor THEME ("theme" — its
+;; `:payload` is the token map) or a KEYBOARD LAYOUT ("keymap" — its
+;; `:payload` the binding overrides). This module adds what a listing
+;; needs on top of publish / install:
+;;
+;;   • the listing vocabulary + normaliser every publish path shares
+;;     (`:listing-normalize` — kind, category, tags, description, payload);
+;;   • the CARD aggregation — one card per package name: latest version,
+;;     every version, the rating (avg + count over `:package-review`) and
+;;     the install count (`:package-stat`) — plus the search / category /
+;;     tag / sort filters, as pure graph over the index;
+;;   • the two server-rendered partials the Marketplace SURFACE mounts
+;;     (`/partials/marketplace` = toolbar + cards or the Executor roster;
+;;     `/partials/marketplace/item` = one package: versions, actions,
+;;     reviews) and the action routes that re-render them (install / fork,
+;;     apply a theme or keymap, write / delete a review);
+;;   • `POST /api/marketplace/publish` for the non-fns kinds (a theme or
+;;     keymap has no namespace to export — the payload IS the artifact)
+;;     and `GET /api/marketplace` (the cards as JSON — what Settings reads
+;;     for "my saved themes", and what scripts read).
+;;
+;; HTMX contract: every partial root is `div[data-marketplace]` carrying
+;; `hx-target="closest [data-marketplace]" hx-swap="outerHTML"`, which
+;; htmx INHERITS — so a card, a tab, a tag chip or an action button only
+;; names its URL, and every response is the next whole root.
+;;
+;; HOF-callback convention: the element is `:item`; a callback that also
+;; needs a value from the caller declares it as its own free arg
+;; (`{:as :reviews}` …) and the `:map` / `:filter` site binds it — the
+;; wrap-time capture contract (docs/CLOSURE_CAPTURE.md). Effectful reads
+;; (the review / stat queries) are computed ONCE at the site and captured,
+;; never re-read per card.
+
+{:namespace "app.marketplace"
+ :description "Marketplace API layer — listing vocabulary + normaliser, the identity / roster / semver / moderation base-fns, per-package cards (versions, rating, installs), the request filters, GET /api/marketplace, the categories route and the theme/keymap publish route."
+ :fns
+ [;; =====================================================================
+  ;; LISTING VOCABULARY + NORMALISER
+  ;; =====================================================================
+
+  {:name :listing-kinds
+   :description "The marketplace kinds a `:package-version` row can be — `fns` (a fn-def package), `theme` (an editor theme), `keymap` (a keyboard layout). Nil `:kind` on a row reads as `fns`."
+   :parent :const
+   :args {:value ["fns" "theme" "keymap"]}}
+
+  {:name :listing-categories
+   :description "The category vocabulary per kind — one category per listing, chosen from this list (a free-text category would make the category filter useless)."
+   :parent :const
+   :args {:value {"fns" ["web" "data" "integrations" "utilities" "ai" "devops" "examples" "other"]
+                  "theme" ["light" "dark" "high-contrast" "colorful" "minimal" "other"]
+                  "keymap" ["vim-like" "emacs-like" "ide-like" "accessibility" "other"]}}}
+
+  ;; `:non-negative-int` — the refinement `:take :count` / `:str-clip :limit`
+  ;; demand (a bare `:int` const fails the sweep).
+  {:name :listing-max-tags
+   :parent :const :args {:value 10} :return-type :non-negative-int}
+
+  {:name :listing-max-description
+   :parent :const :args {:value 2000} :return-type :non-negative-int}
+
+  ;; --- the inputs, nil-safe ---
+  {:name :_lst-kind
+   :parent :coalesce
+   :args {:value {:as :kind :type :nullable-text} :default {:value "fns"}}}
+
+  {:name :_lst-kind-ok?
+   :description "`|`-delimited membership — a pure string test, no HOF closure."
+   :parent :str-contains?
+   :args {:string {:parent :str-join
+                   :args {:coll [{:value "|"}
+                                 {:parent :str-join :args {:coll :listing-kinds :separator {:value "|"}}}
+                                 {:value "|"}]
+                          :separator {:value ""}}}
+          :substring {:parent :str-join :args {:coll [{:value "|"} :_lst-kind {:value "|"}] :separator {:value ""}}}}}
+
+  {:name :_lst-category-raw
+   :parent :str-lower
+   :args {:string {:parent :str-trim
+                   :args {:string {:parent :to-str :args {:value {:as :category :type :nullable-text}}}}}}}
+
+  {:name :_lst-category-blank?
+   :parent :empty? :args {:coll :_lst-category-raw}}
+
+  {:name :_lst-category
+   :description "The category, or nil when none was given."
+   :parent :if
+   :args {:test :_lst-category-blank? :then {:value nil} :else :_lst-category-raw}}
+
+  ;; The vocabulary's string keys come back KEYWORDISED from the jsonb
+  ;; round-trip (a literal map on a const) — look up by keyword.
+  {:name :_lst-categories-for-kind
+   :parent :get
+   :args {:coll :listing-categories :key {:parent :str-to-keyword :args {:string :_lst-kind}} :default {:value []}}}
+
+  {:name :_lst-category-ok?
+   :parent :or
+   :args {:values [:_lst-category-blank?
+                   {:parent :str-contains?
+                    :args {:string {:parent :str-join
+                                    :args {:coll [{:value "|"}
+                                                  {:parent :str-join :args {:coll :_lst-categories-for-kind :separator {:value "|"}}}
+                                                  {:value "|"}]
+                                           :separator {:value ""}}}
+                           :substring {:parent :str-join :args {:coll [{:value "|"} :_lst-category-raw {:value "|"}] :separator {:value ""}}}}}]}}
+
+  ;; tags: a comma-separated string (every API takes the same shape —
+  ;; the form field, the JSON body, the ns-publish popover) → trimmed,
+  ;; lower-cased, restricted to [a-z0-9-], non-empty, distinct, capped.
+  {:name :_lst-tag-clean
+   :parent :re-replace
+   :args {:string {:parent :str-lower :args {:string {:parent :str-trim :args {:string {:parent :to-str :args {:value {:as :item}}}}}}}
+          :pattern {:value "[^a-z0-9-]"}
+          :replacement {:value ""}}}
+
+  {:name :_lst-tag-keep?
+   :parent :not :args {:value {:parent :empty? :args {:coll {:as :item}}}}}
+
+  {:name :_lst-tags-split
+   :parent :str-split
+   :args {:string {:parent :to-str :args {:value {:as :tags :type :nullable-text}}}
+          :separator {:value ","}}}
+
+  {:name :_lst-tags
+   :parent :take
+   :args {:count :listing-max-tags
+          :coll {:parent :distinct
+                 :args {:coll {:parent :filter
+                               :args {:pred :_lst-tag-keep?
+                                      :coll {:parent :map :args {:func :_lst-tag-clean :coll :_lst-tags-split}}}}}}}}
+
+  {:name :_lst-description-raw
+   :parent :str-clip
+   :args {:string {:parent :str-trim :args {:string {:parent :to-str :args {:value {:as :description :type :nullable-text}}}}}
+          :limit :listing-max-description}}
+
+  {:name :_lst-description
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_lst-description-raw}}
+          :then {:value nil}
+          :else :_lst-description-raw}}
+
+  {:name :_lst-error
+   :description "nil, or the refusal reason — `bad-kind` / `bad-category`."
+   :parent :cond
+   :args {:clauses [{:parent :not :args {:value :_lst-kind-ok?}} {:value "bad-kind"}
+                    {:parent :not :args {:value :_lst-category-ok?}} {:value "bad-category"}
+                    {:value true} {:value nil}]}}
+
+  {:name :listing-normalize
+   :description "Normalise a marketplace listing — `{:kind :description :category :tags :payload :error}`: kind defaults to `fns`, category lower-cased and checked against the kind's vocabulary, tags parsed from a comma string ([a-z0-9-], distinct, ≤ 10), description trimmed + clipped. `:error` is nil or the refusal reason (`bad-kind` / `bad-category`); `:listing-invalid?` reads it."
+   :parent :zipmap
+   :args {:keys [{:value :kind} {:value :description} {:value :category} {:value :tags} {:value :payload} {:value :error}]
+          :vals [:_lst-kind :_lst-description :_lst-category
+                 {:parent :vec :args {:coll :_lst-tags}}
+                 {:as :payload :type :nullable-keyword-map}
+                 :_lst-error]}
+   :return-type {:kind :text :description :nullable-text :category :nullable-text
+                 :tags [:list :text] :payload :nullable-keyword-map :error :nullable-text}}
+
+  {:name :listing-invalid?
+   :description "True when a normalised listing carries an `:error`."
+   :parent :some?
+   :args {:value {:parent :get :args {:coll {:as :listing :type :keyword-map} :key {:value :error} :default nil}}}}
+
+  {:name :listing-error-envelope
+   :description "The `{:ok false :reason …}` envelope for an invalid listing."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :reason}]
+          :vals [{:value false}
+                 {:parent :get :args {:coll {:as :listing :type :keyword-map} :key {:value :error} :default nil}}]}}
+
+  ;; --- GET /api/marketplace/categories — the vocabulary, for the editor's
+  ;;     publish forms (one source of truth: the graph const above) ---
+  {:name :_mk-categories-handler
+   :lambda-params []
+   :description "Ring handler for GET /api/marketplace/categories — `:listing-categories` as JSON."
+   :parent :json-handler
+   :args {:data :listing-categories}}
+
+  {:name :api-marketplace-categories
+   :description "GET /api/marketplace/categories — `{kind [category …]}`, the listing vocabulary the publish forms offer. Auth-required."
+   :parent :get-auth-required
+   :args {:path "/marketplace/categories" :handler :_mk-categories-handler}}
+
+  ;; --- marketplace identity + roster primitives (docs/MARKETPLACE.md) ---
+  {:name :_actor-display :parent :get
+   :args {:coll :_request-public-actor-facts :key {:value :display} :default nil}}
+  {:name :_actor-email-local :parent :get
+   :args {:coll :_request-public-actor-facts :key {:value :email-local} :default nil}}
+  {:name :_actor-org :parent :get
+   :args {:coll :_request-public-actor-facts :key {:value :org} :default nil}}
+  {:name :current-user-label
+   :description "Public-safe display name, email local part, org or anonymous, in that order. The native boundary removes full email addresses before graph sees candidates."
+   :parent :coalesce
+   :args {:value :_actor-display
+          :default {:parent :coalesce
+                    :args {:value :_actor-email-local
+                           :default {:parent :coalesce :args {:value :_actor-org :default "anonymous"}}}}}
+   :return-type :text}
+
+  {:name :loaded-packages
+   :description "The executor's loaded-package roster — one row per package `:app/packages` loaded at boot: `{:name :version :description :modules :dependencies :base-fn-count :kind (impl+fns | fns-only) :origin (bundled | manifest)}`. Boot-constant; the Marketplace's Executor tab."
+   :args {}
+   :return-type [:list :keyword-map]
+   :effects #{}}
+
+  {:name :moderation-on?
+   :description "Whether this deployment moderates PUBLIC listings — the public deploy setting `GRAPHDEN_MARKETPLACE_MODERATION` (docs/MARKETPLACE.md § 8). Boot-constant."
+   :args {}
+   :return-type :bool
+   :effects #{}}
+
+  {:name :_moderation-decision-text :parent :to-str
+   :args {:value {:as :decision :type :text}}}
+  {:name :_moderation-canonical-status :parent :cond
+   :args {:clauses [{:parent :equal? :args {:a :_moderation-decision-text :b "approve"}} "approved"
+                    {:parent :equal? :args {:a :_moderation-decision-text :b "reject"}} "rejected"
+                    true nil]}
+   :return-type :nullable-text}
+  {:name :_apply-marketplace-moderation
+   :description "Platform-admin-only write in the target row's org. Validate canonical status, normalize optional rejection note, verify applied status, then notify with the actual updated row."
+   :args {:pkg-name {:type :text} :pkg-version {:type :text}
+          :status {:type :nullable-text}
+          :note {:type :nullable-text :required false}}
+   :return-type :nullable-keyword-map
+   :effects #{:db :time}}
+  {:name :moderate-package-version!
+   :description "Map approve/reject to a canonical moderation transition. The native writer keeps authorization, target-org scope, note normalization and successful-write notification together. Unknown decisions return nil after the same authority check."
+   :parent :const
+   :args {:pkg-name {:type :text}
+          :pkg-version {:type :text}
+          :decision {:type :text}
+          :note {:type :nullable-text, :required false}
+          :value {:parent :_apply-marketplace-moderation
+                  :args {:status :_moderation-canonical-status}}}
+   :return-type :nullable-keyword-map}
+
+  {:name :_moderation-pending-rows
+   :description "Platform-admin-only pending rows; authority is enforced at the read boundary."
+   :args {} :return-type [:list :keyword-map] :effects #{:db}}
+  {:name :_moderation-published-at :parent :get :lambda-params [:row]
+   :args {:coll {:as :row :type :keyword-map} :key {:value :published-at} :default nil}}
+  {:name :_moderation-row-fields :parent :select-keys
+   :args {:m {:as :row :type :keyword-map}
+          :ks [{:value :id} {:value :name} {:value :version} {:value :kind}
+               {:value :description} {:value :category} {:value :tags}
+               {:value :org-id} {:value :published-at} {:value :status}]}}
+  {:name :_moderation-string :parent :to-str :lambda-params [:existing]
+   :args {:value {:as :existing :type :any}}}
+  {:name :_moderation-row-id :parent :update-in
+   :args {:m :_moderation-row-fields :path [{:value :id}] :f :_moderation-string}}
+  {:name :_moderation-row :parent :update-in :lambda-params [:row]
+   :args {:m :_moderation-row-id :path [{:value :published-at}] :f :_moderation-string}
+   :return-type :keyword-map}
+  {:name :_moderation-queue-rows
+   :parent :map
+   :args {:func :_moderation-row
+          :coll {:parent :reverse
+                 :args {:coll {:parent :sort-by
+                               :args {:key-fn :_moderation-published-at :coll :_moderation-pending-rows}}}}}
+   :return-type [:list :keyword-map]}
+
+  {:name :moderation-queue
+   :description "Vector of public listings awaiting a platform-admin decision, newest first. Select wire fields and stringify id and publication time."
+   :parent :vec
+   :args {:coll :_moderation-queue-rows}
+   :return-type [:list :keyword-map]}
+
+  {:name :_marketplace-version-components
+   :description "Canonical semver parser result; nil input returns nil."
+   :args {:version {:type :nullable-text}} :return-type [:union :null [:list :nullable-int]]}
+  {:name :_marketplace-rank-components :parent :coalesce
+   :args {:value :_marketplace-version-components :default [0 0 0]}}
+  {:name :_marketplace-rank-component :parent :min
+   :args {:nums [999 {:parent :coalesce
+                      :args {:value {:parent :get
+                                     :args {:coll :_marketplace-rank-components
+                                            :key {:as :index :type :int} :default 0}}
+                             :default 0}}]}
+   :return-type :numeric}
+  {:name :semver-rank
+   :description "major*1000000 + minor*1000 + patch, each capped at 999. Missing or invalid components rank zero; this is not full semver ordering."
+   :parent :floor
+   :args {:version {:type :nullable-text}
+          :number {:parent :add :args {:nums [{:parent :mul :args {:nums [1000000 {:parent :_marketplace-rank-component :args {:index 0}}]}}
+                                              {:parent :mul :args {:nums [1000 {:parent :_marketplace-rank-component :args {:index 1}}]}}
+                                              {:parent :_marketplace-rank-component :args {:index 2}}]}}}
+   :return-type :int}
+
+  ;; The REMOTE registry's card for a package a mirror is about to copy —
+  ;; one GET through the registry's `:_registry-get` (`:http-request`:
+  ;; egress-guarded, rate- and byte-capped), bearer only to the
+  ;; configured registry origin.
+  {:name :_rpc-url
+   :parent :str
+   :args {:parts [:_remote-base {:value "/api/marketplace?kind=any&q="}
+                  {:parent :url-encode :args {:string {:as :pkg-name :type :text}}}]}}
+
+  {:name :_rpc-response
+   :parent :_registry-get
+   :args {:url {:ref :_rpc-url :type :url}}}
+
+  {:name :_rpc-cards-parse
+   :parent :parse-json
+   :args {:keywordize {:value true}
+          :string {:parent :get :args {:coll :_rpc-response :key {:value :body} :default {:value ""}}}}}
+
+  {:name :_rpc-cards
+   :description "The remote's card list — `[]` unless it answered 200 with a JSON list."
+   :parent :if
+   :args {:test {:parent :equal?
+                 :args {:a {:parent :get :args {:coll :_rpc-response :key {:value :status} :default nil}}
+                        :b {:value 200}}}
+          :then {:parent :coalesce
+                 :args {:value {:parent :try
+                                :args {:body :_rpc-cards-parse
+                                       :on-throw {:parent :const :args {:value nil}}}}
+                        :default {:value []}}}
+          :else {:value []}}}
+
+  {:name :_rpc-match
+   :description "The card whose `:name` is exactly the package — the remote's `q=` search is a fuzzy match."
+   :parent :first
+   :args {:coll {:parent :filter
+                 :args {:pred :_remote-row-names-package?
+                        :coll {:parent :if
+                               :args {:test {:parent :is-a? :args {:value :_rpc-cards :type {:value :sequence}}}
+                                      :then :_rpc-cards
+                                      :else {:value []}}}}}}}
+
+  {:name :remote-package-card
+   :description "The REMOTE registry's marketplace card for `:pkg-name` (`GET <source>/api/marketplace?q=&kind=any`, exact name) — the rating / installs / version count a mirror snapshots as its read-only `:origin` (docs/MARKETPLACE.md § 7), stamped with the source `:url` and `:as-of`. nil when the remote has no marketplace, is unreachable, or lists no such package."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_rpc-match}}
+          :then {:parent :assoc
+                 :args {:map {:parent :assoc
+                              :args {:map {:parent :select-keys
+                                           :args {:m {:ref :_rpc-match :type :nullable-keyword-map}
+                                                  :ks [{:value :rating} {:value :installs} {:value :version-count}
+                                                       {:value :latest} {:value :published-at}]}}
+                                     :key {:value :url}
+                                     :value :_remote-base}}
+                        :key {:value :as-of}
+                        :value {:parent :to-str :args {:value :current-instant}}}}
+          :else {:value nil}}}
+
+  ;; =====================================================================
+  ;; CARDS — one per package name, over the registry index
+  ;; =====================================================================
+
+  ;; --- row accessors (`:item` = one index entry) ---
+  ;; `:item` is a package row — narrowed from `:get`'s nullable coll
+  ;; shape so `:group-by` (whose `a` is pinned by this key-fn's arg
+  ;; before its `:coll` is read) types its groups as rows, which is
+  ;; what `:index-groups-over` demands.
+  {:name :_mkr-name
+   :parent :get :args {:coll {:as :item :type :keyword-map} :key {:value :name} :default {:value ""}}}
+  {:name :_mkr-version
+   :parent :get :args {:coll {:as :item} :key {:value :version} :default {:value ""}}}
+  {:name :_mkr-rank
+   :parent :semver-rank :args {:version :_mkr-version}}
+
+  ;; --- reviews → `{name {:count n :avg x}}` (one query, captured once) ---
+  {:name :_mk-review-rows
+   :parent :query-entities
+   :args {:entity-type {:value "package-review"} :where {:value {}}}}
+
+  {:name :_mkv-package-name
+   :parent :get
+   :args {:coll {:as :item :type {:package-name :text}}
+          :key {:value :package-name}
+          :default {:value ""}}}
+
+  {:name :_mkv-rating
+   :parent :get :args {:coll {:as :item} :key {:value :rating} :default {:value 0}}}
+
+  ;; `:value` = one group's review rows
+  {:name :_mkv-count
+   :parent :count :args {:coll {:as :value}}}
+  {:name :_mkv-sum
+   :parent :add
+   :args {:nums {:ref :_mkv-ratings :type [:list :numeric]}}}
+  {:name :_mkv-ratings
+   :parent :map :args {:func :_mkv-rating :coll {:as :value}}}
+  {:name :_mkv-avg
+   :parent :round
+   :args {:number {:parent :div :args {:nums [:_mkv-sum :_mkv-count]}} :decimals {:value 1}}}
+  {:name :_mkv-agg
+   :parent :zipmap
+   :args {:keys [{:value :count} {:value :avg}] :vals [:_mkv-count :_mkv-avg]}}
+
+  ;; Aggregation with the grouped reviews FREE (`:m`) — the graph's tests
+  ;; feed their own; `:marketplace-review-map` pins the live query below
+  ;; (lesson 07: a pinned slot is final, a test could not override it).
+  {:name :review-map-over
+   :description "`{package-name {:count n :avg x}}` over `:m`, reviews grouped by package name."
+   :parent :update-vals
+   :args {:f :_mkv-agg}}
+
+  {:name :marketplace-review-map
+   :description "`{package-name {:count n :avg x}}` over every visible review — one query, aggregated in the graph (`:review-map-over`)."
+   :parent :review-map-over
+   ;; package-review.package-name is required text in the stored schema;
+   ;; query-entities' generic return type does not carry field types.
+   :args {:m {:parent :group-by :args {:key-fn :_mkv-package-name
+                                       :coll {:ref :_mk-review-rows
+                                              :type [:list {:package-name :text}]}}}}}
+
+  ;; --- installs → `{name installs}` ---
+  {:name :_mk-stat-rows
+   :parent :query-entities
+   :args {:entity-type {:value "package-stat"} :where {:value {}}}}
+
+  {:name :_mks-pair
+   :parent :vec
+   :args {:coll [{:parent :get :args {:coll {:as :item} :key {:value :package-name} :default {:value ""}}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :installs} :default {:value 0}}}]}}
+
+  {:name :install-map-over
+   :description "`{package-name installs}` from `:from`, a coll of `[name installs]` pairs — free, the tests feed their own."
+   :parent :into
+   :args {:to {:value {}}}}
+
+  {:name :marketplace-install-map
+   :description "`{package-name installs}` — the global cumulative install counters (`:install-map-over` the stat rows)."
+   :parent :install-map-over
+   :args {:from {:parent :map :args {:func :_mks-pair :coll :_mk-stat-rows}}}}
+
+  ;; --- the card (`:item` = one package's index rows; `:reviews` / `:installs` captured) ---
+  {:name :_mkc-sorted-desc
+   :description "The package's rows newest version first."
+   :parent :reverse
+   :args {:coll {:parent :sort-by :args {:key-fn :_mkr-rank :coll {:as :item}}}}}
+
+  {:name :_mkc-latest
+   :parent :first :args {:coll :_mkc-sorted-desc}}
+
+  {:name :_mkc-name
+   :parent :get :args {:coll :_mkc-latest :key {:value :name} :default {:value ""}}}
+
+  ;; A MIRROR (`:origin` set on the latest row) shows its origin's signals,
+  ;; never local ones: the origin is the one authority for the package's
+  ;; reviews (docs/MARKETPLACE.md § 7).
+  {:name :_mkc-origin
+   :parent :get :args {:coll :_mkc-latest :key {:value :origin} :default nil}}
+  {:name :_mkc-mirrored?
+   :parent :some? :args {:value :_mkc-origin}}
+  {:name :_mkc-rating
+   :parent :if
+   :args {:test :_mkc-mirrored?
+          :then {:parent :get :args {:coll :_mkc-origin :key {:value :rating} :default nil}}
+          :else {:parent :get :args {:coll {:as :reviews :type [:map :text :any]} :key :_mkc-name :default nil}}}}
+
+  {:name :_mkc-installs
+   :parent :if
+   :args {:test :_mkc-mirrored?
+          :then {:parent :get :args {:coll :_mkc-origin :key {:value :installs} :default {:value 0}}}
+          :else {:parent :get :args {:coll {:as :installs :type [:map :text :any]} :key :_mkc-name :default {:value 0}}}}}
+
+  {:name :marketplace-card
+   :description "One marketplace card from a package's index rows: `{:name :kind :description :category :tags :org-id :public :latest :versions :version-count :published-at :fn-count :rating {:count :avg} | nil :installs :origin}`. `:reviews` / `:installs` are the captured aggregate maps; a mirror (`:origin` set) reports the origin's rating / installs instead."
+   :parent :zipmap
+   :args {:keys [{:value :name} {:value :kind} {:value :description} {:value :category} {:value :tags}
+                 {:value :org-id} {:value :public} {:value :latest} {:value :versions} {:value :version-count}
+                 {:value :published-at} {:value :fn-count} {:value :rating} {:value :installs} {:value :origin}
+                 {:value :status} {:value :moderation-note}]
+          :vals [:_mkc-name
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :kind} :default {:value "fns"}}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :description} :default nil}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :category} :default nil}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :tags} :default {:value []}}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :org-id} :default nil}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :public} :default nil}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :version} :default {:value ""}}}
+                 {:parent :map :args {:func :_mkr-version :coll :_mkc-sorted-desc}}
+                 {:parent :count :args {:coll {:as :item}}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :published-at} :default {:value ""}}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :fn-count} :default {:value 0}}}
+                 :_mkc-rating
+                 :_mkc-installs
+                 :_mkc-origin
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :status} :default {:value "approved"}}}
+                 {:parent :get :args {:coll :_mkc-latest :key {:value :moderation-note} :default nil}}]}}
+
+  ;; --- one org per name in YOUR catalog (docs/MARKETPLACE.md § 2, Names) ---
+  ;; A public name is registry-wide, but a PRIVATE name is no claim: you may
+  ;; hold a private `utils` while another org later lists `utils` publicly.
+  ;; Your own rows then SHADOW the foreign ones under that name — the card
+  ;; and the item show yours only; a name with no rows of yours shows the
+  ;; public package as usual. `:value` = one name's index rows.
+  {:name :_mkg-own-rows
+   :parent :filter
+   :args {:pred :_mkf-mine? :coll {:as :value :type [:list :keyword-map]}}}
+  {:name :_mkg-shadowed
+   :description "One name's index rows with the caller's own rows shadowing another org's."
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_mkg-own-rows}}
+          :then {:as :value :type [:list :keyword-map]}
+          :else :_mkg-own-rows}}
+
+  ;; Free `:coll` (index rows) so the graph's tests feed fixture rows;
+  ;; `:marketplace-index-groups` pins the live index below (lesson 07: a
+  ;; pinned slot is final — a test could not override it).
+  {:name :index-groups-over
+   :description "`:_mkg-shadowed` over a `:coll` of name-groups (one list of rows per package) — the caller's own rows shadowing another org's under the same name."
+   :parent :map
+   :args {:func :_mkg-shadowed}}
+
+  {:name :marketplace-index-groups
+   :description "The registry index grouped by name — `:index-groups-over` the live `:list-package-versions` grouped by `:_mkr-name`."
+   :parent :index-groups-over
+   :args {:coll {:parent :vals :args {:map {:parent :group-by :args {:key-fn :_mkr-name :coll :list-package-versions}}}}}}
+
+  ;; The fold with `:reviews` / `:installs` FREE (the tests hand it maps of
+  ;; their own); `:marketplace-cards-over` pins the live aggregates.
+  {:name :marketplace-cards-fold
+   :description "`:marketplace-card` folded over a `:coll` of index groups, `:reviews` / `:installs` the aggregate maps each card reads."
+   :parent :map
+   :args {:func :marketplace-card}}
+
+  {:name :marketplace-cards-over
+   :description "`:marketplace-cards-fold` with the live review / install aggregates captured once — the signed-in listing and the public storefront bind `:coll`."
+   :parent :marketplace-cards-fold
+   :args {:reviews :marketplace-review-map
+          :installs :marketplace-install-map}}
+
+  {:name :marketplace-cards
+   :description "Every visible package as a card — the registry index grouped by name (`:marketplace-index-groups`), each group folded by `:marketplace-card` with the review / install aggregates captured once."
+   :parent :marketplace-cards-over
+   :args {:coll :marketplace-index-groups}}
+
+  ;; =====================================================================
+  ;; FILTERS — kind / q / category / tag / mine / sort, read off the request
+  ;; =====================================================================
+
+  {:name :_mkq-param
+   :description "A query param as trimmed text (\"\" when absent). Free args: `:request`, `:param-name`."
+   :parent :str-trim
+   :args {:string {:parent :to-str
+                   :args {:value {:parent :query-param :args {:request {:as :request} :param-name {:as :param-name}}}}}}}
+
+  {:name :_mkq-kind-raw
+   :parent :_mkq-param :args {:param-name {:value "kind"}}}
+  {:name :_mkq-kind
+   :description "The kind tab — `fns` by default; `executor` is the roster tab, not a listing kind."
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_mkq-kind-raw}} :then {:value "fns"} :else :_mkq-kind-raw}}
+  {:name :_mkq-q
+   :parent :str-lower :args {:string {:parent :_mkq-param :args {:param-name {:value "q"}}}}}
+  {:name :_mkq-category
+   :parent :str-lower :args {:string {:parent :_mkq-param :args {:param-name {:value "category"}}}}}
+  {:name :_mkq-tag
+   :parent :str-lower :args {:string {:parent :_mkq-param :args {:param-name {:value "tag"}}}}}
+  {:name :_mkq-sort-raw
+   :parent :_mkq-param :args {:param-name {:value "sort"}}}
+  {:name :_mkq-sort
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_mkq-sort-raw}} :then {:value "rating"} :else :_mkq-sort-raw}}
+  {:name :_mkq-mine?
+   :parent :equal?
+   :args {:a {:parent :_mkq-param :args {:param-name {:value "mine"}}} :b {:value "1"}}}
+
+  ;; --- predicates over a card (`:item`), the parameter captured ---
+  {:name :_mkf-card-kind
+   :parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :kind} :default {:value "fns"}}}}}
+  {:name :_mkf-kind?
+   :parent :equal? :args {:a :_mkf-card-kind :b {:as :kind :type :text}}}
+
+  {:name :_mkf-category?
+   :parent :equal? :args {:a :_mkh-card-category-val :b {:as :category :type :text}}}
+
+  {:name :_mkf-card-tags-blob
+   :description "`|tag|tag|` — membership by delimiter."
+   :parent :str-join
+   :args {:coll [{:value "|"}
+                 {:parent :str-join :args {:coll {:parent :get :args {:coll {:as :item} :key {:value :tags} :default {:value []}}} :separator {:value "|"}}}
+                 {:value "|"}]
+          :separator {:value ""}}}
+  {:name :_mkf-tag?
+   :parent :str-contains?
+   :args {:string :_mkf-card-tags-blob
+          :substring {:parent :str-join :args {:coll [{:value "|"} {:as :tag :type :text} {:value "|"}] :separator {:value ""}}}}}
+
+  {:name :_mkf-card-search-blob
+   :description "name + description + tags, lower-cased — what the search box matches against."
+   :parent :str-lower
+   :args {:string {:parent :str-join
+                   :args {:coll [{:parent :get :args {:coll {:as :item} :key {:value :name} :default {:value ""}}}
+                                 {:parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :description} :default {:value ""}}}}}
+                                 {:parent :str-join :args {:coll {:parent :get :args {:coll {:as :item} :key {:value :tags} :default {:value []}}} :separator {:value " "}}}]
+                          :separator {:value " "}}}}}
+  {:name :_mkf-q?
+   :parent :str-contains? :args {:string :_mkf-card-search-blob :substring {:as :q :type :text}}}
+
+  {:name :_mkf-mine?
+   :parent :equal?
+   :args {:a {:parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :org-id} :default {:value ""}}}}}
+          :b :current-org-id}}
+
+  ;; --- the filter chain (each stage skipped when its param is blank) ---
+  ;; `kind=any` lists every kind — what a REMOTE mirror asks for
+  ;; (`:remote-package-card`) when it does not yet know the package's kind.
+  {:name :_mkf-by-kind
+   :parent :if
+   :args {:test {:parent :equal? :args {:a :_mkq-kind :b {:value "any"}}}
+          :then :marketplace-cards
+          :else {:parent :filter :args {:pred :_mkf-kind? :coll :marketplace-cards :kind :_mkq-kind}}}}
+  {:name :_mkf-by-mine
+   :parent :if
+   :args {:test :_mkq-mine?
+          :then {:parent :filter :args {:pred :_mkf-mine? :coll :_mkf-by-kind}}
+          :else :_mkf-by-kind}}
+  {:name :_mkf-by-category
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_mkq-category}}
+          :then :_mkf-by-mine
+          :else {:parent :filter :args {:pred :_mkf-category? :coll :_mkf-by-mine :category :_mkq-category}}}}
+  {:name :_mkf-by-tag
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_mkq-tag}}
+          :then :_mkf-by-category
+          :else {:parent :filter :args {:pred :_mkf-tag? :coll :_mkf-by-category :tag :_mkq-tag}}}}
+  {:name :_mkf-by-q
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_mkq-q}}
+          :then :_mkf-by-tag
+          :else {:parent :filter :args {:pred :_mkf-q? :coll :_mkf-by-tag :q :_mkq-q}}}}
+
+  ;; --- sort keys ---
+  {:name :_mks-key-installs
+   :parent :get :args {:coll {:as :item} :key {:value :installs} :default {:value 0}}}
+  {:name :_mks-key-recent
+   :description "`:published-at` is already ISO text on a card (the index stringified it) — sortable as is."
+   :parent :get :args {:coll {:as :item} :key {:value :published-at} :default {:value ""}}}
+  {:name :_mks-key-name
+   :parent :get :args {:coll {:as :item} :key {:value :name} :default {:value ""}}}
+
+  {:name :_mks-by-rating
+   :parent :reverse :args {:coll {:parent :sort-by :args {:key-fn :_mkh-card-rating-avg :coll :_mkf-by-q}}}}
+  {:name :_mks-by-installs
+   :parent :reverse :args {:coll {:parent :sort-by :args {:key-fn :_mks-key-installs :coll :_mkf-by-q}}}}
+  {:name :_mks-by-recent
+   :parent :reverse :args {:coll {:parent :sort-by :args {:key-fn :_mks-key-recent :coll :_mkf-by-q}}}}
+  {:name :_mks-by-name
+   :parent :sort-by :args {:key-fn :_mks-key-name :coll :_mkf-by-q}}
+
+  {:name :marketplace-listing
+   :description "The cards the request asks for — `kind` (default fns) / `mine=1` / `category` / `tag` / `q` filters, then `sort` (`rating` default, `installs`, `recent`, `name`). Free arg: `:request`."
+   :parent :cond
+   :args {:clauses [{:parent :equal? :args {:a :_mkq-sort :b {:value "installs"}}} :_mks-by-installs
+                    {:parent :equal? :args {:a :_mkq-sort :b {:value "recent"}}} :_mks-by-recent
+                    {:parent :equal? :args {:a :_mkq-sort :b {:value "name"}}} :_mks-by-name
+                    {:value true} :_mks-by-rating]}}
+
+  ;; --- GET /api/marketplace — the listing as JSON ---
+  {:name :_mk-index-handler
+   :lambda-params [:request]
+   :description "Ring handler for GET /api/marketplace — the filtered, sorted cards as a JSON array."
+   :parent :json-handler
+   :args {:data :marketplace-listing}}
+
+  {:name :api-marketplace-index
+   :description "GET /api/marketplace?kind=&q=&category=&tag=&sort=&mine= — marketplace cards (one per package: latest, versions, rating, installs, listing). Auth-required."
+   :parent :get-auth-required
+   :args {:path "/marketplace" :handler :_mk-index-handler}}
+
+
+  ;; =====================================================================
+  ;; POST /api/marketplace/publish — a theme or keymap (payload IS the artifact)
+  ;; =====================================================================
+
+  {:name :_mkp-body
+   :parent :parse-json-body}
+  {:name :_mkp-field
+   :parent :get :args {:coll :_mkp-body :key {:as :key} :default nil}}
+  {:name :_mkp-kind
+   :parent :to-str :args {:value {:parent :_mkp-field :args {:key {:value :kind}}}}}
+  {:name :_mkp-name
+   :parent :str-trim :args {:string :json-body-name}}
+  {:name :_mkp-version
+   :parent :str-trim :args {:string :_body-version}}
+  {:name :_mkp-payload
+   :parent :_mkp-field :args {:key {:value :payload}}}
+  {:name :_mkp-listing
+   :parent :listing-normalize
+   :args {:kind :_mkp-kind
+          :description {:parent :_mkp-field :args {:key {:value :description}}}
+          :category {:parent :_mkp-field :args {:key {:value :category}}}
+          :tags {:parent :_mkp-field :args {:key {:value :tags}}}
+          :payload {:ref :_mkp-payload :type :nullable-keyword-map}}}
+  {:name :_mkp-kind-ok?
+   :description "This route publishes the NON-fns kinds — a fns package is a namespace export (POST /api/packages/publish)."
+   :parent :or
+   :args {:values [{:parent :equal? :args {:a :_mkp-kind :b {:value "theme"}}}
+                   {:parent :equal? :args {:a :_mkp-kind :b {:value "keymap"}}}]}}
+  {:name :_mkp-empty-bundle
+   :description "A theme / keymap carries no fn-defs — the bundle shape with nothing in it."
+   :parent :const
+   :args {:value {:namespace "" :namespaces [] :fns [] :dependencies [] :package-dependencies []
+                  :secrets [] :secret-paths-included? false}}}
+  {:name :_mkp-apply
+   :parent :publish-package-apply
+   :args {:pkg-name :_mkp-name :pkg-version :_mkp-version
+          :bundle {:ref :_mkp-empty-bundle :type :package-bundle-shape}
+          :pkg-public {:parent :_mkp-field :args {:key {:value :public}}}
+          :listing :_mkp-listing}}
+  {:name :_mkp-err
+   :description "`{:ok false :reason R}` — free arg `:reason`."
+   :parent :package-result-record
+   :args {:vals [{:value false} {:as :reason :type :text} :_mkp-name :_mkp-version]}}
+  ;; The envelope is a 1-arg CALLEE over the apply's ROW: `:call` runs the
+  ;; write ONCE and hands the row-or-nil in under the `row` lambda-param,
+  ;; so reading `:id` / `:public?` never re-references the effectful apply
+  ;; (which would run it again and answer `version-exists` against its own
+  ;; first write — the same trap the panel publish documents).
+  {:name :_mkp-ok
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :id} {:value :name} {:value :version} {:value :kind} {:value :public} {:value :status} {:value :content-hash}]
+          :vals [{:value true}
+                 {:parent :to-str :args {:value {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :id} :default nil}}}}
+                 :_mkp-name :_mkp-version :_mkp-kind
+                 {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :public?} :default nil}}
+                 {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :status} :default nil}}
+                 {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :content-hash} :default nil}}]}}
+  {:name :_mkp-outcome
+   :lambda-params [:row]
+   :description "The publish envelope for one apply outcome (`row` = the created row, nil = the version existed, `:refused` = another org lists the name publicly)."
+   :parent :cond
+   :args {:clauses [{:parent :nil? :args {:value {:as :row :type :nullable-keyword-map}}}
+                    {:parent :_mkp-err :args {:reason {:value "version-exists"}}}
+                    {:parent :get :args {:coll {:as :row :type :nullable-keyword-map} :key {:value :refused} :default nil}}
+                    {:parent :_mkp-err :args {:reason {:value "name-taken"}}}
+                    {:value true} :_mkp-ok]}}
+  {:name :_mkp-write-result
+   :parent :call :args {:func :_mkp-outcome :arg :_mkp-apply}}
+  {:name :marketplace-publish-result
+   :description "Publish a theme / keymap: refuses `unsupported-kind` (fns go through the namespace publish), `missing-name`, `missing-version`, `missing-payload`, the listing's `bad-category`, `version-exists`, and `name-taken` (another org lists the name publicly); else `{:ok true :id :name :version :kind :public}`."
+   :parent :cond
+   :args {:clauses [{:parent :not :args {:value :_mkp-kind-ok?}} {:parent :_mkp-err :args {:reason {:value "unsupported-kind"}}}
+                    {:parent :empty? :args {:coll :_mkp-name}} {:parent :_mkp-err :args {:reason {:value "missing-name"}}}
+                    {:parent :empty? :args {:coll :_mkp-version}} {:parent :_mkp-err :args {:reason {:value "missing-version"}}}
+                    {:parent :empty? :args {:coll :_mkp-payload}} {:parent :_mkp-err :args {:reason {:value "missing-payload"}}}
+                    {:parent :listing-invalid? :args {:listing :_mkp-listing}} {:parent :listing-error-envelope :args {:listing :_mkp-listing}}
+                    {:value true} :_mkp-write-result]}}
+  {:name :_mkp-handler
+   :lambda-params [:request]
+   :description "Ring handler for POST /api/marketplace/publish — JSON `{kind name version description category tags public payload}` → `{ok …}`."
+   :parent :json-handler
+   :args {:data :marketplace-publish-result}}
+  {:name :api-marketplace-publish
+   :description "POST /api/marketplace/publish — publish a THEME or KEYMAP version: body `{kind, name, version, description?, category?, tags? (comma string), public?, payload}`. The payload is the artifact (a theme's tokens / a keymap's bindings). Requires the publish-packages capability under tenancy. Auth-required."
+   :parent :post
+   :args {:path "/marketplace/publish" :handler :_mkp-handler}}]}

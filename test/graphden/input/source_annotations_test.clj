@@ -1,7 +1,5 @@
 (ns graphden.input.source-annotations-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.input.format :as format]
     [graphden.input.migration-fixture :as migration-fixture]
@@ -219,7 +217,7 @@
 
 (deftest real-page-inline-distinguishes-noop-metadata-from-reference-forwarding-test
   (binding [shapes/*marker-registry-override* (atom {:secret {:monotone? true :hide-result? true}})]
-    (let [core-modules (:modules (edn/read-string (slurp (io/resource "packages/core/package.edn"))))
+    (let [core-modules (:modules (migration-fixture/original-module "packages/core/package.edn"))
           page (first (resource-definitions "packages/app/page/fns.edn"))
           definitions (into (vec (mapcat #(resource-definitions (str "packages/core/" % "/fns.edn")) core-modules))
                             (conj (resource-definitions "packages/web/html/fns.edn") page))

@@ -1,12 +1,27 @@
 (ns graphden.input.migration-fixture
-  "Reconstruct pre-conversion native declarations for the offline migrator.
-   Execution and registry tests load the actual packaged implementations."
+  "Historical inputs for the offline migrator. Read only the test archive,
+   even when the classpath contains a newer module with the same name."
   (:require
     [clojure.edn :as edn]
     [clojure.java.io :as io]
-    [graphden.input.native-declaration :as native]))
+    [graphden.input.native-declaration :as native]
+    [graphden.input.staged-module :as staged])
+  (:import
+    (java.io
+      InputStream)))
+
+
+(def ^:private pins
+  (edn/read-string (slurp (io/resource "fixtures/input-migration/pins.edn") :encoding "UTF-8")))
 
 
 (defn original-module
   [resource]
-  (native/migration-source (edn/read-string (slurp (io/resource resource)))))
+  (let [pin (get pins resource)
+        module (if (= resource "packages/core/package.edn")
+                 "core/package"
+                 (second (re-matches #"packages/(.+)/fns\.edn" resource)))]
+    (when-not (and pin module)
+      (throw (ex-info "Missing historical migration fixture" {:resource resource})))
+    (with-open [stream (io/input-stream (io/resource (str "fixtures/input-migration/" module ".edn")))]
+      (native/migration-source (staged/read-pinned-package (InputStream/.readAllBytes stream) pin)))))

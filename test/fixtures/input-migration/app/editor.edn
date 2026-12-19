@@ -1,0 +1,1624 @@
+;; Graph Editor fn-defs
+;; CSS / JS bundles load through `:concat-resources-overridable` (the
+;; override tier over the classpath baseline). No base-fns in this package.
+
+
+{:namespace "app.editor"
+ :description "Graph-editor application — HTML/CSS/JS assembly via fn-defs (no base-fns), plus the routes for editor UI + API endpoints."
+ :fns
+ [;; =============================================================================
+  ;; CSS + JS asset loading (fn-def compositions)
+  ;; =============================================================================
+
+  ;; Path lists as `:const`s so the serve chain AND the Assets panel's
+  ;; known-asset allowlist share one source of truth (no third copy of
+  ;; the CSS path literal).
+  {:name :_editor-css-paths
+   :parent :const
+   :args {:value ["packages/app/editor/editor-styles.css"]}}
+
+  {:name :_components-css-paths
+   :parent :const
+   :args {:value ["packages/app/editor/components.css"]}}
+
+  ;; A ONE-ITEM bundle, not `:parent :read-resource-overridable` with a
+  ;; `:path` pin: the overridable seam re-exposes callable `:path` sites,
+  ;; and a call-env `:path` (the ROUTE's own "/assets/…" arg) outranks a
+  ;; grandparent pin at run time — the per-item HOF bind is the one
+  ;; call-shape that pins reliably (same as the JS bundles).
+  {:name :styles
+   :description "Editor stylesheet — read from `packages/app/editor/editor-styles.css` through the override tier. Served by `:_editor-css-handler` at `/assets/editor.css?v=<hash>` with a 1-year `immutable` `Cache-Control` so the browser fetches the body exactly once per deploy."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_editor-css-paths}}
+
+  ;; Editor JS modules — loaded from resources and concatenated in order.
+  ;; Order matters: tooltips/icons/drag must come BEFORE overlays (which
+  ;; calls into them); ui/render come after overlays (they call
+  ;; into the overlay management API).
+  {:name :_editor-script-paths
+   :parent :const
+   :args {:value ["packages/app/editor/editor-state.js"
+                  ;; Accessibility primitives. Early because the graph
+                  ;; tween below asks it whether it may animate at all.
+                  "packages/app/editor/editor-a11y.js"
+                  ;; The graph itself: two maps and a tween. No library.
+                  "packages/app/editor/editor-graph-model.js"
+                  ;; Viewport (pan / zoom / gestures) — owns the two numbers the
+                  ;; graph layer's transform is built from. `gv` reads it.
+                  "packages/app/editor/editor-viewport.js"
+                  ;; `gv` — the graph-view seam every module downstream reads.
+                  "packages/app/editor/editor-graph-view.js"
+                  "packages/web/runtime/graphden-popover.js"
+                  ;; Keyboard: the shortcut registry + Space leader. After
+                  ;; graphden-popover.js (it uses the focus primitives),
+                  ;; before the modules that register their own bindings.
+                  "packages/app/editor/editor-shortcuts.js"
+                  "packages/app/editor/editor-busy.js"
+                  "packages/app/editor/editor-prefs.js"
+                  ;; Marketplace surface + share dialog, the theme editor and
+                  ;; the keyboard-layout pane (docs/MARKETPLACE.md). After
+                  ;; prefs (they read/write the preference store) and the
+                  ;; shortcut registry (the keymap pane re-registers keys).
+                  "packages/app/editor/editor-publish-graph.js"
+                  "packages/app/editor/editor-marketplace.js"
+                  "packages/app/editor/editor-theme.js"
+                  "packages/app/editor/editor-ui-policy.js"
+                  "packages/app/editor/editor-ui-loading.js"
+                  "packages/app/editor/editor-theme-graph.js"
+                  "packages/app/editor/editor-ui-component-catalog.js"
+                  ;; Feedback ("Report a problem") — early so its uncaught-
+                  ;; error ring buffer sees everything after boot; the shell
+                  ;; menu (editor-auth.js) and the Failed runs panel call its
+                  ;; window.openFeedbackForm at click time.
+                  "packages/app/editor/editor-feedback.js"
+                  "packages/app/editor/editor-auth.js"
+                  ;; The account chip's menu — reads the auth mode flags at
+                  ;; click time.
+                  "packages/web/vendor/preact.min.js"
+                  "packages/app/ui-preview/browser-runtime.js"
+                  "packages/app/ui-preview/browser-server.js"
+                  "packages/app/ui-preview/graph-styles.js"
+                  "packages/app/ui-preview/graph-renderer.js"
+                  "packages/app/ui-preview/graph-component.js"
+                  "packages/app/ui-preview/builtin-plans.js"
+                  "packages/app/editor/editor-keymap.js"
+                  "packages/app/editor/editor-feedback-graph.js"
+                  "packages/app/editor/editor-ui-components.js"
+                  "packages/app/editor/editor-shell-menu-graph.js"
+                  "packages/app/editor/editor-fn-picker-graph.js"
+                  "packages/app/editor/editor-shell-menu.js"
+                  "packages/app/editor/editor-org-switcher.js"
+                  ;; Branch / org / workspace context + the fetch wrap — the
+                  ;; wrap is installed AT LOAD, so this precedes the chip UI.
+                  "packages/app/editor/editor-branch-context.js"
+                  "packages/app/editor/editor-root.js"
+                  "packages/app/editor/editor-branches.js"
+                  "packages/app/editor/editor-branch-policy.js"
+                  "packages/app/editor/editor-branch-merge.js"
+                  "packages/app/editor/editor-diff-render.js"
+                  "packages/app/editor/editor-branch-diff.js"
+                  ;; Compare mode: the Explorer decoration, the inspector panel
+                  ;; and the Δ chip load BEFORE the mode file — its boot IIFE
+                  ;; may reach their `let`s synchronously, and a `let` is in
+                  ;; its TDZ until its own line has run.
+                  "packages/app/editor/editor-diff-sidebar.js"
+                  "packages/app/editor/editor-diff-inspector.js"
+                  "packages/app/editor/editor-diff-chip.js"
+                  "packages/app/editor/editor-diff-mode.js"
+                  "packages/app/editor/editor-diff-ghost.js"
+                  ;; The inline input row + its survival across tree rebuilds —
+                  ;; editor-create.js builds rows with it, editor-sidebar.js
+                  ;; brackets every rebuild with its keep / restore.
+                  "packages/app/editor/editor-inline-row.js"
+                  "packages/app/editor/editor-create.js"
+                  ;; Per-kind field builders + prefill parsers — loaded before
+                  ;; editor-create-type.js so the popover shell can call
+                  ;; buildKindFields at open time.
+                  "packages/app/editor/editor-create-type-fields.js"
+                  "packages/app/editor/editor-create-type.js"
+                  "packages/app/editor/editor-data.js"
+                  "packages/app/editor/editor-layout.js"
+                  ;; SVG edge layer — needs `taxiBendX` from editor-layout.js.
+                  "packages/app/editor/editor-edges-svg.js"
+                  "packages/app/editor/editor-literal-types.js"
+                  ;; Shared local passive runtime precedes synchronous type
+                  ;; display wrappers. Graph plans are already loaded above.
+                  "packages/app/editor/editor-passive-canvas.js"
+                  "packages/app/editor/editor-canvas-values-graph.js"
+                  "packages/app/editor/editor-canvas-type-structure-graph.js"
+                  "packages/app/editor/editor-canvas-bindings-graph.js"
+                  ;; Presentation half of the type helpers.
+                  "packages/app/editor/editor-type-format.js"
+                  ;; EDN reader/printer — graphden-forms.js's `edn`
+                  ;; field-kind calls into it.
+                  "packages/web/runtime/graphden-edn.js"
+                  "packages/web/runtime/graphden-forms.js"
+                  ;; CodeMirror upgrade for code textareas — before
+                  ;; editor-value-form.js (which calls gdCode.enhanceWithin).
+                  "packages/app/editor/editor-code.js"
+                  "packages/app/editor/editor-value-form.js"
+                  "packages/app/editor/editor-widget-rating.js"
+                  "packages/app/editor/editor-widget-color.js"
+                  "packages/app/editor/editor-tooltips.js"
+                  "packages/app/editor/editor-icons.js"
+                  "packages/web/runtime/graphden-runtime.js"
+                  "packages/web/runtime/graphden-actions-builtin.js"
+                  "packages/app/editor/editor-row-actions.js"
+                  ;; Its `data-action` handlers — registered at load into the
+                  ;; runtime's dispatcher (graphden-runtime.js, above).
+                  "packages/app/editor/editor-row-actions-handlers.js"
+                  "packages/app/editor/editor-drag.js"
+                  "packages/app/editor/editor-fn-picker-rank.js"
+                  "packages/app/editor/editor-fn-picker.js"
+                  "packages/app/editor/editor-authoring-graph.js"
+                  "packages/app/editor/editor-namespace-picker.js"
+                  "packages/app/editor/editor-edit-validation.js"
+                  "packages/app/editor/editor-edit-modes.js"
+                  "packages/app/editor/editor-edit-structured-input.js"
+                  ;; sequence-item, fn-level + type-level edit modes (the
+                  ;; skeleton lives in editor-edit-modes.js).
+                  "packages/app/editor/editor-edit-modes-seq.js"
+                  "packages/app/editor/editor-edit-modes-fn.js"
+                  "packages/app/editor/editor-edit-modes-flags.js"
+                  "packages/app/editor/editor-edit-modes-wrap.js"
+                  "packages/app/editor/editor-edit-modes-type.js"
+                  "packages/app/editor/editor-inheritance-api.js"
+                  "packages/app/editor/editor-inheritance-intent.js"
+                  "packages/app/editor/editor-edit-reparent.js"
+                  "packages/app/editor/editor-execution-status-graph.js"
+                  "packages/app/editor/editor-execute-result.js"
+                  "packages/app/editor/editor-execution-path-graph.js"
+                  ;; Canvas path-highlight for traced runs (Debug P2) —
+                  ;; loaded before the execute modules that call its
+                  ;; window-exported entry points.
+                  "packages/app/editor/editor-path-view.js"
+                  ;; Step-through call-tree panel of a stored trace —
+                  ;; before execute-history + editor-debug, which call
+                  ;; its window.openTraceView.
+                  "packages/app/editor/editor-trace-view.js"
+                  "packages/app/editor/editor-execute-history.js"
+                  "packages/app/editor/editor-execute-inputs.js"
+                  "packages/app/editor/editor-execute.js"
+                  "packages/app/editor/editor-fn-versions.js"
+                  "packages/app/editor/editor-fn-usages.js"
+                  "packages/app/editor/editor-fn-peek.js"
+                  "packages/app/editor/editor-recents.js"
+                  "packages/app/editor/editor-service-popover.js"
+                  "packages/app/editor/editor-http-host.js"
+                  "packages/app/editor/editor-mismatch-explainer.js"
+                  "packages/app/editor/editor-effect-explainer.js"
+                  ;; Structural type-interpretation half of the inline
+                  ;; `▸/▾` panel.
+                  "packages/app/editor/editor-type-expand-render.js"
+                  "packages/app/editor/editor-overlay-type-expand.js"
+                  "packages/app/editor/editor-provenance-popover.js"
+                  "packages/app/editor/editor-overlay-arg.js"
+                  ;; Slot seals (:terminal / :list-closed / :required) —
+                  ;; the lock badge + popover the edge label mounts and the
+                  ;; `+` gate the placeholder overlay asks; before both.
+                  "packages/app/editor/editor-overlay-seal.js"
+                  "packages/app/editor/editor-overlay-edge-label.js"
+                  "packages/app/editor/editor-canvas-graph.js"
+                  "packages/app/editor/editor-canvas-inheritance-graph.js"
+                  "packages/app/editor/editor-canvas-metadata-graph.js"
+                  "packages/app/editor/editor-overlay-fn-rows.js"
+                  "packages/app/editor/editor-overlay-fn.js"
+                  "packages/app/editor/editor-overlay-strips.js"
+                  "packages/app/editor/editor-overlay-manager.js"
+                  ;; Keyboard navigation over the node overlays —
+                  ;; delegated, so it survives every re-render.
+                  "packages/app/editor/editor-canvas-keys.js"
+                  "packages/app/editor/editor-secrets.js"
+                  "packages/app/editor/editor-grants-admin.js"
+                  "packages/app/editor/editor-users-admin.js"
+                  "packages/app/editor/editor-roles-admin.js"
+                  "packages/app/editor/editor-executors-admin.js"
+                  "packages/app/editor/editor-orgs-admin.js"
+                  "packages/app/editor/editor-platform-access.js"
+                  ;; Marketplace moderation queue (Platform surface, platform-admin)
+                  "packages/app/editor/editor-moderation.js"
+                  "packages/app/editor/editor-quota.js"
+                  "packages/app/editor/editor-stats.js"
+                  ;; Tests: status cache + Operate section shell + the
+                  ;; isTestFn predicate editor-sidebar.js's lens reads.
+                  "packages/app/editor/editor-tests.js"
+                  ;; Problem caches (failed runs / lint JSON) behind the
+                  ;; Explorer's problem lenses + markers; primed by
+                  ;; editor-sidebar.js per graph load.
+                  "packages/app/editor/editor-problems.js"
+                  ;; The «catch next request» trap block on a service fn's
+                  ;; Runs tab — arm / cancel / poll (the history partial
+                  ;; composes the block; editor-execute-history.js hooks it).
+                  "packages/app/editor/editor-debug.js"
+                  "packages/app/editor/editor-apps.js"
+                  "packages/app/editor/editor-assets.js"
+                  "packages/app/editor/editor-queues.js"
+                  ;; Explorer: the lens (kind chips + visibility predicates)
+                  ;; loads first — `lensKinds` / `treeDetails` are read at
+                  ;; build time by the rows; then the row builders, the tree
+                  ;; walk, and the Organization / Platform surface sections.
+                  "packages/app/editor/editor-sidebar-lens.js"
+                  "packages/app/editor/editor-explorer-compare.js"
+                  "packages/app/editor/editor-explorer-graph.js"
+                  ;; The Explorer's FILTER model (kinds + namespaces + uses +
+                  ;; effects + unused, saved views) — after sidebar-lens
+                  ;; (mirrors kinds into `lensKinds`), before the rows.
+                  "packages/app/editor/editor-explorer-filters.js"
+                  "packages/app/editor/editor-explorer-views-ui.js"
+                  "packages/app/editor/editor-sidebar-rows.js"
+                  "packages/app/editor/editor-sidebar.js"
+                  "packages/app/editor/editor-sidebar-ops.js"
+                  ;; Keyboard navigation over the rows editor-sidebar.js
+                  ;; builds — delegated, so it survives the rebuilds.
+                  "packages/app/editor/editor-tree-keys.js"
+                  "packages/app/editor/editor-expansion.js"
+                  "packages/app/editor/editor-ui.js"
+                  ;; The 30-second Undo journal + toast — after editor-ui
+                  ;; (gdToast) and the shortcut registry; the write sites
+                  ;; that record into it call it through window at runtime.
+                  "packages/app/editor/editor-undo.js"
+                  "packages/app/editor/editor-render.js"
+                  ;; Account section on the Settings surface (the merged /account
+                  ;; page) — loads before shell so gdRenderSettings can call
+                  ;; its render hook.
+                  "packages/app/editor/editor-account.js"
+                  ;; Redesign shell — surface switching + deep-link hashes.
+                  ;; Loads before main so window.gdShellSurface / the hash
+                  ;; router exist for the boot navigation.
+                  "packages/app/editor/editor-shell.js"
+                  ;; The right-column inspector and the Workspace / Packages
+                  ;; chips — wired at load, after the shell.
+                  "packages/app/editor/editor-inspector-graph.js"
+                  "packages/app/editor/editor-inspector.js"
+                  "packages/app/editor/editor-shell-chips.js"
+                  ;; Interactive tutorial overlay — before main so the boot
+                  ;; hook (maybeStartTutorial) exists for main's
+                  ;; DOMContentLoaded, and in the same lexical scope as
+                  ;; graphData/lookups (its checks read them bare).
+                  "packages/app/editor/editor-tour-ui-components.js"
+                  "packages/app/editor/editor-tour-checks.js"
+                  "packages/app/editor/editor-tour-cleanup.js"
+                  "packages/app/editor/editor-tour-session-graph.js"
+                  "packages/app/editor/editor-tour.js"
+                  "packages/app/editor/editor-tour-session.js"
+                  "packages/app/editor/editor-tour-structured-input.js"
+                  "packages/app/editor/editor-tour-receipts.js"
+                  "packages/app/editor/editor-tour-app-receipts.js"
+                  "packages/app/editor/editor-tour-tokens.js"
+                  "packages/app/editor/editor-tour-services.js"
+                  ;; Spotlight geometry + the end-of-lesson dialogs — the
+                  ;; engine's two halves that grew past it.
+                  "packages/app/editor/editor-tour-spot.js"
+                  "packages/app/editor/editor-tour-end.js"
+                  "packages/app/editor/editor-tour-catalog-graph.js"
+                  "packages/app/editor/editor-tour-picker.js"
+                  "packages/app/editor/editor-main.js"]}}
+
+  ;; Raw concatenation of every editor module — still contains the
+  ;; literal `__BUILD_HASH__` placeholder from `editor-state.js`.
+  {:name :_script-raw
+   :description "Concatenated editor JS bundle, BEFORE the build-hash substitution."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_editor-script-paths}}
+
+  ;; The placeholder is replaced with the FRONTEND-section build hash
+  ;; (see `:build-hash-frontend-short` in core.system). The console
+  ;; marker thus reflects exactly which JS/CSS the browser is running
+  ;; — and matches the `frontend` key returned by `GET /version`.
+  {:name :script
+   :description "Bundled editor JS with `__BUILD_HASH__` substituted by `:build-hash-frontend-short`. The in-page console marker mirrors the `frontend` value returned by `GET /version`, so the browser bundle's identity is never out of step with what the server reports. `:str-replace` is nil-flow-through; `:_script-raw` is loaded from a baked-in JAR resource and is never nil, but the declared return follows the parent's union to keep the contract explicit."
+   :parent :str-replace
+   :return-type :nullable-text
+   :args {:string   {:ref :_script-raw                :type :text}
+          :match    "__BUILD_HASH__"
+          :replacement :frontend-hash-effective}}
+
+  ;; =============================================================================
+  ;; FN-DEFS: Editor UI structure
+  ;; =============================================================================
+
+  ;; Editor body — HTML structure as hiccup constant
+  {:name :body
+   :description "Hiccup constant for the editor's `<body>` content — sidebar (filter input + entity list), graph container, and zoom/home/reset nav controls."
+   :parent :const
+   :args {:value
+          ;; Semantic landmarks \u2014 <aside> for the namespace tree,
+          ;; <main> for the graph canvas. axe-core's `region` rule
+          ;; requires every page element be inside a landmark; without
+          ;; this, screen-readers see flat content with no structure.
+          [:div {:id "app" :class "gd-redesign"}
+           ;; Skip link (WCAG 2.4.1) — first focusable thing on the page.
+           ;; The Explorer tree sits before the graph in the DOM and can hold
+           ;; hundreds of rows, so a keyboard user reaching the canvas would
+           ;; otherwise tab through all of them. Visually hidden until
+           ;; focused (see `.gd-skip-link` in editor-styles.css).
+           [:a {:href "#graph-container" :class "gd-skip-link"} "Skip to graph"]
+           ;; TOP BAR (redesign the rail is retired). The editor
+           ;; vs everything-else split is GLOBAL now: you live on Build; the
+           ;; management screens (Settings / Organization / Platform) are rare
+           ;; destinations reached through the account chip's menu, not
+           ;; permanent navigation. The bar keeps only what must stay visible
+           ;; from ANY surface: the brand (→ back to Build), the org switcher
+           ;; (whose graph am I looking at) and the account chip. The BUILD
+           ;; context (workspace / branch / packages) lives in the Explorer
+           ;; head — it collapses away with the Explorer.
+           [:header {:id "gd-ctxbar"}
+            [:button {:type "button" :id "gd-brand-home" :class "gd-brand-home"
+                      :title "Back to the editor"
+                      :aria-label "Back to the editor"
+                      :onclick "gdShellGoHome()"}
+             [:svg {:viewBox "0 0 32 32" :fill "none" :width "20" :height "20" :aria-hidden "true"}
+              [:g {:stroke "currentColor" :stroke-width "3" :stroke-linecap "round"}
+               [:line {:x1 "9" :y1 "6" :x2 "25" :y2 "26"}]
+               [:line {:x1 "17" :y1 "16" :x2 "8" :y2 "26"}]]
+              [:g {:fill "currentColor"}
+               [:circle {:cx "9" :cy "6" :r "3"}]
+               [:circle {:cx "25" :cy "26" :r "3"}]
+               [:circle {:cx "8" :cy "26" :r "3"}]]]
+             [:b "Graphden"]]
+            ;; (No global search chip: it was a dead affordance — never wired to
+            ;; anything. The live function search is the Explorer filter, which
+            ;; hits ?scope=search. One search, where the functions are.)
+            [:span {:class "gd-bar-spacer"}]
+            [:div {:id "org-mount"}]
+            [:div {:id "auth-mount"}]
+            ;; The way OUT of whichever management surface is open. ONE
+            ;; control for all of them (and for any surface added later)
+            ;; rather than a button per surface head: the per-surface copy
+            ;; is exactly what gets forgotten — Marketplace shipped with no
+            ;; exit at all, so Escape and this brand logo were the only ways
+            ;; back. Sits in the bar (a landmark, and the one region
+            ;; `gdSetBuildInert` leaves live) but is PLACED over the sheet's
+            ;; top-right corner by CSS, where a cover is closed from; the
+            ;; `body[data-surface]` attribute editor-shell.js maintains is
+            ;; what reveals it.
+            [:button {:type "button" :id "gd-surface-exit" :class "gd-surface-exit"
+                      :onclick "gdShellGoHome()"
+                      :title "Close — back to the editor (Esc)"
+                      :aria-label "Close this surface and go back to the editor"}
+             [:span {:aria-hidden "true"} "×"]
+             [:span {:class "gd-surface-exit-t"} "Close"]]]
+           [:div {:id "main-container"}
+            ;; Side menu \u2014 semantic <aside> + ARIA label since the
+            ;; visible <h2>"Graphden" doubles as the app title rather
+            ;; than the sidebar's heading.
+            [:aside {:id "side-menu" :aria-label "Function browser"}
+             ;; Redesign 2026-08: the brand and the org/auth mounts live in the
+             ;; top bar (#gd-ctxbar); the explorer keeps a slim title plus the
+             ;; Build-context row below it.
+             [:div {:class "gd-exp-head"}
+              [:span {:class "gd-exp-title"} "Explorer"]
+              ;; Collapse the Explorer — the toggle lives WITH the panel it
+              ;; controls. editor-prefs.js/applyCollapsed keeps the chevron (‹)
+              ;; + title in sync; the collapsed-state EXPAND affordance is the
+              ;; left-edge tab (.sidebar-expand-floating), Build-only.
+              [:button {:id "sidebar-collapse-btn" :class "gd-exp-collapse"
+                        :type "button" :title "Collapse sidebar"
+                        :aria-label "Collapse sidebar"
+                        :onclick "gdToggleSidebar()"}
+               [:svg {:viewBox "0 0 24 24" :width "14" :height "14" :fill "none"
+                      :stroke "currentColor" :stroke-width "2.4"
+                      :stroke-linecap "round" :stroke-linejoin "round" :aria-hidden "true"}
+                [:polyline {:points "15 18 9 12 15 6"}]]]]
+             ;; BUILD CONTEXT — what you author IN: workspace scope, branch,
+             ;; packages. Lives with the Explorer (one collapse hides the whole
+             ;; browsing/context chrome, leaving the canvas nearly bare); the
+             ;; chips keep their ids — the owning modules (editor-shell /
+             ;; editor-branches) wire them by id, unchanged. When the Explorer
+             ;; is collapsed on a NON-default branch, the left-edge expand tab
+             ;; grows a branch badge so the write-context never becomes
+             ;; invisible (editor-prefs.js/gdSyncEdgeBranchBadge).
+             [:div {:id "gd-exp-ctx"}
+              ;; The VIEW chip — the active filter set by name (a saved view,
+              ;; "N filters", or All functions); its popover lists saved
+              ;; views (yours + those saved in the graph) and saves the
+              ;; current set (editor-explorer-filters.js). Keeps the id
+              ;; the tour / e2e address.
+              [:button {:type "button" :id "gd-ws-chip" :class "gd-ctx-chip"
+                        :title "Views — saved filter sets"}
+               [:span {:class "gd-ctx-dot"}]
+               [:span {:class "gd-ctx-k"} "view"]
+               [:b "All functions"]]
+              [:div {:id "branch-mount"}]
+              ;; Packages (dependencies) — a BUILD-surface act (add building
+              ;; blocks to your project). Hidden until JS confirms the optional
+              ;; registry package is present (window.API probe).
+              [:button {:type "button" :id "gd-pkg-chip" :class "gd-ctx-chip" :hidden "hidden"
+                        :title "Packages — browse & install"}
+               [:span {:class "gd-ctx-k"} "packages"]
+               [:b "Browse"]]]
+             [:div {:id "search-bar" :role "search"}
+              [:label {:for "search-input" :class "visually-hidden"} "Filter functions"]
+              [:input {:id "search-input" :type "text" :placeholder "Filter..."
+                       :aria-label "Filter functions"
+                       :oninput "onSearchInput(this.value)"}]
+              [:button {:id "search-clear" :onclick "clearSearch()" :aria-label "Clear filter"} "\u00D7"]
+              ;; The KIND chips — the fixed half of the Explorer's FILTER row
+              ;; ("show only this kind"; a further chip adds to the
+              ;; selection; re-clicking removes it). "◍ all" clears EVERY
+              ;; filter — the one gesture that always brings the whole tree
+              ;; back. The set is one axis of the filter model
+              ;; (editor-explorer-filters.js, persisted per browser);
+              ;; Ordinary app.ui-explorer graphs project pressed state, counts
+              ;; and availability into this empty renderer-owned host.
+              [:div {:id "kind-filters" :role "group"
+                     :aria-label "Filter the tree by kind"}]]
+             ;; Create-a-secret action — NOT a filter, so it sits OUTSIDE the
+             ;; kind-filters role-group (and the search bar). Contextual:
+             ;; syncKindFilterBar reveals it only for an authed user with the
+             ;; `secrets` lens active — creating a secret belongs with viewing them.
+             [:button {:id "secret-add-btn" :type "button" :class "gd-secret-add"
+                       :hidden "hidden" :title "Create a new secret"
+                       :aria-label "New secret"
+                       :onclick "openCreateSecretForm(this)"}
+              [:span {:class "kind-glyph" :aria-hidden "true"} "🔒"]
+              [:span {:class "kind-label"} "New secret"]]
+             ;; Dismiss-all-failures action — the failed lens's counterpart of
+             ;; the old Failed-runs panel's "Dismiss all": revealed only with
+             ;; the `failed` lens active (editor-problems.js gdAckAllFailures).
+             [:button {:id "failed-ack-all-btn" :type "button" :class "gd-secret-add"
+                       :hidden "hidden" :title "Dismiss every unresolved failure this branch view lists"
+                       :aria-label "Dismiss all failures"
+                       :onclick "gdAckAllFailures(this)"}
+              [:span {:class "kind-glyph" :aria-hidden "true"} "✕"]
+              [:span {:class "kind-label"} "Dismiss all"]]
+             ;; "▶ Run all" — the tests lens's action, the old Tests panel's
+             ;; Run-all: revealed only with the `tests` lens active
+             ;; (editor-tests.js gdRunAllTests); per-test pings move the dots.
+             [:button {:id "tests-run-all-btn" :type "button" :class "gd-secret-add"
+                       :hidden "hidden" :title "Run every test on this branch; the dots update as each one lands"
+                       :aria-label "Run all tests"
+                       :onclick "gdRunAllTests(this)"}
+              [:span {:class "kind-glyph" :aria-hidden "true"} "▶"]
+              [:span {:class "kind-label"} "Run all"]]
+             ;; The DYNAMIC filter chips — one per active namespace / uses /
+             ;; effect / unused filter, each with its × (editor-explorer-
+             ;; filters.js gdRenderFilterChips) — and "+ filter", the menu
+             ;; for the axes that take a value (namespaces checklist, the
+             ;; fn picker for "uses", effects, unused). The kind chips
+             ;; above are the fixed half of the same row.
+             [:div {:id "gd-filter-chips" :role "group" :aria-label "Active filters"}]
+             [:button {:id "gd-filter-add" :type "button" :class "gd-views-chip"
+                       :title "Add a filter — namespaces, a fn it uses, an effect, unused"
+                       :aria-label "Add a filter"}
+              [:span {:class "kind-glyph" :aria-hidden "true"} "+"]
+              [:span {:class "kind-label"} "filter"]]
+             ;; Recent fns — the navigation trail. renderRecentFns
+             ;; (editor-sidebar.js) fills it from localStorage on every
+             ;; tree update; hidden while empty or while a search or any
+             ;; filter owns the tree.
+             [:div {:id "gd-recent-fns" :hidden "hidden"
+                    :aria-label "Recently selected functions"}]
+             ;; role="tree": the rows inside are treeitems with an
+             ;; explicit aria-level (the tree renders flat — a namespace
+             ;; header and its children are siblings, so depth cannot be
+             ;; read off the DOM). Arrow-key navigation lives in
+             ;; editor-tree-keys.js.
+             [:nav {:id "entity-list" :role "tree" :aria-label "Namespace tree"}]]
+            ;; Graph container \u2014 <main> landmark
+            ;; `#graph-surface` is a `group`, not an `img`: it hosts the
+            ;; SVG edge layer AND the interactive HTML overlays (fn cards,
+            ;; arg rows, action buttons). `role="img"` would make a screen
+            ;; reader treat it as one atomic graphic and skip every
+            ;; overlay control inside (axe `nested-interactive`).
+            ;; `tabindex="-1"` so the skip link above actually MOVES focus
+            ;; here; without it the browser only scrolls and focus stays
+            ;; behind in the Explorer. Not in the tab order (-1).
+            [:main {:id "graph-container" :aria-label "Function graph" :tabindex "-1"}
+             [:p {:id "graph-empty-state" :class "graph-empty-state"}
+              "Choose a function in the Explorer to begin."]
+             [:div {:id "graph-surface" :role "group" :aria-label "Composition graph"}]
+             ;; Navigation controls \u2014 group with role="toolbar" so
+             ;; screen readers announce the buttons as a related set.
+             [:div {:id "nav-controls" :role "toolbar" :aria-label "Graph navigation"}
+              [:div {:class "nav-zoom-col"}
+               [:button {:class "nav-btn" :onclick "navZoom(1)"
+                         :aria-label "Zoom in" :title "Zoom in"} "+"]
+               [:input {:id "zoom-slider" :type "range" :min "10" :max "300" :value "100"
+                        :orient "vertical"
+                        :aria-label "Zoom level"
+                        :oninput "navZoomTo(this.value/100)" :title "Zoom"}]
+               [:button {:class "nav-btn" :onclick "navZoom(-1)"
+                         :aria-label "Zoom out" :title "Zoom out"} "\u2212"]]
+              [:div {:class "nav-bottom-row"}
+               [:button {:class "nav-btn" :onclick "navGoToRoot()"
+                         :aria-label "Go to root node" :title "Go to root node"} "\u2302"]
+               [:button {:class "nav-btn" :onclick "navResetPositions()"
+                         :aria-label "Reset node positions" :title "Reset all node positions"} "\u27F2"]
+               [:button {:class "nav-btn" :onclick "navResetZoom()"
+                         :aria-label "Fit graph in view" :title "Fit graph in view"} "\u2299"]
+               ;; Progressive disclosure \u2014 toggle the dense card metadata strips
+               ;; (return-type + effects) on/off across the canvas. Cards start
+               ;; compact (editor-shell.js sets body.gd-cards-compact).
+               [:button {:class "nav-btn" :onclick "gdToggleCardDetails(this)"
+                         :aria-pressed "false"
+                         :aria-label "Show card details" :title "Show card details"}
+                [:svg {:viewBox "0 0 24 24" :fill "none" :stroke "currentColor"
+                       :stroke-width "1.8" :aria-hidden "true"}
+                 [:path {:d "M4 6h16M4 12h16M4 18h10"}]]]]]]
+            ;; RIGHT INSPECTOR \u2014 one home for everything about the selected fn
+            ;; (redesign 2026-08): bindings, types, effects, provenance, this
+            ;; function's OWN stats/errors, versions, run. Empty until a node
+            ;; is selected; editor-shell.js fills it. Replaces the popover-hell.
+            [:aside {:id "gd-inspector" :aria-label "Inspector"}]
+            ;; Placeholder overlay for surfaces not yet rebuilt (Run / Review /
+            ;; Operate / Workspaces / Settings). Hidden on the Build surface.
+            [:div {:id "gd-surface-overlay" :hidden "hidden"}
+             [:div {:class "gd-surface-card"}
+              [:div {:class "gd-surface-title"} "Coming"]
+              [:div {:class "gd-surface-sub"} ""]
+              [:button {:type "button" :class "gd-surface-back"
+                        :onclick "gdShellGoHome()"}
+               "Back to Build"]]]
+            ;; OPERATE surface — the ops/admin panels (packages, monitoring,
+            ;; grants, users, apps, assets) mount here instead of crowding
+            ;; the explorer. The code-facing diagnostics (errors,
+            ;; type-errors, tests, debug) moved to the Build-surface
+            ;; diagnostics drawer. Shown when the Operate rail button is
+            ;; active; editor-sidebar.js renders panels into #gd-operate-panels.
+            [:section {:id "gd-operate" :hidden "hidden" :aria-label "Organization"}
+             [:div {:class "gd-operate-head"}
+              [:h1 "Organization"]
+              ;; Two variants toggled by `body.gd-tenancy` (added once a
+              ;; capability header arrives): the RBAC promise (members / roles /
+              ;; permissions) only holds when the tenancy addon is active. A
+              ;; single-tenant self-hosted instance has no members/roles, so it
+              ;; gets the operational-only wording — no over-promise.
+              [:p {:class "gd-solo-only"} "This instance's operations — packages, monitoring, apps and assets. Live code diagnostics are Explorer lenses (failed, type errors, lint, tests) with details and actions in the Inspector; the «catch next request» trap sits on a service fn's Runs tab."]
+              [:p {:class "gd-tenancy-only"} "Your organization — members, roles and permissions, plus its packages, monitoring and apps. Live code diagnostics are Explorer lenses (failed, type errors, lint, tests) with details and actions in the Inspector; the «catch next request» trap sits on a service fn's Runs tab."]]
+             [:div {:class "gd-op-body"}
+              [:nav {:id "gd-operate-nav" :class "gd-op-nav" :aria-label "Organization sections"}]
+              [:div {:id "gd-operate-panels" :class "gd-op-pane"}]]]
+            ;; PLATFORM surface — cross-org / platform-wide administration (the
+            ;; org registry today; landing + cross-org stats + platform-rights
+            ;; grant next). editor-sidebar.js renders the platform sections into
+            ;; #gd-platform-panels; the rail button is hidden without a platform
+            ;; right (body.gd-platform).
+            [:section {:id "gd-platform" :hidden "hidden" :aria-label "Platform"}
+             [:div {:class "gd-operate-head"}
+              [:h1 "Platform"]
+              [:p "Platform-wide administration across every organization."]]
+             [:div {:class "gd-op-body"}
+              [:nav {:id "gd-platform-nav" :class "gd-op-nav" :aria-label "Platform sections"}]
+              [:div {:id "gd-platform-panels" :class "gd-op-pane"}]]]
+            ;; SETTINGS surface — personal editor settings, one section at a
+            ;; time in the same nav+pane shell as Organization/Platform
+            ;; (.gd-op-body), so unequal panels never leave grid holes. The
+            ;; sections are static markup (unlike Operate, whose panels mount
+            ;; from the sidebar render): Appearance / Account / About this
+            ;; build / Access. gdRenderSettings (editor-shell.js) wires the
+            ;; nav, populates the dynamic bits (theme/compact state, sign-in
+            ;; state, build hashes, capabilities) and honours the
+            ;; `@settings/<section>` deep link. Team access (grants / users /
+            ;; roles) is operational and lives in Operate, not here.
+            [:section {:id "gd-settings" :hidden "hidden" :aria-label "Settings"}
+             [:div {:class "gd-operate-head"}
+              [:h1 "Settings"]
+              [:p "Your editor — appearance, account, and what this build is. Team access (grants, users, roles) lives in Organization."]]
+             [:div {:class "gd-op-body"}
+              [:nav {:id "gd-settings-nav" :class "gd-op-nav" :aria-label "Settings sections"}
+               [:button {:type "button" :class "gd-op-nav-btn" :data-section "appearance" :aria-current "page"} "Appearance"]
+               ;; Account nav entry — hidden outside the open accounts addon;
+               ;; editor-account.js unhides it after the /auth/me boot probe.
+               [:button {:type "button" :class "gd-op-nav-btn" :data-section "account" :aria-current "false" :hidden "hidden"} "Account"]
+               ;; Keyboard — the rebindable shortcut table (editor-keymap.js)
+               [:button {:type "button" :class "gd-op-nav-btn" :data-section "keyboard" :aria-current "false"} "Keyboard"]
+               [:button {:type "button" :class "gd-op-nav-btn" :data-section "build" :aria-current "false"} "About this build"]
+               [:button {:type "button" :class "gd-op-nav-btn" :data-section "access" :aria-current "false"} "Access"]]
+              [:div {:id "gd-settings-panels" :class "gd-op-pane"}
+               [:section {:class "gd-op-card gd-set-pane" :data-section "appearance"}
+                [:h2 {:class "gd-op-card-title"} "Appearance"]
+                [:div {:class "gd-set-row"}
+                 [:div {:class "gd-set-copy"}
+                  [:div {:class "gd-set-label"} "Theme"]
+                  [:div {:class "gd-set-hint"} "Light or dark drafting board."]]
+                 [:button {:id "gd-set-theme" :type "button" :class "gd-set-btn"} "—"]]
+                [:div {:class "gd-set-row"}
+                 [:div {:class "gd-set-copy"}
+                  [:div {:class "gd-set-label"} "Graph cards"]
+                  [:div {:class "gd-set-hint"} "Compact hides the type / effect strips until you reveal them."]]
+                 [:button {:id "gd-set-compact" :type "button" :class "gd-set-btn"} "—"]]
+                ;; Custom themes — tokens / fonts / size, saved + shared through
+                ;; the marketplace (editor-theme.js renders into this root).
+                [:div {:id "gd-theme-root" :class "gd-theme-root"}]
+                [:div {:id "gd-ui-components-root"}
+                 [:h3 {:class "gd-set-label"} "UI graphs"]
+                 [:p {:class "gd-set-hint"} "Personal theme, menu, picker, recent functions, and Inspector chrome. Graphs define their state and appearance; the editor performs permitted actions."]
+                 [:p {:id "gd-ui-components-label" :class "gd-set-hint"} "Built-in components"]
+                 [:div {:class "gd-theme-actions gd-ui-components-actions"}
+                  [:button {:id "gd-ui-components-create" :type "button" :class "gd-set-btn"} "Create personal graphs"]
+                  [:button {:id "gd-ui-components-choose" :type "button" :class "gd-set-btn"} "Choose configuration"]
+                  [:button {:id "gd-ui-components-reset" :type "button" :class "gd-set-btn"} "Use built-in components"]]
+                 [:div {:class "gd-theme-actions gd-ui-components-actions"}
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "account-menu" :data-ui-label "account menu"} "Personalize account menu"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "account-methods" :data-ui-label "sign-in methods"} "Personalize sign-in methods"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "account-security" :data-ui-label "account security"} "Personalize account security"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "publish-form" :data-ui-label "publish form"} "Personalize publish form"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "org-switcher" :data-ui-label "organization switcher"} "Personalize organization switcher"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "fn-picker" :data-ui-label "function picker"} "Personalize function picker"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "recents" :data-ui-label "recent functions"} "Personalize recent functions"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "inspector" :data-ui-label "Inspector"} "Personalize Inspector"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "explorer" :data-ui-label "Explorer toolbar"} "Personalize Explorer toolbar"]]
+                 [:div {:class "gd-theme-actions gd-ui-components-actions"}
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "tutorial-catalog" :data-ui-label "tutorial catalogue"} "Personalize tutorial catalogue"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "execution-status" :data-ui-label "execution status"} "Personalize execution status"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "execution-path" :data-ui-label "execution path"} "Personalize execution path"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "feedback" :data-ui-label "feedback form"} "Personalize feedback form"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "keymap" :data-ui-label "keyboard settings"} "Personalize keyboard settings"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "appearance" :data-ui-label "appearance settings"} "Personalize appearance settings"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "canvas" :data-ui-label "canvas presentation"} "Personalize canvas presentation"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "canvas-values" :data-ui-label "value and type presentation"} "Personalize value and type presentation"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "canvas-inheritance" :data-ui-label "inheritance presentation"} "Personalize inheritance presentation"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "canvas-metadata" :data-ui-label "function metadata"} "Personalize function metadata"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "canvas-type-structure" :data-ui-label "expanded type presentation"} "Personalize expanded type presentation"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-component "canvas-bindings" :data-ui-label "binding presentation"} "Personalize binding presentation"]]
+                 [:div {:class "gd-theme-actions gd-ui-components-actions"}
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "configuration-id"} "Configuration"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "theme-id"} "Theme"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "menu-update-id"} "Menu behavior"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "menu-id"} "Menu view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "picker-id"} "Picker view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "recents-update-id"} "Recent behavior"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "recents-id"} "Recent view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "inspector-update-id"} "Inspector behavior"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "inspector-id"} "Inspector view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "explorer-update-id"} "Explorer behavior"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "explorer-id"} "Explorer view"]]
+                 [:div {:class "gd-theme-actions gd-ui-components-actions"}
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "tutorial-catalog-id"} "Tutorial catalogue view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-id"} "Canvas presentation view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-values-id"} "Value and type presentation view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-inheritance-id"} "Inheritance presentation view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-metadata-id"} "Function metadata view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-type-structure-initial-id"} "Type formatting"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-type-structure-id"} "Expanded type view"]
+                  [:button {:type "button" :class "gd-set-btn" :data-ui-graph "canvas-bindings-id"} "Binding presentation view"]]
+                 [:p {:id "gd-ui-components-status" :class "gd-set-hint" :role "status"}]]]
+               ;; KEYBOARD — every registered shortcut with a Change control;
+               ;; layouts save + share through the marketplace (editor-keymap.js).
+               [:section {:class "gd-op-card gd-set-pane gd-set-pane-wide" :data-section "keyboard" :hidden "hidden"}
+                [:h2 {:class "gd-op-card-title"} "Keyboard"]
+                [:div {:id "gd-keymap-root" :class "gd-keymap-root"}]]
+               ;; ACCOUNT — the /account page merged in: sign-in
+               ;; methods, 2FA, API tokens, the verify-email banner. Shown only
+               ;; under the open accounts addon (editor-account.js unhides its
+               ;; nav button after the /auth/me boot probe answers); the
+               ;; standalone /account page remains as the headless-deployment
+               ;; fallback and redirects here when the editor serves it. Body
+               ;; content is session-state fetched client-side from the
+               ;; /auth/* JSON API — a graph partial can't render another
+               ;; principal's session.
+               [:section {:class "gd-op-card gd-set-pane" :data-section "account" :id "gd-set-account" :hidden "hidden"}
+                [:h2 {:class "gd-op-card-title"} "Account"]
+                [:div {:id "gd-acct-root"}]]
+               [:section {:class "gd-op-card gd-set-pane" :data-section "build" :hidden "hidden"}
+                [:h2 {:class "gd-op-card-title"} "About this build"]
+                [:div {:class "gd-set-row"}
+                 [:div {:class "gd-set-copy"}
+                  [:div {:class "gd-set-label"} "Frontend"]
+                  [:div {:class "gd-set-hint"} "The bundle hash your browser is running."]]
+                 [:code {:id "gd-set-hash" :class "gd-set-code"} "—"]]
+                [:div {:id "gd-set-version" :class "gd-set-versions"}]
+                [:button {:id "gd-set-reload" :type "button" :class "gd-set-btn"} "Reload editor"]]
+               [:section {:class "gd-op-card gd-set-pane" :data-section "access" :hidden "hidden"}
+                [:h2 {:class "gd-op-card-title"} "Access"]
+                [:p {:class "gd-set-hint"} "Who may touch what is enforced by the server. Under a tenancy addon your granted capabilities show below; the admin controls (grants, users, roles, orgs) live in the Organization surface."]
+                [:div {:id "gd-set-caps" :class "gd-set-caps"}]]]]]
+            ;; MARKETPLACE surface — discovery over the registry: packages,
+            ;; themes, keyboard layouts, and this executor's package roster.
+            ;; Server-rendered partials (registry/marketplace/fns.edn) mounted
+            ;; by editor-marketplace.js; hidden without the registry package.
+            [:section {:id "gd-market" :hidden "hidden" :aria-label "Marketplace"}
+             [:div {:class "gd-operate-head"}
+              [:h1 "Marketplace"]
+              [:p "Packages to install, themes and keyboard layouts to apply — published from this instance and shared by others. Reviews and install counts help you pick."]]
+             [:div {:id "gd-market-root" :class "gd-market-root"}]]
+            ;; (No Run surface: running a fn is the ▶ action on its node/card
+            ;; → the execute popover; its run history is the inspector "Runs"
+            ;; tab and its version timeline the "Versions" tab. A dedicated
+            ;; surface only duplicated both.)
+            ;; (No Workspaces surface — the scope switcher is the ctxbar chip
+            ;; (#gd-ws-chip → gdOpenWsPop); a full-page surface duplicated it.)
+            ]]}}
+
+  ;; =============================================================================
+  ;; HASH-BUSTED ASSET URLs + LINK/SCRIPT-SRC ELEMENTS
+  ;;
+  ;; The editor JS/CSS bundles are not inlined into the HTML response —
+  ;; they're served at `/assets/editor.{js,css}?v=<hash>` with a 1-year
+  ;; `immutable` `Cache-Control`. The query-string hash is the
+  ;; FRONTEND build hash (`:build-hash-frontend-short`), so a new
+  ;; deploy changes the URL and the browser fetches the new bundle;
+  ;; in between deploys the browser serves the bundle from cache
+  ;; without even a conditional request.
+  ;; =============================================================================
+
+  {:name :_editor-js-url
+   :description "`/assets/editor.js?v=<frontend-build-hash>` — `<script src>` URL for the bundled editor JS. Hash busts the cache when the frontend section changes."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/editor.js?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  {:name :_editor-css-url
+   :description "`/assets/editor.css?v=<frontend-build-hash>` — `<link href>` URL for the bundled editor stylesheet."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/editor.css?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  ;; `<script src=…>` element. NOT `:_cdn-script-element` — that template
+  ;; type-checks `:url` against the `:url` refinement (`^https?://`),
+  ;; which our same-origin `/assets/editor.js?v=…` path doesn't match.
+  ;; Build hiccup directly, mirroring the `:_editor-css-link` shape.
+  {:name :_editor-script-attrs
+   :parent :assoc
+   :args {:map {:value {}}
+          :key {:value :src}
+          :value {:ref :_editor-js-url}}}
+
+  {:name :_editor-script-tag
+   :description "`<script src=\"/assets/editor.js?v=…\"></script>` element appended at end of `<body>`. Replaces the previous inline `<script>` so the bundle is cached across page loads."
+   :parent :hiccup
+   :args {:tag {:value "script"}
+          :attrs :_editor-script-attrs
+          :children {:value []}}}
+
+  ;; `<script src="/assets/api-routes.js?v=…">` — loads the boot-
+  ;; time-cached `window.API = {…}` module so every editor JS
+  ;; module can address `/api/*` routes by symbolic name
+  ;; (`window.API.api_branches`) instead of duplicating path
+  ;; literals.
+  ;;
+  ;; Served as a SEPARATE static asset rather than inlined as
+  ;; `<script>{…}</script>` because an inline `<script>` with raw
+  ;; children placed before another `<script>` sibling triggered a
+  ;; hiccup-normalisation bug where the next sibling was silently
+  ;; dropped from the rendered HTML (editor.js never loaded, page
+  ;; came up blank). Standalone repro of the hiccup chain on the
+  ;; same inputs renders both siblings correctly, so the bug lives
+  ;; somewhere graphden-specific between fn-def execution and the
+  ;; hiccup output — see `test/graphden/regressions/inline_script_
+  ;; sibling_drop_test.clj` for the pinned regression. Using two
+  ;; `<script src>` siblings sidesteps the issue entirely.
+  {:name :_api-routes-js-version
+   :description "Cache key for the boot JS: frontend overrides plus baked backend/packages hashes. A backend-only atomic-cohort budget change must not reuse an immutable copy with an old client limit."
+   :parent :subs
+   :args {:string {:parent :sha256-hex
+                   :args {:s {:parent :str
+                              :args {:parts [:frontend-hash-effective
+                                             {:parent :get :args {:coll :build-hashes :key "backend"}}
+                                             {:parent :get :args {:coll :build-hashes :key "packages"}}]}}}}
+          :start {:value 0} :end {:value 12}}}
+
+  {:name :_api-routes-js-url
+   :description "`/assets/api-routes.js?v=<boot-contract-hash>` — `<script src>` URL for the cached routes and atomic function-batch budget."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/api-routes.js?v=" :_api-routes-js-version]
+          :separator ""}}
+
+  {:name :_api-routes-js-handler
+   :description "Ring handler for `GET /assets/api-routes.js` — returns the boot-cached `window.API` JS module as `application/javascript` with 1-year `immutable` `Cache-Control`."
+   :parent :immutable-js-ok-response
+   :args {:body :cached-api-routes-js}}
+
+  {:name :_editor-api-routes-script-attrs
+   :parent :assoc
+   :args {:map {:value {}}
+          :key {:value :src}
+          :value {:ref :_api-routes-js-url}}}
+
+  {:name :_editor-api-routes-script-tag
+   :description "`<script src=\"/assets/api-routes.js?v=…\"></script>` — loads the boot-cached `window.API` module before the main editor.js bundle so every editor module can read `window.API.<key>` at file-eval time."
+   :parent :hiccup
+   :args {:tag {:value "script"}
+          :attrs :_editor-api-routes-script-attrs
+          :children {:value []}}}
+
+  ;; `<link rel="stylesheet" href="…">` attrs map — built via two
+  ;; assoc calls because the editor-css URL is a runtime composition
+  ;; over `:build-hash-frontend-short` (can't be a literal map).
+  {:name :_editor-css-link-attrs-rel
+   :parent :assoc
+   :args {:map {:value {}}
+          :key {:value :rel}
+          :value {:value "stylesheet"}}}
+
+  {:name :_editor-css-link-attrs
+   :parent :assoc
+   :args {:map :_editor-css-link-attrs-rel
+          :key {:value :href}
+          :value {:ref :_editor-css-url}}}
+
+  {:name :_editor-css-link
+   :description "`<link rel=\"stylesheet\" href=\"/assets/editor.css?v=…\">` element in `<head>`. Replaces the previous inline `<style>` so the browser can cache the CSS body across page loads."
+   :parent :hiccup
+   :args {:tag {:value "link"}
+          :attrs :_editor-css-link-attrs
+          :children {:value []}}}
+
+  ;; =============================================================================
+  ;; PAGE COMPOSITION (fn-defs)
+  ;; =============================================================================
+
+  ;; Build head elements list for the editor page
+  {:name :head-elements-0
+   :description "Initial head-elements vector — single entry: `:_editor-css-link` (`<link rel=\"stylesheet\">` to the cached `/assets/editor.css` bundle). Subsequent fn-defs append CDN scripts."
+   :parent :conj
+   :args {:coll [] :item :_editor-css-link}}
+
+  ;; Final editor <head> — stylesheet link + HTMX CDN.
+  ;; HTMX (2.x) lets server-rendered popover fragments declare their
+  ;; own interactivity (`hx-get` for row-expand, `hx-on:click` for
+  ;; declarative dismissal, etc.) without per-module JS post-swap
+  ;; binding code — the graph fragment owns the contract end to end.
+  ;;
+  ;; The graph itself needs no library: nodes are HTML overlays, edges are SVG
+  ;; paths, and the viewport is one CSS transform.
+  {:name :_head-htmx
+   :description "Head after the locally-served htmx 2.x bundle (`/assets/htmx.min.js`, vendored — no CDN). HTMX is the declarative-interaction layer the `/partials/*` fragments rely on."
+   :parent :with-cdn-script
+   :args {:head :head-elements-0
+          :url :_htmx-js-url}}
+
+  ;; CodeMirror is loaded `defer` — 488 KB that must NOT block first
+  ;; paint. `window.CM` is only read at enhance time (a value-form open
+  ;; or an htmx swap), which is always after a deferred script has run,
+  ;; so nothing races it.
+  {:name :_cm-script-attrs
+   :parent :assoc
+   :args {:map {:value {"defer" "defer"}}
+          :key {:value "src"}
+          :value :_cm-js-url}}
+
+  {:name :_cm-script-tag
+   :parent :hiccup
+   :args {:tag {:value "script"} :attrs :_cm-script-attrs :children {:value []}}}
+
+  {:name :head
+   :description "Final editor `<head>` element vector — stylesheet link, htmx, and the DEFERRED vendored CodeMirror bundle (`window.CM` — editor-code.js upgrades the code textareas with it)."
+   :parent :conj
+   :args {:coll :_head-htmx :item :_cm-script-tag}}
+
+  ;; Complete HTML page
+  ;; Scripts: API constants module (inline) THEN the editor JS
+  ;; bundle. Order matters — every module in editor.js may read
+  ;; `window.API.<key>` at file-eval time.
+  {:name :_editor-scripts
+   :parent :list
+   :args {:items [:_editor-api-routes-script-tag :_editor-script-tag]}}
+
+  {:name :page
+   :description "Full editor HTML page — title, head (stylesheet link + CDN scripts), body (sidebar + graph), and an end-of-body `<script src>` pointing at the cached editor JS bundle. Rendered by `:_editor-handler` on `GET /`."
+   :parent :html-page
+   :args {:title "Graphden - Graph Editor"
+          :head :head
+          :body :body
+          :scripts :_editor-scripts}}
+
+  ;; Handler — :html-ok-response sets status 200 + html content-type;
+  ;; :render-hiccup converts the hiccup page to an HTML string. With
+  ;; :assoc-fn at the route binding the whole graph is hof-wrap'd into
+  ;; a constant Ring callable.
+  {:name :_editor-rendered-page
+   :parent :render-hiccup
+   :return-type :text
+   :args {:hiccup :page}}
+
+  {:name :client-handler
+   :description "Editor shell handler with an ordinary browser root HOF and a protected graph selector for a personal root."
+   :parent :html-no-cache-ok-response
+   :args {:root {:type [:fn {:inputs :keyword-map} :app.ui-config/_editor-bootstrap-result]}
+          :root-selector {:type [:fn {:namespace-path [:union :null :text]
+                                      :principal-id :text :org :text :branch-id :uuid} :uuid]}}}
+
+  {:name :_editor-handler
+   ;; [] — static page; [:default] was a leaked derived free, and a 1-param
+   ;; shape drops the raw ring request into that slot on the bare-route path.
+   ;; no-cache: the shell's asset URLs carry `?v=<effective hash>` which
+   ;; rolls on an asset-override save — a heuristically-cached shell would
+   ;; keep serving the old URLs.
+   :lambda-params []
+   :parent :client-handler
+   :args {:body :_editor-rendered-page
+          :root {:ref :app.ui-config/editor-root}
+          :root-selector {:ref :app.ui-config/editor-root-resolver}}}
+
+  ;; =============================================================================
+  ;; ASSET HANDLERS — bundled JS / CSS at /assets/editor.{js,css}
+  ;; Each returns the bundle body with a 1-year `immutable`
+  ;; `Cache-Control`. Hash-busting lives in the URL query string.
+  ;; =============================================================================
+
+  ;; `:script` is declared `:nullable-text` because `:str-replace` is
+  ;; nil-flow-through; in practice the placeholder substitution over a
+  ;; baked-in resource is never nil. `:assert-some` is the type-system
+  ;; bridge — narrows back to `:text` for the strict `:body` slot.
+  {:name :_editor-js-body
+   :description "`:script` narrowed from `:nullable-text` to `:text` via `:assert-some` — the JS bundle is a baked-in resource that can't be nil at runtime, but `:str-replace`'s nil-flow-through type forces the explicit narrowing."
+   :parent :assert-some
+   :return-type :text
+   :args {:value :script}}
+
+  {:name :_editor-js-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/editor.js` — returns the concatenated editor JS bundle (with `__BUILD_HASH__` substituted) as `application/javascript` with `Cache-Control: public, max-age=31536000, immutable`."
+   :parent :immutable-js-ok-response
+   :args {:body :_editor-js-body}}
+
+  ;; Standalone runtime bundle for graph-composed pages (e.g.
+  ;; /demo/contact). Includes graphden-runtime.js (the dispatcher
+  ;; / registry / loadPartial primitives) + graphden-actions-
+  ;; builtin.js (navigate + submit-form + custom). Loaded INSTEAD
+  ;; of editor.js on pages that don't host the editor canvas
+  ;; (editor.js is ~700 KB and initialises the graph canvas + WebSocket
+  ;; subscriptions that crash a stripped-down page).
+  {:name :_graphden-runtime-js-paths
+   :parent :const
+   :args {:value ["packages/web/runtime/graphden-popover.js"
+                  "packages/web/runtime/graphden-edn.js"
+                  "packages/web/runtime/graphden-forms.js"
+                  "packages/web/runtime/graphden-runtime.js"
+                  "packages/web/runtime/graphden-actions-builtin.js"]}}
+
+  {:name :_graphden-runtime-js-body
+   :description "Concatenated `graphden-popover.js` + `graphden-edn.js` + `graphden-forms.js` + `graphden-runtime.js` + `graphden-actions-builtin.js` (in `web/runtime/`) — the platform JS primitives graph-composed pages need (popover positioning + dismiss; EDN read/print; hiccup form render / collect / fill / widgets; action dispatch + built-in navigate / submit-form / custom handlers)."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_graphden-runtime-js-paths}}
+
+  {:name :_graphden-runtime-js-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/graphden-runtime.js` — minimal runtime bundle for graph-composed pages. Same 1-year `immutable` cache headers as editor.js (hash-bust via `?v=` on the script tag)."
+   :parent :immutable-js-ok-response
+   :args {:body :_graphden-runtime-js-body}}
+
+  ;; Reusable `<script>` tags + bundle list for graph-composed
+  ;; pages that need the dispatcher to be live. Bound to a page's
+  ;; `:scripts` slot via :graphden-runtime-scripts (one binding,
+  ;; two tags). See :html-page-route in app/page for the
+  ;; one-fn-def page-route template that pairs with these.
+
+  ;; --- htmx asset — vendored locally (web/vendor/htmx.min.js, see
+  ;; its README for provenance): no CDN dependency for the editor OR
+  ;; for tenant pages. Same immutable + ?v=hash caching as the other
+  ;; assets.
+
+  ;; ===========================================================================
+  ;; UI Step 1 — asset overrides. `:resource-override` rows (versioned,
+  ;; per-branch, path-unique) shadow classpath frontend assets: reading
+  ;; an asset checks the graph first, so the editor's own JS/CSS is
+  ;; editable from inside the running editor — no jar rebuild. The
+  ;; effective frontend hash folds the overrides in, so every asset URL
+  ;; (?v=…) rolls forward on an edit and the browser's immutable cache
+  ;; steps aside on the next page load.
+  ;; ===========================================================================
+
+  ;; The `:path` free stays a BARE `{:as :path}` — an annotation here
+  ;; (`:type`/`:description`) would mint a DISTINCT slot named `path`
+  ;; next to `:read-resource-or-nil`'s, and a consumer's single
+  ;; `{:path "…"}` pin would close only one of the two; the other
+  ;; surfaces at the ROUTE fn-def and swallows its `:path "/assets/…"`
+  ;; arg (name-shadowing — the editor.css 500).
+  {:name :_ro-where
+   :parent :zipmap
+   :args {:keys [{:value :path}]
+          :vals [{:as :asset-path}]}}
+
+  {:name :_ro-row
+   :parent :first
+   :args {:coll {:parent :query-entities
+                 :args {:entity-type {:value "resource-override"}
+                        :where :_ro-where}}}}
+
+  {:name :_ro-content
+   :parent :get
+   :args {:coll :_ro-row :key {:value :content} :default nil}}
+
+  ;; `:get` computes `:any`, so the then-branch goes through `:to-str`
+  ;; (identity on the `:text` content column) to prove `:text` — same
+  ;; trick as narrowing, without a refinement row.
+  ;;
+  ;; The `:asset-path` free surfaces at TWO slot sites (the `:_ro-where`
+  ;; zipmap value and the `:shipped-asset` rename), so it only binds
+  ;; correctly through a NAMED call — the HOF per-item call below, or an
+  ;; `exec` with named args. A parent PIN closes just one of the two
+  ;; sites, which is why every consumer goes through the one-item /
+  ;; n-item bundle shape (`:concat-resources-overridable`) instead of
+  ;; `:parent`-ing this fn with a pinned path. The free is also
+  ;; deliberately NOT named `:path` — the route templates bind a `:path`
+  ;; arg ("/assets/…"), and an unclosed same-name slot resolves from the
+  ;; caller's env (the original editor.css 500).
+  {:name :read-resource-overridable
+   :lambda-params [:asset-path]
+   :description "Read a frontend asset — the branch's `:resource-override` row when one exists, else the shipped baseline (`:shipped-asset`: cached, allow-listed, no `:io` — so a tenant request under the cloud's effect gate serves the editor without any widening). The seam that makes the editor's own JS/CSS editable in place. Call it with a NAMED `:asset-path` (HOF per-item or exec) — see the slot-sites note above."
+   :parent :if
+   :args {:test {:parent :and
+                 :args {:values [{:parent :not :args {:value :_ro-disabled?}}
+                                 {:parent :some? :args {:value :_ro-content}}]}}
+          :then {:parent :to-str :args {:value :_ro-content}}
+          :else {:parent :shipped-asset :args {:path {:as :asset-path}}}}}
+
+  ;; RESCUE HATCH: a broken JS override can brick the editor (a syntax
+  ;; error in one file kills the whole concatenated bundle, and the
+  ;; Assets panel lives INSIDE the editor). Restart with
+  ;; GRAPHDEN_DISABLE_ASSET_OVERRIDES=1 → every asset serves its shipped
+  ;; baseline (`:and` short-circuits, the override query never runs) →
+  ;; revert the bad row from the panel → unset and restart. The save
+  ;; path also syntax-checks JS client-side, so this is the belt behind
+  ;; that suspender. Read through `:deploy-config` (boot snapshot, no
+  ;; `:env` effect) — this sits on EVERY asset read, including the
+  ;; tenant-gated ones.
+  {:name :_ro-disabled?
+   :parent :non-blank?
+   :args {:string {:parent :coalesce
+                   :args {:value {:parent :deploy-config
+                                  :args {:key {:value :disable-asset-overrides}}}
+                          :default {:value ""}}}}}
+
+  {:name :concat-resources-overridable
+   :description "`:concat-resources` with the override tier — its `:reader` rebound to `:read-resource-overridable`, so each path reads the branch's override row when one exists. Every editor/runtime bundle builds through this."
+   :parent :concat-resources
+   :args {:reader :read-resource-overridable}}
+
+  ;; --- effective frontend hash: baked hash ++ overrides fingerprint.
+  {:name :_ro-all
+   :parent :query-entities
+   :args {:entity-type {:value "resource-override"}
+          :where {:value {}}}}
+
+  {:name :_ro-row-fingerprint
+   :parent :str
+   :args {:parts [{:parent :get :args {:coll {:as :item} :key {:value :path} :default ""}}
+                  {:value ":"}
+                  {:parent :sha256-hex
+                   :args {:s {:parent :to-str
+                              :args {:value {:parent :get
+                                             :args {:coll {:as :item}
+                                                    :key {:value :content}
+                                                    :default ""}}}}}}]}}
+
+  {:name :_ro-fingerprint
+   :parent :str-join
+   :args {:coll {:parent :sort
+                 :args {:coll {:parent :map
+                               :args {:func :_ro-row-fingerprint
+                                      :coll :_ro-all}}}}
+          :separator {:value "|"}}}
+
+  {:name :_frontend-hash-with-overrides
+   :parent :subs
+   :args {:string {:parent :sha256-hex
+                   :args {:s {:parent :str
+                              :args {:parts [:build-hash-frontend-short
+                                             :_ro-fingerprint]}}}}
+          :start {:value 0} :end {:value 12}}}
+
+  {:name :frontend-hash-effective
+   :description "The hash the asset URLs (`?v=…`) and `window.BUILD_HASH` carry: the baked frontend hash when no overrides exist, else 12 hex chars of sha256(baked ++ overrides fingerprint) — so an in-editor asset edit rolls every asset URL and defeats the browser's immutable cache on the next load. `/version` keeps reporting the BAKED hash (jar identity — `bb verify` compares code, not overrides)."
+   :parent :if
+   :args {:test {:parent :or
+                 :args {:values [{:parent :empty? :args {:coll :_ro-all}}
+                                 ;; Rescue hatch: when overrides are disabled the
+                                 ;; assets serve their baseline BYTES, so the URL
+                                 ;; must carry the BAKED hash too — otherwise the
+                                 ;; browser keeps the bricked bundle cached under
+                                 ;; the override hash and never re-fetches.
+                                 :_ro-disabled?]}}
+          :then :build-hash-frontend-short
+          :else :_frontend-hash-with-overrides}}
+
+  {:name :_htmx-js-paths
+   :parent :const
+   :args {:value ["packages/web/vendor/htmx.min.js"]}}
+
+  {:name :_htmx-js-body
+   :description "The vendored htmx 2.x bundle read off the classpath."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_htmx-js-paths}}
+
+  {:name :_htmx-js-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/htmx.min.js` — the vendored htmx bundle with the standard 1-year `immutable` cache headers (hash-bust via `?v=` on the script tag)."
+   :parent :immutable-js-ok-response
+   :args {:body :_htmx-js-body}}
+
+  {:name :_htmx-js-url
+   :description "`/assets/htmx.min.js?v=<frontend-build-hash>` — `<script src>` URL for the vendored htmx bundle, hash-busted per deploy."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/htmx.min.js?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  {:name :htmx-script-tag
+   :description "`<script src=\"/assets/htmx.min.js?v=<hash>\">` — loads the locally-served htmx bundle. Tenant pages usually take `:with-htmx` (app.page) instead, which appends this tag to a `:head` list."
+   :parent :hiccup
+   :args {:tag {:value "script"}
+          :attrs {:parent :assoc
+                  :args {:map {:value {}}
+                         :key {:value :src}
+                         :value :_htmx-js-url}}
+          :children {:value []}}}
+
+  {:name :_cm-js-paths
+   :parent :const
+   :args {:value ["packages/web/vendor/codemirror.min.js"]}}
+
+  {:name :_cm-js-body
+   :description "The vendored CodeMirror 6 bundle (window.CM) read through the override tier."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_cm-js-paths}}
+
+  {:name :_cm-js-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/codemirror.min.js` — the vendored CodeMirror bundle with the standard 1-year `immutable` cache headers (hash-bust via `?v=` on the script tag)."
+   :parent :immutable-js-ok-response
+   :args {:body :_cm-js-body}}
+
+  {:name :_cm-js-url
+   :description "`/assets/codemirror.min.js?v=<hash>` — `<script src>` URL for the vendored CodeMirror bundle."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/codemirror.min.js?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  {:name :_htmx-sse-js-paths
+   :parent :const
+   :args {:value ["packages/web/vendor/htmx-ext-sse.min.js"]}}
+
+  {:name :_htmx-sse-js-body
+   :description "The vendored htmx SSE extension read off the classpath."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_htmx-sse-js-paths}}
+
+  {:name :_htmx-sse-js-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/htmx-ext-sse.min.js` — the vendored htmx SSE extension, immutable-cached like the other assets."
+   :parent :immutable-js-ok-response
+   :args {:body :_htmx-sse-js-body}}
+
+  {:name :_htmx-sse-js-url
+   :description "`/assets/htmx-ext-sse.min.js?v=<frontend-build-hash>` — `<script src>` URL for the vendored htmx SSE extension."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/htmx-ext-sse.min.js?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  {:name :htmx-sse-script-tag
+   :description "`<script src=\"/assets/htmx-ext-sse.min.js?v=<hash>\">` — loads the vendored htmx SSE extension (after `:htmx-script-tag`)."
+   :parent :hiccup
+   :args {:tag {:value "script"}
+          :attrs {:parent :assoc
+                  :args {:map {:value {}}
+                         :key {:value :src}
+                         :value :_htmx-sse-js-url}}
+          :children {:value []}}}
+
+  {:name :_graphden-runtime-js-url
+   :description "`/assets/graphden-runtime.js?v=<frontend-build-hash>` — `<script src>` URL for the runtime bundle. The query-string hash is the FRONTEND build hash so a new deploy invalidates the immutable browser cache; in between deploys the bundle is served from cache without even a conditional request."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/graphden-runtime.js?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  {:name :_graphden-components-css-url
+   :description "`/assets/graphden-components.css?v=<frontend-build-hash>` — `<link href>` URL for the components stylesheet. Hash-busted on every frontend-section change."
+   :parent :str-join
+   :return-type :text
+   :args {:coll ["/assets/graphden-components.css?v=" :frontend-hash-effective]
+          :separator ""}}
+
+  {:name :graphden-runtime-script-tag
+   :description "`<script src=\"/assets/graphden-runtime.js?v=<hash>\">` — loads the graphden runtime bundle (dispatcher + built-in `submit-form` / `navigate` / `custom` handlers, see `web/runtime/graphden-runtime.js` + `graphden-actions-builtin.js`). Hash-busted so the immutable browser cache is invalidated on every deploy."
+   :parent :hiccup
+   :return-type :script-tag
+   :args {:tag {:value "script"}
+          :attrs {:parent :assoc
+                  :args {:map {:value {}}
+                         :key {:value :src}
+                         :value :_graphden-runtime-js-url}}
+          :children {:value []}}}
+
+  {:name :graphden-bootstrap-script
+   :description "Inline `<script>` calling `bindActionDispatch(document.body)` on DOMContentLoaded — required once per page so the runtime starts routing `data-action` clicks."
+   :parent :hiccup
+   :return-type :script-tag
+   :args {:tag {:value "script"}
+          :attrs {:value {}}
+          :children {:value ["document.addEventListener('DOMContentLoaded', function () { bindActionDispatch(document.body); });"]}}}
+
+  {:name :graphden-runtime-scripts
+   :description "Drop-in `:scripts` list — runtime bundle then dispatcher bootstrap. Bind to `:html-page-route` / `:html-page-handler` / `:html-page` `:scripts` slot when the page has buttons / forms wired through `:dispatch-action` / `:dispatch-custom`."
+   :parent :list
+   :args {:items [:graphden-runtime-script-tag
+                  :graphden-bootstrap-script]}}
+
+  ;; Default <link> tag for the components stylesheet. Pages bind
+  ;; this into the `:head` slot of `:html-page-route` (typically via
+  ;; the `:graphden-page-head` bundle) so the web.components
+  ;; primitives get their default styling automatically.
+
+  {:name :graphden-components-stylesheet-tag
+   :description "`<link rel=\"stylesheet\" href=\"/assets/graphden-components.css?v=<hash>\">` — default stylesheet for web.components. Include via `:graphden-page-head` (or directly in a page's `:head` list). Hash-busted to invalidate the immutable browser cache on each deploy."
+   :parent :hiccup
+   :args {:tag {:value "link"}
+          :attrs {:parent :assoc
+                  :args {:map {:value {:rel "stylesheet"}}
+                         :key {:value :href}
+                         :value :_graphden-components-css-url}}
+          :children {:value []}}}
+
+  {:name :graphden-page-head
+   :description "Drop-in `:head` list — currently the components stylesheet `<link>`. Bind to the `:head` slot of `:html-page-route` / `:html-page-handler` / `:html-page` so pages get sensible default styling without inline `:style` attrs."
+   :parent :list
+   :args {:items [:graphden-components-stylesheet-tag]}}
+
+  {:name :_editor-css-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/editor.css` — returns the editor stylesheet as `text/css` with `Cache-Control: public, max-age=31536000, immutable`."
+   :parent :immutable-css-ok-response
+   :args {:body :styles}}
+
+  ;; Components stylesheet — default look for the web.components
+  ;; primitives (button, input, form, …) so pages built from them
+  ;; don't look like raw browser-default elements. Loaded via
+  ;; `:graphden-components-stylesheet-tag` from `:graphden-page-head`.
+
+  ;; One-item bundle for the same reason as `:styles` — see the note there.
+  {:name :_graphden-components-css
+   :description "Default stylesheet for web.components primitives — read from `packages/app/editor/components.css` through the override tier (despite the path the styles target component tags, not the editor canvas)."
+   :parent :concat-resources-overridable
+   :return-type :text
+   :args {:paths :_components-css-paths}}
+
+  {:name :_graphden-components-css-handler
+   :lambda-params []
+   :description "Ring handler for `GET /assets/graphden-components.css` — returns the components stylesheet with a 1-year `immutable` Cache-Control. Hash-bust via `?v=` on the inbound `<link href>`."
+   :parent :immutable-css-ok-response
+   :args {:body :_graphden-components-css}}
+
+  ;; =============================================================================
+  ;; FAVICON (SVG icon with caching)
+  ;; =============================================================================
+
+  {:name :_favicon-svg-body
+   :parent :const
+   :args {:value "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\" fill=\"none\"><g stroke=\"#0066cc\" stroke-width=\"3\" stroke-linecap=\"round\"><line x1=\"9\" y1=\"6\" x2=\"25\" y2=\"26\"/><line x1=\"17\" y1=\"16\" x2=\"8\" y2=\"26\"/></g><g fill=\"#0066cc\"><circle cx=\"9\" cy=\"6\" r=\"3\"/><circle cx=\"25\" cy=\"26\" r=\"3\"/><circle cx=\"8\" cy=\"26\" r=\"3\"/></g></svg>"}}
+
+  {:name :_favicon-handler
+   :parent :cached-svg-ok-response
+   :args {:body :_favicon-svg-body}}
+
+  ;; =============================================================================
+  ;; HTMX PARTIALS — server-rendered fragments swapped into editor mount-points
+  ;;
+  ;; Collapse-to-nothing placeholder for `:if` branches that render no
+  ;; section — hidden, so both the DOM and the JS probes that decide
+  ;; "anything to show?" see nothing.
+  ;; Shared HOF callback — text name of the current `:item` keyword.
+  ;; Every partial chain that maps a keyword roster to text uses it
+  ;; (effect chips, arg names, resolved-binding names, category
+  ;; checkboxes). Single-node callbacks shape-dedup at sync anyway;
+  ;; the single NAME is for the reader.
+  {:name :_kw-item-name
+   :parent :name
+   :args {:value {:as :item}}}
+
+  ;; The effect-explainer popover. The lookup lives in
+  ;; `:_effect-descriptions` below (one fn-def, editable through the
+  ;; editor itself), rendered to hiccup, and served at
+  ;; `GET /partials/effect?effect=db`. JS keeps only positioning +
+  ;; dismissal — the content lives in the graph.
+  ;;
+  ;; Pattern for future partials: keep the lookup/data as fn-defs,
+  ;; the hiccup composition as fn-defs, the handler is a thin
+  ;; `:html-ok-response` wrap. The full chain — including which
+  ;; effect names are documented — becomes inspectable / branchable
+  ;; / type-checked through the same surface as everything else.
+  ;; =============================================================================
+
+  {:name :_effect-descriptions
+   :description "Lookup table: effect tag (string) → plain-English description shown in the popover. Adding a new tracked effect means adding a row here, no JS edit needed."
+   :parent :const
+   :args {:value {"db"      "Reads or writes storage (database / persistent state)."
+                  "env"     "Reads environment variables."
+                  "io"      "Reads or writes files / classpath resources."
+                  "network" "Makes outbound HTTP / network calls, including connecting to your OWN external database (:sql-query / :sql-exec). Guarded by the SSRF egress broker (no internal / platform targets) and a per-tier rate + response-size cap. Granted on the free / network / dedicated tiers."
+                  "state"   "Mutates in-memory shared state (:cell atoms via :swap / :reset). Process-local — lost on restart, not shared across pods."
+                  "time"    "Uses wall-clock time — call returns a different value over time."
+                  "random"  "Generates random or otherwise non-deterministic values."
+                  "process" "Spawns supervised background work (thread / loop / listener) that lives past the call and needs explicit stopping. Required for a fn to become a :service."
+                  "raw-sql" "Runs arbitrary SQL against the PLATFORM database, bypassing the org-scoped, access-checked storage layer (raw `:pg-query` / `:pg-execute` / `:pg-tx`). Always blocked for cloud / tenant graphs — it would cross tenants; use the org-scoped `:query-entities` family instead. (Connecting to your OWN external database via `:sql-query` / `:sql-exec` is the `network` effect, not this.)"
+                  "cross-org" "Runs a function under ANOTHER organization's data scope — the cloud domain-router's primitive for serving each app request as its owning org. Platform-only: always blocked for tenant graphs (it would cross tenants), and it cannot be granted on any plan. You never declare or use this; it exists so the trusted router can dispatch across orgs safely."}}}
+
+  {:name :_partial-effect-name
+   :description "Read the `effect` query-string parameter from the inbound request. Empty string when absent so downstream lookups fall to the default."
+   :parent :query-param
+   :args {:request {:as :request}
+          :param-name {:value "effect"}}}
+
+  ;; `:_effect-descriptions`'s literal map sticks keyword keys after
+  ;; the JSONB round-trip (`{\"db\" ...}` → `{:db ...}`), so the
+  ;; query-string lookup-key has to be coerced from string to
+  ;; keyword before `:get`.
+  {:name :_partial-effect-name-kw
+   :parent :str-to-keyword
+   :args {:string :_partial-effect-name}}
+
+  {:name :_partial-effect-description
+   :description "Plain-English description for the requested effect tag; fallback for tags not in the lookup table."
+   :parent :get
+   :args {:coll :_effect-descriptions
+          :key :_partial-effect-name-kw
+          :default {:value "Side effect that the type-checker tracks but doesn't name yet."}}}
+
+  {:name :_partial-effect-structural-text
+   :description "`:tag` form of the effect name (e.g. `:db`) — surfaced in the structural row so users can map the popover content back to the chip label."
+   :parent :str-join
+   :args {:coll [":" :_partial-effect-name]
+          :separator ""}}
+
+  ;; Hiccup composition for the popover content. Each tag with a
+  ;; computed child (description / structural text) gets its own
+  ;; `:hiccup`-based fn-def — `:value`-literal hiccup stores
+  ;; keyword fn-refs as literal keywords, so dynamic content can't
+  ;; sit inline. Pure-literal sub-trees (header) DO use `:const`
+  ;; below where they don't depend on the request.
+  {:name :_partial-effect-header
+   :description "Popover header — title + close button. Pure literal (no per-request data); rendered as a fixed hiccup constant. The close button carries `data-explainer-close` so the post-swap JS handler binds dismissal without selectors."
+   :parent :const
+   :args {:value
+          [:div {:class "type-explainer-header"}
+           [:span {:class "type-explainer-title"} "Effect"]
+           [:button {:type "button"
+                     :class "type-explainer-close"
+                     :data-explainer-close "1"
+                     :aria-label "Close effect explainer"} "×"]]}}
+
+  {:name :_partial-effect-description-div
+   :description "`<div class=\"type-explainer-human\">{description}</div>` — one-line natural-language description of the effect."
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "type-explainer-human"}}
+          :children [:_partial-effect-description]}}
+
+  {:name :_partial-effect-structural-div
+   :description "`<div class=\"type-explainer-structural\">{:effect-tag}</div>` — canonical effect tag in the structural row."
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "type-explainer-structural"}}
+          :children [:_partial-effect-structural-text]}}
+
+  {:name :_partial-effect-fragment
+   :description "Full hiccup fragment for one effect's popover — header + description + structural row, wrapped in the `.type-explainer-content` container."
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "type-explainer-content"}}
+          :children [:_partial-effect-header
+                     :_partial-effect-description-div
+                     :_partial-effect-structural-div]}}
+
+  {:name :_partial-effect-html
+   :description "Rendered HTML string for the effect-explainer fragment."
+   :parent :render-hiccup
+   :args {:hiccup :_partial-effect-fragment}}
+
+  {:name :_partial-effect-handler
+   :lambda-params [:request]
+   :description "Ring handler for `GET /partials/effect?effect=<tag>` — returns the popover hiccup as `text/html`. JS swaps the response body into the explainer mount-point and handles positioning + dismissal."
+   :parent :html-ok-response
+   :args {:body :_partial-effect-html}}
+
+  ;; =====================================================================
+  ;; AUTH-FORM PARTIAL (graph-first §6-#2) — GET /partials/auth-form
+  ;; (UNAUTHENTICATED: it IS the login form, fetched before you have a
+  ;; session). The popover FIELDS live in the graph; editor-auth.js keeps
+  ;; the lock button (built synchronously, instant — §6.4), mounts these
+  ;; fields lazily into `#auth-popover` on first open, and owns the
+  ;; interactive lifecycle (single/multi-tenant mode-toggle = client state,
+  ;; eye-toggle, submit-dispatch, positioning, dismissal). Full form for
+  ;; BOTH modes; JS hides username/org per mode. The eye button is left
+  ;; empty — JS fills its SVG (it toggles). Rendered as a `:list` FRAGMENT
+  ;; (no wrapper) so the fields stay direct flex children of `.auth-popover`.
+  ;; =====================================================================
+
+  {:name :_auth-password-input
+   :parent :hiccup
+   :args {:tag {:value "input"}
+          :attrs {:value {:id "auth-password-input" :type "password" :placeholder "Admin password"
+                          :autocomplete "off"}}
+          ;; VOID element — children pinned empty, or the free
+          ;; :children slot swallows the caller's conveyed args (the ring
+          ;; request rendered INSIDE the input — the popover-garbage bug).
+          :children {:value []}}}
+
+  {:name :_auth-eye-btn
+   :parent :hiccup
+   :args {:tag {:value "button"}
+          :attrs {:value {:id "auth-toggle-visibility-btn" :type "button"
+                          :class "auth-toggle-visibility" :tabindex "-1" :title "Show password"}}
+          ;; Glyph set by JS — children pinned empty (free slot leaks conveyed args).
+          :children {:value []}}}
+
+  {:name :_auth-input-wrap
+   :parent :hiccup
+   :args {:tag {:value "div"} :attrs {:value {:class "auth-input-wrap"}}
+          :children [:_auth-password-input :_auth-eye-btn]}}
+
+
+  {:name :_auth-save-btn
+   :parent :hiccup
+   :args {:tag {:value "button"} :attrs {:value {:id "auth-save-btn" :class "auth-popover-btn"}}
+          :children [{:value "Save"}]}}
+
+  {:name :_auth-cancel-btn
+   :parent :hiccup
+   :args {:tag {:value "button"}
+          :attrs {:value {:id "auth-cancel-btn" :class "auth-popover-btn auth-popover-btn-secondary"}}
+          :children [{:value "Cancel"}]}}
+
+  {:name :_auth-popover-row
+   :parent :hiccup
+   :args {:tag {:value "div"} :attrs {:value {:class "auth-popover-row"}}
+          :children [:_auth-save-btn :_auth-cancel-btn]}}
+
+  {:name :_auth-error
+   :parent :hiccup
+   :args {:tag {:value "div"} :attrs {:value {:id "auth-error" :class "auth-error hidden"}}
+          ;; Text set by JS — children pinned empty (free slot leaks conveyed args).
+          :children {:value []}}}
+
+
+  ;; The admin-password fields — the only popover sign-in there is. Under
+  ;; the accounts addon the editor never mounts this form: sign-in is the
+  ;; addon's own /login page.
+  {:name :_auth-form-fields
+   :description "The single-tenant auth popover fields (admin password + actions + error) as a fragment (rendered directly into `#auth-popover`, staying direct flex children)."
+   :parent :list
+   :args {:items [:_auth-input-wrap :_auth-popover-row :_auth-error]}}
+
+  {:name :_auth-form-html
+   :parent :render-hiccup
+   :args {:hiccup :_auth-form-fields}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /partials/branch-verification — the review dialog's "Verified on
+  ;; this branch" digest. The request rides `?branch=<source>` (the
+  ;; branch router serves it on that branch), so `:_tests-status-apply`
+  ;; and `:recent-executions` read the PROPOSAL's own tests and runs —
+  ;; what its author actually exercised before proposing.
+  ;; ---------------------------------------------------------------------
+  {:name :_partial-verif-tests
+   :description "Every test on the branch with its newest status (`:status` nil = never ran since its last edit)."
+   :parent :_tests-status-apply}
+
+  ;; One status reader for both row kinds — a test row and a run row
+  ;; carry `:status` the same way (string or keyword → text).
+  {:name :_partial-verif-status
+   :parent :to-str
+   :args {:value {:parent :get :args {:coll {:as :item} :key {:value :status} :default {:value ""}}}}}
+
+  {:name :_partial-verif-test-passed?
+   :parent :equal?
+   :args {:a :_partial-verif-status :b {:value "succeeded"}}}
+
+  {:name :_partial-verif-test-failed?
+   :parent :equal?
+   :args {:a :_partial-verif-status :b {:value "failed"}}}
+
+  {:name :_partial-verif-tests-passed
+   :parent :count
+   :args {:coll {:parent :filter :args {:pred :_partial-verif-test-passed? :coll :_partial-verif-tests}}}}
+
+  {:name :_partial-verif-tests-failed
+   :parent :count
+   :args {:coll {:parent :filter :args {:pred :_partial-verif-test-failed? :coll :_partial-verif-tests}}}}
+
+  {:name :_partial-verif-tests-total
+   :parent :count
+   :args {:coll :_partial-verif-tests}}
+
+  {:name :_partial-verif-tests-line
+   :description "`Tests: N on this branch — P passed, F failed, U never ran` (U = never run since the test's last edit)."
+   :parent :str
+   :args {:parts ["Tests: " :_partial-verif-tests-total " on this branch — "
+                  :_partial-verif-tests-passed " passed, "
+                  :_partial-verif-tests-failed " failed, "
+                  {:parent :sub :args {:nums [:_partial-verif-tests-total
+                                              {:parent :add :args {:nums [:_partial-verif-tests-passed :_partial-verif-tests-failed]}}]}}
+                  " never ran"]}}
+
+  {:name :_partial-verif-tests-div
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "bd-verif-tests"}}
+          :children [:_partial-verif-tests-line]}}
+
+  {:name :_partial-verif-runs
+   :description "The newest 20 runs on this branch, every status."
+   :parent :recent-executions
+   :args {:limit {:value 20}}}
+
+  {:name :_partial-verif-run-glyph
+   :description "✓ succeeded · ✗ failed · … anything else (pending / cancelled)."
+   :parent :cond
+   :args {:clauses [{:parent :equal? :args {:a :_partial-verif-status :b {:value "succeeded"}}} {:value "✓"}
+                    {:parent :equal? :args {:a :_partial-verif-status :b {:value "failed"}}} {:value "✗"}
+                    {:value true} {:value "…"}]}}
+
+  {:name :_partial-verif-run-name
+   :parent :coalesce
+   :args {:value {:parent :get :args {:coll {:as :item} :key {:value :fn-name} :default nil}}
+          :default {:value "(deleted fn)"}}}
+
+  {:name :_partial-verif-run-when
+   :parent :coalesce
+   :args {:value {:parent :get :args {:coll {:as :item} :key {:value :finished-at} :default nil}}
+          :default {:value "running"}}}
+
+  {:name :_partial-verif-run-traced
+   :parent :if
+   :args {:test {:parent :get :args {:coll {:as :item} :key {:value :traced?} :default {:value false}}}
+          :then {:value " · traced"}
+          :else {:value ""}}}
+
+  {:name :_partial-verif-run-row
+   :description "One run: `<li class=\"bd-verif-run\" data-status=…>✓ fn-name · finished-at [· traced]</li>`."
+   :parent :hiccup
+   :args {:tag {:value "li"}
+          :attrs {:parent :zipmap
+                  :args {:keys [{:value :class} {:value :data-status}]
+                         :vals [{:value "bd-verif-run"} :_partial-verif-status]}}
+          :children [:_partial-verif-run-glyph " " :_partial-verif-run-name " · " :_partial-verif-run-when :_partial-verif-run-traced]}}
+
+  {:name :_partial-verif-run-rows
+   :parent :map
+   :args {:func :_partial-verif-run-row :coll :_partial-verif-runs}}
+
+  {:name :_partial-verif-runs-list
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_partial-verif-runs}}
+          :then {:value [:div {:class "bd-verif-empty"}
+                         "No runs on this branch — nothing was executed here before proposing."]}
+          :else {:parent :hiccup
+                 :args {:tag {:value "ul"}
+                        :attrs {:value {:class "bd-verif-runs"}}
+                        :children :_partial-verif-run-rows}}}}
+
+  {:name :_partial-verif-fragment
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "bd-verif"}}
+          :children [:_partial-verif-tests-div :_partial-verif-runs-list]}}
+
+  {:name :_partial-verif-html
+   :parent :render-hiccup
+   :args {:hiccup :_partial-verif-fragment}}
+
+  {:name :_partial-branch-verification-handler
+   :lambda-params [:request]
+   :description "Ring handler for `GET /partials/branch-verification` — the branch's test statuses and newest runs as `text/html`, read on the branch the request rides (`?branch=<source>`)."
+   :parent :html-ok-response
+   :args {:body :_partial-verif-html}}
+
+  {:name :_partial-auth-form-handler
+   ;; [] — the popover fields are STATIC markup; the old [:children] param
+   ;; (a leaked free from the unpinned inputs) made the 1-arg shape-callable
+   ;; drop the whole ring request into :children — rendered INSIDE the
+   ;; inputs as garbage (<request-method>…, the reitit router object).
+   :lambda-params []
+   :description "Ring handler for GET /partials/auth-form — the admin login popover fields as text/html. Unauthenticated (it IS the login form). editor-auth.js mounts it into #auth-popover on first open."
+   :parent :html-ok-response
+   :args {:body :_auth-form-html}}
+
+
+  ;; Concrete editor routes (`/`, `/favicon.ico`, `/partials/...`,
+  ;; `/api/entities/...`, `/api/sequence/...`) live in `app.routes`;
+  ;; they reference the handler fn-defs above by name.
+  ]}

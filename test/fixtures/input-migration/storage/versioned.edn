@@ -1,0 +1,531 @@
+;; Block 1 Step 2 Phase 3 — versioned-entity reads as pure graph
+;; composition.
+;;
+;; VersionedStorage's `resolve-all-entities` answers "what rows of
+;; `<entity-type>` does this branch see?" by:
+;;   1. walking the parent-chain of the current branch (current → root);
+;;   2. loading all version rows whose `:branch-id` lives anywhere
+;;      on that chain;
+;;   3. per-identity, picking the latest version on the highest-
+;;      priority branch in the chain;
+;;   4. merging identity ∪ version-data; dropping entities with
+;;      no version anywhere on the chain.
+;;
+;; Today that lives as Clojure code inside `versioning.storage.
+;; resolution`. This module re-expresses the merge as a graph
+;; composition over standard HOFs (`:group-by`, `:some`, `:filter`,
+;; `:select-keys`, `:merge`). The only IO is via:
+;;   - `:storage-query-identities`   — pull identity rows
+;;     (caller-controlled SQL via the WHERE arg)
+;;   - `:pg-query`                   — pull version rows on chain
+;;   - `:branch-chain`               — already a `:fix`-composition
+;; All of which are visible at the graph level. Admins who want to
+;; vary the algorithm (e.g. add merge-record awareness, or sort by
+;; a different timestamp field) reparent the relevant step.
+
+{:namespace "storage.versioned"
+ :description "Versioned-entity row resolution as graph composition: merges identity + latest-on-chain version into the live row set. Used by versioned read sites to express `:list-entities`-equivalent queries without going through the generic CRUD wrap."
+ :fns
+ [;; =====================================================================
+  ;; Decoded row shapes — open records typed exactly the way
+  ;; `:decode-row` returns them for each entity (snake_case →
+  ;; kebab-case, ref columns → UUIDs, ref-many → vec of UUIDs, jsonb
+  ;; preserved). Pin these on `:decode-row` / `:first :coll <pg-query>`
+  ;; chains so downstream `:get :key :field` narrows cleanly instead
+  ;; of opaquing into `[:map :keyword :any]` (docs/PARTIALS.md §10).
+  ;;
+  ;; Open shapes — versioned reads may overlay additional `:deleted-at`
+  ;; etc. fields, so each alias declares only the BASE columns from
+  ;; `src/graphden/schema/graph/schema.clj`'s entity registration;
+  ;; type-system map-subtyping admits supersets.
+  ;; =====================================================================
+
+  {:name :fn-row-shape
+   :description "Decoded `:fn` storage row — identity + branch-local? marker. Versioned reads (via VersionedStorage) overlay an additional `:deleted-at` field; the open record admits that superset."
+   :type {:id :uuid
+          :name :nullable-text
+          :namespace-id :nullable-uuid
+          :parent-ids [:list :uuid]
+          :description :nullable-text
+          :constraint :nullable-jsonb
+          :base-fn-id :nullable-uuid
+          :element-fn-id :nullable-uuid
+          :input-type-fn-id :nullable-uuid
+          :return-type-fn-id :nullable-uuid
+          :anonymous-hash :nullable-text
+          :expects-effects :nullable-jsonb
+          :branch-local? :nullable-bool}}
+
+  {:name :nullable-fn-row-shape
+   :description "`:fn-row-shape` or nil — the return type of a read-one-fn lookup that may miss. Named because the union appears at 6+ read sites (web/crud, app/secrets, app/execution)."
+   :union [:null :fn-row-shape]}
+
+  {:name :branch-row-shape
+   :description "Decoded `:branch` storage row — identity + parent ref. `:created-at` is a `java.sql.Timestamp` on the JVM side (no matching graphden scalar tag); callers that need it as text wrap via `:to-str` before serializing. Open record admits that field plus any forward-compatible additions."
+   :type {:id :uuid
+          :name :text
+          :base-branch-id :nullable-uuid}}
+
+  {:name :fn-version-row-shape
+   :description "Decoded `:fn-version` storage row — the per-branch overlay of a `:fn`. `:created-at` / `:deleted-at` are `java.sql.Timestamp`-typed at the JVM boundary, omitted from the alias for the same reason `:branch-row-shape` omits `:created-at`."
+   :type {:id :uuid
+          :fn-id :uuid
+          :branch-id :uuid
+          :name :nullable-text
+          :description :nullable-text
+          :constraint :nullable-jsonb
+          :base-fn-id :nullable-uuid
+          :element-fn-id :nullable-uuid
+          :return-type-fn-id :nullable-uuid
+          :anonymous-hash :nullable-text
+          :expects-effects :nullable-jsonb
+          :author-id :nullable-text
+          :author-label :nullable-text}}
+
+  {:name :fn-execution-row-shape
+   :description "Decoded `:fn-execution` storage row — the audit record of one run. `:started-at` / `:finished-at` are `java.sql.Timestamp` on the JVM side; omitted from the alias for the same reason `:branch-row-shape` omits `:created-at`."
+   :type {:id :uuid
+          :fn-version-id :uuid
+          :status :keyword
+          :result :nullable-jsonb
+          :result-truncated? :nullable-bool
+          :error :nullable-text
+          :error-data :nullable-jsonb
+          :declared-effects :nullable-jsonb
+          :runtime-effects :nullable-jsonb
+          :user-id :nullable-uuid
+          :cancel-requested? :nullable-bool
+          :touched-secret? :nullable-bool
+          :path-trace :nullable-jsonb
+          :graph-hash :nullable-text}}
+
+  {:name :service-row-shape
+   :description "Decoded `:service` storage row — the per-branch desired-state registry entry. Not versioned."
+   :type {:id :uuid
+          :fn-id :uuid
+          :enabled? :bool
+          :restart-policy :keyword
+          :branch-id :nullable-uuid}}
+
+  {:name :slot-row-shape
+   :description "Decoded `:slot` storage row — identity + type-ref + optional source-slot for renamed views."
+   :type {:id :uuid
+          :name :text
+          :type-fn-id :uuid
+          :required :nullable-bool
+          :description :nullable-text
+          :source-slot-id :nullable-uuid}}
+
+  {:name :ns-row-shape
+   :description "Decoded `:ns` (namespace) storage row — identity + parent-id + optional description."
+   :type {:id :uuid
+          :name :text
+          :parent-id :nullable-uuid
+          :description :nullable-text}}
+
+  {:name :binding-row-shape
+   :description "Decoded `:binding` storage row — per-`(fn-id, slot-id)` overlay. All payload columns nullable (XOR rule: at most one of value/ref-fn-id is set; the rest carry per-binding customizations)."
+   :type {:id :uuid
+          :fn-id :uuid
+          :slot-id :uuid
+          :value :nullable-jsonb
+          :value-present :nullable-bool
+          :ref-fn-id :nullable-uuid
+          :type-override-fn-id :nullable-uuid
+          :description :nullable-text
+          :list-append :nullable-bool
+          :list-closed :nullable-bool
+          :required :nullable-bool}}
+
+  {:name :binding-list-item-row-shape
+   :description "Decoded `:binding-list-item` storage row — ordered sequence content under a list-typed binding. XOR rule on (value, ref-fn-id)."
+   :type {:id :uuid
+          :binding-id :uuid
+          :position :int
+          :value :nullable-jsonb
+          :ref-fn-id :nullable-uuid
+          :literal :nullable-bool}}
+
+  {:name :fn-slot-version-row-shape
+   :description "Decoded `:fn-slot-version` storage row — the per-branch overlay of an `:fn-slot` junction. `:created-at` / `:deleted-at` are `java.sql.Timestamp` on the JVM side; omitted from the alias for the same reason `:branch-row-shape` omits `:created-at`."
+   :type {:id :uuid
+          :fn-slot-id :uuid
+          :branch-id :uuid
+          :fn-id :uuid
+          :slot-id :uuid
+          :position :int}}
+
+  {:name :binding-version-row-shape
+   :description "Decoded `:binding-version` storage row — the per-branch overlay of a `:binding`. Mirrors `:binding-row-shape` plus the version-identity columns (`:branch-id`)."
+   :type {:id :uuid
+          :binding-id :uuid
+          :branch-id :uuid
+          :fn-id :uuid
+          :slot-id :uuid
+          :value :nullable-jsonb
+          :value-present :nullable-bool
+          :ref-fn-id :nullable-uuid
+          :type-override-fn-id :nullable-uuid
+          :description :nullable-text
+          :list-append :nullable-bool
+          :list-closed :nullable-bool}}
+
+  {:name :binding-list-item-version-row-shape
+   :description "Decoded `:binding-list-item-version` storage row — the per-branch overlay of a `:binding-list-item`. Mirrors `:binding-list-item-row-shape` plus the version-identity columns (`:branch-id`)."
+   :type {:id :uuid
+          :item-id :uuid
+          :branch-id :uuid
+          :binding-id :uuid
+          :position :int
+          :value :nullable-jsonb
+          :ref-fn-id :nullable-uuid
+          :literal :nullable-bool}}
+
+  {:name :running-info-shape
+   :description "In-memory service-runtime info from the service reconciler — `:started-at`, `:start-attempts`, `:start-failed-at`. `:stopper` is a Clojure callable (typed `:any` because no executor-callable contract exists for arbitrary runtime fns)."
+   :type {:stopper :any
+          :started-at :any
+          :start-attempts :int
+          :start-failed-at :any}}
+
+  {:name :vault-metadata-shape
+   :description "Decoded vault metadata response from OpenBao KV v2 `/metadata/<path>` — the inner `:data` map. Keys carry OpenBao's wire-form (snake_case keywords) since vault is an external API, NOT graphden's `:decode-row` boundary. `:custom_metadata` is a user-defined free-form map; everything else carries OpenBao's audit-trail fields. All admit-nil at the boundary because OpenBao may omit fields under various error / not-found paths."
+   :type {:custom_metadata :nullable-jsonb
+          :current_version :nullable-int
+          :max_versions :nullable-int
+          :destroyed :nullable-bool
+          :deletion_time :nullable-text
+          :created_time :nullable-text
+          :updated_time :nullable-text
+          :oldest_version :nullable-int
+          :cas_required :nullable-bool}}
+
+  ;; =====================================================================
+  ;; Entry point.
+  ;;
+  ;; Inputs (free args):
+  ;;   :identities          — vec of identity rows (from
+  ;;                          `:storage-query-identities`).
+  ;;   :version-rows        — vec of version rows on the branch chain
+  ;;                          (from `:pg-query` + `:decode-row` against
+  ;;                          the version table, WHERE branch_id IN
+  ;;                          <chain>).
+  ;;   :branch-chain        — vec of branch ids, current → root.
+  ;;   :version-id-field    — kw, the column linking versions back to
+  ;;                          identities (`:fn-id`, `:fn-slot-id`, …).
+  ;;   :version-data-fields — vec/set of kw fields to overlay from
+  ;;                          the chosen version row onto each
+  ;;                          identity (see `entity-config` in
+  ;;                          `versioning.storage.resolution`).
+  ;;
+  ;; Output: vec of merged rows. Entities without a version visible
+  ;; on the chain are dropped (mirrors `resolve-all-entities`).
+  ;;
+  ;; The `:where` filter is NOT applied here — call sites that need
+  ;; post-resolution filtering wrap with their own `:filter` (most
+  ;; sites have 1-2 equality predicates which are simpler inline
+  ;; than as a generic where evaluator).
+  ;; =====================================================================
+  ;; Type-row exposing the five free args as DECLARED typed slots. Why:
+  ;; propagated free args inside a composed fn-def do NOT materialise
+  ;; as `fn_slot` rows, so callers binding a fn-ref to a propagated
+  ;; free arg slip into the fallback slot-id path (dangling slot) and
+  ;; the ref ends up passed through as a callable instead of evaluated.
+  ;; Anchoring the slots on a separate type-row makes the slot ownership
+  ;; concrete, so `:resolve-versioned-rows :args {:identities :_x …}`
+  ;; gets a real value-typed binding.
+  {:name :ResolveVersionedRowsInput
+   :description "Type-row declaring the five free-arg slots of `:resolve-versioned-rows` so callers can bind fn-refs that auto-resolve."
+   :type {:identities          [:list :jsonb]
+          :version-rows        [:list :jsonb]
+          :branch-chain        [:list :uuid]
+          :version-id-field    :keyword
+          :version-data-fields [:list :keyword]}}
+
+  {:name :resolve-versioned-rows
+   :description "Resolve a versioned entity's live row set on the current branch by merging identity rows with the latest version on the branch chain. Pure graph composition over `:group-by` / `:some` / `:filter`. Inputs: `:identities`, `:version-rows`, `:branch-chain`, `:version-id-field`, `:version-data-fields`. Returns rows for entities with a version somewhere on the chain."
+   :parents [:filter :ResolveVersionedRowsInput]
+   :args {:pred :some?
+          :coll :_rv-mapped-rows}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Per-identity → resolved-row-or-nil.
+  ;;
+  ;; The HOF wrap passes:
+  ;;   :item                = the identity row (per :map iteration)
+  ;;   :versions-by-eid     = closure-captured index
+  ;;   :branch-chain        = closure-captured outer free arg
+  ;;   :version-data-fields = closure-captured outer free arg
+  ;; ---------------------------------------------------------------------
+  {:name :_rv-mapped-rows
+   :parent :map
+   :args {:func :_rv-resolve-one
+          :coll {:as :identities}
+          :versions-by-eid :_rv-versions-by-eid
+          :branch-chain {:as :branch-chain}
+          :version-data-fields {:as :version-data-fields}}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Pre-compute `{eid → [version-row …]}` (one-shot for the whole
+  ;; identity loop). `:version-id-field` is a free arg of
+  ;; `:_rv-version-id-extractor`; closure-capture bubbles it up to
+  ;; `:resolve-versioned-rows`' signature.
+  ;; ---------------------------------------------------------------------
+  {:name :_rv-versions-by-eid
+   :parent :group-by
+   :args {:key-fn :_rv-version-id-extractor
+          :coll {:as :version-rows}}}
+
+  {:name :_rv-version-id-extractor
+   :description "HOF key-fn for `:group-by` over version rows — return the column named by `:version-id-field` (e.g. `:fn-id`)."
+   :parent :get
+   :args {:coll {:as :item}
+          :key {:as :version-id-field}
+          :default nil}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Resolve ONE identity to a merged row, or nil if no version on chain.
+  ;;
+  ;; `:_rv-resolved-version-for-eid` is the latest version on the
+  ;; highest-priority branch in chain, or nil. We reference it from
+  ;; two slots (`:test` via `:_rv-version-found?` + `:then` via
+  ;; `:_rv-merged-row`) but both sit on the SAME execution path —
+  ;; the executor's per-execution result cache evaluates it once.
+  ;; ---------------------------------------------------------------------
+  {:name :_rv-resolve-one
+   :parent :if
+   :args {:test :_rv-version-found?
+          :then :_rv-merged-row
+          :else {:value nil}}}
+
+  {:name :_rv-version-found?
+   :description "Present AND not a tombstone. A tombstone-winner (`:deleted-at` set) resolves the entity ABSENT — mirrors the Clojure `resolution/tombstone?` filter so the graph list handlers (`:list-entities`, secrets) hide user-deleted entities exactly as the CRUD resolver does."
+   :parent :and
+   :args {:values [:_rv-version-present? :_rv-version-live?]}}
+
+  {:name :_rv-version-present?
+   :parent :some?
+   :args {:value :_rv-resolved-version-for-eid}}
+
+  {:name :_rv-version-live?
+   :description "True when the winning version is NOT a tombstone."
+   :parent :nil?
+   :args {:value :_rv-resolved-version-deleted-at}}
+
+  {:name :_rv-resolved-version-deleted-at
+   :description "`:deleted-at` of the winning version — nil for live, a timestamp for a tombstone. SELECT * carries the column; `:decode-row` surfaces it."
+   :parent :get
+   :args {:coll :_rv-resolved-version-for-eid
+          :key {:value :deleted-at}
+          :default nil}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Walk the branch chain, picking the first non-nil per-branch
+  ;; latest. `:some` returns the first truthy result of its pred over
+  ;; the chain — exactly what `resolve-version-from-cache` does in
+  ;; Clojure.
+  ;;
+  ;; The HOF wrap passes:
+  ;;   :item            = a branch-id (per :some iteration over chain)
+  ;;   :versions-by-bid = closure-captured per-eid index
+  ;; ---------------------------------------------------------------------
+  {:name :_rv-resolved-version-for-eid
+   :parent :some
+   :args {:pred :_rv-latest-version-on-branch
+          :coll {:as :branch-chain}
+          :versions-by-bid :_rv-versions-grouped-by-bid}}
+
+  ;; Per-eid index `{bid → [version-row …]}`. Closure-captures `:item`
+  ;; (the identity row) from `:_rv-resolve-one`'s scope.
+  {:name :_rv-versions-grouped-by-bid
+   :parent :group-by
+   :args {:key-fn :_rv-extract-branch-id
+          :coll :_rv-versions-for-this-eid}}
+
+  {:name :_rv-versions-for-this-eid
+   :description "Look up the (already-grouped) versions for the current identity's id."
+   :parent :get
+   :args {:coll {:as :versions-by-eid}
+          :key :_rv-this-eid
+          :default {:value []}}}
+
+  {:name :_rv-this-eid
+   :parent :get
+   :args {:coll {:as :item}
+          :key {:value :id}
+          :default nil}}
+
+  {:name :_rv-extract-branch-id
+   :description "HOF key-fn for `:group-by` over per-eid versions — the rows are version records, so the branch is at `:branch-id`."
+   :parent :get
+   :args {:coll {:as :item}
+          :key {:value :branch-id}
+          :default nil}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Latest version on ONE branch: take versions-by-bid[bid], sort by
+  ;; :created-at ascending, reverse, take first. Returns nil when no
+  ;; versions exist on that branch — `:some` treats that as a miss
+  ;; and continues to the next branch in chain.
+  ;; ---------------------------------------------------------------------
+  {:name :_rv-latest-version-on-branch
+   :description "HOF pred for `:some` walking the branch chain — return the latest version row on this branch, or nil."
+   :parent :first
+   :args {:coll :_rv-versions-on-bid-sorted}}
+
+  {:name :_rv-versions-on-bid
+   :parent :get
+   :args {:coll {:as :versions-by-bid}
+          :key {:as :item}
+          :default {:value []}}}
+
+  {:name :_rv-versions-on-bid-sorted
+   :description "Descending-by-created-at view of one branch's versions, so `:first` picks the newest."
+   :parent :reverse
+   :args {:coll :_rv-versions-on-bid-sorted-asc}}
+
+  {:name :_rv-versions-on-bid-sorted-asc
+   :parent :sort-by
+   :args {:key-fn :_rv-extract-created-at
+          :coll :_rv-versions-on-bid}}
+
+  {:name :_rv-extract-created-at
+   :parent :get
+   :args {:coll {:as :item}
+          :key {:value :created-at}
+          :default nil}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Merge identity ∪ select-keys(version, version-data-fields).
+  ;;
+  ;; `:select-keys` keeps only the version-data fields, dropping the
+  ;; version-row metadata (`:id`, `:branch-id`, `:created-at`,
+  ;; `:<version-id-field>`). Then `:merge` overlays them onto the
+  ;; identity row.
+  ;; ---------------------------------------------------------------------
+  {:name :_rv-merged-row
+   :parent :merge
+   :args {:maps [{:as :item}
+                 :_rv-version-data-selected]}}
+
+  {:name :_rv-version-data-selected
+   :parent :select-keys
+   :args {:m :_rv-resolved-version-for-eid
+          :ks {:as :version-data-fields}}}
+
+  ;; =====================================================================
+  ;; Per-entity-type wrappers — pin the `:version-id-field`, the
+  ;; `:version-data-fields` set, and the per-call SQL for version-row
+  ;; loading. Each wrapper exposes just `:identities` + `:branch-chain`
+  ;; as the per-site inputs.
+  ;;
+  ;; The version-data-fields lists mirror `versioning.storage.
+  ;; resolution/entity-config`. Drift would mean overlaid fields
+  ;; misalign — at sync time the type-checker would already complain
+  ;; (the wrapper's effective return type is just the identity-row
+  ;; type), but the per-row contents would silently miss fields.
+  ;; Keeping these explicit makes the contract auditable from the
+  ;; graph.
+  ;;
+  ;; ── Pattern for each wrapper ──
+  ;;   `:_<type>-versions-…` chain is local to the wrapper — they
+  ;;   compose the `SELECT * FROM <type-version> WHERE branch_id IN
+  ;;   <chain>` query, then `:map` per-row `:decode-row` against the
+  ;;   version table.
+  ;; =====================================================================
+
+  ;; ---- :fn ------------------------------------------------------------
+  {:name :resolve-fn-rows
+   :description "Resolve the live `:fn` row set on the current branch. Pins entity-type-specific args; exposes `:identities` + `:branch-chain` for the call site to wire."
+   :parent :resolve-versioned-rows
+   :args {:version-id-field {:value :fn-id}
+          :version-data-fields {:value [:name :description :constraint
+                                        :base-fn-id :element-fn-id
+                                        :return-type-fn-id :anonymous-hash
+                                        :expects-effects]}
+          :version-rows :_resolve-fn-versions}}
+
+  {:name :_resolve-fn-versions
+   :parent :map
+   :args {:func :_resolve-fn-versions-decode
+          :coll :_resolve-fn-versions-raw}}
+
+  {:name :_resolve-fn-versions-raw
+   :parent :pg-query
+   :args {:hsql :_resolve-fn-versions-hsql}}
+
+  {:name :_resolve-fn-versions-hsql
+   :parent :assoc
+   :args {:map {:value {:select [:*] :from :fn-version}}
+          :key {:value :where}
+          :value :_version-rows-branch-where}}
+
+  ;; `[:in :branch-id <chain>]` — the branch-visibility filter every
+  ;; version-table read shares (fn / binding / binding-list-item).
+  {:name :_version-rows-branch-where
+   :parent :vec
+   :args {:coll [{:value :in} {:value :branch-id} {:as :branch-chain}]}}
+
+  {:name :_resolve-fn-versions-decode
+   :parent :decode-row
+   :return-type :fn-version-row-shape
+   :args {:row {:as :item} :entity-type {:value "fn-version"}}}
+
+  ;; ---- :binding -------------------------------------------------------
+  {:name :resolve-binding-rows
+   :description "Resolve the live `:binding` row set on the current branch."
+   :parent :resolve-versioned-rows
+   :args {:version-id-field {:value :binding-id}
+          :version-data-fields {:value [:fn-id :slot-id :value :ref-fn-id
+                                        :description :list-append
+                                        :list-closed]}
+          :version-rows :_resolve-binding-versions}}
+
+  {:name :_resolve-binding-versions
+   :parent :map
+   :args {:func :_resolve-binding-versions-decode
+          :coll :_resolve-binding-versions-raw}}
+
+  {:name :_resolve-binding-versions-raw
+   :parent :pg-query
+   :args {:hsql :_resolve-binding-versions-hsql}}
+
+  {:name :_resolve-binding-versions-hsql
+   :parent :assoc
+   :args {:map {:value {:select [:*] :from :binding-version}}
+          :key {:value :where}
+          :value :_version-rows-branch-where}}
+
+  {:name :_resolve-binding-versions-decode
+   :parent :decode-row
+   :return-type :binding-version-row-shape
+   :args {:row {:as :item} :entity-type {:value "binding-version"}}}
+
+  ;; ---- :binding-list-item ---------------------------------------------
+  {:name :resolve-binding-list-item-rows
+   :description "Resolve the live `:binding-list-item` row set on the current branch."
+   :parent :resolve-versioned-rows
+   :args {:version-id-field {:value :item-id}
+          :version-data-fields {:value [:binding-id :position :value
+                                        :ref-fn-id :literal]}
+          :version-rows :_resolve-binding-list-item-versions}}
+
+  {:name :_resolve-binding-list-item-versions
+   :parent :map
+   :args {:func :_resolve-binding-list-item-versions-decode
+          :coll :_resolve-binding-list-item-versions-raw}}
+
+  {:name :_resolve-binding-list-item-versions-raw
+   :parent :pg-query
+   :args {:hsql :_resolve-binding-list-item-versions-hsql}}
+
+  {:name :_resolve-binding-list-item-versions-hsql
+   :parent :assoc
+   :args {:map {:value {:select [:*] :from :binding-list-item-version}}
+          :key {:value :where}
+          :value :_version-rows-branch-where}}
+
+  {:name :_resolve-binding-list-item-versions-decode
+   :parent :decode-row
+   :return-type :binding-list-item-version-row-shape
+   :args {:row {:as :item} :entity-type {:value "binding-list-item-version"}}}]}

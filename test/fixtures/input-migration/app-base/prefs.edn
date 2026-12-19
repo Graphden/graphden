@@ -1,0 +1,203 @@
+;; Per-user editor preferences — `:ui-pref` rows keyed (owner, key). The
+;; owner is the tenancy seam's `current-user-id` (an account under the
+;; addon, `anonymous` on a single-user deployment), stamped and filtered
+;; by the two base-fns; the key vocabulary, the size cap and every
+;; envelope are graph. Today's keys: `theme` (the active editor theme —
+;; its token payload + where it came from) and `keymap` (the active
+;; keyboard layout). docs/MARKETPLACE.md § Preferences.
+;;
+;; Lives in app-base (not app) so BOTH the editor (app) and the
+;; marketplace (registry) reach it without an app dependency — "apply
+;; this theme" is a marketplace act that writes a preference.
+
+{:namespace "app.prefs"
+ :description "Per-user editor preferences (`:ui-pref`): the owner-stamped read/write primitives, the key vocabulary, and the GET/PUT /api/prefs routes."
+ :fns
+ [{:name :current-user-id
+   :description "The current request's user id as text — the accounts principal's `:user-id`, or `anonymous` on a deployment without per-user identity (`tenancy.context/current-user-id`). The owner key of preferences and the author key of reviews — stamped server-side, never taken from the caller."
+   :args {}
+   :return-type :text}
+
+  {:name :_ui-pref-row-shape :type {:key :text :value :any}}
+  {:name :_ui-pref-rows
+   :description "One current-owner preference read. The owner comes from the tenancy seam, never caller input."
+   :args {} :return-type [:list :_ui-pref-row-shape] :effects #{:db}}
+  {:name :_ui-pref-key :parent :get :lambda-params [:row]
+   :args {:coll {:as :row :type :_ui-pref-row-shape} :key {:value :key} :default nil}}
+  {:name :_ui-pref-value :parent :get :lambda-params [:row]
+   :args {:coll {:as :row :type :_ui-pref-row-shape} :key {:value :value} :default nil}}
+  {:name :ui-prefs-read
+   :description "Current user's preferences as a string-keyed map, empty when none. Duplicate keys keep the last stored row."
+   :parent :zipmap
+   :args {:keys {:parent :map :args {:func :_ui-pref-key :coll :_ui-pref-rows}}
+          :vals {:parent :map :args {:func :_ui-pref-value :coll :_ui-pref-rows}}}
+   :return-type [:map :text :any]}
+
+  {:name :ui-pref-write!
+   :description "Upsert the CURRENT user's preference `:pref-key` → `:pref-value` (any JSON document). Owner-stamped server-side; returns the stored value."
+   :args {:pref-key {:type :text :description "Preference key — one of `:pref-keys`."}
+          :pref-value {:type :jsonb :description "The document to store (a theme / keymap selection)."}}
+   :return-type :jsonb
+   :effects #{:db :time}}
+
+  {:name :ui-pref-store-status
+   :description "Store the CURRENT owner's preference with optional expected-state; returns saved, stale, invalid, or unsupported without exposing the current document."
+   :args {:pref-key {:type :text} :pref-value {:type :jsonb}
+          :conditional? {:type :bool} :expected {:type :jsonb}}
+   :return-type :text
+   :effects #{:db :time}}
+
+  {:name :ui-pref-compare-write!
+   :description "Atomically compare row presence/value and write the current owner's preference; status is saved, stale, invalid, or unsupported."
+   :args {:pref-key {:type :text} :pref-value {:type :jsonb}
+          :expected {:type :jsonb}}
+   :return-type :text
+   :effects #{:db :time}}
+
+  {:name :pref-keys
+   :description "The preference keys the editor knows — the vocabulary PUT /api/prefs/:key accepts. `theme` = the active editor theme, `keymap` = the active keyboard layout, `components` = personal menu/picker graph identities."
+   :parent :const
+   :args {:value ["theme" "keymap" "components"]}}
+
+  {:name :pref-key-known?
+   :description "Is `:pref-key` one of `:pref-keys`? (`|`-delimited membership test — a pure string check, no HOF closure.)"
+   :parent :str-contains?
+   :args {:string {:parent :str-join
+                   :args {:coll [{:value "|"}
+                                 {:parent :str-join :args {:coll :pref-keys :separator {:value "|"}}}
+                                 {:value "|"}]
+                          :separator {:value ""}}}
+          :substring {:parent :str-join
+                      :args {:coll [{:value "|"} {:as :pref-key :type :text} {:value "|"}]
+                             :separator {:value ""}}}}}
+
+  ;; --- GET /api/prefs — the current user's map ------------------------
+  {:name :_prefs-get-handler
+   :lambda-params []
+   :description "Ring handler for GET /api/prefs — the current user's `{key value}` preferences as JSON."
+   :parent :ring-response
+   :args {:status 200
+          :body {:parent :to-json-string :args {:data :ui-prefs-read}}
+          :headers {:parent :zipmap
+                    :args {:keys ["Content-Type" "Cache-Control" "X-Graphden-Preference-Owner"]
+                           :vals ["application/json; charset=utf-8" "no-store" :current-user-id]}}}}
+
+  {:name :api-prefs-get
+   :description "GET /api/prefs — the current user's editor preferences (`{\"theme\" …, \"keymap\" …}`). Auth-required; per-principal."
+   :parent :get-auth-required
+   :args {:path "/prefs" :handler :_prefs-get-handler}}
+
+  ;; --- PUT /api/prefs/:key — body `{value: …}` ------------------------
+  {:name :_pref-put-key
+   :description "`:key` path-param of PUT /api/prefs/:key."
+   :parent :to-str
+   :args {:value {:parent :get-in
+                  :args {:map {:as :request} :path [{:value :path-params} {:value :key}] :default nil}}}}
+
+  {:name :_pref-put-value
+   :parent :get :args {:coll :parse-json-body :key {:value :value} :default nil}}
+
+  {:name :_pref-put-owner
+   :parent :get :args {:coll :parse-json-body :key {:value :owner} :default nil}}
+  {:name :_pref-put-wrong-owner?
+   :parent :if
+   :args {:test {:parent :equal? :args {:a :_pref-put-owner :b nil}}
+          :then false
+          :else {:parent :not
+                 :args {:value {:parent :equal?
+                                :args {:a :_pref-put-owner :b :current-user-id}}}}}}
+
+  ;; A preference is a small selection document (a theme's tokens, a
+  ;; keymap's overrides) — cap it so the row can't become a blob store.
+  {:name :_pref-put-too-large?
+   :parent :gt
+   :args {:nums [{:parent :byte-len :args {:string {:parent :to-json-string :args {:data :_pref-put-value}}}}
+                 {:value 65536}]}}
+
+  {:name :_pref-put-unknown?
+   :parent :not :args {:value :_pref-put-known?}}
+
+  {:name :_pref-put-known?
+   :parent :pref-key-known?
+   :args {:pref-key :_pref-put-key}}
+
+  {:name :_pref-put-err
+   :description "`{:ok :reason :key :http-status}` over `:vals` — the PUT's rejection shape."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :reason} {:value :key} {:value :http-status}]}}
+
+  {:name :_pref-put-err-key
+   :parent :_pref-put-err
+   :args {:vals [{:value false} {:value "unknown-key"} :_pref-put-key {:value 400}]}}
+
+  {:name :_pref-put-err-size
+   :parent :_pref-put-err
+   :args {:vals [{:value false} {:value "too-large"} :_pref-put-key {:value 413}]}}
+
+  {:name :_pref-put-err-owner
+   :parent :_pref-put-err
+   :args {:vals [{:value false} {:value "wrong-user"} :_pref-put-key {:value 403}]}}
+
+  {:name :_pref-put-success
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :key} {:value :value}]}}
+
+  {:name :_pref-put-conditional?
+   :parent :json-object-has-key? :args {:coll :parse-json-body :key {:value :expected}}}
+
+  {:name :_pref-put-expected
+   :parent :get :args {:coll :parse-json-body :key {:value :expected} :default nil}}
+
+  {:name :_pref-put-expected-too-large?
+   :parent :gt
+   :args {:nums [{:parent :byte-len
+                  :args {:string {:parent :to-json-string
+                                  :args {:data {:parent :get :args {:coll :_pref-put-expected :key {:value :value} :default nil}}}}}}
+                 {:value 65536}]}}
+
+  {:name :_pref-put-err-stale
+   :parent :_pref-put-err
+   :args {:vals [{:value false} {:value "stale-preference"} :_pref-put-key {:value 409}]}}
+
+  {:name :_pref-put-conditional-ok
+   :parent :_pref-put-success
+   :args {:vals [{:value true} :_pref-put-key :_pref-put-value]}}
+
+  {:name :_pref-put-write-status
+   :parent :ui-pref-store-status
+   :args {:pref-key :_pref-put-key :pref-value :_pref-put-value
+          :conditional? :_pref-put-conditional? :expected :_pref-put-expected}}
+
+  {:name :_pref-put-err-expected
+   :parent :_pref-put-err
+   :args {:vals [{:value false} {:value "invalid-expected"} :_pref-put-key {:value 400}]}}
+
+  {:name :_pref-put-err-conditional-storage
+   :parent :_pref-put-err
+   :args {:vals [{:value false} {:value "conditional-unsupported"} :_pref-put-key {:value 422}]}}
+
+  {:name :_pref-put-conditional-result
+   :parent :cond
+   :args {:clauses [:_pref-put-expected-too-large? :_pref-put-err-size
+                    {:parent :equal? :args {:a :_pref-put-write-status :b "saved"}} :_pref-put-conditional-ok
+                    {:parent :equal? :args {:a :_pref-put-write-status :b "invalid"}} :_pref-put-err-expected
+                    {:parent :equal? :args {:a :_pref-put-write-status :b "unsupported"}} :_pref-put-err-conditional-storage
+                    {:value true} :_pref-put-err-stale]}}
+
+  {:name :_pref-put-result
+   :parent :cond
+   :args {:clauses [:_pref-put-wrong-owner? :_pref-put-err-owner
+                    :_pref-put-unknown? :_pref-put-err-key
+                    :_pref-put-too-large? :_pref-put-err-size
+                    {:value true} :_pref-put-conditional-result]}}
+
+  {:name :_pref-put-handler
+   :lambda-params [:request]
+   :description "Ring handler for PUT /api/prefs/:key — body `{value: …}`; `{ok true key value}`, 400 `unknown-key`, 413 `too-large`."
+   :parent :json-envelope-response
+   :args {:envelope :_pref-put-result}}
+
+  {:name :api-prefs-put
+   :description "PUT /api/prefs/:key — store the current user's preference `key` (`theme` / `keymap`) from body `{value: …}`. Auth-required; per-principal."
+   :parent :put
+   :args {:path "/prefs/:key" :handler :_pref-put-handler}}]}

@@ -1,0 +1,4034 @@
+{:namespace "app.execution"
+ :description "Fn-execution endpoints: POST /api/execute (submit a run), GET /api/execute/:id (poll status), POST /api/execute/:id/cancel (soft cancel). The parse/validate/apply stages delegate to graphden.crud.fn-execution; the apply stage submits the user's fn-graph to a future and either returns the inline result (when it finishes within `:timeout-ms`) or persists a :fn-execution row + returns `{:status :pending :execution-id}` for the client to poll."
+ :fns
+ [;; ---------------------------------------------------------------------
+  ;; Output shapes
+  ;; ---------------------------------------------------------------------
+
+  {:name :_execute-parsed-shape
+   :description "Output of `:_execute-parsed` — the request body normalised to `{:fn-id :fn-name :args :timeout-ms :persist? :trace? :capture-values?}`. `:fn-id`/`:fn-name` are NULLABLE honestly (same convention as `:_value-form-parsed-shape`): the parser returns nil for a missing anchor, and it is the VALIDATION stage (`:_execute-no-fn-err` / fn-not-found) — not this shape — that enforces the at-least-one-anchor contract. Consumers (`:resolve-fn`, the guards) all nil-guard."
+   :type {:fn-id           :nullable-uuid
+          :fn-name         :nullable-text
+          :args            :jsonb
+          :timeout-ms      :int
+          :persist?        :bool
+          :trace?          :bool
+          :capture-values? :bool}}
+
+  {:name :_execute-rejection-shape
+   :description "Output of `:_execute-validation` — `{:ok false :status :rejected :http-status :error :error-data}` rejection or nil. `:error-data` stays an open keyword map: each guard adds its own detail keys."
+   :type {:ok :bool :status :keyword :http-status :int :error :text :error-data :keyword-map}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Base-fns — stage shims
+  ;; ---------------------------------------------------------------------
+
+  ;; --- Stage 1 ---
+  ;; Graph composition over per-field atoms:
+  ;;   parse body → 5 field lookups → 5 per-field transforms → :zipmap
+  ;;
+  ;; Admins extending the request shape (`:branch-ref`, `:cron-spec`,
+  ;; …) edit `:_execute-parsed`'s `:keys`/`:vals` lists instead of a
+  ;; Clojure helper.
+
+  {:name :_execute-body
+   :description "POST /api/execute request body parsed as JSON."
+   :parent :parse-json-body}
+
+  {:name :_execute-body-fn-id
+   :parent :get :args {:coll :_execute-body :key {:value :fn-id} :default nil}}
+
+  {:name :_execute-body-fn-name
+   :parent :get :args {:coll :_execute-body :key {:value :fn-name} :default nil}}
+
+  {:name :_execute-body-args
+   :parent :get :args {:coll :_execute-body :key {:value :args} :default nil}}
+
+  {:name :_execute-body-timeout-ms
+   :parent :get :args {:coll :_execute-body :key {:value :timeout-ms} :default nil}}
+
+  {:name :_execute-body-persist
+   :parent :get :args {:coll :_execute-body :key {:value :persist?} :default nil}}
+
+  {:name :_execute-body-trace
+   :parent :get :args {:coll :_execute-body :key {:value :trace?} :default nil}}
+
+  {:name :_execute-body-capture-values
+   :parent :get :args {:coll :_execute-body :key {:value :capture-values?} :default nil}}
+
+  ;; Field-level transforms.
+
+  {:name :_execute-fn-id
+   :description "`:fn-id` parsed UUID; nil for blank / non-string / malformed input. Mirrors `parse-uuid-or-clear`'s defensive collapse — every failure path returns nil so downstream guards can produce a clean error response."
+   :parent :parse-uuid
+   :args {:string :_execute-body-fn-id}}
+
+  {:name :_execute-fn-name
+   :description "`:fn-name` coerced to string when present, nil when absent. Nil-safe `(some-> body :fn-name str)` pattern."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_execute-body-fn-name}}
+          :then {:parent :to-str :args {:value :_execute-body-fn-name}}
+          :else nil}}
+
+  {:name :_execute-args
+   :description "`:args` map, defaulting to `{}` when absent."
+   :parent :coalesce
+   :args {:value :_execute-body-args :default {}}}
+
+  {:name :_execute-timeout-ms
+   :description "`:timeout-ms`, defaulting to 10000ms when the request didn't override. Matches `default-timeout-ms` in `graphden.crud.fn-execution`."
+   :parent :coalesce
+   :args {:value :_execute-body-timeout-ms :default 10000}}
+
+  {:name :_execute-persist
+   :description "`:persist?` — `true?` semantics. Any truthy-but-not-true value (string, number) → false. The strict equality guards against client-side libraries sending `\"true\"` or `1`."
+   :parent :equal?
+   :args {:a :_execute-body-persist :b {:value true}}}
+
+  {:name :_execute-trace
+   :description "`:trace?` — Debug-P1 execution-path capture opt-in, same strict `true?` semantics as `:_execute-persist`. When true, the apply stage binds a path-trace atom around the run scoped to THIS execution's own traversal (the `trace-all` sentinel — running a fn with trace on IS the explicit subtree selection of PHILOSOPHY § Debugging constraint 1); the runtime traced set (`set-traced-fn-ids!`) gates programmatic captures and the Debug-P3 ambient sampling (`set-trace-sampling!`)."
+   :parent :equal?
+   :args {:a :_execute-body-trace :b {:value true}}}
+
+  {:name :_execute-capture-values
+   :description "`:capture-values?` — Debug-P3 full intermediate-VALUE capture opt-in (strict `true?` like `:_execute-persist`). Implies `trace?`; the editor sets it only after an EXPLICIT confirm dialog with an estimated cost (PHILOSOPHY § Debugging constraint 3). Captured values ride the trace entries under 4 KB-per-entry / 16 MB-total budgets; secret-touching fns stay `{:hidden :secret}` — their values are never read into the buffer (constraint 4)."
+   :parent :equal?
+   :args {:a :_execute-body-capture-values :b {:value true}}}
+
+  {:name :execute-parsed-record
+   :description "The execute pipeline's parsed shape — `{:fn-id :fn-name :args :timeout-ms :persist? :trace? :capture-values?}` over `:vals`; the HTTP body parse, the editor's previews and the MCP tool inherit it."
+   :parent :zipmap
+   :args {:keys [{:value :fn-id} {:value :fn-name} {:value :args} {:value :timeout-ms} {:value :persist?} {:value :trace?} {:value :capture-values?}]}}
+
+  {:name :_execute-parsed
+   :description "Stage 1 — JSON body → `{:fn-id :fn-name :args :timeout-ms :persist? :trace? :capture-values?}`. Per-field graph composition over `:parse-json-body` + `:get` + (`:parse-uuid` / `:coalesce` / nil-safe `:to-str` / `:equal? true`) — admin-extensible without touching Clojure."
+   :parent :execute-parsed-record
+   :args {:vals [:_execute-fn-id
+                 :_execute-fn-name
+                 :_execute-args
+                 :_execute-timeout-ms
+                 :_execute-persist
+                 :_execute-trace
+                 :_execute-capture-values]}}
+
+  ;; --- C23: stage 2 of execute as a graph `:cond`. Each guard is
+  ;; its own `:_execute-*-err` rejection-builder, with a thin
+  ;; `:_execute-*-rej?` predicate built as `:parent :some?` over
+  ;; the same err. `:cond` is lazy + shares `parsed`, so each
+  ;; guard's underlying `parsed` lookup runs at most once per call
+  ;; even though predicate + clause-result both read it (call-cache
+  ;; dedupes the per-guard call). ---
+  ;; --- :_execute-no-fn-err — an `:if` over `:and :nil? :nil?`
+  ;; returning a `:const` rejection or nil. The rejection body is
+  ;; admin-tunable via the `:const`'s `:value`.
+  {:name :_execute-no-fn?
+   :description "True iff parsed request has neither `:fn-id` nor `:fn-name`."
+   :parent :and
+   :args {:values [{:parent :nil?
+                    :args {:value {:parent :get
+                                   :args {:coll {:as :parsed}
+                                          :key {:value :fn-id}
+                                          :default nil}}}}
+                   {:parent :nil?
+                    :args {:value {:parent :get
+                                   :args {:coll {:as :parsed}
+                                          :key {:value :fn-name}
+                                          :default nil}}}}]}}
+
+  {:name :_execute-no-fn-rej
+   :description "Static rejection envelope for the `:no-fn` guard."
+   :parent :const
+   :args {:value {:ok false
+                  :status :rejected
+                  :http-status 400
+                  :error "Request must carry :fn-id or :fn-name"
+                  :error-data {:reason :no-fn}}}}
+
+  {:name :_execute-no-fn-err
+   :description "Static rejection — request carried neither `:fn-id` nor `:fn-name`. Returns the rejection map when the guard fires, else nil. `:if` is lazy, so the rejection literal is only realised when actually needed."
+   :parent :if
+   :args {:test :_execute-no-fn?
+          :then :_execute-no-fn-rej
+          :else nil}}
+
+  ;; --- :resolve-fn — atomic primitive. Resolves `{:fn-id ? :fn-name ?}`
+  ;; to the full `:fn` row in one storage round-trip; nil when neither
+  ;; identifier matches. Wraps `lookup/resolve-fn` (which itself absorbs
+  ;; the storage's text-vs-keyword codec ambiguity for `fn.name`).
+  ;; Reusable across the validation guards: fn-not-found / running-as-
+  ;; svc / unknown-arg all share the same fn-row, so result-cache
+  ;; dedupes the DB hit within a single /api/execute call.
+  {:name :resolve-fn
+   :description "Resolve `parsed.{:fn-id, :fn-name}` to a full `:fn` row; nil when neither identifier resolves."
+   :args {:parsed {:type :_execute-parsed-shape}}
+   :return-type :nullable-keyword-map
+   :effects #{:db}}
+
+  ;; --- :_execute-fn-not-found-err — graph-composed: resolve-fn +
+  ;; has-anchor? (request carried fn-id or fn-name) + nil-id? +
+  ;; dynamic `:str` message. Lazy `:if` envelope.
+  {:name :_execute-fn-row
+   :description "Full :fn row for the parsed request, or nil when neither :fn-id nor :fn-name resolves."
+   :parent :resolve-fn
+   :return-type :nullable-fn-row-shape
+   :args {:parsed {:as :parsed}}}
+
+  {:name :_execute-fn-row-id
+   :parent :get
+   :args {:coll :_execute-fn-row :key {:value :id} :default nil}}
+
+  {:name :_execute-parsed-fn-id
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}
+
+  {:name :_execute-parsed-fn-name
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :fn-name} :default nil}}
+
+  {:name :_execute-has-anchor?
+   :description "Request carried `:fn-id` OR `:fn-name`. Distinguishes the no-anchor case (caught by `:_execute-no-fn?`) from the unresolvable-anchor case (caught here)."
+   :parent :or
+   :args {:values [{:parent :some? :args {:value :_execute-parsed-fn-id}}
+                   {:parent :some? :args {:value :_execute-parsed-fn-name}}]}}
+
+  {:name :_execute-fn-not-found?
+   :description "True iff request carried an anchor BUT it didn't resolve."
+   :parent :and
+   :args {:values [:_execute-has-anchor?
+                   {:parent :nil? :args {:value :_execute-fn-row-id}}]}}
+
+  {:name :_execute-fn-not-found-anchor
+   :description "The anchor cited in the error message — fn-name when supplied, else stringified fn-id. `:coalesce` requires `:value` and `:default` to share a type-var binding, so the UUID fn-id is `:to-str`'d before being passed — the consumer (`:str :parts`) just concatenates regardless."
+   :parent :coalesce
+   :args {:value :_execute-parsed-fn-name
+          :default {:parent :to-str :args {:value :_execute-parsed-fn-id}}}}
+
+  {:name :_execute-fn-not-found-msg
+   :parent :str
+   :args {:parts [{:value "Function not found: "}
+                  :_execute-fn-not-found-anchor]}}
+
+  {:name :_execute-rejection
+   :description "Shared rejection-envelope shape for the /api/execute* guards. Binds the fixed key vector `[:ok :status :http-status :error :error-data]` for `:zipmap`; each guard's `*-rej` fn-def supplies only `:vals` — the `[false :rejected <http-status> <error> <error-data>]` row. DRY parent (PACKAGES.md §1) lifting the key vector out of the six per-guard envelopes."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :status} {:value :http-status :literal? true} {:value :error} {:value :error-data}]}}
+
+  {:name :_execute-fn-not-found-rej
+   :description "Rejection envelope for the fn-not-found guard. Dynamic — `:error` cites the unresolved anchor."
+   :parent :_execute-rejection
+   :args {:vals [{:value false}
+                 {:value :rejected}
+                 {:value 404}
+                 :_execute-fn-not-found-msg
+                 {:value {:reason :fn-not-found}}]}}
+
+  {:name :_execute-fn-not-found-err
+   :description "Dynamic rejection — `:fn-id` / `:fn-name` was supplied but doesn't resolve to a real `:fn` row. Returns the rejection map when the guard fires, else nil. `:resolve-fn` runs once per request thanks to result-cache; downstream guards (`running-as-svc`, `unknown-arg`) share the same `:_execute-fn-row`."
+   :parent :if
+   :args {:test :_execute-fn-not-found?
+          :then :_execute-fn-not-found-rej
+          :else nil}}
+
+  ;; --- :_execute-timeout-bad-err — graph-composed: parsed-timeout
+  ;; lookup + range predicate (`:or :lt :gt`) + `:if` over a `:zipmap`
+  ;; envelope. The `:error-data` map cites the bad timeout value.
+  {:name :_execute-parsed-timeout
+   :description "`:timeout-ms` field of `:_execute-parsed`."
+   :parent :get
+   :args {:coll {:as :parsed}
+          :key {:value :timeout-ms}
+          :default nil}}
+
+  {:name :_execute-timeout-bad?
+   :description "True iff parsed `:timeout-ms` is < 1 or > 60000 (max-timeout-ms in `graphden.crud.fn-execution`)."
+   :parent :or
+   :args {:values [{:parent :lt :args {:nums [:_execute-parsed-timeout {:value 1}]}}
+                   {:parent :gt :args {:nums [:_execute-parsed-timeout {:value 60000}]}}]}}
+
+  {:name :_execute-timeout-bad-rej-data
+   :description "`:error-data` block for the timeout-out-of-range rejection — `{:reason :timeout-out-of-range :timeout-ms <bad-value>}`."
+   :parent :zipmap
+   :args {:keys [{:value :reason} {:value :timeout-ms}]
+          :vals [{:value :timeout-out-of-range}
+                 :_execute-parsed-timeout]}}
+
+  {:name :_execute-timeout-bad-rej
+   :description "Rejection envelope for the timeout-out-of-range guard. Dynamic — `:error-data` cites the bad value."
+   :parent :_execute-rejection
+   :args {:vals [{:value false}
+                 {:value :rejected}
+                 {:value 400}
+                 {:value ":timeout-ms must be in [1, 60000]"}
+                 :_execute-timeout-bad-rej-data]}}
+
+  {:name :_execute-timeout-bad-err
+   :description "Dynamic rejection — `:timeout-ms` outside `[1, max-timeout-ms]`. Returns the rejection map when out of range, else nil. `:if` is lazy, so the dynamic envelope is built only when the guard fires."
+   :parent :if
+   :args {:test :_execute-timeout-bad?
+          :then :_execute-timeout-bad-rej
+          :else nil}}
+
+  ;; --- :_execute-args-too-large-err — pure graph composition:
+  ;; `:to-json-string` + `:byte-len` cover the size calc, `:gt` + `:if` +
+  ;; `:zipmap` cover the rest. `max-args-bytes` lives in
+  ;; `graphden.crud.fn-execution.persist` (256 KB = 262144); change
+  ;; both sides if you tighten / loosen the limit.
+  {:name :_execute-args-bytes
+   :description "Serialised byte-size of `:args` — `(byte-len (to-json-string args))`. UTF-8 byte length (matches Postgres jsonb storage + the `max-args-bytes` byte budget); `:str-len`/`:count` would UNDER-count non-ASCII args. Pure graph composition."
+   :parent :byte-len
+   :args {:string {:parent :to-json-string
+                   :args {:data {:parent :get
+                                 :args {:coll {:as :parsed}
+                                        :key {:value :args}
+                                        :default nil}}}}}}
+
+  {:name :_execute-args-too-large?
+   :description "True iff serialised `:args` exceeds the 256 KB limit."
+   :parent :gt
+   :args {:nums [:_execute-args-bytes {:value 262144}]}}
+
+  {:name :_execute-args-too-large-rej-data
+   :description "`:error-data` block for the args-too-large rejection — `{:reason :args-too-large :bytes <n>}`."
+   :parent :zipmap
+   :args {:keys [{:value :reason} {:value :bytes}]
+          :vals [{:value :args-too-large}
+                 :_execute-args-bytes]}}
+
+  {:name :_execute-args-too-large-rej
+   :description "Rejection envelope for the args-too-large guard."
+   :parent :_execute-rejection
+   :args {:vals [{:value false}
+                 {:value :rejected}
+                 {:value 413}
+                 {:value ":args size exceeds 262144 bytes"}
+                 :_execute-args-too-large-rej-data]}}
+
+  {:name :_execute-args-too-large-err
+   :description "Dynamic rejection — serialised `:args` payload exceeds 256 KB (`max-args-bytes` in `fn-execution.persist`). Returns the rejection map when the guard fires, else nil."
+   :parent :if
+   :args {:test :_execute-args-too-large?
+          :then :_execute-args-too-large-rej
+          :else nil}}
+
+  ;; --- :_execute-running-as-svc-err — graph composition: reuses
+  ;; `:_execute-fn-row-id` from `:_execute-fn-not-found-err`, builds the
+  ;; query :where via `:zipmap`, takes :first, gates the rejection on
+  ;; both fn-id-present AND conflict-present. Reads `:service` directly
+  ;; via `:pg-query` + per-row `:decode-row`. `:service` is
+  ;; non-versioned, so the version-resolution bypass is correct. The
+  ;; where filter combines `:fn-id` + `:enabled?` in an `[:and …]`
+  ;; HoneySQL clause; the `fn-id` is per-request so the where vector is
+  ;; built via `:vec`.
+  {:name :_execute-svc-conflicts
+   :description "Enabled `:service` rows whose `:fn-id` matches the resolved fn."
+   :parent :map
+   :args {:func :_execute-svc-conflicts-decode-row
+          :coll :_execute-svc-conflicts-raw}}
+
+  {:name :_execute-svc-conflicts-raw
+   :parent :storage-query-call
+   :args {:arg :_execute-svc-conflicts-hsql}}
+
+  {:name :_execute-svc-conflicts-hsql
+   :parent :assoc
+   :args {:map {:value {:select [:*] :from :service}}
+          :key {:value :where}
+          :value :_execute-svc-conflicts-hsql-where}}
+
+  {:name :_execute-svc-conflicts-hsql-where
+   :parent :vec
+   :args {:coll [{:value :and}
+                 :_execute-svc-conflicts-hsql-fn-id-eq
+                 {:value [:= :enabled? true]}]}}
+
+  {:name :_execute-svc-conflicts-hsql-fn-id-eq
+   :parent :vec
+   :args {:coll [{:value :=} {:value :fn-id} :_execute-fn-row-id]}}
+
+  {:name :_execute-svc-conflicts-decode-row
+   :parent :decode-row
+   :return-type :service-row-shape
+   :args {:row {:as :item} :entity-type {:value "service"}}}
+
+  {:name :_execute-conflict-svc
+   :description "First conflicting service row (nil when none)."
+   :parent :first
+   :args {:coll :_execute-svc-conflicts}}
+
+  {:name :_execute-running-as-svc?
+   :description "Guard — request resolved to a fn-id AND that fn-id has an enabled service. Lazy `:and` short-circuits when fn-id is nil (caught by `:_execute-no-fn?` / `:_execute-fn-not-found?` earlier in the cond)."
+   :parent :and
+   :args {:values [{:parent :some? :args {:value :_execute-fn-row-id}}
+                   {:parent :some? :args {:value :_execute-conflict-svc}}]}}
+
+  {:name :_execute-running-as-svc-rej-data
+   :description "`:error-data` block — cites the conflicting service's id."
+   :parent :zipmap
+   :args {:keys [{:value :reason} {:value :source} {:value :service-id}]
+          :vals [{:value :already-running-as-service}
+                 {:value :service}
+                 {:parent :get :args {:coll :_execute-conflict-svc :key {:value :id} :default nil}}]}}
+
+  {:name :_execute-running-as-svc-rej
+   :description "Rejection envelope for the already-running-as-service guard."
+   :parent :_execute-rejection
+   :args {:vals [{:value false}
+                 {:value :rejected}
+                 {:value 409}
+                 {:value "Function is already running as a managed service. Disable the service in /api/entities/service or restart it via /api/services/reconcile."}
+                 :_execute-running-as-svc-rej-data]}}
+
+  {:name :_execute-running-as-svc-err
+   :description "Dynamic rejection — fn is already alive as a managed `:service` row (the reconciler owns it). Returns the rejection map when both fn-id resolves AND an enabled service references it, else nil."
+   :parent :if
+   :args {:test :_execute-running-as-svc?
+          :then :_execute-running-as-svc-rej
+          :else nil}}
+
+  ;; `:free-arg-slot-map` is declared in `web/crud/fns.edn` so both
+  ;; CRUD-write-time guards and this execute-validation guard can
+  ;; reference it. Pulled transitively via the `app → web` package edge.
+
+  ;; --- :_execute-unknown-arg-err — graph composition: resolve fn-row
+  ;; → look up its free-arg slot map → set-diff against supplied arg
+  ;; names → if any leftover, build rejection citing both unknown +
+  ;; known. The `lookup/free-arg-slot-map` BFS stays inside the
+  ;; `:free-arg-slot-map` primitive (§3.3 inside the atomic boundary).
+  {:name :_execute-free-args
+   :description "`{arg-name → slot-id}` of the resolved fn's free args. `{}` when fn-row didn't resolve."
+   :parent :free-arg-slot-map
+   :args {:fn-id :_execute-fn-row-id}}
+
+  {:name :_execute-free-arg-keys
+   :description "Vector of free-arg keyword names — the set of acceptable arg keys."
+   :parent :keys
+   :args {:map :_execute-free-args}}
+
+  ;; Per-iteration predicate — `:item` is a key from `:args parsed`;
+  ;; `:_execute-free-arg-keys` is captured from outer scope.
+  {:name :_execute-arg-is-unknown?
+   :description "True iff the per-iteration arg-key is NOT among the fn's free-arg names. Uses `:position-in` + `:nil?` for membership; converting `:_execute-free-arg-keys` to a set would be cheaper for large fn-defs but typical free-arg counts (1–10) make the linear scan a non-issue."
+   :parent :nil?
+   :args {:value {:parent :position-in
+                  :args {:coll :_execute-free-arg-keys
+                         :value {:as :item}}}}}
+
+  {:name :_execute-unknown-args
+   :description "Subset of `:args` keys not in the fn's free-arg names."
+   :parent :filter
+   :args {:pred :_execute-arg-is-unknown?
+          :coll :_execute-args-keys}}
+
+  {:name :_execute-unknown-arg?
+   :description "Guard fires when fn-id resolved AND at least one supplied arg-key is not a known free-arg. Lazy `:and` short-circuits when fn-id is nil."
+   :parent :and
+   :args {:values [{:parent :some? :args {:value :_execute-fn-row-id}}
+                   {:parent :not :args {:value {:parent :empty? :args {:coll :_execute-unknown-args}}}}]}}
+
+  {:name :_execute-unknown-args-vec
+   :description "Vec-coerced version of the filter result for the wire envelope."
+   :parent :vec
+   :args {:coll :_execute-unknown-args}}
+
+  {:name :_execute-unknown-arg-msg
+   :description "`Unknown arg(s): [:foo :bar]` — concatenates the prefix with the unknown vector's `(str)` form."
+   :parent :str
+   :args {:parts [{:value "Unknown arg(s): "}
+                  :_execute-unknown-args-vec]}}
+
+  {:name :_execute-unknown-arg-rej-data
+   :description "`:error-data` block — cites both `:unknown` (the offending args) and `:known` (the full free-arg list) so the editor can render a 'did you mean' picker."
+   :parent :zipmap
+   :args {:keys [{:value :reason} {:value :unknown} {:value :known}]
+          :vals [{:value :unknown-arg}
+                 :_execute-unknown-args-vec
+                 {:parent :vec :args {:coll :_execute-free-arg-keys}}]}}
+
+  {:name :_execute-unknown-arg-rej
+   :description "Rejection envelope for the unknown-arg guard."
+   :parent :_execute-rejection
+   :args {:vals [{:value false}
+                 {:value :rejected}
+                 {:value 400}
+                 :_execute-unknown-arg-msg
+                 :_execute-unknown-arg-rej-data]}}
+
+  {:name :_execute-unknown-arg-err
+   :description "Dynamic rejection — one or more `:args` keys aren't valid free-arg names on the target fn. Returns the rejection map when the guard fires, else nil."
+   :parent :if
+   :args {:test :_execute-unknown-arg?
+          :then :_execute-unknown-arg-rej
+          :else nil}}
+
+  ;; --- :_execute-malformed-ref-err — pure graph composition.
+  ;; Iterates over `:args` keys, filters keys whose value is a
+  ;; `{:ref str}` shape with a bad UUID, maps each kept key to the
+  ;; wire shape.
+  ;;
+  ;; The `:ref-arg?` and `:parse-ref-fn-id` Clojure helpers in
+  ;; `crud.fn-execution.persist` remain because `apply-execute` calls
+  ;; them through a different code path; eventual decomposition of
+  ;; `:_execute-apply` would eliminate the duplication.
+  {:name :_execute-parsed-args
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :args} :default nil}}
+
+  ;; Per-iteration helpers — `{:as :item}` is the current key into
+  ;; `:_execute-parsed-args`, supplied by the HOF.
+  {:name :_execute-arg-value
+   :description "Value at `args[item]`. `:item` is the HOF iteration variable."
+   :parent :get
+   :args {:coll :_execute-parsed-args :key {:as :item} :default nil}}
+
+  {:name :_execute-arg-ref
+   :description "`(get arg-value :ref)` — the raw ref under the `:ref` key (or nil)."
+   :parent :get
+   :args {:coll :_execute-arg-value :key {:value :ref} :default nil}}
+
+  {:name :_execute-arg-is-ref-shape?
+   :description "True iff `args[item]` is a `{:ref ...}` map."
+   :parent :and
+   :args {:values [{:parent :is-a? :args {:value :_execute-arg-value :type {:value :map}}}
+                   {:parent :contains? :args {:coll :_execute-arg-value :key {:value :ref}}}]}}
+
+  {:name :_execute-arg-ref-bad?
+   :description "True iff the ref under `args[item]` doesn't parse as a UUID."
+   :parent :nil?
+   :args {:value {:parent :parse-uuid :args {:string :_execute-arg-ref}}}}
+
+  {:name :_execute-arg-is-malformed-ref?
+   :description "Pure per-key predicate for `:filter` — ref-shape AND ref doesn't parse."
+   :parent :and
+   :args {:values [:_execute-arg-is-ref-shape? :_execute-arg-ref-bad?]}}
+
+  {:name :_execute-args-keys
+   :description "Keys of the parsed `:args` map. `(keys {})` returns nil; `:filter`/`:map` (now eager) treat nil-coll as empty seq per Clojure semantics, so downstream HOFs handle it cleanly without an explicit clamp."
+   :parent :keys
+   :args {:map :_execute-parsed-args}}
+
+  {:name :_execute-malformed-keys
+   :description "Subset of arg-keys whose value is a malformed ref."
+   :parent :filter
+   :args {:pred :_execute-arg-is-malformed-ref?
+          :coll :_execute-args-keys}}
+
+  ;; Per malformed key → `{:arg (name k) :raw-ref (get-in args [k :ref])}`.
+  {:name :_execute-malformed-shape
+   :description "HOF callback over a malformed key — `{:arg (name k) :raw-ref (get args[k] :ref)}`. `:item` is the key; `:_execute-arg-ref` reads the ref via the same `:item` capture."
+   :parent :zipmap
+   :args {:keys [{:value :arg} {:value :raw-ref}]
+          :vals [{:parent :name :args {:value {:as :item}}}
+                 :_execute-arg-ref]}}
+
+  {:name :_execute-malformed
+   :parent :map
+   :args {:func :_execute-malformed-shape
+          :coll :_execute-malformed-keys}}
+
+  {:name :_execute-any-malformed?
+   :description "Guard — at least one arg is a malformed ref."
+   :parent :not
+   :args {:value {:parent :empty? :args {:coll :_execute-malformed}}}}
+
+  ;; Error builder fragments.
+  {:name :_execute-malformed-arg-names
+   :description "List of just the `:arg` names for the error message — `(mapv :arg malformed)`."
+   :parent :map
+   :args {:func :_execute-malformed-name-of
+          :coll :_execute-malformed}}
+
+  {:name :_execute-malformed-name-of
+   :parent :get
+   :args {:coll {:as :item} :key {:value :arg} :default nil}}
+
+  {:name :_execute-malformed-msg
+   :description "`Malformed ref(s) in args: [\"a\" \"b\"]` — concatenates the prefix with the vector's print form."
+   :parent :str
+   :args {:parts [{:value "Malformed ref(s) in args: "}
+                  {:parent :vec :args {:coll :_execute-malformed-arg-names}}]}}
+
+  {:name :_execute-malformed-ref-rej-data
+   :description "`:error-data` block — cites every malformed `{:arg :raw-ref}` entry."
+   :parent :zipmap
+   :args {:keys [{:value :reason} {:value :malformed}]
+          :vals [{:value :malformed-ref}
+                 {:parent :vec :args {:coll :_execute-malformed}}]}}
+
+  {:name :_execute-malformed-ref-rej
+   :description "Rejection envelope for the malformed-ref guard."
+   :parent :_execute-rejection
+   :args {:vals [{:value false}
+                 {:value :rejected}
+                 {:value 400}
+                 :_execute-malformed-msg
+                 :_execute-malformed-ref-rej-data]}}
+
+  {:name :_execute-malformed-ref-err
+   :description "Dynamic rejection — one or more `{:ref str}` args carry an unparseable UUID. Returns the rejection map when any malformed ref exists, else nil. Lazy `:if` — the rejection envelope only builds when the guard fires."
+   :parent :if
+   :args {:test :_execute-any-malformed?
+          :then :_execute-malformed-ref-rej
+          :else nil}}
+
+  {:name :_execute-no-fn-rej?
+   :description "Predicate — `:_execute-no-fn-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-no-fn-err}}
+
+  {:name :_execute-fn-not-found-rej?
+   :description "Predicate — `:_execute-fn-not-found-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-fn-not-found-err}}
+
+  {:name :_execute-timeout-bad-rej?
+   :description "Predicate — `:_execute-timeout-bad-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-timeout-bad-err}}
+
+  {:name :_execute-args-too-large-rej?
+   :description "Predicate — `:_execute-args-too-large-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-args-too-large-err}}
+
+  {:name :_execute-running-as-svc-rej?
+   :description "Predicate — `:_execute-running-as-svc-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-running-as-svc-err}}
+
+  {:name :_execute-unknown-arg-rej?
+   :description "Predicate — `:_execute-unknown-arg-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-unknown-arg-err}}
+
+  {:name :_execute-malformed-ref-rej?
+   :description "Predicate — `:_execute-malformed-ref-err` produced a rejection."
+   :parent :some?
+   :args {:value :_execute-malformed-ref-err}}
+
+  {:name :_execute-validation
+   :description "Stage 2 — guards wired as a flat `:cond` over per-guard rejection-builders. Returns the first matching `{:ok false :status :rejected :error :error-data}` rejection, or `nil` when the request is well-formed (the `{:value true}` clause). `parsed` is bound once at this `:cond` so every guard shares it. Order mirrors the Clojure `validate-execute` composition."
+   :parent :cond
+   :args {:clauses [:_execute-no-fn-rej?            :_execute-no-fn-err
+                    :_execute-fn-not-found-rej?     :_execute-fn-not-found-err
+                    :_execute-timeout-bad-rej?      :_execute-timeout-bad-err
+                    :_execute-args-too-large-rej?   :_execute-args-too-large-err
+                    :_execute-running-as-svc-rej?   :_execute-running-as-svc-err
+                    ;; The structured compiler checks the named residual surface.
+                    ;; A nested JSON object may itself have a field named ref.
+                    {:parent :some? :args {:value {:parent :get :args {:coll :_execute-fn-row
+                                                                       :key {:value :input-type-fn-id}
+                                                                       :default nil}}}} {:value nil}
+                    :_execute-unknown-arg-rej?      :_execute-unknown-arg-err
+                    :_execute-malformed-ref-rej?    :_execute-malformed-ref-err
+                    {:value true}                   {:value nil}]}
+   :return-type [:union :null :_execute-rejection-shape]
+   :return-type-wide? true}
+
+  ;; `:parsed` stays FREE on the guard cond above and is pinned here, one
+  ;; level down, for the HTTP pipeline. The preview (`:_pv-validation`) and
+  ;; the MCP tool (`:_mcp-exec-validation`) feed the same guards their own
+  ;; parsed map by extending the FREE cond — a pin on the cond itself
+  ;; would be final for them (lesson 07: a value a parent sets cannot be
+  ;; re-bound below; they used to rely on closer-fn-wins, the write the
+  ;; API refuses).
+  {:name :_execute-validation-http
+   :description "Stage 2 for POST /api/execute — `:_execute-validation` over the request body's parsed map."
+   :parent :_execute-validation
+   :args {:parsed :_execute-parsed}}
+
+  {:name :_execute-apply
+   :description "Stage 3 — submit future, deref with timeout. Returns inline `{:status :succeeded :result …}` for fast pure fns, or `{:status :pending :execution-id}` when timeout/effects/persist? forced async. Takes the validation stage's already-resolved `:fn-row` — one resolve per request, graph-visible."
+   :args {:parsed {:type :_execute-parsed-shape}
+          :fn-row {:type :nullable-fn-row-shape
+                   :description "The resolved :fn row from `:_execute-fn-row` (validation guaranteed non-nil on this branch)."}}
+   :return-type :keyword-map
+   :effects #{:db}}
+
+  {:name :_execute-apply-bound
+   :description "The apply core wired to the shared resolve — `:_execute-fn-row` is result-cached, so validation and apply see one lookup."
+   :parent :_execute-apply
+   :args {:parsed {:as :parsed} :fn-row :_execute-fn-row}}
+
+  {:name :_execute-rejected?
+   :description "True when `:_execute-validation` produced a rejection."
+   :parent :some?
+   :args {:value {:as :validation}}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Composed: parse → (if rejected then rejection else apply)
+  ;; ---------------------------------------------------------------------
+
+  {:name :execute
+   :description "POST /api/execute pipeline. Parse → validate → on success apply."
+   :parent :if
+   :args {:test :_execute-rejected?
+          :then :_execute-validation-http
+          :else :_execute-apply-bound
+          :validation :_execute-validation-http
+          :parsed :_execute-parsed}}
+
+  {:name :execute-handler
+   :lambda-params [:storage-query :request]
+   :description "Ring handler for POST /api/execute — the envelope's own :http-status drives the response (400 rejected / 404 fn-not-found / 409 running-as-service / 413 args-too-large / 429 over-capacity with Retry-After; accepted and completed runs stay 200 — an EXECUTION failure is a successful poll)."
+   :parent :json-envelope-response
+   :args {:envelope :execute}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /api/execute/:id — read a persisted row
+  ;; ---------------------------------------------------------------------
+
+  ;; --- get-execution + cancel-execution ---
+  ;; Shared parse (`_exec-id-parsed`) + shared 404 builder
+  ;; (`_exec-err-not-found`).
+  {:name :_exec-id-from-path-params
+   :description "Try the reitit-enriched `:path-params {:id …}` field first — the canonical place when the request flows through reitit's enrich-request middleware."
+   :parent :get-in
+   :args {:map {:as :request}
+          :path [{:value :path-params} {:value :id}]
+          :default nil}}
+
+  {:name :_exec-id-from-uri
+   :description "Fallback: parse the id directly from the URL when the handler is invoked with a raw http-kit request (e.g. through `:branch-routing-wrap`) that hasn't gone through reitit's enrich-request — `:path-params` is nil there."
+   :parent :uri-segment-after
+   :args {:marker {:value "execute"}}}
+
+  {:name :_exec-id-raw
+   :description "Raw id string from the URL — `:path-params` when present, else the URI segment after `execute/`."
+   :parent :coalesce
+   :args {:value :_exec-id-from-path-params
+          :default :_exec-id-from-uri}}
+
+  {:name :_exec-id-parsed
+   :description "Parse the `:id` path segment for both `/api/execute/:id` and `/api/execute/:id/cancel` into `{:id <uuid|nil> :id-raw <raw>}`. Raw form preserved for the dynamic 404 message."
+   :parent :zipmap
+   :args {:keys [{:value :id} {:value :id-raw}]
+          :vals [{:parent :parse-uuid :args {:string :_exec-id-raw}}
+                 :_exec-id-raw]}}
+
+  {:name :_exec-err-not-found
+   :description "Dynamic 404 builder — cites the raw id-segment. Shared between get + cancel. `:return-type` pinned so downstream `:cond` unions of error + success retain precise record shapes (otherwise bare `:zipmap` infers `[:map :any [:union :bool :text]]` and the per-member narrowing in `get-return-rule` opaques out)."
+   :parent :zipmap
+   :return-type :error-result-status-shape
+   :args {:keys [:ok {:value :http-status :literal? true} :error]
+          :vals [false
+                 404
+                 {:parent :str
+                  :args {:parts ["Execution not found: "
+                                 {:parent :get
+                                  :args {:coll {:as :parsed}
+                                         :key {:value :id-raw}
+                                         :default nil}}]}}]}}
+
+  ;; Acquisition is viewer-safe before graph reconstruction starts.
+  {:name :_execution-read-batch
+   :type {:row :keyword-map :arg-rows [:list :keyword-map]
+          :arg-item-rows [:list :keyword-map] :child-rows [:list :keyword-map]
+          :fn-id-by-version [:map :uuid :nullable-uuid]
+          :fn-name-by-id [:map :uuid :nullable-text]}}
+  {:name :_execution-read-facts
+   :description "One scoped execution, re-redacted and concealed for the current viewer, plus batched argument and allowlisted child facts. No raw child traces/results cross this boundary."
+   :args {:id {:type :nullable-uuid}}
+   :return-type [:union :null :_execution-read-batch] :effects #{:db}}
+  {:name :_execution-row
+   :parent :get :args {:coll :_execution-read-facts :key {:value :row} :default nil}}
+  {:name :_execution-arg-rows
+   :parent :get :args {:coll :_execution-read-facts :key {:value :arg-rows} :default {:value []}}}
+  {:name :_execution-item-rows
+   :parent :get :args {:coll :_execution-read-facts :key {:value :arg-item-rows} :default {:value []}}}
+  {:name :_execution-child-rows
+   :parent :get :args {:coll :_execution-read-facts :key {:value :child-rows} :default {:value []}}}
+  {:name :_execution-fn-ids
+   :parent :get :args {:coll :_execution-read-facts :key {:value :fn-id-by-version} :default {:value {}}}}
+  {:name :_execution-fn-names
+   :parent :get :args {:coll :_execution-read-facts :key {:value :fn-name-by-id} :default {:value {}}}}
+  {:name :_execution-item-arg-id
+   :parent :get :lambda-params [:item]
+   :args {:coll {:as :item :type :keyword-map} :key {:value :execution-arg-id} :default nil}}
+  {:name :_execution-item-position
+   :parent :get :lambda-params [:item]
+   :args {:coll {:as :item :type :keyword-map} :key {:value :position} :default nil}}
+  {:name :_execution-items-by-arg
+   :parent :group-by
+   :args {:key-fn :_execution-item-arg-id :coll :_execution-item-rows}}
+  {:name :_execution-arg
+   :parent :assoc :lambda-params [:arg-row]
+   :args {:map {:as :arg-row :type :keyword-map} :key {:value :items}
+          :value {:parent :sort-by
+                  :args {:key-fn :_execution-item-position
+                         :coll {:parent :get
+                                :args {:coll {:as :items-by-arg :type [:map :uuid [:list :keyword-map]]}
+                                       :key {:parent :get :args {:coll {:as :arg-row :type :keyword-map}
+                                                                 :key {:value :id} :default nil}}
+                                       :default {:value []}}}}}}}
+  {:name :_execution-args
+   :parent :vec
+   :args {:coll {:parent :map
+                 :args {:func :_execution-arg :coll :_execution-arg-rows
+                        :items-by-arg :_execution-items-by-arg}}}}
+  {:name :_execution-child-start
+   :parent :get :lambda-params [:child]
+   :args {:coll {:as :child :type :keyword-map} :key {:value :started-ms} :default nil}}
+  {:name :_execution-child-fn-id
+   :parent :get
+   :args {:coll {:as :fn-ids :type [:map :uuid :nullable-uuid]}
+          :key {:parent :get :args {:coll {:as :child :type :keyword-map}
+                                    :key {:value :fn-version-id} :default nil}}
+          :default nil}}
+  {:name :_execution-child
+   :parent :zipmap :lambda-params [:child]
+   :args {:keys {:value [:id :fn-id :fn-name :status :started-at :finished-at :error]}
+          :vals [{:parent :get :args {:coll {:as :child :type :keyword-map} :key {:value :id} :default nil}}
+                 :_execution-child-fn-id
+                 {:parent :get :args {:coll {:as :fn-names :type [:map :uuid :nullable-text]}
+                                      :key :_execution-child-fn-id :default nil}}
+                 {:parent :get :args {:coll {:as :child :type :keyword-map} :key {:value :status} :default nil}}
+                 {:parent :get :args {:coll {:as :child :type :keyword-map} :key {:value :started-at} :default nil}}
+                 {:parent :get :args {:coll {:as :child :type :keyword-map} :key {:value :finished-at} :default nil}}
+                 {:parent :get :args {:coll {:as :child :type :keyword-map} :key {:value :error} :default nil}}]}}
+  {:name :_execution-children
+   :parent :vec
+   :args {:coll {:parent :map
+                 :args {:func :_execution-child
+                        :coll {:parent :sort-by :args {:key-fn :_execution-child-start :coll :_execution-child-rows}}
+                        :fn-ids :_execution-fn-ids :fn-names :_execution-fn-names}}}}
+  {:name :get-execution
+   :description "Read the viewer-safe execution and compose its ordered nested args, logical fn identity and child summaries. nil for a missing execution."
+   :parent :if
+   :args {:id {:type :nullable-uuid}
+          :test {:parent :some? :args {:value :_execution-row}}
+          :then {:parent :merge
+                 :args {:maps [:_execution-row
+                               {:parent :zipmap
+                                :args {:keys {:value [:args :fn-id :children]}
+                                       :vals [:_execution-args
+                                              {:parent :get
+                                               :args {:coll :_execution-fn-ids
+                                                      :key {:parent :get :args {:coll :_execution-row :key {:value :fn-version-id} :default nil}}
+                                                      :default nil}}
+                                              :_execution-children]}}]}}
+          :else nil}
+   :return-type :nullable-keyword-map}
+
+  {:name :_recent-failure-facts
+   :args {:days {:type :int} :limit {:type :int}}
+   :return-type [:union :null [:list :keyword-map]] :effects #{:db}}
+  {:name :_recent-failure-display-row
+   :parent :zipmap :lambda-params [:row]
+   :args {:keys {:value [:execution-id :fn-id :fn-name :finished-at :error :error-data]}
+          :vals [{:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :execution-id} :default nil}}
+                 {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :fn-id} :default nil}}
+                 {:parent :coalesce :args {:value {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :fn-name} :default nil}} :default {:parent :to-str :args {:value {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :fn-id} :default nil}}}}}}
+                 {:parent :if :args {:test {:parent :some? :args {:value {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :finished-at} :default nil}}}} :then {:parent :to-str :args {:value {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :finished-at} :default nil}}}} :else nil}}
+                 {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :error} :default nil}}
+                 {:parent :get :args {:coll {:as :row :type :keyword-map} :key {:value :error-data} :default nil}}]}}
+  {:name :_recent-failure-rows
+   :parent :coalesce
+   :args {:value :_recent-failure-facts :default {:value []}}}
+  {:name :_recent-failure-page
+   :parent :take
+   :args {:count {:as :limit :type [:refine :int [:>= 0]]}
+          :coll :_recent-failure-rows}}
+  {:name :recent-failures
+   :description "Current scoped unresolved failures: final row cap, fallback name and timestamp display over safe native facts. Nil pool yields an empty list."
+   :parent :vec
+   :args {:days {:type :int}
+          :limit {:type :int}
+          :coll {:parent :map
+                 :args {:func :_recent-failure-display-row :coll :_recent-failure-page}}}
+   :return-type [:list :keyword-map]}
+
+  {:name :recent-executions
+   :description "The newest `:limit` runs that happened ON the current branch (this branch only — what was verified HERE, not on its ancestors), every status, newest first — `[{:execution-id :fn-id :fn-name :namespace-id :status :started-at :finished-at :traced?} …]`. `:traced?` marks a run that captured its call tree. Backs the review dialog's \"Verified on this branch\" digest. Empty when nothing ran."
+   :args {:limit {:type :int :description "Row cap (1–200)."}}
+   :return-type [:list :keyword-map]
+   :effects #{:db}}
+
+  {:name :_unresolved-failure-rows
+   :description "One bounded, branch-and-org scoped unresolved-failure read with current-version resolution. Returns only safe fn identity/name/namespace facts; no error text/data crosses into graph policy."
+   :args {:days {:type :int :description "Trailing window in days (e.g. 7)."}}
+   :return-type [:union :null [:list :keyword-map]]
+   :effects #{:db}}
+
+  {:name :_failure-fn-id
+   :parent :get
+   :lambda-params [:row]
+   :args {:coll {:as :row :type :keyword-map} :key {:value :fn-id} :default nil}}
+
+  {:name :_failure-groups
+   :parent :group-by
+   :args {:key-fn :_failure-fn-id
+          :coll {:as :rows :type [:list :keyword-map]}}}
+
+  {:name :_failure-cohorts
+   :parent :vals
+   :args {:map :_failure-groups}}
+
+  {:name :_failure-cohort-first
+   :parent :first
+   :args {:coll {:as :cohort :type [:list :keyword-map]}}}
+
+  {:name :_failure-cohort-id
+   :parent :get
+   :args {:coll :_failure-cohort-first :key {:value :fn-id} :default nil}}
+
+  {:name :_failure-cohort-name
+   :parent :coalesce
+   :args {:value {:parent :get
+                  :args {:coll :_failure-cohort-first :key {:value :fn-name} :default nil}}
+          :default {:parent :to-str :args {:value :_failure-cohort-id}}}}
+
+  {:name :_failure-cohort-named
+   :parent :assoc
+   :args {:map :_failure-cohort-first :key {:value :fn-name}
+          :value :_failure-cohort-name}}
+
+  {:name :_failure-cohort-row
+   :parent :assoc
+   :lambda-params [:cohort]
+   :args {:map :_failure-cohort-named :key {:value :count}
+          :value {:parent :count :args {:coll {:as :cohort}}}}}
+
+  {:name :_failure-counted
+   :parent :map
+   :args {:func :_failure-cohort-row :coll :_failure-cohorts}}
+
+  {:name :_failure-count-sort-key
+   :parent :neg
+   :lambda-params [:item]
+   :args {:number {:parent :get
+                   :args {:coll {:as :item} :key {:value :count} :default 0}}}}
+
+  {:name :_failure-counts-sorted
+   :parent :vec
+   :args {:coll {:parent :sort-by
+                 :args {:key-fn :_failure-count-sort-key :coll :_failure-counted}}}}
+
+  {:name :unresolved-failure-counts
+   :description "Per-fn tally of the CURRENT branch view's UNRESOLVED failures over a trailing window — `[{:fn-id :fn-name :namespace-id :count} …]`, most failures first; the same four-part predicate as `:recent-failures`. The editor's failed-runs lens reads it once (GET /api/failures) and derives the chip / namespace / row counts client-side."
+   :parent :if
+   :args {:days {:type :int}
+          :test {:parent :nil?
+                 :args {:value :_unresolved-failure-rows}}
+          :then {:value nil}
+          :else {:parent :_failure-counts-sorted
+                 :args {:rows :_unresolved-failure-rows}}}
+   :return-type [:union :null [:list :keyword-map]]}
+
+  {:name :_api-failures-data
+   :parent :unresolved-failure-counts
+   :args {:days {:value 7}}}
+
+  {:name :api-failures-handler
+   :lambda-params []
+   :description "Ring handler for GET /api/failures — the failed-runs lens's per-fn counts as JSON."
+   :parent :json-handler
+   :args {:data :_api-failures-data}}
+
+  {:name :_api-failures-ack-all-data
+   :description "`{:acknowledged n}` — dismiss every unresolved failure the current branch view lists (7-day window)."
+   :parent :zipmap
+   :args {:keys [{:value :acknowledged}]
+          :vals [{:parent :failure-ack-all :args {:days 7}}]}}
+
+  {:name :api-failures-ack-all-handler
+   :lambda-params []
+   :description "Ring handler for POST /api/failures/ack-all — the failed lens's Dismiss all."
+   :parent :json-handler
+   :args {:data :_api-failures-ack-all-data}}
+
+  ;; --- GET /api/orgs/usage.csv?days=30 — the operator's usage report:
+  ;; every org's runs / failures / summed duration over the trailing
+  ;; window as CSV, for invoices and the founding-orgs register
+  ;; (docs/PLANS.md § The billing seam). Composition over the
+  ;; operator-only `:usage-all-org-stats` (a tenant context gets [] →
+  ;; the header only, never another org's numbers) and the pure
+  ;; `:rows->csv`. `days` defaults to 30; the cap is a report's, not a
+  ;; page's.
+  {:name :_usage-csv-days-param
+   :parent :query-param :args {:param-name {:value "days"}}}
+  {:name :_usage-csv-days
+   :parent :if
+   :args {:test {:parent :nil? :args {:value :_usage-csv-days-param}}
+          :then {:value 30}
+          :else {:parent :parse-int :args {:s :_usage-csv-days-param}}}}
+  {:name :_usage-csv-rows
+   :parent :usage-all-org-stats
+   :args {:days :_usage-csv-days :limit {:value 10000}}}
+  {:name :_usage-csv-text
+   :parent :rows->csv
+   :args {:rows :_usage-csv-rows :columns {:value [:org :runs :failed :duration-ms-sum]}}}
+  {:name :api-usage-csv-handler
+   :lambda-params [:request]
+   :description "Ring handler for GET /api/orgs/usage.csv — per-org usage over `?days=` (default 30) as text/plain CSV."
+   :parent :text-ok-response
+   :args {:body :_usage-csv-text}}
+
+  {:name :failure-ack
+   :description "Dismiss ONE failed execution from the Failed runs panel — sets `:acknowledged-at` on the row (org-guarded; the audit row itself stays for its TTL). Returns true when a row was updated, false for an unknown/foreign/already-acked id."
+   :args {:execution-id {:type :nullable-text :description "The `:execution-id` of the failure row to dismiss (uuid text; nil/malformed → false)."}}
+   :return-type :bool
+   :effects #{:db}}
+
+  {:name :failure-ack-all
+   :description "Dismiss EVERY failure the current branch view lists (same org/window/branch-chain scope as `:recent-failures`; sibling branches' failures untouched). Returns the number of rows acknowledged."
+   :args {:days {:type :int :description "Trailing window in days (e.g. 7)."}}
+   :return-type :int
+   :effects #{:db}}
+
+  {:name :fn-stats-raw
+   :description "Raw usage rollup read for one fn from the pre-aggregated `:usage-stat` table — `{:runs :failed :cancelled :duration-ms-sum}` (zeros when no rows or no pool), counts + durations ONLY (never args/results/errors), scoped to the CURRENT org (tenant → own runs; public → platform). The derived :avg-ms and the display envelope are graph composition (`:usage-fn-stats`)."
+   :args {:fn-id {:type :nullable-uuid :description "The fn whose executions to aggregate. Nil (absent/malformed query param) reads as zeros — the strip renders its empty state instead of 500ing."}
+          :days {:type :int :description "Trailing window in days (e.g. 7)."}}
+   :return-type {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}
+   :effects #{:db}}
+
+  ;; --- :usage-fn-stats — the display rollup as graph composition:
+  ;;     raw read → derived run-weighted average (lazy :if guards the
+  ;;     zero-runs case) → envelope. ---
+  {:name :_ufs-raw
+   :parent :fn-stats-raw}
+  {:name :_ufs-runs
+   :parent :get
+   :args {:coll :_ufs-raw :key {:value :runs} :default {:value 0}}}
+  {:name :_ufs-failed
+   :parent :get
+   :args {:coll :_ufs-raw :key {:value :failed} :default {:value 0}}}
+  {:name :_ufs-cancelled
+   :parent :get
+   :args {:coll :_ufs-raw :key {:value :cancelled} :default {:value 0}}}
+  {:name :_ufs-sum
+   :parent :get
+   :args {:coll :_ufs-raw :key {:value :duration-ms-sum} :default {:value 0}}}
+  {:name :_ufs-has-runs?
+   :parent :gt
+   :args {:nums [:_ufs-runs {:value 0}]}}
+  {:name :_ufs-avg-raw
+   :parent :quot
+   :args {:dividend :_ufs-sum :divisor :_ufs-runs}}
+  ;; lazy :if — the quotient is only forced when runs > 0.
+  {:name :_ufs-avg
+   :parent :if
+   :args {:test :_ufs-has-runs?
+          :then :_ufs-avg-raw
+          :else {:value 0}}}
+
+  {:name :usage-fn-stats
+   :description "7-day-style usage rollup for one fn — `{:runs :failed :cancelled :avg-ms}`, counts + durations ONLY (never args/results/errors), scoped to the CURRENT org. Zeros when no rows or no pool. Pure graph composition over `:fn-stats-raw`; the run-weighted average is a graph-visible `:quot` behind a zero-guard `:if`."
+   :parent :zipmap
+   :args {:keys [{:value :runs} {:value :failed} {:value :cancelled} {:value :avg-ms}]
+          :vals [:_ufs-runs :_ufs-failed :_ufs-cancelled :_ufs-avg]}
+   :return-type {:runs :int :failed :int :cancelled :int :avg-ms :int}}
+
+  ;; Org-scoped rollups for the editor's Stats panel — every one reads ONLY
+  ;; counts + durations from `:usage-stat`, always scoped to the CURRENT org
+  ;; (tenant → own workspace; public → platform), so they are privacy-safe by
+  ;; construction (args/results/errors never enter that table).
+  {:name :usage-org-summary
+   :description "Headline rollup for the current org over the trailing `:days` — `{:runs :failed :duration-ms-sum}` (raw sums; the run-weighted `:avg-ms` is graph composition, same `:quot`-behind-`:if` pattern as `:usage-fn-stats`). Counts + durations only."
+   :args {:days {:type :int :description "Trailing window in days (e.g. 7)."}}
+   :return-type {:runs :int :failed :int :duration-ms-sum :int}
+   :effects #{:db}}
+
+  {:name :_usage-org-daily-raw
+   :description "One bounded, org-scoped SQL read of daily counts; graph composition adds bar percentages."
+   :args {:days {:type :int}}
+   :return-type [:list {:day :text :runs :int :failed :int :duration-ms-sum :int}]
+   :effects #{:db}}
+
+  {:name :_usage-org-fn-stats-raw
+   :description "One bounded, org-scoped SQL read of busiest functions with their current display names."
+   :args {:days {:type :int} :limit {:type :int}}
+   :return-type [:list {:fn-id :uuid :fn-name :text :runs :int :failed :int :duration-ms-sum :int}]
+   :effects #{:db}}
+
+  {:name :_usage-all-org-stats-raw
+   :description "Guarded cross-org SQL read; tenant contexts return no rows."
+   :args {:days {:type :int} :limit {:type :int}}
+   :return-type [:list {:org :text :runs :int :failed :int :duration-ms-sum :int}]
+   :effects #{:db}}
+
+  {:name :_usage-pct-run
+   :parent :get
+   :lambda-params [:row]
+   :args {:coll {:as :row :type :keyword-map} :key {:value :runs} :default {:value 0}}}
+
+  {:name :_usage-pct-runs
+   :parent :map
+   :args {:func :_usage-pct-run :coll {:as :rows :type [:list :keyword-map]}}}
+
+  {:name :_usage-pct-max
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_usage-pct-runs}}
+          :then {:value 0}
+          :else {:parent :max :args {:nums :_usage-pct-runs}}}}
+
+  {:name :_usage-pct-row-value
+   :parent :const
+   :args {:value {:as :row :type :keyword-map}}}
+
+  {:name :_usage-pct-row-runs
+   :parent :get
+   :args {:coll :_usage-pct-row-value :key {:value :runs} :default {:value 0}}}
+
+  {:name :_usage-pct-value
+   :parent :if
+   :args {:test {:parent :gt :args {:nums [:_usage-pct-max {:value 0}]}}
+          :then {:parent :floor
+                 :args {:number {:parent :quot
+                                 :args {:dividend {:parent :mul
+                                                   :args {:nums [{:value 100} :_usage-pct-row-runs]}}
+                                        :divisor :_usage-pct-max}}}}
+          :else {:value 0}}}
+
+  {:name :_usage-pct-row
+   :parent :assoc
+   :lambda-params [:row]
+   :args {:map :_usage-pct-row-value
+          :key {:value :runs-pct}
+          :value :_usage-pct-value}}
+
+  {:name :_usage-pct-rows-data
+   :parent :vec
+   :args {:coll {:parent :map
+                 :args {:func :_usage-pct-row
+                        :coll {:as :rows :type [:list :keyword-map]}}}}}
+
+  {:name :_usage-pct-rows
+   :parent :if
+   :args {:test {:parent :nil? :args {:value {:as :rows}}}
+          :then {:value nil}
+          :else :_usage-pct-rows-data}}
+
+  {:name :usage-org-daily
+   :description "Per-day series for the current org over the trailing `:days`, oldest first. Graph composition adds `:runs-pct` from the busiest day; days with no runs are omitted."
+   :parent :_usage-pct-rows
+   :args {:days {:type :int}
+          :rows :_usage-org-daily-raw}
+   :return-type [:list {:day :text :runs :int :failed :int :duration-ms-sum :int :runs-pct :int}]}
+
+  {:name :usage-org-fn-stats
+   :description "Busiest functions for the current org, name joined by the scoped read and graph-computed bar percentages."
+   :parent :_usage-pct-rows
+   :args {:days {:type :int}
+          :limit {:type :int}
+          :rows :_usage-org-fn-stats-raw}
+   :return-type [:list {:fn-id :uuid :fn-name :text :runs :int :failed :int :duration-ms-sum :int :runs-pct :int}]}
+
+  {:name :usage-all-org-stats
+   :description "Operator-only cross-org rollup with graph-computed bar percentages. The native read refuses tenant context before data crosses into graph code."
+   :parent :_usage-pct-rows
+   :args {:days {:type :int}
+          :limit {:type :int}
+          :rows :_usage-all-org-stats-raw}
+   :return-type [:list {:org :text :runs :int :failed :int :duration-ms-sum :int :runs-pct :int}]}
+
+  {:name :cancel-execution!
+   :description "Soft-cancel an in-flight execution by id. nil when id is nil or doesn't resolve. Side effects: `:db` (sets `:cancel-requested?` on the persisted row) + `:state` (interrupts the in-process future via `future-cancel`)."
+   :args {:id {:type :nullable-uuid :description "Target execution id."}}
+   :return-type :nullable-keyword-map
+   :effects #{:db :state}}
+
+  {:name :_get-exec-loaded
+   :description "Load the persisted execution row by id; nil when not found. Reuses the `:get-execution` primitive."
+   :parent :get-execution
+   :return-type [:union :null :fn-execution-row-shape]
+   :args {:id {:parent :get :args {:coll {:as :parsed} :key {:value :id} :default nil}}}}
+
+  {:name :_get-exec-missing?
+   :description "Guard — load returned nil."
+   :parent :nil?
+   :args {:value {:as :loaded}}}
+
+  {:name :_get-exec-apply
+   :description "Success branch — return the loaded row verbatim. `:const` over the captured `:loaded` cond shared-arg."
+   :parent :const
+   :args {:value {:as :loaded}}}
+
+  {:name :_get-execution
+   :description "GET /api/execute/:id — flat `:cond` of `[exec-missing? → 404-dynamic, true → return-loaded]`. `parsed` + `loaded` are shared sub-results bound once at the `:cond` fn-def."
+   :parent :cond
+   :args {:clauses [:_get-exec-missing? :_exec-err-not-found
+                    {:value true}        :_get-exec-apply]
+          :parsed :_exec-id-parsed
+          :loaded :_get-exec-loaded}}
+
+  {:name :get-execution-handler
+   :lambda-params [:request :default]
+   :description "Ring handler for GET /api/execute/:id — 404 (via the envelope's :http-status) when the id doesn't resolve; a FAILED execution is still a successful 200 poll."
+   :parent :json-envelope-response
+   :args {:envelope :_get-execution}}
+
+  ;; ---------------------------------------------------------------------
+  ;; POST /api/execute/:id/cancel — soft cancel an in-flight execution
+  ;; ---------------------------------------------------------------------
+
+  {:name :_cancel-exec-applied
+   :description "Call `:cancel-execution!` — no-op (returns nil) when id is invalid OR no row matches. Otherwise sets `:cancel-requested?` on the row + `future-cancel`s the in-process handle."
+   :parent :cancel-execution!
+   :return-type [:union :null :fn-execution-row-shape]
+   :args {:id {:parent :get :args {:coll {:as :parsed} :key {:value :id} :default nil}}}}
+
+  {:name :_cancel-exec-missing?
+   :description "Guard — cancel returned nil (bad id OR no row)."
+   :parent :nil?
+   :args {:value {:as :applied}}}
+
+  {:name :_cancel-exec-apply
+   :description "Success branch — return the cancel-result-map verbatim. `:const` over the captured `:applied` cond shared-arg."
+   :parent :const
+   :args {:value {:as :applied}}}
+
+  {:name :_cancel-execution
+   :description "POST /api/execute/:id/cancel — flat `:cond` of `[cancel-missing? → 404-dynamic, true → return-applied]`. Reuses C18's `_exec-id-parsed` parser + `_exec-err-not-found` builder."
+   :parent :cond
+   :args {:clauses [:_cancel-exec-missing? :_exec-err-not-found
+                    {:value true}           :_cancel-exec-apply]
+          :parsed :_exec-id-parsed
+          :applied :_cancel-exec-applied}}
+
+  {:name :cancel-execution-handler
+   :lambda-params [:request :default]
+   :description "Ring handler for POST /api/execute/:id/cancel — 404 via the envelope's :http-status when the id doesn't resolve."
+   :parent :json-envelope-response
+   :args {:envelope :_cancel-execution}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /api/executions?fn-id=X — list recent runs for one fn
+  ;; ---------------------------------------------------------------------
+
+  ;; --- parse / no-anchor? / by-version? / two apply paths.
+  ;; --- :_list-exec-parsed — graph composition:
+  ;;   - `:query-param` web/crud primitive for each of the 3
+  ;;     query params,
+  ;;   - `:parse-uuid` for `:fn-id` and `:version-id` (returns nil on
+  ;;     blank / non-string / malformed input),
+  ;;   - `:try`-wrapped `:parse-int` for `:limit` so a non-numeric
+  ;;     `?limit=abc` collapses to nil instead of 500-ing.
+
+  {:name :_list-exec-version-id-raw
+   :parent :query-param
+   :args {:request {:as :request} :param-name {:value "fn-version-id"}}}
+
+  {:name :_list-exec-limit-raw
+   :parent :query-param
+   :args {:request {:as :request} :param-name {:value "limit"}}}
+
+  {:name :_list-exec-limit-parsed-body
+   :description "`:try` body — :parse-int throws NumberFormatException on non-numeric input. The wrapping `:try` collapses that to nil. Phase #170 control-flow narrowing recognises the parent `:_list-exec-limit`'s `:if :test (:some? :_list-exec-limit-raw)` guard and narrows `:_list-exec-limit-raw` to non-null inside the `:then` ref-tree."
+   :parent :parse-int
+   :args {:s :_list-exec-limit-raw}}
+
+  {:name :_list-exec-limit
+   :description "Parsed `?limit` integer; nil when absent / non-numeric."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_list-exec-limit-raw}}
+          :then {:parent :try
+                 :args {:body :_list-exec-limit-parsed-body
+                        ;; `:on-throw` is a `[:fn :any]` callable invoked WITH
+                        ;; the caught exception. A literal `{:value nil}` would
+                        ;; type-fail against the slot's callable shape; wrap in
+                        ;; `:const` so the binding is a (fn [_] nil) shape.
+                        :on-throw {:parent :const :args {:value nil}}}}
+          :else nil}}
+
+  ;; `?secrets=1` — only the audit-trail rows (`touched-secret? = true`,
+  ;; SECRETS.md § Audit trail): the Runs tab's "Secret flows" chip. In the
+  ;; SQL, not on the fetched page — a filter applied after the limit
+  ;; would show nothing when the last N runs happen to be plain.
+  {:name :_list-exec-secrets?
+   :parent :equal?
+   :args {:a {:parent :query-param :args {:request {:as :request} :param-name {:value "secrets"}}}
+          :b {:value "1"}}}
+
+  ;; `?graph-hash=<hex>` — only the runs of ONE resolved graph (the
+  ;; content anchor stamped on every row, EXECUTION.md § Storage schema):
+  ;; the Runs tab's per-row ⌗ chip. Absent / blank → every run of the
+  ;; version.
+  {:name :_list-exec-graph-hash-raw
+   :parent :query-param
+   :args {:request {:as :request} :param-name {:value "graph-hash"}}}
+
+  {:name :_list-exec-graph-hash
+   :description "The requested anchor, or nil when the param is absent or not a full SHA-256 hex (junk never reaches the SQL, and the ⌗ chip's 8-char prefix is always there to take)."
+   :parent :if
+   :args {:test {:parent :re-find? :args {:string :_list-exec-graph-hash-raw
+                                          :pattern {:value "^[0-9a-f]{64}$"}}}
+          :then :_list-exec-graph-hash-raw
+          :else nil}}
+
+  {:name :_list-exec-parsed
+   :description "Parse `GET /api/executions` query-string into `{:fn-id :version-id :limit :secrets? :graph-hash}`."
+   :parent :zipmap
+   :args {:keys [{:value :fn-id} {:value :version-id} {:value :limit} {:value :secrets?} {:value :graph-hash}]
+          :vals [:fn-id-param
+                 {:parent :parse-uuid :args {:string :_list-exec-version-id-raw}}
+                 :_list-exec-limit
+                 :_list-exec-secrets?
+                 :_list-exec-graph-hash]}}
+
+  {:name :_list-exec-no-anchor?
+   :description "Guard — neither `?fn-id` nor `?fn-version-id` was supplied. `:and [nil? (get parsed :version-id)] [nil? (get parsed :fn-id)]`."
+   :parent :and
+   :args {:values [{:parent :nil? :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :version-id} :default nil}}}}
+                   {:parent :nil? :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}}}]}}
+
+  {:name :_list-exec-by-version?
+   :description "Dispatch — `?fn-version-id` supplied. Wins over `?fn-id` when both are present."
+   :parent :some?
+   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :version-id} :default nil}}}}
+
+  ;; list-executions-by-version. `:fn-execution` is non-versioned
+  ;; (write-once log), so the SQL goes through `:pg-query` directly
+  ;; with `WHERE fn-version-id = ?` + `ORDER BY started-at DESC` +
+  ;; `LIMIT <clamped>`. Per-row `:decode-row` for snake_case →
+  ;; kebab-case + timestamp parsing. Limit clamp is a `:cond` graph
+  ;; over a nil/non-number/lt-1/gt-max ladder.
+  {:name :_list-exec-apply-by-version
+   :description "Return executions for the specific `:fn-version-id`. Already newest-first + capped by the SQL `ORDER BY started_at DESC LIMIT <clamped>` (see `:_list-exec-by-version-hsql`), so the decoded rows go straight out — no in-memory sort/slice."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :executions}]
+          :vals [{:value true} :_list-exec-by-version-decoded]}}
+
+  {:name :_list-exec-by-version-decoded
+   :parent :map
+   :args {:func :_list-exec-viewer-row :coll :_list-exec-by-version-raw}}
+
+  ;; The raw row's `:path-trace` goes out only through the shared trace
+  ;; read path — re-redacted and concealed for this viewer, exactly as
+  ;; GET /api/execute/:id serves the same row.
+  {:name :_list-exec-viewer-row
+   :parent :assoc
+   :return-type :fn-execution-row-shape
+   :args {:map :_list-exec-decode-row
+          :key {:value :path-trace}
+          :value {:parent :viewer-path-trace
+                  :args {:path-trace {:parent :get
+                                      :args {:coll :_list-exec-decode-row
+                                             :key {:value :path-trace}
+                                             :default nil}}}}}}
+
+  {:name :_list-exec-decode-row
+   :parent :decode-row
+   :return-type :fn-execution-row-shape
+   :args {:row {:as :item} :entity-type {:value "fn-execution"}}}
+
+  {:name :_list-exec-by-version-raw
+   :parent :storage-query-call
+   :args {:arg :_list-exec-by-version-hsql}}
+
+  ;; SQL does the ordering + capping: `ORDER BY started_at DESC LIMIT <clamped>`
+  ;; (honeysql converts the kebab `:started-at` → `started_at`, same as the
+  ;; working `:where [:= :fn-version-id …]`). Without this the query fetched
+  ;; EVERY row for the version and sorted/sliced in memory — unbounded on a
+  ;; hot version. `:order-by` is a static literal in the base map; `:where`
+  ;; and the computed `:limit` are assoc'd on.
+  {:name :_list-exec-by-version-hsql
+   :parent :assoc
+   :args {:map :_list-exec-by-version-hsql-where-added
+          :key {:value :limit}
+          :value {:ref :_list-exec-clamped-limit :type :non-negative-int}}}
+
+  {:name :_list-exec-by-version-hsql-where-added
+   :parent :assoc
+   :args {:map {:value {:select [:*] :from :fn-execution :order-by [[:started-at :desc]]}}
+          :key {:value :where}
+          :value :_list-exec-by-version-hsql-where}}
+
+  ;; `[:and <version> <secrets> <anchor>]` — each optional narrowing is
+  ;; its clause or the always-true `[:= 1 1]`, so the WHERE keeps one
+  ;; shape however the two filters combine.
+  {:name :_list-exec-by-version-hsql-where
+   :parent :vec
+   :args {:coll [{:value :and}
+                 {:parent :vec :args {:coll [{:value :=} {:value :fn-version-id} :_list-exec-version-id]}}
+                 :_list-exec-secrets-clause
+                 :_list-exec-graph-hash-clause]}}
+
+  {:name :_list-exec-secrets-clause
+   :parent :if
+   :args {:test {:parent :get :args {:coll {:as :parsed} :key {:value :secrets?} :default false}}
+          :then {:value [:= :touched-secret? true]}
+          :else {:value [:= 1 1]}}}
+
+  {:name :_list-exec-graph-hash-param
+   :parent :get :args {:coll {:as :parsed} :key {:value :graph-hash} :default nil}}
+
+  {:name :_list-exec-graph-hash-clause
+   :parent :if
+   :args {:test {:parent :nil? :args {:value :_list-exec-graph-hash-param}}
+          :then {:value [:= 1 1]}
+          :else {:parent :vec
+                 :args {:coll [{:value :=} {:value :graph-hash} :_list-exec-graph-hash-param]}}}}
+
+  {:name :_list-exec-version-id
+   :parent :get :args {:coll {:as :parsed} :key {:value :version-id} :default nil}}
+
+  ;; Limit clamp. The Clojure version: nil/not-number/<1 → 20,
+  ;; > 100 → 100, else (long limit). Express as flat `:cond` over
+  ;; the parsed `:limit` field.
+  {:name :_list-exec-limit-parsed
+   :parent :get :args {:coll {:as :parsed} :key {:value :limit} :default nil}}
+
+  {:name :_list-exec-clamped-limit
+   :parent :cond
+   :args {:clauses [:_list-exec-limit-invalid?  {:value 20}
+                    :_list-exec-limit-over-max? {:value 100}
+                    {:value true}                :_list-exec-limit-parsed]}}
+
+  {:name :_list-exec-limit-invalid?
+   :parent :or
+   :args {:values [{:parent :nil? :args {:value :_list-exec-limit-parsed}}
+                   :_list-exec-limit-less-than-1?]}}
+
+  ;; `:_list-exec-limit-parsed` declares `:nullable-int` —
+  ;; non-null asserted here because the sole consumer
+  ;; `:_list-exec-limit-invalid?` short-circuits on `:or` after the
+  ;; preceding `(:nil? :_list-exec-limit-parsed)` clause, so this
+  ;; branch only evaluates when the parsed limit IS an int.
+  {:name :_list-exec-limit-less-than-1?
+   :parent :gt
+   :args {:nums [{:value 1} {:ref :_list-exec-limit-parsed :type :int}]}}
+
+  {:name :_list-exec-limit-over-max?
+   :parent :gt
+   :args {:nums [{:ref :_list-exec-limit-parsed :type :int} {:value 100}]}}
+
+  ;; `:_list-exec-apply-by-fn` — same shape as `-by-version`, but the
+  ;; version-id is RESOLVED from the logical fn-id via
+  ;; `:resolve-fn-version-id` (a thin §3.1 wrap around `fn-execution.
+  ;; lookup/resolve-fn-version-id`). The reuses-the-version-path :if
+  ;; emits `{:ok true :executions []}` when the fn has no version
+  ;; visible on the active branch (e.g. inherited-only, never written).
+  {:name :resolve-fn-version-id
+   :description "Resolve a logical fn-id to its current-branch version-id. nil when the fn has no version visible on the active branch."
+   :args {:fn-id {:type :uuid}}
+   :return-type :nullable-uuid
+   :effects #{:db}}
+
+  {:name :_list-exec-apply-by-fn
+   :description "Return executions for the logical `:fn-id` (current branch's resolved version)."
+   :parent :if
+   :args {:test :_list-exec-by-fn-version-found?
+          :then :_list-exec-apply-by-fn-with-version
+          :else :_list-exec-apply-by-fn-empty
+          :version-id :_list-exec-by-fn-version-id
+          ;; Carry the OUTER :parsed's :limit out under a fresh
+          ;; name so the synth below doesn't have to re-read the
+          ;; OUTER :parsed (which the by-version chain rewrites to
+          ;; `:_list-exec-by-fn-synth-parsed` — a self-reference
+          ;; that loops the executor at runtime).
+          :outer-limit {:parent :get
+                        :args {:coll {:as :parsed}
+                               :key {:value :limit}
+                               :default nil}}
+          :outer-secrets {:parent :get
+                          :args {:coll {:as :parsed}
+                                 :key {:value :secrets?}
+                                 :default false}}
+          :outer-graph-hash {:parent :get
+                             :args {:coll {:as :parsed}
+                                    :key {:value :graph-hash}
+                                    :default nil}}}}
+
+  {:name :_list-exec-by-fn-version-id
+   :parent :resolve-fn-version-id
+   :args {:fn-id {:parent :get :type :uuid
+                  :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}}}
+
+  {:name :_list-exec-by-fn-version-found?
+   :parent :some? :args {:value {:as :version-id}}}
+
+  ;; When a version IS resolvable, reuse the by-version path's query
+  ;; via a small parsed-shape adapter — synthesize a `{:version-id <resolved>}`
+  ;; that the version-path's `:_list-exec-version-id` reader picks up.
+  {:name :_list-exec-apply-by-fn-with-version
+   :parent :_list-exec-apply-by-version
+   :args {:parsed :_list-exec-by-fn-synth-parsed}}
+
+  {:name :_list-exec-by-fn-synth-parsed
+   :description "Carry the resolved version-id + the OUTER limit into the by-version graph composition. The limit comes via `:outer-limit` from `:_list-exec-apply-by-fn` (NOT a re-read of `:as :parsed`) — at this level `:parsed` is BEING REDEFINED to point at this same fn, so re-reading it would loop. The structural shape mirrors `:_list-exec-by-version`'s declared `:parsed` (fn-id + version-id + limit) so the by-version's typed downstream chain doesn't fail open-record subtype against the missing `:fn-id`."
+   :parent :assoc
+   :args {:map {:parent :zipmap
+                :args {:keys [{:value :limit} {:value :fn-id} {:value :secrets?} {:value :graph-hash}]
+                       :vals [{:as :outer-limit :type :nullable-int}
+                              {:as :fn-id :type :nullable-uuid}
+                              {:as :outer-secrets :type :bool}
+                              {:as :outer-graph-hash :type :nullable-text}]}}
+          :key {:value :version-id}
+          :value {:as :version-id}}}
+
+  {:name :_list-exec-apply-by-fn-empty
+   :description "Fn has no version visible on the current branch → empty execution list."
+   :parent :const
+   :args {:value {:ok true :executions []}}}
+
+  {:name :_list-exec-err-no-anchor
+   :parent :const
+   :return-type :error-result-shape
+   :args {:value {:ok false :error "missing or invalid ?fn-id / ?fn-version-id query parameter"}}}
+
+  {:name :_list-executions-by-fn
+   :description "GET /api/executions — flat `:cond` of `[no-anchor? → err, by-version? → version-apply, true → fn-apply]`. `:cond` is lazy, so each apply runs only on its branch. `parsed` is bound once at the `:cond` fn-def."
+   :parent :cond
+   :args {:clauses [:_list-exec-no-anchor? :_list-exec-err-no-anchor
+                    :_list-exec-by-version? :_list-exec-apply-by-version
+                    {:value true}            :_list-exec-apply-by-fn]
+          :parsed :_list-exec-parsed}}
+
+  {:name :list-executions-handler
+   :lambda-params [:storage-query :fn-id :request]
+   :description "Ring handler for GET /api/executions."
+   :parent :json-handler
+   :args {:data :_list-executions-by-fn}}
+
+  ;; ---------------------------------------------------------------------
+  ;; POST /api/services/reconcile — Phase 1 hot-reload trigger
+  ;; ---------------------------------------------------------------------
+
+  {:name :_reconcile-services-apply
+   :description "Stage 1 — single recon-library call producing the reconcile summary (`{:started [ids] :stopped [ids]}`). Wrapped into `{:ok true :reconcile …}` by the fn-def below. `:process` — it starts / stops supervised service threads (the same category `:future` / `:http-server` record); an operator surface on the cloud, where no request-level set carries `:process`."
+   :args {:request {:type :ring-request-shape}}
+   :return-type {:started [:list :uuid] :stopped [:list :uuid]}
+   :effects #{:db :process}}
+
+  {:name :_reconcile-services
+   :description "Wrap the recon summary into the public response shape. Admins can extend the response by adding keys here without touching impls."
+   :parent :zipmap
+   :args {:keys [:ok :reconcile]
+          :vals [{:value true}
+                 :_reconcile-services-apply]}}
+
+  {:name :reconcile-services-handler
+   :lambda-params [:request]
+   :description "Ring handler for POST /api/services/reconcile."
+   :parent :json-handler
+   :args {:data :_reconcile-services}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /api/services — list service rows + in-process running state
+  ;; ---------------------------------------------------------------------
+
+  ;; --- list-services ---
+  ;; Five named stages glued by a non-:cond graph. Each stage's
+  ;; purpose is visible at the graph level.
+  ;;
+  ;; Stage 1 reads :service directly via `:pg-query` + `:decode-row`.
+  ;; `:service` is NON-VERSIONED (per
+  ;; `versioning.storage.resolution/entity-config`), so a raw
+  ;; pg-query bypasses the version-resolution layer correctly. The
+  ;; HoneySQL is visible in the graph: admins can add `:where` /
+  ;; `:order-by` / joins without going through `:list-entities`'s
+  ;; generic interface.
+  {:name :_list-services-rows
+   :description "Stage 1 — every `:service` row decoded to graphden's canonical shape. Direct `:pg-query` + per-row `:decode-row` composition."
+   :parent :map
+   :args {:func :_list-services-decode-row
+          :coll :_list-services-rows-raw}}
+
+  {:name :_list-services-rows-raw
+   :description "Raw `SELECT * FROM service` — snake_case column keys, undecoded enum/jsonb. Decoded per-row by `:_list-services-decode-row`."
+   :parent :storage-query-call
+   :args {:arg {:value {:select [:*] :from :service}}}}
+
+  {:name :_list-services-decode-row
+   :description "HOF callback — decode one raw `:service` row to graphden's canonical shape."
+   :parent :decode-row
+   :return-type :service-row-shape
+   :args {:row {:as :item}
+          :entity-type {:value "service"}}}
+
+  ;; `:fn` is a VERSIONED entity. The
+  ;; per-entity-type wrapper `:resolve-fn-rows` pins everything
+  ;; entity-specific (version-id-field, version-data-fields, the
+  ;; SQL for the version table). Per-site we only wire `:identities`
+  ;; (the SELECT against `:fn` identity table) and `:branch-chain`
+  ;; (the parent chain to scan).
+  {:name :_list-services-fn-rows
+   :description "Stage 2a — resolve only service functions on the current branch, with both identities and versions restricted to the service fn-ids."
+   :parent :resolve-fn-rows
+   :args {:identities :_list-services-fn-identities
+          :version-rows :_list-services-fn-versions
+          :branch-chain :current-branch-chain}}
+
+  {:name :_list-services-fn-ids
+   :description "Distinct function identities referenced by the visible service rows; empty services produce an empty IN filter."
+   :parent :distinct
+   :args {:coll {:parent :map
+                 :args {:func :_list-services-fn-id
+                        :coll :_list-services-rows}}}}
+
+  {:name :_list-services-fn-id
+   :parent :get
+   :args {:coll {:as :item}
+          :key {:value :fn-id}
+          :default nil}}
+
+  {:name :_list-services-fn-identities
+   :parent :storage-query-identities
+   :args {:entity-type {:value "fn"}
+          :where {:parent :assoc
+                  :args {:map {:value {}}
+                         :key {:value :id}
+                         :value :_list-services-fn-ids}}}}
+
+  {:name :_list-services-fn-versions
+   :description "Decoded versions for service functions on the current branch chain. Uses the same storage boundary as the identity query; unrelated function versions never enter the resolver."
+   :parent :storage-query-identities
+   :args {:entity-type {:value "fn-version"}
+          :where {:parent :zipmap
+                  :args {:keys {:value [:fn-id :branch-id]}
+                         :vals [:_list-services-fn-ids :current-branch-chain]}}}}
+
+  {:name :_list-services-fn-id-name-pairs
+   :description "Stage 2b — map the per-fn `[:id :name]` builder over every fn row."
+   :parent :map
+   :args {:func :row-id-name-pair
+          :coll :_list-services-fn-rows}}
+
+  {:name :_list-services-fn-names
+   :description "Stage 2 — build `{fn-id → name}` index over `:fn` rows (one query, constant-time lookups for the join below)."
+   :parent :into
+   :args {:to {:value {}}
+          :from :_list-services-fn-id-name-pairs}}
+
+  ;; --- {fn-id → namespace-id} twin index. Same `:_list-services-fn-rows`
+  ;; source (no extra query); joins `:namespace-id` onto each service row
+  ;; so the sidebar's services LENS can keep a not-yet-loaded namespace
+  ;; visible (the service fn's row only exists client-side after an
+  ;; expand — the lens needs its namespace without one).
+
+  {:name :_list-services-fn-id-ns-pair
+   :description "HOF callback per fn-row — emit a `[:id :namespace-id]` 2-vec so `:into {}` folds the sequence into a `{id → namespace-id}` index."
+   :parent :vec
+   :args {:coll [{:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :namespace-id} :default nil}}]}}
+
+  {:name :_list-services-fn-id-ns-pairs
+   :description "Stage 2c — map the per-fn `[:id :namespace-id]` builder over every fn row."
+   :parent :map
+   :args {:func :_list-services-fn-id-ns-pair
+          :coll :_list-services-fn-rows}}
+
+  {:name :_list-services-fn-namespaces
+   :description "Stage 2d — build `{fn-id → namespace-id}` index over the SAME `:fn` rows Stage 2 reads (no extra query)."
+   :parent :into
+   :args {:to {:value {}}
+          :from :_list-services-fn-id-ns-pairs}}
+
+  ;; --- :running-entry atomic primitive ----------------------------
+  ;; Single library call — atom-deref + key lookup on `@recon/running`.
+  ;; The downstream reshape lives in `:enrich-running` graph fn-def
+  ;; below; admins can add `:thread-id` / `:port` / rename
+  ;; `:stopper-set?` without touching Clojure.
+  {:name :running-entry
+   :description "Raw per-service running-info entry from `@recon/running` — `{:stopper :started-at :start-attempts :start-failed-at}` or nil. Atomic boundary; the JSON shape reshape lives in `:enrich-running`."
+   :args {:service-id {:type :uuid :description "Service's row id."}}
+   :return-type :nullable-keyword-map
+   :effects #{}}
+
+  ;; --- :enrich-running graph composition --------------------------
+  ;; Per-service reshape into a JSON-safe map. Was a `defbase` that
+  ;; hardcoded `{:stopper-set? :started-at :start-attempts
+  ;; :start-failed-at}` in Clojure; now pure graph composition over
+  ;; `:running-entry` + `:if (some? entry)` + `:zipmap`. Admins can
+  ;; vary the response shape by reparenting `:_enrich-running-shape`.
+
+  {:name :running-state
+   :description "The reconciler's verdict on a service, JSON-safe — `{:state \"running\"|\"start-failed\"|\"exited\"|\"backoff\"|\"not-our-lock\"|\"pending\" :next-attempt-at iso|nil}`. The placeholders the raw entry cannot express (a parked restart, another pod's lock) get a name here."
+   :args {:service-id {:type :uuid :description "Service's row id."}}
+   :return-type {:state :text :next-attempt-at :nullable-text}
+   :effects #{}}
+
+  {:name :_enrich-running-entry
+   :description "Closure-capture seed — the raw entry pulled off the reconciler atom. Referenced by the per-field readers below."
+   :parent :running-entry
+   :return-type [:union :null :running-info-shape]
+   :args {:service-id {:as :service-id}}}
+
+  {:name :_enrich-running-verdict
+   :description "The reconciler's `{:state :next-attempt-at}` for the same service — the two extra fields of the JSON shape."
+   :parent :running-state
+   :args {:service-id {:as :service-id}}}
+
+  {:name :_enrich-running-stopper-set?
+   :description "Boolean coercion of `:stopper` (a Clojure callable or nil) for the JSON wire."
+   :parent :is-a?
+   :args {:value {:parent :get :args {:coll :_enrich-running-entry :key {:value :stopper} :default nil}}
+          :type {:value :any}}}
+
+  {:name :_enrich-running-started-at-raw
+   :parent :get :args {:coll :_enrich-running-entry :key {:value :started-at} :default nil}}
+
+  {:name :_enrich-running-started-at
+   :description "Nil-safe stringify (mirrors `(some-> :started-at str)`)."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_enrich-running-started-at-raw}}
+          :then {:parent :to-str :args {:value :_enrich-running-started-at-raw}}
+          :else {:value nil}}}
+
+  {:name :_enrich-running-start-failed-at-raw
+   :parent :get :args {:coll :_enrich-running-entry :key {:value :start-failed-at} :default nil}}
+
+  {:name :_enrich-running-start-failed-at
+   :description "Nil-safe stringify (mirrors `(some-> :start-failed-at str)`)."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_enrich-running-start-failed-at-raw}}
+          :then {:parent :to-str :args {:value :_enrich-running-start-failed-at-raw}}
+          :else {:value nil}}}
+
+  {:name :_enrich-running-shape
+   :description "6-field JSON shape — `{:stopper-set? :started-at :start-attempts :start-failed-at :state :next-attempt-at}`. The last two come from `:running-state` (the reconciler's verdict: a placeholder such as a parked restart has no entry fields to read). Admins can reparent / reorder to vary the response shape."
+   :parent :zipmap
+   :return-type {:stopper-set? :bool
+                 :started-at :nullable-text
+                 :start-attempts :int
+                 :start-failed-at :nullable-text
+                 :state :text
+                 :next-attempt-at :nullable-text}
+   :args {:keys [{:value :stopper-set?} {:value :started-at} {:value :start-attempts} {:value :start-failed-at}
+                 {:value :state} {:value :next-attempt-at}]
+          :vals [:_enrich-running-stopper-set?
+                 :_enrich-running-started-at
+                 {:parent :get :args {:coll :_enrich-running-entry :key {:value :start-attempts} :default nil}}
+                 :_enrich-running-start-failed-at
+                 {:parent :get :args {:coll :_enrich-running-verdict :key {:value :state} :default nil}}
+                 {:parent :get :args {:coll :_enrich-running-verdict :key {:value :next-attempt-at} :default nil}}]}}
+
+  {:name :enrich-running
+   :description "Reshape the in-process running entry for `service-id` (from `@recon/running`) into a JSON-safe map. nil when nothing is registered. Pure graph composition over `:running-entry` + `:if (some?)` + 4-field `:zipmap` reshape."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_enrich-running-entry}}
+          :then :_enrich-running-shape
+          :else {:value nil}
+          :service-id {:type :uuid
+                       :description "Service entity id — used to look up the running entry off the reconciler's in-process atom."}}}
+
+  ;; ---------------------------------------------------------------------
+  ;; :_list-services-enriched — graph-composed ETL Stage 3
+  ;; ---------------------------------------------------------------------
+  ;; Was `(mapv (fn [s] {:id … :fn-id … :fn-name (get names …)
+  ;; :running (enrich-running …)}) rows)` — a single defbase that
+  ;; hardcoded the per-row reshape. Now an `:map` HOF over `:rows`
+  ;; with a `:_list-services-row-shape` callback that uses `:zipmap`
+  ;; for the field map. `:names` is captured from the outer scope via
+  ;; `{:as :names}` — closure-capture per `docs/CLOSURE_CAPTURE.md`,
+  ;; the same pattern `:_merge-in-fn` uses for `:update-in`.
+
+  {:name :_list-services-enriched
+   :description "Stage 3 — `:map` each service row to the JSON-safe shape (`:fn-name` joined from the index, `:running` snapshot from the in-process atom). Composition is open: admins can extend the `:keys`/`:vals` lists in `:_list-services-row-shape` without editing Clojure."
+   :parent :map
+   :args {:func :_list-services-row-shape
+          :coll {:as :rows}}}
+
+  {:name :_list-services-row-shape
+   :description "Single-row reshape — `(fn [s] {:id (:id s) :fn-id (:fn-id s) :fn-name (get names (:fn-id s)) :namespace-id (get nss (:fn-id s)) :enabled? (:enabled? s) :restart-policy (:restart-policy s) :cardinality (:cardinality s) :branch-id (:branch-id s) :running (enrich-running (:id s))})`. The HOF callback of `:_list-services-enriched`; `:names` / `:nss` are captured from the outer fn-def's free args. `:namespace-id` is the SERVICE FN's namespace — the sidebar's services lens keeps a not-yet-loaded namespace visible by it. `:branch-id` and `:cardinality` are both nullable (legacy rows pre-date each field); the editor service popover uses `:branch-id` to pre-fill the branch picker. A nil `:cardinality` reads as `:singleton` — see `schema/services/schema.clj`."
+   :parent :zipmap
+   :args {:keys [:id :fn-id :fn-name :namespace-id :enabled? :restart-policy :cardinality :branch-id :running]
+          :vals [{:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :fn-id} :default nil}}
+                 {:parent :get
+                  :args {:coll {:as :names}
+                         :key {:parent :get :args {:coll {:as :item} :key {:value :fn-id} :default nil}}
+                         :default nil}}
+                 {:parent :get
+                  :args {:coll {:as :nss}
+                         :key {:parent :get :args {:coll {:as :item} :key {:value :fn-id} :default nil}}
+                         :default nil}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :enabled?} :default nil}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :restart-policy} :default nil}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :cardinality} :default nil}}
+                 {:parent :get :args {:coll {:as :item} :key {:value :branch-id} :default nil}}
+                 {:parent :enrich-running
+                  :args {:service-id {:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}}}]}}
+
+  {:name :_list-services
+   :description "Stage 4 — wrap enriched-services into the final `{:ok true :services}` response."
+   :parent :zipmap
+   :args {:keys [:ok :services]
+          :vals [{:value true}
+                 {:as :enriched}]}}
+
+  {:name :_list-services-data
+   :description "GET /api/services — Stage-4 wrap of the enriched-services sub-result. Each stage is named in fns.edn so the editor's graph view surfaces the pipeline."
+   :parent :_list-services
+   :args {:enriched :_list-services-enriched
+          ;; Sub-results fed into the enrichment.
+          :rows :_list-services-rows
+          :names :_list-services-fn-names
+          :nss :_list-services-fn-namespaces}}
+
+  {:name :list-services-handler
+   :lambda-params []
+   :description "Ring handler for GET /api/services."
+   :parent :json-handler
+   :args {:data :_list-services-data}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /partials/service-popover?fn-id=X — service settings popover
+  ;; body. Reuses `:_list-services-enriched` (provides the per-row
+  ;; `{:id :fn-id :fn-name :namespace-id :enabled? :restart-policy
+  ;; :cardinality :branch-id :running}` shape the popover renderer expects). The fn-name for
+  ;; the popover title comes from the SAME `:_list-services-fn-names`
+  ;; index that drives `:fn-name` on enriched services — covers ANY
+  ;; fn (not just service-owners) because the index is built over the
+  ;; full `:fn` table with `:where {}`.
+  ;; ---------------------------------------------------------------------
+
+  ;; Shared `:fn-id-param` reader (app.lookups); the `:assert-some`
+  ;; below keeps this partial's strict-uuid contract.
+
+  {:name :_partial-service-popover-fn-id
+   :description "Strict-uuid narrowing — `:render-service-popover-hiccup`'s `:fn-id` slot is `:uuid`. The JS caller only opens the popover with a real fn-id; a nil here is a programming error worth a 500 instead of silently rendering an empty popover."
+   :parent :assert-some
+   :return-type :uuid
+   :args {:value :fn-id-param}}
+
+  {:name :_partial-service-popover-fn-name
+   :description "Display name from the all-fns index built by the existing services chain — works for any fn (even those without a service), because `:_list-services-fn-names` is keyed off `:_list-services-fn-rows` which selects the full `:fn` table."
+   :parent :get
+   :args {:coll :_list-services-fn-names
+          :key :_partial-service-popover-fn-id
+          :default nil}}
+
+  {:name :_partial-service-popover-services
+   :description "Enriched services list — same shape `:_list-services-data` uses, but referenced standalone here so the popover only pays for the join it actually needs."
+   :parent :_list-services-enriched
+   :args {:rows :_list-services-rows
+          :names :_list-services-fn-names
+          :nss :_list-services-fn-namespaces}}
+
+  ;; =====================================================================
+  ;; Execute-result body chain (`:_er-*`). The previous
+  ;; `crud.fn-execution/render-execute-result-hiccup` + 5 private
+  ;; helpers (render-list-body / render-record-body / render-tainted-
+  ;; body / render-error-body / render-succeeded-body) hid the entire
+  ;; result-rendering policy in Clojure: every text label, every
+  ;; type-dispatch branch, the 50-item / 50-KB caps, the truncation
+  ;; messages. §3.3 fix moves it all to the graph.
+  ;;
+  ;; Entry: `:_er-body` takes `{:as :exec}` (nullable keyword-map —
+  ;; an execution row) and returns hiccup. Caller wraps via:
+  ;;
+  ;;   {:_partial-execute-result-fragment :parent :_er-body
+  ;;    :args {:exec :_partial-execute-result-exec}}
+  ;;
+  ;; The 50-item list cap + 50-KB JSON-preview cap live as `:value`
+  ;; bindings in `:_er-max-list-items` / `:_er-max-json-preview-bytes`
+  ;; so admins can re-tune without a backend rebuild.
+  ;; =====================================================================
+
+  {:name :_er-max-list-items
+   :description "Cap on visible list items — anything past this collapses to a `… N more` placeholder. Admin-tweakable. `:take :count` and `:subs :start` slots require `:non-negative-int` (refinement), so declare narrower than `:const`'s inferred `:int`."
+   :parent :const
+   :return-type :non-negative-int
+   :args {:value 50}}
+
+  {:name :_er-max-json-preview-bytes
+   :description "Cap on serialized JSON shown for large payloads — preview cuts at this byte count. Admin-tweakable. Narrowed return matches `:subs :end` slot's `:non-negative-int`."
+   :parent :const
+   :return-type :non-negative-int
+   :args {:value 50000}}
+
+  ;; --- Top-level dispatch predicates ---
+
+  {:name :_er-exec-nil?
+   :parent :nil? :args {:value {:as :exec}}}
+
+  {:name :_er-error-data
+   :parent :get :args {:coll {:as :exec} :key {:value :error-data} :default nil}}
+
+  {:name :_er-error-data-reason
+   :parent :get :args {:coll :_er-error-data :key {:value :reason} :default nil}}
+
+  {:name :_er-error-is-tainted?
+   :parent :equal? :args {:a :_er-error-data-reason :b {:value :tainted}}}
+
+  ;; The redactor's own marker (`persist/redact-outcome`): the inline
+  ;; `/api/execute` body carries `:tainted? true`; a persisted row keeps
+  ;; the same fact as `:error-data {:reason :tainted}`. NOT the audit
+  ;; flag `:touched-secret?` — that one fires for any effectful run of a
+  ;; fn with a secret-CAPABLE slot (`:http-get`'s `:auth-value`), and
+  ;; keying the pane on it hid every plain HTTP response as "secret".
+  {:name :_er-redacted?
+   :parent :get :args {:coll {:as :exec} :key {:value :tainted?} :default nil}}
+
+  {:name :_er-tainted?
+   :parent :or :args {:values [:_er-error-is-tainted? :_er-redacted?]}}
+
+  ;; status comes back as a keyword from JSON parsing; coerce to text
+  ;; for safe `:equal?` comparison against the literal strings below.
+  {:name :_er-status-raw
+   :parent :get :args {:coll {:as :exec} :key {:value :status} :default nil}}
+
+  {:name :_er-status-some?
+   :parent :some? :args {:value :_er-status-raw}}
+
+  {:name :_er-status-name
+   :parent :if
+   :args {:test :_er-status-some?
+          :then {:parent :name :args {:value :_er-status-raw}}
+          :else {:value ""}}}
+
+  {:name :_er-status-succeeded?
+   :parent :equal? :args {:a :_er-status-name :b {:value "succeeded"}}}
+
+  {:name :_er-status-failed?
+   :parent :equal? :args {:a :_er-status-name :b {:value "failed"}}}
+
+  ;; --- Tainted pane — "Result hidden" notice ---
+
+  {:name :_er-tainted-icon
+   :parent :hiccup
+   :args {:tag {:value "span"}
+          :attrs {:value {:class "execute-tainted-icon"}}
+          :children [{:value "🔒"}]}}
+
+  {:name :_er-tainted-head
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-tainted-head"}}
+          :children [{:value "Result hidden"}]}}
+
+  {:name :_er-tainted-body-text
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-tainted-body"}}
+          :children [{:value "This fn's return type is :secret — the value never reaches the browser. Swap the secret-bound argument for a plain literal to debug visibly."}]}}
+
+  {:name :_er-tainted-text-wrap
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-tainted-text"}}
+          :children [:_er-tainted-head :_er-tainted-body-text]}}
+
+  {:name :_er-tainted-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane execute-result-tainted"}}
+          :children [:_er-tainted-icon :_er-tainted-text-wrap]}}
+
+  ;; --- Error pane (status=failed) ---
+
+  {:name :_er-error
+   :parent :get :args {:coll {:as :exec} :key {:value :error} :default nil}}
+
+  {:name :_er-error-text
+   :parent :coalesce :args {:value :_er-error :default {:value "Execution failed"}}}
+
+  {:name :_er-error-head
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-error-head"}}
+          :children [:_er-error-text]}}
+
+  {:name :_er-error-data-some?
+   :parent :some? :args {:value :_er-error-data}}
+
+  {:name :_er-error-data-json
+   :parent :to-json-string :args {:data :_er-error-data}}
+
+  {:name :_er-error-data-pre-shown
+   :parent :hiccup
+   :args {:tag {:value "pre"}
+          :attrs {:value {:class "execute-error-data"}}
+          :children [:_er-error-data-json]}}
+
+  {:name :_er-error-data-pre
+   :parent :if
+   :args {:test :_er-error-data-some?
+          :then :_er-error-data-pre-shown
+          :else :hidden-span}}
+
+  {:name :_er-error-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-error-pane"}}
+          :children [:_er-error-head :_er-error-data-pre]}}
+
+  ;; --- Succeeded body — inner result-shape dispatch ---
+
+  {:name :_er-result
+   :parent :get :args {:coll {:as :exec} :key {:value :result} :default nil}}
+
+  {:name :_er-result-truncated?
+   :parent :get :args {:coll {:as :exec} :key {:value :result-truncated?} :default nil}}
+
+  {:name :_er-result-nil?
+   :parent :nil? :args {:value :_er-result}}
+
+  {:name :_er-result-as-json
+   :parent :to-json-string :args {:data :_er-result}}
+
+  {:name :_er-result-as-json-len
+   :parent :str-len :args {:string :_er-result-as-json}}
+
+  {:name :_er-result-too-large?
+   :parent :gt :args {:nums [:_er-result-as-json-len :_er-max-json-preview-bytes]}}
+
+  ;; --- Truncated-cap pane (5 MB persistence cap fired) ---
+
+  {:name :_er-truncated-note
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-truncated"}}
+          :children [{:value "Result exceeded 5 MB cap — not stored."}]}}
+
+  {:name :_er-truncated-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-truncated-note]}}
+
+  ;; --- nil-result pane (status=succeeded, value really was nil) ---
+
+  {:name :_er-nil-scalar
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-scalar"}}
+          :children [{:value "nil"}]}}
+
+  {:name :_er-nil-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-nil-scalar]}}
+
+  ;; --- Large-JSON preview pane (>50 KB serialized) ---
+
+  {:name :_er-large-preview-msg
+   :description "Byte-count caption above the JSON preview pane. Stable across browsers — no locale-dependent KB rounding (admins who want KB display can wire a divide+round once they want it)."
+   :parent :str
+   :args {:parts [{:value "Result preview only — full payload "}
+                  {:parent :to-str :args {:value :_er-result-as-json-len}}
+                  {:value " bytes. First 50 KB shown."}]}}
+
+  {:name :_er-large-preview-banner
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-truncated"}}
+          :children [:_er-large-preview-msg]}}
+
+  {:name :_er-large-preview-subs
+   :parent :subs
+   :args {:string :_er-result-as-json :start {:value 0} :end :_er-max-json-preview-bytes}}
+
+  {:name :_er-large-preview-text
+   :parent :str :args {:parts [:_er-large-preview-subs {:value "…"}]}}
+
+  {:name :_er-large-preview-pre
+   :parent :hiccup
+   :args {:tag {:value "pre"}
+          :attrs {:value {:class "execute-result-json"}}
+          :children [:_er-large-preview-text]}}
+
+  {:name :_er-large-preview-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-large-preview-banner :_er-large-preview-pre]}}
+
+  ;; --- HTML-response preview pane ---
+  ;;
+  ;; A Ring-shaped result (`{:status <int> :body "<html…"}`) is what a
+  ;; page-handler fn returns — the JSON dump showed the page as one
+  ;; escaped string. Render it in a sandboxed iframe instead
+  ;; (`sandbox="allow-scripts"` — no same-origin: the previewed page
+  ;; runs isolated from the editor's cookies and DOM; relative asset
+  ;; URLs still resolve against the parent base). The clause sits
+  ;; BEFORE the map pane in `:_er-succeeded-body` so a Ring map
+  ;; renders as a page, not as a record.
+
+  {:name :_er-ring-status
+   :parent :get :args {:coll :_er-result :key {:value :status} :default nil}}
+
+  {:name :_er-ring-body
+   :parent :get :args {:coll :_er-result :key {:value :body} :default nil}}
+
+  {:name :_er-ring-body-is-html?
+   :description "The body is a string that starts like markup — the cheap shape test that separates a page-handler result from an ordinary record with a `:body` field."
+   :parent :str-starts-with?
+   :args {:string {:parent :to-str :args {:value :_er-ring-body}}
+          :prefix {:value "<"}}}
+
+  {:name :_er-result-is-html-response?
+   :parent :and
+   :args {:values [:_er-result-is-map?
+                   {:parent :is-a? :args {:value :_er-ring-status :type {:value :int}}}
+                   {:parent :is-a? :args {:value :_er-ring-body :type {:value :text}}}
+                   :_er-ring-body-is-html?]}}
+
+  {:name :_er-html-preview-caption
+   :parent :str
+   :args {:parts [{:value "HTML response — status "}
+                  {:parent :to-str :args {:value :_er-ring-status}}]}}
+
+  {:name :_er-html-preview-banner
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-html-caption"}}
+          :children [:_er-html-preview-caption]}}
+
+  {:name :_er-html-preview-iframe-attrs
+   :parent :assoc
+   :args {:map {:value {:class "execute-result-html-preview"
+                        :sandbox "allow-scripts"
+                        :title "Rendered HTML response"}}
+          :key {:value :srcdoc}
+          :value :_er-ring-body}}
+
+  {:name :_er-html-preview-iframe
+   :parent :hiccup
+   :args {:tag {:value "iframe"}
+          :attrs :_er-html-preview-iframe-attrs
+          :children {:value []}}}
+
+  {:name :_er-html-preview-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-html-preview-banner :_er-html-preview-iframe]}}
+
+  ;; --- Typed-representation pane (app.reprs) ---
+  ;;
+  ;; The `:_value-repr-registry` dispatch: `:render-value-repr`
+  ;; resolves a PURE repr fn by the executed fn's declared/inferred
+  ;; return type (runtime-shape fallback), executes it, and sanitizes
+  ;; the hiccup (graphden.web.hiccup-sanitize) before it is inlined
+  ;; here. nil (no registered repr / not verifiably pure / sanitized
+  ;; away / any failure) falls through to the shape panes below. The
+  ;; clause sits right after the nil pane so a registered repr wins
+  ;; over every shape-based rendering.
+  ;;
+  ;; `:fn-id` on `:exec`: the persisted path assocs it in
+  ;; `crud.fn-execution/get-execution` (fn-version JOIN); the inline
+  ;; path has the editor stamp it into the POSTed body
+  ;; (editor-execute.js) — a forged id can only pick a different
+  ;; SANITIZED repr, so the client-supplied value is harmless.
+
+  {:name :_er-exec-fn-id
+   :parent :get :args {:coll {:as :exec} :key {:value :fn-id} :default nil}}
+
+  {:name :_er-repr-hiccup
+   :parent :render-value-repr
+   :args {:value :_er-result :fn-id :_er-exec-fn-id}}
+
+  {:name :_er-has-repr?
+   :parent :some? :args {:value :_er-repr-hiccup}}
+
+  {:name :_er-repr-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane execute-result-repr"}}
+          :children [:_er-repr-hiccup :_er-raw-details]}}
+
+  ;; --- Component-preview pane (declared `:hiccup-node` return) ---
+  ;;
+  ;; A fn whose DECLARED/INFERRED return type is a hiccup node is a
+  ;; frontend component — render it as markup in a sandboxed iframe
+  ;; instead of dumping the hiccup EDN as a list. `sandbox=""` (no
+  ;; allow-scripts, unlike the full HTML-response pane): a component
+  ;; preview is static markup; scripts and same-origin API calls stay
+  ;; off. The devcards-style INTERACTIVE preview lives at the served
+  ;; `GET /preview` route (app/editor-execute `:_pv-*`), reached via
+  ;; the caption's new-tab link below — self-host only.
+
+  {:name :_er-declared-return-type
+   :parent :fn-return-type
+   :args {:fn-id :_er-exec-fn-id}}
+
+  ;; nil (no rich-types entry) coalesces to `:any`, which is a subtype
+  ;; of nothing — one `:subtype?` call covers both "unknown fn" and
+  ;; "known but not a component".
+  {:name :_er-declared-return-or-any
+   :parent :coalesce
+   :args {:value :_er-declared-return-type :default {:value :any}}}
+
+  ;; MUTUAL subtype = semantic type equality (the `exact-form-fn`
+  ;; rule). One-way `⊆ :hiccup-node` would be a trap: `:hiccup-node`
+  ;; is a UNION containing `:text`/`:int`/`:bool`/`:null`, so every
+  ;; scalar-returning fn would satisfy it and scalars would render in
+  ;; iframes. Only a fn declaring the hiccup-node contract itself (in
+  ;; alias or resolved structural form) previews as a component.
+  {:name :_er-return-is-hiccup?
+   :parent :and
+   :args {:values [{:parent :subtype?
+                    :args {:candidate :_er-declared-return-or-any
+                           :expected {:value :hiccup-node}}}
+                   {:parent :subtype?
+                    :args {:candidate {:value :hiccup-node}
+                           :expected :_er-declared-return-or-any}}]}}
+
+  ;; The preview is a DOCUMENT, not a bare fragment: the same stylesheet a
+  ;; served page loads (`/assets/graphden-components.css`, hash-busted by
+  ;; `:_graphden-components-css-url`) goes into its head, so a `:button`
+  ;; previews as the button the page will show — not the browser's unstyled
+  ;; default, which is what the srcdoc rendered previously (lesson 10's
+  ;; "Run" button looked broken, and `:attrs {:class "primary"}` did nothing
+  ;; you could see). The iframe stays `sandbox=""`: a stylesheet fetch is
+  ;; allowed there, scripts are not — the interactive page is the ↗ link.
+  {:name :_er-cp-stylesheet-link
+   :parent :hiccup
+   :args {:tag {:value "link"}
+          :attrs {:parent :zipmap
+                  :args {:keys [{:value :rel} {:value :href}]
+                         :vals [{:value "stylesheet"} :_graphden-components-css-url]}}
+          :children {:value []}}}
+
+  {:name :_er-component-preview-doc
+   :parent :hiccup
+   :args {:tag {:value "html"} :attrs {:value nil}
+          :children [{:parent :hiccup
+                      :args {:tag {:value "head"} :attrs {:value nil}
+                             :children [:_er-cp-stylesheet-link]}}
+                     {:parent :hiccup
+                      :args {:tag {:value "body"} :attrs {:value nil}
+                             :children [:_er-result]}}]}}
+
+  {:name :_er-component-preview-html
+   :parent :render-hiccup
+   :args {:hiccup :_er-component-preview-doc}}
+
+  {:name :_er-component-preview-iframe-attrs
+   :parent :assoc
+   :args {:map {:value {:class "execute-result-html-preview execute-result-component-preview"
+                        :sandbox ""
+                        :title "Component preview"}}
+          :key {:value :srcdoc}
+          :value :_er-component-preview-html}}
+
+  ;; The "open interactive preview" affordance — a new-tab link to
+  ;; `GET /preview?fn-id=…&branch=…` (devcards L2, app/editor-execute).
+  ;; Hidden under an active tenancy addon: the interactive page runs
+  ;; the component's scripts live on the editor origin, which is
+  ;; self-host-only (the route itself also 403s — this is the
+  ;; affordance-level mirror, same pattern as the Assets panel).
+  {:name :_er-cp-preview-url
+   :parent :str
+   :args {:parts [{:value "/preview?fn-id="}
+                  {:parent :to-str :args {:value :_er-exec-fn-id}}
+                  {:parent :if
+                   :args {:test {:parent :some? :args {:value :current-branch-id}}
+                          :then {:parent :str
+                                 :args {:parts [{:value "&branch="}
+                                                {:parent :to-str :args {:value :current-branch-id}}]}}
+                          :else {:value ""}}}]}}
+
+  {:name :_er-cp-open-link
+   :parent :hiccup
+   :args {:tag {:value "a"}
+          :attrs {:parent :zipmap
+                  :args {:keys [{:value :href} {:value :target}
+                                {:value :rel} {:value :class}]
+                         :vals [:_er-cp-preview-url {:value "_blank"}
+                                {:value "noopener"}
+                                {:value "execute-result-open-preview"}]}}
+          :children [{:value "Open interactive preview ↗"}]}}
+
+  ;; Cloud (tenancy active): a BUTTON instead of a direct link — the
+  ;; apps-domain preview URL needs a freshly-minted capsule, so
+  ;; editor-execute.js POSTs /api/preview-token (addon route) on click
+  ;; and window.opens the returned URL. Self-host keeps the plain
+  ;; same-origin link.
+  {:name :_er-cp-cloud-btn
+   :parent :hiccup
+   :args {:tag {:value "button"}
+          :attrs {:parent :zipmap
+                  :args {:keys [{:value :type} {:value :class}
+                                {:value :data-preview-fn-id}]
+                         :vals [{:value "button"}
+                                {:value "execute-result-open-preview"}
+                                {:parent :to-str :args {:value :_er-exec-fn-id}}]}}
+          :children [{:value "Open interactive preview ↗"}]}}
+
+  {:name :_er-cp-affordance
+   :parent :if
+   :args {:test {:parent :some? :args {:value :request-capabilities}}
+          :then :_er-cp-cloud-btn
+          :else :_er-cp-open-link}}
+
+  {:name :_er-component-preview-banner
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-html-caption"}}
+          :children [{:value "Component preview"} :_er-cp-affordance]}}
+
+  {:name :_er-component-preview-iframe
+   :parent :hiccup
+   :args {:tag {:value "iframe"}
+          :attrs :_er-component-preview-iframe-attrs
+          :children {:value []}}}
+
+  {:name :_er-component-preview-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-component-preview-banner :_er-component-preview-iframe]}}
+
+  ;; --- Per-item simple-scalar predicate (used by list + record) ---
+  ;; `{:as :item}` is the current element. Simple scalars stringify
+  ;; via `:str`; everything else gets a `:pre` JSON dump.
+
+  {:name :_er-item-is-text?
+   :parent :is-a? :args {:value {:as :item} :type {:value :text}}}
+
+  {:name :_er-item-is-int?
+   :parent :is-a? :args {:value {:as :item} :type {:value :int}}}
+
+  {:name :_er-item-is-numeric?
+   :parent :is-a? :args {:value {:as :item} :type {:value :numeric}}}
+
+  {:name :_er-item-is-bool?
+   :parent :is-a? :args {:value {:as :item} :type {:value :bool}}}
+
+  {:name :_er-item-is-keyword?
+   :parent :is-a? :args {:value {:as :item} :type {:value :keyword}}}
+
+  {:name :_er-item-is-null?
+   :parent :is-a? :args {:value {:as :item} :type {:value :null}}}
+
+  {:name :_er-item-is-simple?
+   :parent :or
+   :args {:values [:_er-item-is-text? :_er-item-is-int? :_er-item-is-numeric?
+                   :_er-item-is-bool? :_er-item-is-keyword? :_er-item-is-null?]}}
+
+  {:name :_er-item-as-str
+   :parent :str :args {:parts [{:as :item}]}}
+
+  {:name :_er-item-as-json
+   :parent :to-json-string :args {:data {:as :item}}}
+
+  {:name :_er-item-pre-json
+   :parent :hiccup
+   :args {:tag {:value "pre"} :attrs {:value nil}
+          :children [:_er-item-as-json]}}
+
+  {:name :_er-item-content
+   :parent :if
+   :args {:test :_er-item-is-simple?
+          :then :_er-item-as-str
+          :else :_er-item-pre-json}}
+
+  ;; --- Raw view — the exact JSON under every shaped rendering ---
+  ;;
+  ;; A shaped pane (bullets, record table, a registered repr) is a VIEW of
+  ;; the result, and the reader has no way to see what it is a view OF: a
+  ;; one-element list rendered as a single bullet reads nothing like the
+  ;; `["tick"]` the tutorial (and any JSON-minded reader) expects. Chrome's
+  ;; network panel answers this with a preview/raw pair; here the raw half
+  ;; is a collapsed `<details>` under the shaped pane — zero JS, and
+  ;; `:_er-result-as-json` is already computed for the size gate. Bounded:
+  ;; the >50 KB branch dispatches to the large-preview pane before any of
+  ;; the panes that embed this.
+
+  {:name :_er-raw-summary
+   :parent :hiccup
+   :args {:tag {:value "summary"} :attrs {:value nil}
+          :children [{:value "Raw"}]}}
+
+  {:name :_er-raw-pre
+   :parent :hiccup
+   :args {:tag {:value "pre"}
+          :attrs {:value {:class "execute-result-json"}}
+          :children [:_er-result-as-json]}}
+
+  {:name :_er-raw-details
+   :parent :hiccup
+   :args {:tag {:value "details"}
+          :attrs {:value {:class "execute-result-raw"}}
+          :children [:_er-raw-summary :_er-raw-pre]}}
+
+  ;; --- List pane (sequential result) ---
+
+  {:name :_er-list-li
+   :parent :hiccup
+   :args {:tag {:value "li"} :attrs {:value nil}
+          :children [:_er-item-content]}}
+
+  ;; `:_er-result` types as `:any` (plucked from a nullable-keyword-
+  ;; map via `:get`) but Phase #170 control-flow narrowing through
+  ;; the `:_er-result-is-list?` `:is-a?` predicate in
+  ;; `:_er-succeeded-body`'s `:cond` narrows it to `[:list :any]`
+  ;; inside the list-pane branch. The type-checker sees the narrowed
+  ;; type when checking these fn-defs (the override is propagated
+  ;; transitively from `:_er-list-pane` down through the ref tree).
+  ;; No `:assert-some` intermediate needed.
+
+  {:name :_er-list-items-taken
+   :parent :take :args {:count :_er-max-list-items :coll :_er-result}}
+
+  {:name :_er-list-items-count
+   :parent :count :args {:coll :_er-list-items-taken}}
+
+  {:name :_er-list-total-count
+   :parent :count :args {:coll :_er-result}}
+
+  {:name :_er-list-overflow
+   :parent :sub :args {:nums [:_er-list-total-count :_er-list-items-count]}}
+
+  {:name :_er-list-overflow-shown?
+   :parent :gt :args {:nums [:_er-list-overflow {:value 0}]}}
+
+  {:name :_er-list-li-hiccup
+   :parent :map :args {:func :_er-list-li :coll :_er-list-items-taken}}
+
+  {:name :_er-list-overflow-msg
+   :parent :str
+   :args {:parts [{:value "… "}
+                  {:parent :to-str :args {:value :_er-list-overflow}}
+                  {:value " more"}]}}
+
+  {:name :_er-list-overflow-li
+   :parent :hiccup
+   :args {:tag {:value "li"}
+          :attrs {:value {:class "execute-result-list-more"}}
+          :children [:_er-list-overflow-msg]}}
+
+  {:name :_er-list-children-with-overflow
+   :parent :concat :args {:colls [:_er-list-li-hiccup [:_er-list-overflow-li]]}}
+
+  {:name :_er-list-children
+   :parent :if
+   :args {:test :_er-list-overflow-shown?
+          :then :_er-list-children-with-overflow
+          :else :_er-list-li-hiccup}}
+
+  {:name :_er-list-ul
+   :parent :hiccup
+   :args {:tag {:value "ul"}
+          :attrs {:value {:class "execute-result-list"}}
+          :children :_er-list-children}}
+
+  {:name :_er-list-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-list-ul :_er-raw-details]}}
+
+  ;; --- Record pane (map-typed result) ---
+  ;; Iterates over the map — but :map HOFs iterate over sequences, so
+  ;; we need to walk the entries. Idiomatic graphden: `:keys` + `:map`
+  ;; per-key, looking up the value inside the callback via `:get`
+  ;; against the closure-captured outer map.
+
+  ;; `:keys` accepts wider input than `:take` so no allowlist entry
+  ;; is needed for the record branch — direct read of `:_er-result`
+  ;; works.
+  {:name :_er-record-keys
+   :parent :keys :args {:map :_er-result}}
+
+  {:name :_er-record-key-value
+   :parent :get :args {:coll {:as :record-m} :key {:as :item} :default nil}}
+
+  {:name :_er-record-cell-content-is-simple?-cb
+   :parent :or
+   :args {:values [{:parent :is-a? :args {:value :_er-record-key-value :type {:value :text}}}
+                   {:parent :is-a? :args {:value :_er-record-key-value :type {:value :int}}}
+                   {:parent :is-a? :args {:value :_er-record-key-value :type {:value :numeric}}}
+                   {:parent :is-a? :args {:value :_er-record-key-value :type {:value :bool}}}
+                   {:parent :is-a? :args {:value :_er-record-key-value :type {:value :keyword}}}
+                   {:parent :is-a? :args {:value :_er-record-key-value :type {:value :null}}}]}}
+
+  {:name :_er-record-cell-as-str
+   :parent :str :args {:parts [:_er-record-key-value]}}
+
+  {:name :_er-record-cell-as-json
+   :parent :to-json-string :args {:data :_er-record-key-value}}
+
+  {:name :_er-record-cell-pre
+   :parent :hiccup
+   :args {:tag {:value "pre"} :attrs {:value nil}
+          :children [:_er-record-cell-as-json]}}
+
+  {:name :_er-record-cell-content
+   :parent :if
+   :args {:test :_er-record-cell-content-is-simple?-cb
+          :then :_er-record-cell-as-str
+          :else :_er-record-cell-pre}}
+
+  {:name :_er-record-th
+   :parent :hiccup
+   :args {:tag {:value "th"} :attrs {:value nil}
+          :children [{:parent :str :args {:parts [{:as :item}]}}]}}
+
+  {:name :_er-record-td
+   :parent :hiccup
+   :args {:tag {:value "td"} :attrs {:value nil}
+          :children [:_er-record-cell-content]}}
+
+  {:name :_er-record-tr
+   :parent :hiccup
+   :args {:tag {:value "tr"} :attrs {:value nil}
+          :children [:_er-record-th :_er-record-td]}}
+
+  {:name :_er-record-trs
+   :parent :map
+   :args {:func :_er-record-tr
+          :coll :_er-record-keys
+          :record-m :_er-result}}
+
+  {:name :_er-record-table
+   :parent :hiccup
+   :args {:tag {:value "table"}
+          :attrs {:value {:class "execute-result-record"}}
+          :children :_er-record-trs}}
+
+  {:name :_er-record-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-record-table :_er-raw-details]}}
+
+  ;; --- Scalar-fallback pane (non-nil, not list, not map) ---
+
+  {:name :_er-scalar-text
+   :parent :str :args {:parts [:_er-result]}}
+
+  {:name :_er-scalar-content
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-scalar"}}
+          :children [:_er-scalar-text]}}
+
+  {:name :_er-scalar-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-scalar-content]}}
+
+  ;; --- Succeeded-body dispatch — inner cond over result shape ---
+
+  ;; `:sequence` covers Clojure's `sequential?` — vectors, lists,
+  ;; lazy seqs. JSON arrays parse to vectors via cheshire, which are
+  ;; sequential, so a single `:is-a? :sequence` is enough. Keeping
+  ;; this as a direct `:is-a?` (not wrapped in `:or`) lets Phase #170
+  ;; control-flow narrowing recognize the predicate in the `:cond`
+  ;; clause below and narrow `:_er-result` to `[:list :any]` in the
+  ;; corresponding `:_er-list-pane` branch — which is what
+  ;; `:_er-result-as-list` declared `:return-type` matches.
+  {:name :_er-result-is-list?
+   :parent :is-a? :args {:value :_er-result :type {:value :sequence}}}
+
+  {:name :_er-result-is-map?
+   :parent :is-a? :args {:value :_er-result :type {:value :map}}}
+
+  {:name :_er-succeeded-body
+   :parent :cond
+   :args {:clauses [:_er-result-truncated?  :_er-truncated-pane
+                    :_er-result-nil?        :_er-nil-pane
+                    :_er-has-repr?          :_er-repr-pane
+                    :_er-return-is-hiccup?  :_er-component-preview-pane
+                    :_er-result-is-html-response? :_er-html-preview-pane
+                    :_er-result-too-large?  :_er-large-preview-pane
+                    :_er-result-is-list?    :_er-list-pane
+                    :_er-result-is-map?     :_er-record-pane
+                    {:value true}           :_er-scalar-pane]}}
+
+  ;; --- Neutral-status note (pending / cancelled / unknown) ---
+
+  {:name :_er-status-text-or-unknown
+   :parent :coalesce :args {:value :_er-status-name :default {:value "unknown"}}}
+
+  {:name :_er-status-text-non-blank
+   :parent :if
+   :args {:test {:parent :equal? :args {:a :_er-status-text-or-unknown :b {:value ""}}}
+          :then {:value "unknown"}
+          :else :_er-status-text-or-unknown}}
+
+  {:name :_er-neutral-note
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-cancelled"}}
+          :children [:_er-status-text-non-blank]}}
+
+  {:name :_er-neutral-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane"}}
+          :children [:_er-neutral-note]}}
+
+  ;; --- Top-level body — final dispatch ---
+
+  {:name :_er-body
+   :description "Full result body hiccup — exec → hiccup. Replaces `crud.fn-execution/render-execute-result-hiccup` per §3.3. nil exec → `<span hidden>`; tainted (`:tainted?` OR `:error-data.reason == :tainted` — the redactor's markers, not the audit flag) → `Result hidden` pane; status=succeeded → result-shape dispatch via `:_er-succeeded-body`; status=failed → error pane; other (pending/cancelled/unknown) → neutral status note."
+   :parent :cond
+   :args {:clauses [:_er-exec-nil?           :hidden-span
+                    :_er-tainted?            :_er-tainted-pane
+                    :_er-status-succeeded?   :_er-succeeded-body
+                    :_er-status-failed?      :_er-error-pane
+                    {:value true}            :_er-neutral-pane]
+          :exec {:type :nullable-keyword-map
+                 :description "Decoded execution row from `:get-execution` OR the inline-Run JSON body. Both call sites bind via `:_partial-execute-result-fragment` / `:_partial-execute-result-inline-fragment` wrappers in `app/editor/fns.edn`."}}}
+
+  ;; --- Downstream calls — cross-service tracing ---------------------
+  ;; A run's `:children` (executions it called INTO over the wire, each
+  ;; persisted by the listener that answered — docs/EXECUTION.md §
+  ;; Tracing across services) render under the result as a list; a run
+  ;; without children renders nothing.
+
+  {:name :_er-children
+   :parent :get
+   :args {:coll {:as :exec} :key {:value :children} :default {:value []}}}
+
+  {:name :_er-children-empty?
+   :parent :empty?
+   :args {:coll :_er-children}}
+
+  {:name :_er-child-fn-name
+   :parent :get
+   :args {:coll {:as :item} :key {:value :fn-name} :default {:value "?"}}}
+
+  ;; `:name`, not `:to-str`: the status is a keyword, and the badge should
+  ;; read `succeeded`, not `:succeeded`.
+  {:name :_er-child-status
+   :parent :name
+   :args {:value {:parent :get :args {:coll {:as :item} :key {:value :status} :default {:value ""}}}}}
+
+  {:name :_er-child-status-badge
+   :parent :hiccup
+   :args {:tag {:value "span"}
+          :attrs {:value {:class "execute-downstream-status"}}
+          :children [:_er-child-status]}}
+
+  {:name :_er-child-row
+   :parent :hiccup
+   :args {:tag {:value "li"}
+          :attrs {:value {:class "execute-downstream-row"}}
+          :children [{:parent :hiccup :args {:tag {:value "code"} :children [:_er-child-fn-name]}}
+                     {:value " "}
+                     :_er-child-status-badge]}}
+
+  {:name :_er-child-rows
+   :parent :map
+   :args {:func :_er-child-row :coll :_er-children}}
+
+  {:name :_er-downstream-title
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-downstream-title"}}
+          :children [{:value "Downstream calls"}]}}
+
+  {:name :_er-downstream-list
+   :parent :hiccup
+   :args {:tag {:value "ul"}
+          :attrs {:value {:class "execute-downstream"}}
+          :children :_er-child-rows}}
+
+  {:name :_er-downstream-pane
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "execute-result-pane execute-downstream-pane"}}
+          :children [:_er-downstream-title :_er-downstream-list]}}
+
+  {:name :_er-downstream
+   :description "The run's cross-service children as a pane under the result, or nothing. Free: `:exec` (the decoded execution row)."
+   :parent :if
+   :args {:test :_er-children-empty?
+          :then :hidden-span
+          :else :_er-downstream-pane}}
+
+  ;; =====================================================================
+
+  {:name :_sp-svc-row-fn-id
+   :parent :get
+   :args {:coll {:as :item} :key {:value :fn-id} :default nil}}
+
+  {:name :_sp-svc-row-branch-id
+   :parent :get
+   :args {:coll {:as :item} :key {:value :branch-id} :default nil}}
+
+  {:name :_sp-row-matches-fn?-cb
+   :parent :equal?
+   :args {:a :_sp-svc-row-fn-id :b {:as :fn-id}}}
+
+  {:name :_sp-matches
+   :parent :filter
+   :args {:pred :_sp-row-matches-fn?-cb
+          :coll {:as :enriched-services}}}
+
+  {:name :_sp-on-current?-cb
+   :parent :equal?
+   :args {:a :_sp-svc-row-branch-id :b {:as :current-branch-id}}}
+
+  {:name :_sp-matches-on-current
+   :parent :filter
+   :args {:pred :_sp-on-current?-cb
+          :coll :_sp-matches
+          :current-branch-id {:as :current-branch-id}}}
+
+  {:name :_sp-existing-on-current
+   :parent :first
+   :args {:coll :_sp-matches-on-current}}
+
+  {:name :_sp-on-null-branch?-cb
+   :parent :nil?
+   :args {:value :_sp-svc-row-branch-id}}
+
+  {:name :_sp-matches-on-null
+   :parent :filter
+   :args {:pred :_sp-on-null-branch?-cb :coll :_sp-matches}}
+
+  {:name :_sp-existing-on-null
+   :parent :first
+   :args {:coll :_sp-matches-on-null}}
+
+  {:name :_sp-existing-first-match
+   :parent :first
+   :args {:coll :_sp-matches}}
+
+  {:name :_sp-existing-fallback
+   :description "Falls back to the legacy null-branch row first, then any first match."
+   :parent :coalesce
+   :args {:value :_sp-existing-on-null :default :_sp-existing-first-match}}
+
+  {:name :_sp-existing
+   :description "Picked :service row (or nil). Preference: row matching the active branch → null-branch fallback → first match."
+   :parent :coalesce
+   :args {:value :_sp-existing-on-current :default :_sp-existing-fallback}}
+
+  {:name :_sp-existing-id
+   :parent :get
+   :args {:coll :_sp-existing :key {:value :id} :default nil}}
+
+  {:name :_sp-existing-id-str
+   :description "Stringified existing-service id for `data-existing-service-id` HTML attr. Empty string when no existing row — JS reads `data.existingServiceId || ''` and picks POST vs PUT/DELETE."
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then {:parent :to-str :args {:value :_sp-existing-id}}
+          :else {:value ""}}}
+
+  {:name :_sp-has-existing?
+   :parent :some?
+   :args {:value :_sp-existing}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Siblings — services on OTHER branches for the same fn-id. The
+  ;; in-row id-check uses `:not :equal?` against the existing id;
+  ;; nil-vs-uuid compares safely (no row's id will ever equal nil).
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-svc-row-id
+   :parent :get
+   :args {:coll {:as :item} :key {:value :id} :default nil}}
+
+  {:name :_sp-not-existing?-cb
+   :parent :not
+   :args {:value {:parent :equal? :args {:a :_sp-svc-row-id :b {:as :existing-id}}}}}
+
+  {:name :_sp-siblings
+   :parent :filter
+   :args {:pred :_sp-not-existing?-cb
+          :coll :_sp-matches
+          :existing-id :_sp-existing-id}}
+
+  {:name :_sp-siblings-empty?
+   :parent :empty? :args {:coll :_sp-siblings}}
+
+  {:name :_sp-has-siblings?
+   :parent :not :args {:value :_sp-siblings-empty?}}
+
+  {:name :_sp-siblings-count
+   :parent :count :args {:coll :_sp-siblings}}
+
+  {:name :_sp-multiple-siblings?
+   :parent :gt :args {:nums [:_sp-siblings-count {:value 1}]}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Header — title text + × close button.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-title-prefix
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then {:value "Service: :"}
+          :else {:value "Make service: :"}}}
+
+  {:name :_sp-fn-name-or-anon
+   :parent :coalesce
+   :args {:value {:as :fn-name} :default {:value "(anonymous)"}}}
+
+  {:name :_sp-title-text
+   :parent :str
+   :args {:parts [:_sp-title-prefix :_sp-fn-name-or-anon]}}
+
+  {:name :_sp-title-span
+   :parent :hiccup
+   :args {:tag {:value "span"}
+          :attrs {:value {:class "service-popover-title"}}
+          :children [:_sp-title-text]}}
+
+  {:name :_sp-close-btn
+   :parent :hiccup
+   :args {:tag {:value "button"}
+          :attrs {:value {:type "button"
+                          :class "service-popover-close"
+                          :aria-label "Close service popover"}}
+          :children [{:value "×"}]}}
+
+  {:name :_sp-header-div
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-header"}}
+          :children [:_sp-title-span :_sp-close-btn]}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Status line (visible only when an existing :service row matches).
+  ;; 4-branch cond over the running entry:
+  ;;   nil running    → "Not yet started (reconcile to apply)."
+  ;;   start-failed?  → "Start failed — exhausted N retries at HH:MM:SS UTC."
+  ;;   stopper-set?   → "Running [since HH:MM:SS UTC]."
+  ;;   else           → "Tracked but no active stopper."
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-running
+   :parent :get
+   :args {:coll :_sp-existing :key {:value :running} :default nil}}
+
+  {:name :_sp-running-nil?
+   :parent :nil? :args {:value :_sp-running}}
+
+  {:name :_sp-start-failed-at
+   :parent :get :args {:coll :_sp-running :key {:value :start-failed-at} :default nil}}
+
+  {:name :_sp-start-failed?
+   :parent :some? :args {:value :_sp-start-failed-at}}
+
+  {:name :_sp-stopper-set?
+   :parent :get :args {:coll :_sp-running :key {:value :stopper-set?} :default nil}}
+
+  {:name :_sp-start-attempts-raw
+   :parent :get :args {:coll :_sp-running :key {:value :start-attempts} :default nil}}
+
+  {:name :_sp-start-attempts
+   :parent :coalesce :args {:value :_sp-start-attempts-raw :default {:value 1}}}
+
+  {:name :_sp-started-at
+   :parent :get :args {:coll :_sp-running :key {:value :started-at} :default nil}}
+
+  ;; Time-of-day extraction: "2026-06-18T17:58:24..." → "17:58:24".
+  ;; The `:coalesce` ahead of `:subs` keeps the type-checker happy
+  ;; (subs requires :text); empty string is harmless because the
+  ;; downstream :str caller only emits this when started-at is some?.
+  {:name :_sp-started-at-text
+   :parent :coalesce :args {:value :_sp-started-at :default {:value ""}}}
+
+  {:name :_sp-started-at-short
+   :parent :subs
+   :args {:string :_sp-started-at-text :start {:value 11} :end {:value 19}}}
+
+  {:name :_sp-start-failed-at-text
+   :parent :coalesce :args {:value :_sp-start-failed-at :default {:value ""}}}
+
+  {:name :_sp-start-failed-at-short
+   :parent :subs
+   :args {:string :_sp-start-failed-at-text :start {:value 11} :end {:value 19}}}
+
+  {:name :_sp-status-line-failed
+   :parent :str
+   :args {:parts [{:value "Start failed — exhausted "}
+                  :_sp-start-attempts
+                  {:value " retries at "}
+                  :_sp-start-failed-at-short
+                  {:value " UTC."}]}}
+
+  {:name :_sp-started-at-some?
+   :parent :some? :args {:value :_sp-started-at}}
+
+  {:name :_sp-status-line-running-since
+   :parent :if
+   :args {:test :_sp-started-at-some?
+          :then {:parent :str
+                 :args {:parts [{:value " since "}
+                                :_sp-started-at-short
+                                {:value " UTC"}]}}
+          :else {:value ""}}}
+
+  {:name :_sp-status-line-running
+   :parent :str
+   :args {:parts [{:value "Running"} :_sp-status-line-running-since {:value "."}]}}
+
+  {:name :_sp-state
+   :description "The reconciler's verdict text (`:running-state` via `:enrich-running`) — names the placeholders the entry fields cannot."
+   :parent :get :args {:coll :_sp-running :key {:value :state} :default nil}}
+
+  {:name :_sp-state-backoff?
+   :parent :equal? :args {:a :_sp-state :b {:value "backoff"}}}
+
+  {:name :_sp-state-exited?
+   :parent :equal? :args {:a :_sp-state :b {:value "exited"}}}
+
+  {:name :_sp-state-elsewhere?
+   :parent :equal? :args {:a :_sp-state :b {:value "not-our-lock"}}}
+
+  {:name :_sp-next-attempt-text
+   :parent :coalesce
+   :args {:value {:parent :get :args {:coll :_sp-running :key {:value :next-attempt-at} :default nil}}
+          :default {:value ""}}}
+
+  {:name :_sp-next-attempt-short
+   :parent :subs
+   :args {:string :_sp-next-attempt-text :start {:value 11} :end {:value 19}}}
+
+  {:name :_sp-status-line-backoff
+   :parent :str
+   :args {:parts [{:value "Exited — restart backing off, next attempt at "}
+                  :_sp-next-attempt-short
+                  {:value " UTC."}]}}
+
+  {:name :_sp-status-line
+   :parent :cond
+   :args {:clauses [:_sp-running-nil?      {:value "Not yet started (reconcile to apply)."}
+                    :_sp-state-backoff?    :_sp-status-line-backoff
+                    :_sp-state-exited?     {:value "Exited — the restart policy leaves it stopped."}
+                    :_sp-state-elsewhere?  {:value "Running on another executor (its lock is held elsewhere)."}
+                    :_sp-start-failed?     :_sp-status-line-failed
+                    :_sp-stopper-set?      :_sp-status-line-running
+                    {:value true}          {:value "Tracked but no active stopper."}]}}
+
+  {:name :_sp-status-div-shown
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-status"}}
+          :children [:_sp-status-line]}}
+
+  {:name :_sp-status-div
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then :_sp-status-div-shown
+          :else :hidden-span}}
+
+  ;; --- Running copies — the `:service-instance` rows of the picked
+  ;; service (docs/SERVICES.md § `:service-instance`): where each copy
+  ;; answers, which pod runs it, when it last heartbeat. Org-scoped on
+  ;; the cloud, so a tenant sees its own copies here (lesson 38).
+  {:name :_sp-instance-rows
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then {:parent :service-instance-rows
+                 :args {:service-id :_sp-existing-id}}
+          :else {:value []}}}
+
+  {:name :_sp-instance-field-host
+   :parent :get :args {:coll {:as :item} :key {:value :host} :default nil}}
+
+  {:name :_sp-instance-field-port
+   :parent :get :args {:coll {:as :item} :key {:value :port} :default nil}}
+
+  {:name :_sp-instance-field-executor
+   :parent :get :args {:coll {:as :item} :key {:value :executor-id} :default nil}}
+
+  {:name :_sp-instance-field-seen
+   :parent :get :args {:coll {:as :item} :key {:value :seen-at} :default nil}}
+
+  {:name :_sp-instance-text
+   :parent :str
+   :args {:parts [:_sp-instance-field-host ":" :_sp-instance-field-port
+                  " · " :_sp-instance-field-executor
+                  " · seen " :_sp-instance-field-seen]}}
+
+  {:name :_sp-instance-li
+   :parent :hiccup
+   :args {:tag {:value "li"}
+          :attrs {:value {:class "service-popover-instance"}}
+          :children [:_sp-instance-text]}}
+
+  {:name :_sp-instance-lis
+   :parent :map
+   :args {:func :_sp-instance-li :coll :_sp-instance-rows}}
+
+  {:name :_sp-instances-ul
+   :parent :hiccup
+   :args {:tag {:value "ul"}
+          :attrs {:value {:class "service-popover-instance-list"}}
+          :children [:_sp-instance-lis]}}
+
+  {:name :_sp-instances-empty
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-instance-none"}}
+          :children {:value ["No running copy — not started yet, or every heartbeat is stale."]}}}
+
+  {:name :_sp-instances-body
+   :parent :if
+   :args {:test {:parent :empty? :args {:coll :_sp-instance-rows}}
+          :then :_sp-instances-empty
+          :else :_sp-instances-ul}}
+
+  {:name :_sp-instances-div-shown
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-instances"}}
+          :children [{:value [:div {:class "service-popover-instances-title"} "Running copies"]}
+                     :_sp-instances-body]}}
+
+  {:name :_sp-instances-div
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then :_sp-instances-div-shown
+          :else :hidden-span}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Sibling warning. Maps each sibling to "<branch-name> (<state>)",
+  ;; joins with ", ", prepends pluralized header.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-sibling-running
+   :parent :get :args {:coll {:as :item} :key {:value :running} :default nil}}
+
+  {:name :_sp-sibling-stopper-set?
+   :parent :get :args {:coll :_sp-sibling-running :key {:value :stopper-set?} :default nil}}
+
+  {:name :_sp-sibling-start-failed-at
+   :parent :get :args {:coll :_sp-sibling-running :key {:value :start-failed-at} :default nil}}
+
+  {:name :_sp-sibling-failed?
+   :parent :some? :args {:value :_sp-sibling-start-failed-at}}
+
+  {:name :_sp-sibling-enabled?
+   :parent :get :args {:coll {:as :item} :key {:value :enabled?} :default nil}}
+
+  {:name :_sp-sibling-state
+   :parent :cond
+   :args {:clauses [:_sp-sibling-stopper-set? {:value "running"}
+                    :_sp-sibling-failed?      {:value "failed"}
+                    :_sp-sibling-enabled?     {:value "pending"}
+                    {:value true}             {:value "disabled"}]}}
+
+  ;; Find the branch whose :id matches the sibling's :branch-id —
+  ;; same in-list :filter+:first pattern as the branch-popover row
+  ;; helpers (closure-captured `{:as :branches}`).
+  {:name :_sp-sibling-branch-id
+   :parent :get :args {:coll {:as :item} :key {:value :branch-id} :default nil}}
+
+  {:name :_sp-branch-matches-sibling?-cb
+   :parent :equal?
+   :args {:a {:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}
+          :b {:as :sibling-branch-id}}}
+
+  {:name :_sp-sibling-branch-matches
+   :parent :filter
+   :args {:pred :_sp-branch-matches-sibling?-cb
+          :coll {:as :branches}
+          :sibling-branch-id :_sp-sibling-branch-id}}
+
+  {:name :_sp-sibling-branch-row
+   :parent :first :args {:coll :_sp-sibling-branch-matches}}
+
+  {:name :_sp-sibling-branch-name-found
+   :parent :get :args {:coll :_sp-sibling-branch-row :key {:value :name} :default nil}}
+
+  ;; Fallback label when branch lookup fails: "(any)" for null-branch
+  ;; rows, "<unknown branch>" otherwise.
+  {:name :_sp-sibling-branch-id-nil?
+   :parent :nil? :args {:value :_sp-sibling-branch-id}}
+
+  {:name :_sp-sibling-branch-fallback
+   :parent :if
+   :args {:test :_sp-sibling-branch-id-nil?
+          :then {:value "(any)"}
+          :else {:value "<unknown branch>"}}}
+
+  {:name :_sp-sibling-branch-name
+   :parent :coalesce
+   :args {:value :_sp-sibling-branch-name-found :default :_sp-sibling-branch-fallback}}
+
+  {:name :_sp-sibling-label
+   :parent :str
+   :args {:parts [:_sp-sibling-branch-name {:value " ("} :_sp-sibling-state {:value ")"}]}}
+
+  {:name :_sp-sibling-labels
+   :parent :map
+   :args {:func :_sp-sibling-label
+          :coll :_sp-siblings}}
+
+  {:name :_sp-sibling-labels-joined
+   :parent :str-join :args {:coll :_sp-sibling-labels :separator {:value ", "}}}
+
+  {:name :_sp-sibling-warn-prefix
+   :parent :if
+   :args {:test :_sp-multiple-siblings?
+          :then {:value "⚠ Also services on: "}
+          :else {:value "⚠ Also a service on: "}}}
+
+  {:name :_sp-sibling-warn-text
+   :parent :str
+   :args {:parts [:_sp-sibling-warn-prefix :_sp-sibling-labels-joined]}}
+
+  {:name :_sp-sibling-warn-shown
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-sibling-warn"
+                          :title "Same fn-id, different branch. Reconciler keeps each branch's instance separate — verify this is intentional before adding another."}}
+          :children [:_sp-sibling-warn-text]}}
+
+  {:name :_sp-sibling-warn-div
+   :parent :if
+   :args {:test :_sp-has-siblings?
+          :then :_sp-sibling-warn-shown
+          :else :hidden-span}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Enabled checkbox. Default true for brand-new rows; existing rows
+  ;; pre-fill with their stored `:enabled?` flag.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-existing-enabled?
+   :parent :get :args {:coll :_sp-existing :key {:value :enabled?} :default {:value true}}}
+
+  {:name :_sp-enabled-input-attrs-base
+   :parent :assoc
+   :args {:map {:value {:type "checkbox"}}
+          :key {:value :class}
+          :value {:value "service-popover-enabled"}}}
+
+  {:name :_sp-enabled-input-attrs-with-checked
+   :parent :assoc
+   :args {:map :_sp-enabled-input-attrs-base
+          :key {:value :checked}
+          :value {:value "checked"}}}
+
+  {:name :_sp-enabled-input-attrs
+   :parent :if
+   :args {:test :_sp-existing-enabled?
+          :then :_sp-enabled-input-attrs-with-checked
+          :else :_sp-enabled-input-attrs-base}}
+
+  {:name :_sp-enabled-input
+   :parent :hiccup
+   :args {:tag {:value "input"}
+          :attrs :_sp-enabled-input-attrs
+          :children {:value []}}}
+
+  {:name :_sp-enabled-label
+   :parent :hiccup
+   :args {:tag {:value "label"}
+          :attrs {:value {:class "service-popover-option"}}
+          :children [:_sp-enabled-input {:value " Enabled"}]}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Branch picker. Pre-selected value:
+  ;;   existing.branch-id-as-string   (if existing has explicit branch)
+  ;;   ELSE current-branch-id-as-string  (default for new rows)
+  ;;   ELSE ""                        (legacy null-branch)
+  ;; The "(any — legacy)" option always present so admins can opt out
+  ;; of per-branch scoping for a service that ought to run regardless.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-existing-branch-id
+   :parent :get :args {:coll :_sp-existing :key {:value :branch-id} :default nil}}
+
+  {:name :_sp-existing-branch-id-some?
+   :parent :some? :args {:value :_sp-existing-branch-id}}
+
+  {:name :_sp-existing-branch-id-str
+   :parent :if
+   :args {:test :_sp-existing-branch-id-some?
+          :then {:parent :to-str :args {:value :_sp-existing-branch-id}}
+          :else {:value nil}}}
+
+  {:name :_sp-current-branch-id-str
+   :parent :to-str :args {:value {:as :current-branch-id}}}
+
+  {:name :_sp-pre-selected-fallback
+   :parent :coalesce
+   :args {:value :_sp-current-branch-id-str :default {:value ""}}}
+
+  {:name :_sp-pre-selected
+   :description "Selected `value=` for the branch picker — existing row's branch-id wins, else current-branch default, else empty (the legacy `(any)` option)."
+   :parent :coalesce
+   :args {:value :_sp-existing-branch-id-str :default :_sp-pre-selected-fallback}}
+
+  {:name :_sp-pre-selected-is-any?
+   :parent :equal? :args {:a :_sp-pre-selected :b {:value ""}}}
+
+  ;; "(any — legacy)" option — selected iff nothing else matched.
+  {:name :_sp-option-any-attrs-shown
+   :parent :assoc
+   :args {:map {:value {:value ""}}
+          :key {:value :selected}
+          :value {:value "selected"}}}
+
+  {:name :_sp-option-any-attrs
+   :parent :if
+   :args {:test :_sp-pre-selected-is-any?
+          :then :_sp-option-any-attrs-shown
+          :else {:value {:value ""}}}}
+
+  {:name :_sp-option-any
+   :parent :hiccup
+   :args {:tag {:value "option"}
+          :attrs :_sp-option-any-attrs
+          :children [{:value "(any — legacy)"}]}}
+
+  ;; Per-branch option (HOF callback over branches).
+  {:name :_sp-branch-row-id-str
+   :parent :to-str :args {:value {:parent :get :args {:coll {:as :item} :key {:value :id} :default nil}}}}
+
+  {:name :_sp-branch-row-name
+   :parent :get :args {:coll {:as :item} :key {:value :name} :default nil}}
+
+  {:name :_sp-branch-row-selected?
+   :parent :equal?
+   :args {:a :_sp-branch-row-id-str :b {:as :pre-selected}}}
+
+  {:name :_sp-branch-option-attrs-base
+   :parent :assoc
+   :args {:map {:value {}}
+          :key {:value :value}
+          :value :_sp-branch-row-id-str}}
+
+  {:name :_sp-branch-option-attrs-with-selected
+   :parent :assoc
+   :args {:map :_sp-branch-option-attrs-base
+          :key {:value :selected}
+          :value {:value "selected"}}}
+
+  {:name :_sp-branch-option-attrs
+   :parent :if
+   :args {:test :_sp-branch-row-selected?
+          :then :_sp-branch-option-attrs-with-selected
+          :else :_sp-branch-option-attrs-base}}
+
+  {:name :_sp-branch-option
+   :parent :hiccup
+   :args {:tag {:value "option"}
+          :attrs :_sp-branch-option-attrs
+          :children [:_sp-branch-row-name]}}
+
+  {:name :_sp-branch-options
+   :parent :map
+   :args {:func :_sp-branch-option
+          :coll {:as :branches}
+          :pre-selected :_sp-pre-selected}}
+
+  {:name :_sp-branch-options-all
+   :parent :cons
+   :args {:item :_sp-option-any :coll :_sp-branch-options}}
+
+  {:name :_sp-branch-select
+   :parent :hiccup
+   :args {:tag {:value "select"}
+          :attrs {:value {:class "service-popover-branch-select"}}
+          :children :_sp-branch-options-all}}
+
+  {:name :_sp-branch-label-div
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-branch-label"}}
+          :children [{:value "Branch:"}]}}
+
+  {:name :_sp-branch-wrap
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-branch"}}
+          :children [:_sp-branch-label-div :_sp-branch-select]}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Restart-policy radios — 3 hardcoded enum values (matches the
+  ;; `:service.restart-policy` column). Per-radio :checked toggled by
+  ;; comparing against the existing row's policy (or "always" default
+  ;; for new rows).
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-existing-policy-raw
+   :parent :get :args {:coll :_sp-existing :key {:value :restart-policy} :default nil}}
+
+  {:name :_sp-existing-policy-keyword-name
+   :description "Strip the leading `:` from the keyword form (e.g. `:always` → `\"always\"`); nil-safe."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_sp-existing-policy-raw}}
+          :then {:parent :name :args {:value :_sp-existing-policy-raw}}
+          :else {:value nil}}}
+
+  {:name :_sp-current-policy
+   :parent :coalesce
+   :args {:value :_sp-existing-policy-keyword-name :default {:value "always"}}}
+
+  {:name :_sp-policies
+   :description "Hardcoded enum — matches the `:service.restart-policy` column. Admins MUST change the column enum + storage schema before adding values here."
+   :parent :list
+   :args {:items [{:value "always"} {:value "on-failure"} {:value "never"}]}}
+
+  ;; Per-radio callback. `{:as :item}` is the policy string.
+  {:name :_sp-policy-name
+   :parent :str :args {:parts [{:as :item}]}}
+
+  {:name :_sp-policy-selected?
+   :parent :equal? :args {:a :_sp-policy-name :b {:as :current-policy}}}
+
+  {:name :_sp-radio-attrs-base
+   :parent :assoc
+   :args {:map {:value {:type "radio" :name "service-restart-policy"}}
+          :key {:value :value}
+          :value :_sp-policy-name}}
+
+  {:name :_sp-radio-attrs-with-checked
+   :parent :assoc
+   :args {:map :_sp-radio-attrs-base
+          :key {:value :checked}
+          :value {:value "checked"}}}
+
+  {:name :_sp-radio-attrs
+   :parent :if
+   :args {:test :_sp-policy-selected?
+          :then :_sp-radio-attrs-with-checked
+          :else :_sp-radio-attrs-base}}
+
+  {:name :_sp-radio-input
+   :parent :hiccup
+   :args {:tag {:value "input"}
+          :attrs :_sp-radio-attrs
+          :children {:value []}}}
+
+  {:name :_sp-radio-label-text
+   :parent :str :args {:parts [{:value " "} :_sp-policy-name]}}
+
+  {:name :_sp-radio-label
+   :parent :hiccup
+   :args {:tag {:value "label"}
+          :attrs {:value {:class "service-popover-policy-option"}}
+          :children [:_sp-radio-input :_sp-radio-label-text]}}
+
+  {:name :_sp-policy-radios
+   :parent :map
+   :args {:func :_sp-radio-label
+          :coll :_sp-policies
+          :current-policy :_sp-current-policy}}
+
+  {:name :_sp-policy-label-div
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-policy-label"}}
+          :children [{:value "Restart policy:"}]}}
+
+  {:name :_sp-policy-wrap-children
+   :parent :cons
+   :args {:item :_sp-policy-label-div :coll :_sp-policy-radios}}
+
+  {:name :_sp-policy-wrap
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-policy"}}
+          :children :_sp-policy-wrap-children}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Cardinality radios — mirrors the restart-policy block exactly, one
+  ;; row per `:service.cardinality` enum value. `:singleton` (advisory-
+  ;; lock-gated, one pod cluster-wide) vs `:per-pod` (every pod runs its
+  ;; own — what an `:http-server` listener needs). A nil column reads as
+  ;; `:singleton`, so that's the default for a new row. See
+  ;; `schema/services/schema.clj` and docs/SCALING.md.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-existing-card-raw
+   :parent :get :args {:coll :_sp-existing :key {:value :cardinality} :default nil}}
+
+  {:name :_sp-existing-card-keyword-name
+   :description "Strip the leading `:` from the keyword form (e.g. `:per-pod` → `\"per-pod\"`); nil-safe."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_sp-existing-card-raw}}
+          :then {:parent :name :args {:value :_sp-existing-card-raw}}
+          :else {:value nil}}}
+
+  {:name :_sp-current-card
+   :description "Selected cardinality for the radios: the existing row's value, or `\"singleton\"` for a new row (matches nil-reads-as-singleton)."
+   :parent :coalesce
+   :args {:value :_sp-existing-card-keyword-name :default {:value "singleton"}}}
+
+  {:name :_sp-cardinalities
+   :description "Hardcoded enum — matches the `:service.cardinality` column. Admins MUST change the column enum + storage schema before adding values here."
+   :parent :list
+   :args {:items [{:value "singleton"} {:value "per-pod"} {:value "pool"}]}}
+
+  ;; Per-radio callback. `{:as :item}` is the cardinality string.
+  {:name :_sp-card-name
+   :parent :str :args {:parts [{:as :item}]}}
+
+  {:name :_sp-card-selected?
+   :parent :equal? :args {:a :_sp-card-name :b {:as :current-cardinality}}}
+
+  {:name :_sp-card-radio-attrs-base
+   :parent :assoc
+   :args {:map {:value {:type "radio" :name "service-cardinality"}}
+          :key {:value :value}
+          :value :_sp-card-name}}
+
+  {:name :_sp-card-radio-attrs-with-checked
+   :parent :assoc
+   :args {:map :_sp-card-radio-attrs-base
+          :key {:value :checked}
+          :value {:value "checked"}}}
+
+  {:name :_sp-card-radio-attrs
+   :parent :if
+   :args {:test :_sp-card-selected?
+          :then :_sp-card-radio-attrs-with-checked
+          :else :_sp-card-radio-attrs-base}}
+
+  {:name :_sp-card-radio-input
+   :parent :hiccup
+   :args {:tag {:value "input"}
+          :attrs :_sp-card-radio-attrs
+          :children {:value []}}}
+
+  {:name :_sp-card-radio-label-text
+   :parent :str :args {:parts [{:value " "} :_sp-card-name]}}
+
+  {:name :_sp-card-radio-label
+   :parent :hiccup
+   :args {:tag {:value "label"}
+          :attrs {:value {:class "service-popover-policy-option"}}
+          :children [:_sp-card-radio-input :_sp-card-radio-label-text]}}
+
+  {:name :_sp-card-radios
+   :parent :map
+   :args {:func :_sp-card-radio-label
+          :coll :_sp-cardinalities
+          :current-cardinality :_sp-current-card}}
+
+  {:name :_sp-card-label-div
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-policy-label"
+                          :title "singleton = one pod runs it (cron / :schedule); per-pod = every pod runs its own (listeners like :http-server); pool = up to :pool-size pods"}}
+          :children [{:value "Cardinality:"}]}}
+
+  ;; pool-size number input — only meaningful for :cardinality pool; the
+  ;; reconciler ignores it otherwise. Pre-filled from the existing row.
+  ;; The JS save handler reads name="service-pool-size" into the POST body.
+  {:name :_sp-existing-pool-size-str
+   :description "The existing row's `:pool-size` as a string for the input value, or empty for a new row / non-pool service."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_sp-existing-pool-size-raw}}
+          :then {:parent :to-str :args {:value :_sp-existing-pool-size-raw}}
+          :else {:value ""}}}
+
+  {:name :_sp-existing-pool-size-raw
+   :parent :get :args {:coll :_sp-existing :key {:value :pool-size} :default nil}}
+
+  {:name :_sp-pool-size-input
+   :parent :hiccup
+   :args {:tag {:value "input"}
+          :attrs {:parent :assoc
+                  :args {:map {:value {:type "number" :min "1" :step "1"
+                                       :name "service-pool-size"
+                                       :class "service-popover-pool-size"
+                                       :placeholder "pods (pool)"
+                                       :title "Number of pods for :cardinality pool"}}
+                         :key {:value :value}
+                         :value :_sp-existing-pool-size-str}}
+          :children {:value []}}}
+
+  ;; concat's :colls resolves each ELEMENT as a fn-ref, but NOT refs nested in a
+  ;; sub-vector — so wrap the two single hiccup nodes in :list (whose :items DO
+  ;; resolve bare fn-refs) to get 1-element colls, then concat all three.
+  {:name :_sp-card-label-list
+   :parent :list :args {:items [:_sp-card-label-div]}}
+
+  {:name :_sp-pool-size-list
+   :parent :list :args {:items [:_sp-pool-size-input]}}
+
+  {:name :_sp-card-wrap-children
+   :parent :concat
+   :args {:colls [:_sp-card-label-list
+                  :_sp-card-radios
+                  :_sp-pool-size-list]}}
+
+  {:name :_sp-card-wrap
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-policy"}}
+          :children :_sp-card-wrap-children}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Action bar: save (always) + delete (only when existing).
+  ;; `data-existing-service-id` carries the row id (or empty for new)
+  ;; so the JS save handler picks PUT-vs-POST and the delete handler
+  ;; knows which id to target.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_sp-save-btn-label
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then {:value "Save & reconcile"}
+          :else {:value "Create & reconcile"}}}
+
+  {:name :_sp-save-btn-attrs
+   :parent :assoc
+   :args {:map {:value {:type "button"
+                        :class "service-popover-save-btn"}}
+          :key {:value :data-existing-service-id}
+          :value :_sp-existing-id-str}}
+
+  {:name :_sp-save-btn
+   :parent :hiccup
+   :args {:tag {:value "button"}
+          :attrs :_sp-save-btn-attrs
+          :children [:_sp-save-btn-label]}}
+
+  {:name :_sp-delete-btn-attrs
+   :parent :assoc
+   :args {:map {:value {:type "button"
+                        :class "service-popover-delete-btn"
+                        :title "Removes the :service row; reconcile stops the running fn."}}
+          :key {:value :data-existing-service-id}
+          :value :_sp-existing-id-str}}
+
+  {:name :_sp-delete-btn-shown
+   :parent :hiccup
+   :args {:tag {:value "button"}
+          :attrs :_sp-delete-btn-attrs
+          :children [{:value "Delete service"}]}}
+
+  {:name :_sp-delete-btn
+   :parent :if
+   :args {:test :_sp-has-existing?
+          :then :_sp-delete-btn-shown
+          :else :hidden-span}}
+
+  {:name :_sp-actions-div
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "service-popover-actions"}}
+          :children [:_sp-save-btn :_sp-delete-btn]}}
+
+  ;; ---------------------------------------------------------------------
+  ;; Top-level body — all sections in order.
+  ;; ---------------------------------------------------------------------
+
+  {:name :_partial-service-popover-body
+   :description "Full popover body — pure-graph composition over the `:_sp-*` chain."
+   :parent :plain-div
+   :args {:children [:_sp-header-div :_sp-status-div :_sp-instances-div
+                     :_sp-sibling-warn-div
+                     :_sp-enabled-label :_sp-branch-wrap :_sp-policy-wrap
+                     :_sp-card-wrap :_sp-actions-div]
+          :fn-id :_partial-service-popover-fn-id
+          :fn-name :_partial-service-popover-fn-name
+          :enriched-services :_partial-service-popover-services
+          :branches :_list-branches-rows
+          :current-branch-id :current-branch-id}}
+
+  {:name :_partial-service-popover-html
+   :parent :render-hiccup
+   :args {:hiccup :_partial-service-popover-body}}
+
+  {:name :_partial-service-popover-handler
+   :lambda-params [:storage-query :request]
+   :description "Ring handler for `GET /partials/service-popover?fn-id=X` — returns the popover body as `text/html`. JS swaps the response into the popover host and binds save/delete/close handlers via `.service-popover-*-btn` selectors + `data-existing-service-id` attrs the partial emits."
+   :parent :html-ok-response
+   :args {:body :_partial-service-popover-html}}
+
+  ;; ---------------------------------------------------------------------
+  ;; /api/debug/catch — the one-shot «catch next request» trap
+  ;; (crud.debug-capture). Arm → the next matching HTTP request through
+  ;; the branch router runs path-traced and persists a :fn-execution
+  ;; row; the captured run replays through the same history/trace UI as
+  ;; a traced /api/execute run.
+  ;; ---------------------------------------------------------------------
+
+  {:name :debug-catch-arm!
+   :description "Arm (or re-arm, replacing) the current org's one-shot request trap on `branch-id`. `path-prefix` nil = catch-all with the editor-infra exclusion (`/api/`, `/partials/`, `/assets/`, `/events/`, `/auth/`, `/version`); `ttl-ms` clamps to at most 1 h (default 10 min). Returns the armed trap."
+   :args {:branch-id {:type :uuid
+                      :description "Branch whose web handler to trap — normally `:current-branch-id`."}
+          :path-prefix {:type :nullable-text
+                        :description "Match only request URIs starting with this prefix; nil/blank = catch-all (minus editor-infra paths)."}
+          :capture-values? {:type [:union :null :bool]
+                            :description "Also capture per-node intermediate VALUES (Debug P3 semantics — same confirm doctrine as the Run popover's checkbox)."}
+          :ttl-ms {:type :nullable-int
+                   :description "Trap lifetime; nil = 10 min, cap 1 h. An expired trap never fires."}}
+   :return-type {:path-prefix :nullable-text :capture-values? :bool
+                 :armed-at-ms :int :expires-at-ms :int}
+   :effects #{:state}}
+
+  {:name :debug-catch-disarm!
+   :description "Remove the current org's trap on `branch-id` — `{:disarmed bool}`, false when nothing was armed. `:request` pins the request scope."
+   :args {:branch-id {:type :uuid}
+          :request {:type :ring-request-shape
+                    :description "The Ring request (scope pin only)."}}
+   :return-type {:disarmed :bool}
+   :effects #{:state}}
+
+  {:name :debug-catch-status
+   :description "The current org's live trap on `branch-id` — `{:armed bool, :trap …|null, :last-captured-execution-id uuid|null}` (expired ≡ unarmed; the last-captured id survives until process restart). `:request` pins the request scope so the answer is never call-cached across requests."
+   :args {:branch-id {:type :uuid}
+          :request {:type :ring-request-shape
+                    :description "The Ring request (scope pin only)."}}
+   :return-type {:armed :bool :trap [:union :null :keyword-map]
+                 :last-captured-execution-id :nullable-uuid}
+   :effects #{}}
+
+  ;; POST /api/debug/catch — body `{path-prefix?, capture-values?, ttl-ms?}`
+  {:name :_dbgc-body
+   :description "POST /api/debug/catch request body parsed as JSON; nil for an empty body (= catch-all defaults)."
+   :parent :parse-json-body}
+
+  {:name :_dbgc-path-prefix
+   :parent :get :args {:coll :_dbgc-body :key {:value :path-prefix} :default nil}}
+
+  {:name :_dbgc-capture-values
+   :parent :get :args {:coll :_dbgc-body :key {:value :capture-values} :default nil}}
+
+  {:name :_dbgc-ttl-ms
+   :parent :get :args {:coll :_dbgc-body :key {:value :ttl-ms} :default nil}}
+
+  {:name :_dbgc-armed
+   :description "The arm call with the body fields bound — `:request` stays free and unifies with the parse chain's request."
+   :parent :debug-catch-arm!
+   :args {:branch-id :current-branch-id
+          :path-prefix :_dbgc-path-prefix
+          :capture-values? :_dbgc-capture-values
+          :ttl-ms :_dbgc-ttl-ms}}
+
+  {:name :debug-catch-arm-handler
+   :lambda-params [:request]
+   :description "Ring handler for POST /api/debug/catch."
+   :parent :json-handler
+   :args {:data :_dbgc-armed}}
+
+  ;; POST /api/debug/catch/cancel
+  {:name :_dbgc-disarmed
+   :parent :debug-catch-disarm!
+   :args {:branch-id :current-branch-id}}
+
+  {:name :debug-catch-disarm-handler
+   :lambda-params [:request]
+   :description "Ring handler for POST /api/debug/catch/cancel."
+   :parent :json-handler
+   :args {:data :_dbgc-disarmed}}
+
+  ;; GET /api/debug/catch/status
+  {:name :_dbgc-status
+   :parent :debug-catch-status
+   :args {:branch-id :current-branch-id}}
+
+  {:name :debug-catch-status-handler
+   :lambda-params [:request]
+   :description "Ring handler for GET /api/debug/catch/status."
+   :parent :json-handler
+   :args {:data :_dbgc-status}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /partials/execute-trace?id=X — a persisted run's :path-trace as
+  ;; a depth-first call TREE (server-shaped rows via :execute-trace-rows;
+  ;; READ-time re-redaction applies inside). editor-trace-view.js owns
+  ;; the panel lifecycle: row-click → canvas highlight, ◀/▶ stepping.
+  ;; ---------------------------------------------------------------------
+
+  {:name :viewer-path-trace
+   :description "A stored `:path-trace` as the CURRENT viewer may read it: values of fns that became secret since the run re-redacted, and — under the tenancy view-impl seam — the frames inside a fn whose composition the viewer may not see dropped (the fn's own frame stays as a leaf). The read path every trace-serving surface shares (`fn-execution/viewer-path-trace`); `:get-execution` and `:execute-trace-rows` apply it inside, raw row reads apply it here."
+   :args {:path-trace {:type :nullable-jsonb
+                       :description "The row's `:path-trace` jsonb; nil passes through."}}
+   :return-type :nullable-jsonb
+   :effects #{:db}}
+
+  {:name :_execute-trace-facts
+   :description "Scoped read-time redaction/concealment, depth-first trace facts and batched nullable names. Display fallback is composed by execute-trace-rows."
+   :args {:id {:type :nullable-uuid}}
+   :return-type {:found? :bool :rows [:list :keyword-map]
+                 :truncated? [:union :null :bool]
+                 :values-dropped? [:union :null :bool]}
+   :effects #{:db}}
+  {:name :_trace-fact-rows
+   :parent :get :args {:coll :_execute-trace-facts :key {:value :rows} :default {:value []}}}
+  {:name :_trace-named-row
+   :parent :assoc :lambda-params [:row]
+   :args {:map {:as :row :type :keyword-map} :key {:value :fn-name}
+          :value {:parent :coalesce
+                  :args {:value {:parent :get
+                                 :args {:coll {:as :row :type :keyword-map}
+                                        :key {:value :fn-name} :default nil}}
+                         :default {:parent :str
+                                   :args {:parts [{:parent :subs
+                                                   :args {:string {:parent :to-str
+                                                                   :args {:value {:parent :get
+                                                                                  :args {:coll {:as :row :type :keyword-map}
+                                                                                         :key {:value :fn-id} :default nil}}}}
+                                                          :start 0 :end 8}}
+                                                  "…"]}}}}}}
+  {:name :execute-trace-rows
+   :description "Viewer-safe trace facts with a short-id name fallback. Chips, indent and value rendering remain in the _ptrace-r graph."
+   :parent :assoc
+   :args {:id {:type :nullable-uuid}
+          :map :_execute-trace-facts :key {:value :rows}
+          :value {:parent :vec
+                  :args {:coll {:parent :map :args {:func :_trace-named-row :coll :_trace-fact-rows}}}}}
+   :return-type {:found? :bool :rows [:list :keyword-map]
+                 :truncated? [:union :null :bool]
+                 :values-dropped? [:union :null :bool]}}
+
+  {:name :_ptrace-id-raw
+   :parent :query-param
+   :args {:param-name {:value "id"}}}
+  {:name :_ptrace-id
+   :parent :parse-uuid
+   :args {:string :_ptrace-id-raw}}
+  {:name :_ptrace-payload
+   :parent :execute-trace-rows
+   :args {:id :_ptrace-id}}
+  {:name :_ptrace-rows
+   :parent :get
+   :args {:coll :_ptrace-payload :key {:value :rows} :default {:value []}}}
+  {:name :_ptrace-found?
+   :parent :get
+   :args {:coll :_ptrace-payload :key {:value :found?} :default {:value false}}}
+
+  ;; one row per trace frame
+  {:name :_ptrace-r-seq-str
+   :parent :to-str
+   :args {:value {:parent :get
+                  :args {:coll {:as :item} :key {:value :seq} :default {:value ""}}}}}
+  {:name :_ptrace-r-fn-id
+   :parent :get
+   :args {:coll {:as :item} :key {:value :fn-id} :default {:value ""}}}
+  {:name :_ptrace-r-name
+   :parent :get
+   :args {:coll {:as :item} :key {:value :fn-name} :default {:value "?"}}}
+  ;; Indent policy — 14px per depth level, capped at 12 levels. Was baked
+  ;; into the src payload as `:indent-px`; the payload now carries the raw
+  ;; `:depth` fact and the scaling is graph-tunable.
+  {:name :_ptrace-r-depth
+   :parent :get
+   :args {:coll {:as :item} :key {:value :depth} :default {:value 0}}}
+  {:name :_ptrace-r-depth-capped
+   :parent :if
+   :args {:test {:parent :gt :args {:nums [:_ptrace-r-depth {:value 12}]}}
+          :then {:value 12}
+          :else :_ptrace-r-depth}}
+  {:name :_ptrace-r-indent-px
+   :parent :mul
+   :args {:nums [{:value 14} :_ptrace-r-depth-capped]}}
+  {:name :_ptrace-r-style
+   :parent :str
+   :args {:parts [{:value "padding-left:"}
+                  {:parent :to-str :args {:value :_ptrace-r-indent-px}}
+                  {:value "px"}]}}
+  {:name :_ptrace-r-attrs
+   :description "Row attrs — class + data-seq/data-fn-id (the JS step/highlight hooks) + the depth indent."
+   :parent :assoc
+   :args {:map {:parent :assoc
+                :args {:map {:parent :assoc
+                             :args {:map {:value {:class "trace-row" :tabindex "0" :role "button"}}
+                                    :key {:value :data-seq}
+                                    :value :_ptrace-r-seq-str}}
+                       :key {:value :data-fn-id}
+                       :value :_ptrace-r-fn-id}}
+          :key {:value :style}
+          :value :_ptrace-r-style}}
+
+  ;; Chip policy — kind + label derived from the raw status facts
+  ;; (`:hidden` / `:cache-hit?` / `:duration-ms`). Was a Clojure cond in
+  ;; the src payload builder; now graph, same shape the execute-history
+  ;; partial's status→text dispatch uses.
+  {:name :_ptrace-r-hidden
+   :parent :get
+   :args {:coll {:as :item} :key {:value :hidden} :default {:value nil}}}
+  {:name :_ptrace-r-hidden-unknown?
+   :parent :equal?
+   :args {:a :_ptrace-r-hidden :b {:value "unknown-type"}}}
+  {:name :_ptrace-r-cache-hit?
+   :parent :get
+   :args {:coll {:as :item} :key {:value :cache-hit?} :default {:value false}}}
+  {:name :_ptrace-r-chip-kind
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_ptrace-r-hidden}}
+          :then {:parent :if :args {:test :_ptrace-r-hidden-unknown?
+                                    :then {:value "unknown"}
+                                    :else {:value "secret"}}}
+          :else {:parent :if :args {:test :_ptrace-r-cache-hit?
+                                    :then {:value "cache"}
+                                    :else {:value "time"}}}}}
+  {:name :_ptrace-r-duration-label
+   :parent :str
+   :args {:parts [{:parent :to-str
+                   :args {:value {:parent :get
+                                  :args {:coll {:as :item} :key {:value :duration-ms}
+                                         :default {:value 0}}}}}
+                  {:value "ms"}]}}
+  {:name :_ptrace-r-chip-label
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_ptrace-r-hidden}}
+          :then {:parent :if :args {:test :_ptrace-r-hidden-unknown?
+                                    :then {:value "unknown type"}
+                                    :else {:value "secret"}}}
+          :else {:parent :if :args {:test :_ptrace-r-cache-hit?
+                                    :then {:value "cache"}
+                                    :else :_ptrace-r-duration-label}}}}
+  {:name :_ptrace-r-chip-cls
+   :parent :str
+   :args {:parts [{:value "trace-chip trace-chip-"}
+                  :_ptrace-r-chip-kind]}}
+  {:name :_ptrace-r-chip
+   :parent :hiccup
+   :args {:tag {:value "span"}
+          :attrs {:parent :zipmap
+                  :args {:keys [{:value :class}] :vals [:_ptrace-r-chip-cls]}}
+          :children [:_ptrace-r-chip-label]}}
+
+  {:name :_ptrace-r-derived
+   :description "«derived from secret» marker — nil child renders nothing."
+   :parent :if
+   :args {:test {:parent :get
+                 :args {:coll {:as :item} :key {:value :derived?} :default {:value false}}}
+          :then {:parent :hiccup
+                 :args {:tag {:value "span"}
+                        :attrs {:value {:class "trace-chip trace-chip-derived"}}
+                        :children ["derived from secret"]}}
+          :else {:value nil}}}
+
+  ;; Value viewer — the payload carries the RAW captured `:value` plus a
+  ;; `:has-value?` flag (a captured nil is meaningful — renders `null` —
+  ;; and a bare nil-check couldn't tell it from absent). Pretty-printing
+  ;; is graph-visible via the `:to-json-pretty` sibling atom.
+  {:name :_ptrace-r-has-value?
+   :parent :get
+   :args {:coll {:as :item} :key {:value :has-value?} :default {:value false}}}
+  {:name :_ptrace-r-value-str
+   :parent :to-json-pretty
+   :args {:data {:parent :get
+                 :args {:coll {:as :item} :key {:value :value} :default {:value nil}}}}}
+  ;; A SHORT value (one line of JSON — a word list, a sentence, a number)
+  ;; opens by itself: the tree is read for its values, and a viewer that
+  ;; has to be clicked on every row hid the very thing the reader came for
+  ;; (lesson 18). Long values stay folded.
+  {:name :_ptrace-r-value-short?
+   :parent :lte
+   :args {:nums [{:parent :str-len :args {:string :_ptrace-r-value-str}}
+                 80]}}
+  {:name :_ptrace-r-value-attrs
+   :parent :if
+   :args {:test :_ptrace-r-value-short?
+          :then {:value {:class "trace-value" :open "open"}}
+          :else {:value {:class "trace-value"}}}}
+  {:name :_ptrace-r-value
+   :description "Captured-value viewer — open when the value is short, collapsed otherwise; absent value renders nothing."
+   :parent :if
+   :args {:test :_ptrace-r-has-value?
+          :then {:parent :hiccup
+                 :args {:tag {:value "details"}
+                        :attrs :_ptrace-r-value-attrs
+                        :children [{:parent :hiccup
+                                    :args {:tag {:value "summary"} :attrs {:value {}}
+                                           :children ["value"]}}
+                                   {:parent :hiccup
+                                    :args {:tag {:value "pre"} :attrs {:value {}}
+                                           :children [:_ptrace-r-value-str]}}]}}
+          :else {:value nil}}}
+  {:name :_ptrace-r-value-truncated
+   :parent :if
+   :args {:test {:parent :get
+                 :args {:coll {:as :item} :key {:value :value-truncated?}
+                        :default {:value false}}}
+          :then {:parent :hiccup
+                 :args {:tag {:value "span"}
+                        :attrs {:value {:class "trace-chip trace-chip-truncated"}}
+                        :children ["value > 4KB"]}}
+          :else {:value nil}}}
+
+  {:name :_ptrace-row
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs :_ptrace-r-attrs
+          :children [{:parent :hiccup
+                      :args {:tag {:value "span"}
+                             :attrs {:value {:class "trace-row-name"}}
+                             :children [:_ptrace-r-name]}}
+                     :_ptrace-r-chip
+                     :_ptrace-r-derived
+                     :_ptrace-r-value-truncated
+                     :_ptrace-r-value]}}
+  {:name :_ptrace-rendered-rows
+   :parent :map
+   :args {:func :_ptrace-row
+          :coll {:ref :_ptrace-rows :type [:list :keyword-map]}}}
+
+  ;; header: title + step/close chrome (bound by editor-trace-view.js)
+  {:name :_ptrace-trunc-note
+   :parent :if
+   :args {:test {:parent :get
+                 :args {:coll :_ptrace-payload :key {:value :truncated?}
+                        :default {:value false}}}
+          :then {:parent :hiccup
+                 :args {:tag {:value "span"}
+                        :attrs {:value {:class "trace-note"}}
+                        :children ["trace truncated"]}}
+          :else {:value nil}}}
+  {:name :_ptrace-dropped-note
+   :parent :if
+   :args {:test {:parent :get
+                 :args {:coll :_ptrace-payload :key {:value :values-dropped?}
+                        :default {:value false}}}
+          :then {:parent :hiccup
+                 :args {:tag {:value "span"}
+                        :attrs {:value {:class "trace-note"}}
+                        :children ["some values dropped"]}}
+          :else {:value nil}}}
+  {:name :_ptrace-header
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "trace-view-header"}}
+          :children [{:parent :hiccup
+                      :args {:tag {:value "span"}
+                             :attrs {:value {:class "trace-view-title"}}
+                             :children ["Call tree"]}}
+                     :_ptrace-trunc-note
+                     :_ptrace-dropped-note
+                     {:parent :hiccup
+                      :args {:tag {:value "button"}
+                             :attrs {:value {:id "gd-trace-prev" :type "button"
+                                             :class "trace-step-btn"
+                                             :title "Previous step"}}
+                             :children ["◀"]}}
+                     {:parent :hiccup
+                      :args {:tag {:value "button"}
+                             :attrs {:value {:id "gd-trace-next" :type "button"
+                                             :class "trace-step-btn"
+                                             :title "Next step"}}
+                             :children ["▶"]}}
+                     {:parent :hiccup
+                      :args {:tag {:value "button"}
+                             :attrs {:value {:id "gd-trace-close" :type "button"
+                                             :class "trace-close-btn"
+                                             :aria-label "Close the call tree"}}
+                             :children ["✕"]}}]}}
+
+  {:name :_ptrace-empty
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "trace-empty"}}
+          :children ["No trace stored for this run — submit with «Trace path» checked (or catch a request via Operate → Debug)."]}}
+  {:name :_ptrace-list
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "trace-rows"}}
+          :children [:_ptrace-rendered-rows]}}
+  {:name :_ptrace-body
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "trace-view-body"}}
+          :children [:_ptrace-header
+                     {:parent :if
+                      :args {:test :_ptrace-found?
+                             :then :_ptrace-list
+                             :else :_ptrace-empty}}]}}
+  {:name :_ptrace-html
+   :parent :render-hiccup
+   :args {:hiccup :_ptrace-body}}
+  {:name :_partial-execute-trace-handler
+   :lambda-params [:request]
+   :description "Ring handler for GET /partials/execute-trace?id=X — the call-tree panel body as text/html."
+   :parent :html-ok-response
+   :args {:body :_ptrace-html}}
+
+  ;; ---------------------------------------------------------------------
+  ;; GET /partials/debug-catch — the «catch next request» trap block:
+  ;; status, the arm form shell, and the «open last captured trace»
+  ;; affordance. Composed into a service fn's Runs tab
+  ;; (`app.editor-execute/_peh-trap-block`); editor-debug.js owns
+  ;; arm/cancel POSTs + the refresh cycle, re-fetching this partial into
+  ;; the block. (Was the diagnostics drawer's Debug panel until
+  ;; when the drawer was retired.)
+  ;; ---------------------------------------------------------------------
+
+  {:name :_pdbg-status
+   :parent :_dbgc-status}
+  {:name :_pdbg-armed?
+   :parent :get
+   :args {:coll :_pdbg-status :key {:value :armed} :default {:value false}}}
+  ;; `:coalesce`, not `:get`'s default: an armed trap without a prefix
+  ;; carries `:path-prefix nil` (the key is present), and `:get` only
+  ;; defaults an ABSENT key — the line used to read "(…request ())".
+  {:name :_pdbg-trap-prefix
+   :parent :coalesce
+   :args {:value {:parent :get
+                  :args {:coll {:parent :get
+                                :args {:coll :_pdbg-status :key {:value :trap} :default {:value {}}}}
+                         :key {:value :path-prefix}
+                         :default nil}}
+          :default {:value "any app path"}}}
+  {:name :_pdbg-armed-line
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "debug-armed-line"}}
+          :children [{:parent :hiccup
+                      :args {:tag {:value "span"}
+                             :attrs {:value {:class "debug-armed-dot"}}
+                             :children ["●"]}}
+                     {:parent :str
+                      :args {:parts [{:value "Armed — waiting for a request ("}
+                                     :_pdbg-trap-prefix
+                                     {:value "). The first match is captured."}]}}
+                     {:parent :hiccup
+                      :args {:tag {:value "button"}
+                             :attrs {:value {:id "gd-debug-cancel" :type "button"
+                                             :class "debug-cancel-btn"}}
+                             :children ["Cancel"]}}]}}
+  {:name :_pdbg-form
+   :description "Arm form shell — inputs are client state; editor-debug.js reads them and POSTs /api/debug/catch."
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "debug-arm-form"}}
+          :children [{:parent :hiccup
+                      :args {:tag {:value "input"}
+                             :attrs {:value {:id "gd-debug-prefix" :type "text"
+                                             :class "debug-prefix-input"
+                                             :placeholder "/path prefix (optional — empty catches any app path)"}}
+                             :children []}}
+                     {:parent :hiccup
+                      :args {:tag {:value "label"}
+                             :attrs {:value {:class "debug-capture-label"}}
+                             :children [{:parent :hiccup
+                                         :args {:tag {:value "input"}
+                                                :attrs {:value {:id "gd-debug-capture-values"
+                                                                :type "checkbox"}}
+                                                :children []}}
+                                        "capture values"]}}
+                     {:parent :hiccup
+                      :args {:tag {:value "button"}
+                             :attrs {:value {:id "gd-debug-arm" :type "button"
+                                             :class "debug-arm-btn"}}
+                             :children ["Catch next request"]}}]}}
+  {:name :_pdbg-last-id
+   :parent :get
+   :args {:coll :_pdbg-status :key {:value :last-captured-execution-id}
+          :default {:value nil}}}
+  {:name :_pdbg-last
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_pdbg-last-id}}
+          :then {:parent :hiccup
+                 :args {:tag {:value "div"}
+                        :attrs {:value {:class "debug-last-capture"}}
+                        :children [{:value "Last captured request: "}
+                                   {:parent :hiccup
+                                    :args {:tag {:value "button"}
+                                           :attrs {:parent :assoc
+                                                   :args {:map {:value {:id "gd-debug-open-trace"
+                                                                        :type "button"
+                                                                        :class "debug-open-trace-btn"}}
+                                                          :key {:value :data-execution-id}
+                                                          :value {:parent :to-str
+                                                                  :args {:value :_pdbg-last-id}}}}
+                                           :children ["open call tree"]}}]}}
+          :else {:value nil}}}
+  {:name :_pdbg-help
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "debug-help"}}
+          :children ["Catch the next HTTP request served by this branch's web handler: it runs with the path trace on and lands in the handler's run history like a traced run. One-shot; expires after 10 min. Credential headers are never stored."]}}
+  {:name :_pdbg-body
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "debug-panel"}}
+          :children [:_pdbg-help
+                     {:parent :if
+                      :args {:test :_pdbg-armed?
+                             :then :_pdbg-armed-line
+                             :else :_pdbg-form}}
+                     :_pdbg-last]}}
+  {:name :_pdbg-html
+   :parent :render-hiccup
+   :args {:hiccup :_pdbg-body}}
+  {:name :_partial-debug-catch-handler
+   :lambda-params [:request]
+   :description "Ring handler for GET /partials/debug-catch — the trap block (a service fn's Runs tab) as text/html."
+   :parent :html-ok-response
+   :args {:body :_pdbg-html}}]}

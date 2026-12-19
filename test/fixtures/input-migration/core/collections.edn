@@ -1,0 +1,323 @@
+;; Collection manipulation base functions
+;; first, rest, cons, conj, get, assoc, dissoc, count, empty?,
+;; contains?, keys, vals, merge, into, range, repeat, take, drop,
+;; reverse, sort, concat, flatten, distinct
+
+
+{:namespace "core.collections"
+ :description "Collection primitives — first/rest/conj/get/assoc/merge/range/take/drop and other Clojure-equivalent operations over maps/vectors/seqs."
+ :fns
+ [{:name :first
+   :description "First item of a list (Clojure's `first`). Returns nil for an empty or nil list, hence the `[:union :null a]` return — narrow via `:coalesce` before use where non-null is required."
+   :args {:coll {:type [:union :null [:list a]] :description "List to take the first of."}}
+   :return-type [:union :null a]}
+
+  {:name :rest
+   :description "Everything after the first item (Clojure's `rest`). Empty for nil/empty input."
+   :args {:coll {:type [:union :null [:list a]] :description "List to take the rest of."}}
+   :return-type [:list a]}
+
+  {:name :cons
+   :description "Prepend an item to a list (Clojure's `cons`). Returns a new seq."
+   :args {:item {:type a :description "Item placed at the head."}
+          :coll {:type [:list a] :description "List placed after the head."}}
+   :return-type [:list a]}
+
+  ;; First-class list primitive. :items is a sequence-arg; items live in
+  ;; linked arg entities chained via arg.next_arg_id.
+  {:name :list
+   :description "Construct a vector from a sequence-arg. Each item is its own list-item row (ordered by `position`), so refs and literals can be freely mixed."
+   ;; `:items` is `[:list :any]` (heterogeneous) — a `:list` may freely
+   ;; mix element types (`:cond` builds `[test result test result …]`
+   ;; this way). `list-return-rule` lubs the actual items per call site.
+   :args {:items {:type [:list :any] :description "Items in order. Each can be a literal or a fn-ref."}}
+   :return-type [:list :any]}
+
+  {:name :vec
+   :description "Coerce any collection / sequence to a vector. Idempotent on vectors. Compose with `:if (sequential? coll) (vec coll) coll` to apply only when needed. The declared `[:list a] → [:list a]` keeps the element type when the input has a known `[:list T]` shape."
+   :args {:coll {:type [:list a] :description "Sequence / collection to coerce."}}
+   :return-type [:list a]}
+
+  ;; Converts a list of 2-element pairs into a map. :entries is a sequence-arg
+  ;; where each item is either a :pair fn-def result or a literal [k v] vector.
+  ;;
+  ;; DECOMPOSITION BLOCKED: the graph version (`:into {}`
+  ;; over `:map :func :vec :coll {:as :entries}`) type-checks and works
+  ;; for runtime-supplied `:entries`, but a GRAPH-LEVEL sequence binding
+  ;; on the propagated renamed slot (e.g. web/ring-adapter's
+  ;; `:internal-request` binding `:entries [:ring-method-entry …]`)
+  ;; never reaches the inner HOF chain — the assembled map came back
+  ;; empty and every routed request lost its `:uri` (reitit Trie NPE).
+  ;; Until sequence-literal bindings propagate through a rename into a
+  ;; HOF-adjacent `:coll`, this stays a base-fn.
+  {:name :pairs->map
+   :description "Build a map from a sequence of `[key value]` pairs (or `:pair` results). Later pairs override earlier ones with the same key. The per-call `pairs->map-return-rule` reconstructs the exact record `{k1 T1 …}` when the whole entry list is statically known (literal pairs, or `:list`-built entry refs whose key halves are literal keywords/strings) — any dynamic entry or computed key falls back to the declared wide map."
+   :args {:entries {:type [:list :any] :description "Sequence of two-element pairs."}}
+   :return-type [:map :any :any]}
+
+  {:name :conj
+   :description "Add an item to a collection. Sequential collections (vectors, lists, lazy seqs) APPEND — the input is vec'd first, so list-building keeps insertion order where Clojure's `conj` would prepend onto a seq; maps / sets take a plain `conj` (a map adds a `[k v]` entry)."
+   :args {:coll {:type [:union :null [:map a :any] [:list :any]] :description "Collection to add to. Nil treated as empty (becomes a vector)."}
+          :item {:type :any :description "Item to add."}}
+   :return-type :any}
+
+  {:name :get
+   :description "Look up a map key, vector index, or set member (Clojure's `get`). Falls back to `:default` when the key is missing."
+   :args {:coll {:type [:union :null [:map a :any] [:list :any] [:set :any]]
+                 :description "Map, vector, or set to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."}
+          :key {:type :any :description "Lookup key (or vector index)."}
+          :default {:type :any :required false :description "Returned when the key is absent."}}
+   :return-type :any}
+
+  {:name :_callback-envelope-value
+   :description "Return the first present callback key. Only read the fallback when neither key is present."
+   :args {:envelope {:type :any}
+          :preferred {:type :any}
+          :secondary {:type :any}
+          :fallback {:type :any}}
+   :return-type :any}
+
+  {:name :get-in
+   :description "Look up a value at a nested path (Clojure's `get-in`). Falls back to `:default` if any segment is missing."
+   :args {:map {:type [:union :null [:map a :any]] :description "Map to read from. Nil treated as empty."}
+          :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
+          :default {:type :any :required false :description "Returned when the path is absent."}}
+   :return-type :any}
+
+  {:name :assoc
+   :description "Set a single key in a map (Clojure's `assoc`). Returns a new map."
+   :args {:map {:type [:union :null [:map a :any]] :description "Map to update (nil treated as empty)."}
+          :key {:type :any :description "Key to set."}
+          :value {:type :any :description "Value to write."}}
+   :return-type :any}
+
+  ;; Same as `:assoc` but the `:value` slot is `:fn`-typed — the bound
+  ;; ref is hof-wrap'd into a callable instead of being executed and
+  ;; merged as a value. Used for routes where the assoc'd value must
+  ;; remain a Ring callable (handler).
+  ;;
+  ;; Why this is its own fn-def rather than an inline `{:type [:fn …]}`
+  ;; on every consumer: `:assoc-handler` mixes `:assoc-fn` + `:assoc-empty`
+  ;; via MI to combine fn-typed `:value` + pre-bound `:map {}` in one
+  ;; named building block. Each consumer that wants Ring-callable assoc
+  ;; would otherwise reproduce the same override every time. Slot-
+  ;; resolution's `ancestor-type-pin` walks the parents-chain for
+  ;; exactly this MI pattern — see slot_resolution.clj. Keep as a
+  ;; named alias rather than inlining.
+  {:name :assoc-fn
+   :description "Variant of `:assoc` whose `:value` is `:fn`-typed — the bound fn-graph is hof-wrap'd into a callable rather than executed and stored. Used where the value must remain a function (e.g. Ring handlers in route maps). Slot type `[:fn {:arg b} c]` — single-arg generic callable; positional unify so the callee's leftover free-arg name is alpha-equivalent."
+   :parent :assoc
+   ;; Callback variables must remain independent of assoc's map-key variable a.
+   :args {:value {:as :value :type [:fn {:arg b} c]}}}
+
+  ;; `:assoc` onto a fresh `{}` — a generic collection primitive. Lived
+  ;; in `app.common` until the package-layering audit found `core.system`
+  ;; and `web.crud` reaching UP into app for it; moved here next to
+  ;; `:assoc` / `:assoc-fn` so core/web stay independently publishable.
+  {:name :assoc-empty
+   :description "`:assoc` with `:map` pre-bound to `{}` — start with a fresh map and add one entry. Free args: `:key`, `:value`."
+   :parent :assoc
+   :args {:map {}}}
+
+  {:name :dissoc
+   :description "Remove a single key from a map (Clojure's `dissoc`)."
+   ;; `:map` is `[:map a :any]`, not `[:map a b]`: a heterogeneous-
+   ;; valued record (the common case) can't unify a single `b` over
+   ;; its mixed field types. Fixing the value side to `:any` keeps
+   ;; record arguments accepted via `unify-map-record` while still
+   ;; rejecting `[:list :int]` (lists aren't map-typed at all). The
+   ;; rule (`dissoc-return-rule`) recovers the precise record shape
+   ;; when `:key` is a literal.
+   :args {:map {:type [:map a :any] :description "Map to remove from."}
+          :key {:type a :description "Key to remove."}}
+   :return-type [:map a :any]}
+
+  {:name :count
+   :description "Count items in a collection (Clojure's `count`). Returns 0 for nil. Always non-negative."
+   :args {:coll {:type [:union :null :text [:map a :any] [:list :any]] :description "Collection to size — map, list, string, or nil. Strings count by code point."}}
+   :return-type :non-negative-int}
+
+  {:name :empty?
+   :description "True iff the collection has no items (Clojure's `empty?`). True for nil."
+   :args {:coll {:type [:union :null :text [:map a :any] [:list :any]] :description "Collection to test — map, list, string, or nil."}}
+   :return-type :bool}
+
+  {:name :contains?
+   :description "True iff the collection contains the given key (Clojure's `contains?`). For vectors this checks the index, NOT the value."
+   :args {:coll {:type [:union :null [:map a :any] [:list :any] [:set :any]] :description "Collection to test for a map key, vector index, or set member. Nil is empty."}
+          :key {:type :any :description "Key (or index) to look up."}}
+   :return-type :bool}
+
+  {:name :keys
+   :description "Vector of map keys (Clojure's `keys`). Order is unspecified for unsorted maps."
+   :args {:map {:type [:map k v] :description "Map to enumerate."}}
+   :return-type [:list k]}
+
+  {:name :vals
+   :description "Vector of map values (Clojure's `vals`). Order matches `:keys`."
+   :args {:map {:type [:map k v] :description "Map to enumerate."}}
+   :return-type [:list v]}
+
+  ;; `(apply merge maps)` — variadic merge like Clojure's. `:maps` is a
+  ;; sequence-arg so callers can inline refs: `{:maps [:a-ref :b-ref]}`.
+  ;; Item type is `[:union :null [:map a :any]]` — admits records via
+  ;; unify-map-record (heterogeneous values fit `:any`) while rejecting
+  ;; a stray `[:list]` bound by mistake; nil items are what Clojure's
+  ;; `merge` skips, so a nullable map (a `:try` result, a `:get`) merges
+  ;; without a `:coalesce` in front of it.
+  {:name :merge
+   :description "Merge a sequence of maps left-to-right (Clojure's `(apply merge maps)`); later keys override earlier ones. A nil item is skipped."
+   :args {:maps {:type [:list [:union :null [:map a :any]]] :description "Maps to merge in order; nil items are skipped."}}
+   :return-type [:map :any :any]}
+
+  {:name :into
+   :description "Pour items from one collection into another (Clojure's `into`). The destination's type is preserved."
+   :args {:to {:type [:union :null [:map a :any] [:list :any]] :description "Destination collection. Nil treated as empty."}
+          :from {:type [:union :null [:map a :any] [:list :any]] :description "Source items. Nil treated as empty."}}
+   :return-type [:union [:map a :any] [:list :any]]}
+
+  {:name :assoc-in
+   :description "Set the value at a nested path in a map (Clojure's `assoc-in`). Creates intermediate maps as needed."
+   :args {:m {:type [:union :null [:map a :any]] :description "Map to update (nil treated as empty)."}
+          :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
+          :v {:type :any :description "Value to write at the path."}}
+   :return-type :any}
+
+  ;; (update-in m path f) — apply `f` to value at path. `:f` is `:fn`-typed
+  ;; so the bound fn-graph is hof-wrap'd; when caller binds `:defaults`
+  ;; (or any other captured name), hof-wrap's call-time dispatch picks
+  ;; the per-call lambda param dynamically (single non-map arg → bind to
+  ;; the only leftover; map arg whose keys match all hof-free → merge).
+  {:name :update-in
+   :description "Apply a callable to the value at a nested path (Clojure's `update-in`). The `:f` slot is :fn-typed; impl invokes `(f existing-value)` per call."
+   :args {:m {:type [:union :null [:map a :any]] :description "Map to update (nil treated as empty)."}
+          :path {:type [:list :path-segment] :description "Path to traverse — each item may be a literal key (`:keyword` for records, `:int` for vector index, `:text` for string-keyed maps) or a fn-ref."}
+          :f {:type [:fn {:existing a} b] :description "Callable receiving the existing value at the path under the convention name `:existing` (alpha-equivalent for 1-arg callees), returning the new value."}}
+   :return-type :any}
+
+  {:name :range
+   :description "Generate a vector of integers in `[start, end)` stepping by `step` (Clojure's `range`)."
+   :args {:start {:required false :type :int :value 0 :description "Inclusive lower bound. Defaults to 0."}
+          :end {:type :int :description "Exclusive upper bound."}
+          :step {:required false :type :int :value 1 :description "Step between successive values. Defaults to 1; must be non-zero."}}
+   :return-type [:list :int]}
+
+  {:name :repeat
+   :description "Vector of `count` copies of `item` (Clojure's `(into [] (repeat count item))`)."
+   ;; `:non-negative-int` is a built-in type alias for
+   ;; `[:refine :int [:>= 0]]`. Negative counts are rejected at
+   ;; sync time — the runtime treats them as zero anyway.
+   :args {:count {:type :non-negative-int :description "Number of copies."}
+          :item {:type a :description "Value repeated."}}
+   :return-type [:list a]}
+
+  {:name :take
+   :description "First `count` items of a list (Clojure's `take`). Realises a lazy seq."
+   :args {:count {:type :non-negative-int :description "Maximum number of items to take."}
+          :coll {:type [:list a] :description "Source list."}}
+   :return-type [:list a]}
+
+  {:name :drop
+   :description "Skip the first `count` items (Clojure's `drop`). Returns a vector of the remainder."
+   :args {:count {:type :non-negative-int :description "Number of items to skip."}
+          :coll {:type [:list a] :description "Source list."}}
+   :return-type [:list a]}
+
+  {:name :reverse
+   :description "Reverse a sequence (Clojure's `reverse`)."
+   :args {:coll {:type [:list a] :description "List to reverse."}}
+   :return-type [:list a]}
+
+  {:name :last
+   :description "Last item of a list (Clojure's `last`). nil for an empty list, hence the `[:union :null a]` return."
+   :args {:coll {:type [:list a] :description "List to take the last of."}}
+   :return-type [:union :null a]}
+
+  {:name :partition
+   :description "Split a list into consecutive chunks of `:n` items (Clojure's `partition-all` — the final chunk may be shorter). Batches for a paginated call or a bulk insert."
+   :args {:coll {:type [:list a] :description "List to chunk."}
+          :n {:type :positive-int :description "Chunk size."}}
+   :return-type [:list [:list a]]}
+
+  {:name :frequencies
+   :description "Map from each distinct item to how many times it occurs (Clojure's `frequencies`)."
+   :args {:coll {:type [:list a] :description "List to count."}}
+   :return-type [:map a :int]}
+
+  {:name :sort
+   :description "Sort a list or set in natural order (Clojure's `sort`). For mixed types use a custom comparator via composition."
+   :args {:coll {:type [:union [:list a] [:set a]] :description "List or set to sort."}}
+   :return-type [:list a]}
+
+  {:name :concat-operand
+   :description "Collect the elements contributed by one operand of Clojure's concat. Nil contributes no elements, strings contribute characters, and maps contribute entries."
+   :args {:value {:type :any :required false :description "Operand to traverse."}}
+   :return-type [:list :any]}
+
+  {:name :concat
+   :description "Concatenate a sequence of sequences into one (Clojure's `(apply concat colls)`)."
+   :args {:colls {:type [:list [:list :any]] :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref."}}
+   :return-type [:list :any]}
+
+  {:name :flatten
+   :description "Flatten nested sequences into a single flat one (Clojure's `flatten`)."
+   :args {:coll {:type [:union :null [:list :any]] :description "Possibly-nested list. Nil treated as empty."}}
+   :return-type [:list :any]}
+
+  {:name :distinct
+   :description "Drop duplicate items, preserving first occurrence (Clojure's `distinct`)."
+   :args {:coll {:type [:list a] :description "List that may contain duplicates."}}
+   :return-type [:list a]}
+
+  {:name :select-keys
+   :description "Submap containing only the specified keys (Clojure's `select-keys`). Records in graphden are keyword-keyed, so the result is a `:keyword-map`."
+   :args {:m {:type [:union :null [:map a :any]] :description "Source map. Nil treated as empty."}
+          :ks {:type [:list :keyword] :description "Keys to keep — keyword each (records in graphden are keyword-keyed). Each item may be a literal or a fn-ref."}}
+   :return-type :keyword-map}
+
+  {:name :zipmap
+   :description "Build a map from parallel `keys` and `vals` sequences (Clojure's `zipmap`)."
+   :args {:keys {:type [:list k] :description "Vector of map keys."}
+          :vals {:type [:list v] :description "Vector of corresponding values."}}
+   :return-type [:map k v]}
+
+  {:name :update-vals
+   :description "Apply a function to every value in a map (Clojure's `update-vals`). Keys are preserved."
+   :args {:m {:type [:union :null [:map a :any]] :description "Map whose values to transform. Nil treated as empty."}
+          :f {:type [:fn {:value v} w] :description "Callable receiving each value under the convention name `:value` (alpha-equivalent for 1-arg callees), returning the new one."}}
+   :return-type :any}
+
+  {:name :update-keys
+   :description "Apply a function to every key of a map (Clojure's `update-keys`). Values are preserved."
+   :args {:m {:type [:union :null [:map a :any]] :description "Map whose keys to transform. Nil treated as empty."}
+          :f {:type [:fn {:value v} w] :description "Callable receiving each key under the convention name `:value`, returning the new key. If two old keys map to the same new key, the latter overrides."}}
+   :return-type :any}
+
+  {:name :postwalk
+   :description "Walk `:coll` bottom-up (`clojure.walk/postwalk`); apply `:f` to every form. Each child is replaced before its parent is visited, so the same fn-def can transform deeply-nested structure in one pass."
+   :args {:f {:type [:fn {:value v} v] :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside."}
+          :coll {:type :any :description "Root form to walk — map, vector, sequence, scalar."}}
+   :return-type :any}
+
+  {:name :position-in
+   :description "Index of the first occurrence of `:value` in `:coll`, or nil if absent (Java `List/.indexOf`, but nil instead of -1). Lazy `:seq` bindings work — they're `vec`'d at the boundary. Companion to `:get` for indexed-lookup-style traversal (e.g. `position-in segs marker` then `get segs (inc idx)`)."
+   :args {:coll {:type [:list :any] :description "Collection to search. Lazy seqs are realised."}
+          :value {:type :any :description "Element to look for (Clojure `=` equality)."}}
+   :return-type :nullable-int}
+
+  ;; (update-in m path #(merge defaults %)) — Clojure-style closure.
+  ;; `:defaults` is captured from caller's outer scope (callers source-id
+  ;; cross-HOF directly to the named seq-item below); `:existing` is the
+  ;; lambda's per-call param injected by update-in's impl. Sync derives
+  ;; both via `partition-args-by-freedom` over the named items.
+  {:name :merge-in
+   :description "Merge `defaults` into the map at `path` inside `m`. Equivalent to `(update-in m path #(merge defaults %))` — existing keys win. `:m` and `:path` propagate up as free args of `:update-in`."
+   :parent :update-in
+   :args {:f :_merge-in-fn}}
+
+  {:name :_merge-in-fn
+   :parent :merge
+   :args {:maps [{:as :defaults
+                  :description "Map of fallback entries — supplied by the caller; merged FIRST so existing keys win."}
+                 {:as :existing
+                  :description "Map currently at the path — supplied by `:update-in`'s impl as the lambda's per-call input; merged LAST so its keys override."}]}}]}

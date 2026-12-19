@@ -1,7 +1,5 @@
 (ns graphden.input.source-joint-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.migration-fixture :as migration-fixture]
@@ -38,7 +36,7 @@
   (binding [types/*type-aliases-override* (atom {})
             shapes/*marker-registry-override* (atom {:secret {:monotone? true :hide-result? true}})]
     (let [core (mapcat #(read-module (str "packages/core/" % "/fns.edn"))
-                       (:modules (edn/read-string (slurp (io/resource "packages/core/package.edn")))))
+                       (:modules (migration-fixture/original-module "packages/core/package.edn")))
           web (read-module "packages/web/ring-adapter/fns.edn")
           original (first (filter #(= :router-ring-response (:name %)) web))
           definitions (into (vec core) web)

@@ -1,0 +1,1961 @@
+;; Type-aware value-form system — built-in form-fns + the dispatch
+;; registry.
+;;
+;; A "form-fn" is a `:const` fn-def holding a STATIC hiccup template
+;; for one input control. The hiccup is authored with plain-string
+;; tags and string attribute keys so it survives the JSONB / JSON
+;; round-trip to the editor unchanged — no keyword sugar.
+;;
+;; The control carries the `data-*` contract the editor's form
+;; runtime reads:
+;;   data-form-field   — presence marks a value-bearing control
+;;   data-field-kind   — text | number | bool | keyword | json | edn | enum
+;;                       (how the JS reads + coerces the raw value)
+;; A scalar control omits `data-field-path` (absent = the whole
+;; value IS this one field).
+;;
+;; `:_value-form-registry` maps a type to the form-fn that renders
+;; it. The `/api/value-form` resolver reads this list and matches a
+;; leaf type by `subtype?`, most-specific wins — the same shared-list
+;; pattern as `:api-routes :items`. Add a form-fn here to extend the
+;; system; no executor / resolver change needed.
+
+{:namespace "app.forms"
+ :description "Type-aware value-edit forms — built-in scalar form-fns (static hiccup control templates) and the type -> form-fn dispatch registry consumed by the /api/value-form resolver."
+ :fns
+ [;; --- scalar leaf form-fns ---
+
+  {:name :_form-text
+   :description "Single-line text input — the form for a `:text` slot."
+   :parent :const
+   :args {:value ["input" {"type" "text"
+                           "class" "arg-value-edit-input"
+                           "data-form-field" ""
+                           "data-field-kind" "text"}]}}
+
+  {:name :_form-color
+   :description "HEX color editor with a native color picker, alpha and manual text input; uses the standard field collection and refinement validation."
+   :parent :const
+   :args {:value ["div" {"class" "value-form-widget"
+                         "data-form-widget" "color"}
+                  ["input" {"type" "color" "aria-label" "Color"}]
+                  ["input" {"type" "number" "min" "0" "max" "255" "step" "1"
+                            "data-color-alpha" "" "aria-label" "Alpha (0–255)"}]
+                  ["input" {"type" "text" "class" "arg-value-edit-input"
+                            "aria-label" "HEX color" "placeholder" "#RRGGBB"
+                            "data-form-field" "" "data-field-kind" "text"}]
+                  ["svg" {"width" "24" "height" "24" "aria-hidden" "true"}
+                   ["rect" {"width" "24" "height" "24" "rx" "3"}]]]}}
+
+  {:name :_form-number
+   :description "Numeric input — the form for `:int` / `:numeric` / `:float` slots."
+   :parent :const
+   :args {:value ["input" {"type" "number"
+                           "class" "arg-value-edit-input"
+                           "data-form-field" ""
+                           "data-field-kind" "number"}]}}
+
+  {:name :_form-bool
+   :description "Checkbox — the form for a `:bool` slot."
+   :parent :const
+   :args {:value ["input" {"type" "checkbox"
+                           "data-form-field" ""
+                           "data-field-kind" "bool"}]}}
+
+  {:name :_form-keyword
+   :description "Text input for a `:keyword` slot. The runtime stores the entry colon-prefixed so it round-trips AS a keyword."
+   :parent :const
+   :args {:value ["input" {"type" "text"
+                           "class" "arg-value-edit-input"
+                           "placeholder" ":keyword"
+                           "data-form-field" ""
+                           "data-field-kind" "keyword"}]}}
+
+  ;; `data-field-kind="any"` is the SMART parse (graphden-forms.js): JSON
+  ;; when it parses, the raw text otherwise — so a reader binding a word
+  ;; to a `:const` types `tick`, not `"tick"` (lesson 35 used to teach the
+  ;; quotes), while `42`, `true`, `[]` and `{"a": 1}` still land typed.
+  ;; Strict JSON (`json`) is what the "as: JSON" choice in the editor asks
+  ;; for explicitly.
+  {:name :_form-json
+   :description "Multi-line smart-parse textarea — the fallback form for `:jsonb` / `:any` and any type with no more specific form-fn: JSON when it parses, text otherwise. `data-lang` upgrades it to a CodeMirror editor client-side (editor-code.js)."
+   :parent :const
+   :args {:value ["textarea" {"class" "arg-value-edit-input"
+                              "rows" 6
+                              "data-form-field" ""
+                              "data-lang" "json"
+                              "data-field-kind" "any"}]}}
+
+  ;; JS source body textarea. Same shape as `:_form-json`
+  ;; but `data-field-kind="text"` so the value round-trips as a
+  ;; plain string instead of being JSON.parse'd. Used by
+  ;; `:custom-script` / `:wrap-custom-script` / `:dispatch-custom`
+  ;; (the inline-JS escape hatch). `data-lang` upgrades it to a
+  ;; CodeMirror editor client-side (editor-code.js, vendored bundle).
+  {:name :_form-js-source
+   :description "Multi-line textarea — the form for `:js-source` slots (escape-hatch JS bodies). Plain string, no JSON parsing; CodeMirror-upgraded client-side."
+   :parent :const
+   :args {:value ["textarea" {"class" "arg-value-edit-input"
+                              "rows" 8
+                              "spellcheck" "false"
+                              "data-form-field" ""
+                              "data-lang" "js"
+                              "data-field-kind" "text"}]}}
+
+  ;; CSS source textarea — same shape as :_form-js-source (plain
+  ;; string, no JSON parsing), for `:css-source` slots
+  ;; (`:custom-stylesheet` / `:stylesheet-route` bodies).
+  {:name :_form-css-source
+   :description "Multi-line textarea — the form for `:css-source` slots (stylesheet bodies). Plain string, no JSON parsing."
+   :parent :const
+   :args {:value ["textarea" {"class" "arg-value-edit-input value-form-hiccup"
+                              "rows" 12
+                              "spellcheck" "false"
+                              "data-form-field" ""
+                              "data-lang" "css"
+                              "data-field-kind" "text"}]}}
+
+  ;; Hiccup source textarea — EDN, not JSON. Dispatched through the
+  ;; registry's EXACT-type tier (`hiccup-node` row below): the whole
+  ;; union type gets ONE editor instead of decomposing into a 6-branch
+  ;; selector whose list branch would land in the JSON fallback.
+  ;; `data-field-kind="edn"` — the client (graphden-edn.js) parses EDN
+  ;; and normalizes keywords to the stored string form, so the author
+  ;; writes `[:div {:class "x"} "hi"]` exactly like the docs even
+  ;; though storage / transit are JSON-shaped.
+  {:name :_form-hiccup
+   :description "Multi-line EDN textarea — the form for `:hiccup-node` slots. The author writes hiccup as EDN (`[:div {:class \"x\"} \"hi\"]`); the client parses it and normalizes keywords to the stored string form."
+   :parent :const
+   :args {:value ["textarea" {"class" "arg-value-edit-input value-form-hiccup"
+                              "rows" 12
+                              "spellcheck" "false"
+                              "placeholder" "[:div {:class \"box\"} \"text\"]"
+                              "data-form-field" ""
+                              "data-lang" "clojure"
+                              "data-field-kind" "edn"}]}}
+
+  ;; --- Tier 2 demo: a custom-widget form-fn ---
+  ;;
+  ;; `:vf-rating` is a 1-5 integer refinement; `:_form-rating` renders
+  ;; it via the `rating` custom widget — a registered JS module that
+  ;; mounts itself on the `data-form-widget` node — instead of a plain
+  ;; number input. This is the reference example for Tier 2: a user
+  ;; adds a widget by shipping its JS, a `:const` form-fn carrying
+  ;; `data-form-widget`, and a registry entry.
+
+  {:name :vf-rating
+   :description "Demo refinement — an integer star-rating in [1, 5]. Rendered by the `rating` custom widget."
+   :refine {:base :int :constraint [:and [:>= 1] [:<= 5]]}}
+
+  {:name :_form-rating
+   :description "Custom-widget form for `:vf-rating` — emits a `data-form-widget` mount point the editor's `rating` widget hydrates into a slider control."
+   :parent :const
+   :args {:value ["div" {"class" "value-form-widget"
+                         "data-form-widget" "rating"}]}}
+
+  ;; --- dispatch registry ---
+  ;;
+  ;; Vector of [type-name form-fn-name] pairs, both as plain strings
+  ;; (string form-fn names can never be mistaken for fn-refs inside a
+  ;; `:const` literal). The resolver reads this, keywordises each
+  ;; entry, and picks the form-fn whose type is the most-specific
+  ;; supertype of the slot's effective type via `subtype?`.
+
+  ;; --- marker-typed slots: resolver-binding widget ---
+  ;;
+  ;; A slot whose effective type carries a hide-result MARKER
+  ;; (`[:secret :text]`, or any graph-declared marker with
+  ;; `:hide-result? true`) is not edited as a literal — the editor
+  ;; mounts the `secret-binding` widget (path + initial value,
+  ;; saved via POST /api/secrets/binding as a resolver binding).
+  ;; The dispatch is a REGISTRY row like any other form: the seeded
+  ;; `:secret` marker registers `["secret" "any"]` below; a new
+  ;; graph-declared marker opts into the same widget by adding its
+  ;; own `[["<tag>" "any"] "_form-secret-binding"]` row. Nothing in
+  ;; the editor JS knows the tag names.
+
+  {:name :_form-secret-binding
+   :description "Marker-typed slot form — mounts the editor's `secret-binding` widget (vault path + initial value, resolver-binding save) instead of a literal control."
+   :parent :const
+   :args {:value ["div" {"class" "value-form-widget"
+                         "data-form-widget" "secret-binding"}]}}
+
+  ;; ===================================================================
+  ;; COMPOSITE structure templates (round-2 decomposition): the
+  ;; record/union WRAPPERS the server-side assembler
+  ;; (`app.forms/build-form`) renders through the graph — restyle
+  ;; the composite editors here, exactly like the leaf controls above.
+  ;; Graph composition owns recursion, union branch fit, refinement
+  ;; bounds and enum members as well as the presentational shells. Hiccup tags
+  ;; and attr keys are STRINGS by design (the editor renders this form
+  ;; data client-side), same as the leaf consts.
+  ;; ===================================================================
+
+  ;; A record field's label — <label for> when the control has an id,
+  ;; a plain heading div for a nested group.
+  {:name :_form-field-has-id?
+   :parent :some?
+   :args {:value {:as :field-id :type :nullable-text}}}
+  {:name :_form-field-label-attrs
+   :parent :zipmap
+   :args {:keys [{:value "class"} {:value "for"}]
+          :vals [{:value "value-form-label"} {:as :field-id}]}}
+  {:name :_form-field-label-el
+   :parent :list
+   :args {:items [{:value "label"} :_form-field-label-attrs {:as :field-name :type :nullable-text}]}}
+  {:name :_form-field-heading-el
+   :parent :list
+   :args {:items [{:value "div"} {:value {"class" "value-form-label"}} {:as :field-name}]}}
+  {:name :_form-field-label
+   :parent :if
+   :args {:test :_form-field-has-id?
+          :then :_form-field-label-el
+          :else :_form-field-heading-el}}
+
+  {:name :_form-record-field
+   :description "One record field row — the label/heading plus the field's control, in the `value-form-field` wrapper."
+   :parent :list
+   :args {:items [{:value "div"} {:value {"class" "value-form-field"}}
+                  :_form-field-label
+                  {:as :control :type :hiccup-node}]}}
+
+  {:name :_form-record-group
+   :description "A record editor — the `value-form-group` wrapper around the already-rendered field rows."
+   :parent :concat
+   :args {:colls [{:value ["div" {"class" "value-form-group"}]}
+                  {:as :fields :type [:list :hiccup-node]}]}}
+
+  {:name :_form-union-select
+   :description "The union's branch `<select>` — wrapper attrs here; the `<option>` rows (type labels + the pre-selected branch) come computed from the assembler."
+   :parent :concat
+   :args {:colls [{:value ["select" {"class" "arg-value-edit-input value-form-union-select"
+                                     "data-union-select" ""}]}
+                  {:as :options :type [:list :hiccup-node]}]}}
+
+  ;; One union branch wrapper — indexed, hidden unless active.
+  {:name :_form-union-branch-attrs-base
+   :parent :zipmap
+   :args {:keys [{:value "class"} {:value "data-union-branch"}]
+          :vals [{:value "value-form-union-branch"} {:as :index :type :text}]}}
+  {:name :_form-union-branch-attrs-hidden
+   :parent :assoc
+   :args {:map :_form-union-branch-attrs-base
+          :key {:value "hidden"}
+          :value {:value "hidden"}}}
+  {:name :_form-union-branch-attrs
+   :parent :if
+   :args {:test {:as :active? :type :bool}
+          :then :_form-union-branch-attrs-base
+          :else :_form-union-branch-attrs-hidden}}
+  {:name :_form-union-branch
+   :description "One union branch — the indexed `value-form-union-branch` wrapper (hidden unless active) around the branch's control."
+   :parent :list
+   :args {:items [{:value "div"} :_form-union-branch-attrs {:as :control :type :hiccup-node}]}}
+
+  {:name :_form-union-wrap-attrs
+   :parent :zipmap
+   :args {:keys [{:value "class"} {:value "data-form-union"} {:value "data-union-active"}]
+          :vals [{:value "value-form-union"} {:value ""} {:as :active :type :text}]}}
+  {:name :_form-union-head
+   :parent :list
+   :args {:items [{:value "div"} :_form-union-wrap-attrs {:as :select :type :hiccup-node}]}}
+  {:name :_form-union-wrap
+   :description "The union editor — outer wrapper (active-branch marker) around the branch `<select>` and the branch divs."
+   :parent :concat
+   :args {:colls [:_form-union-head
+                  {:as :branches :type [:list :hiccup-node]}]}}
+
+  {:name :_value-form-registry
+   :description "Type -> form-fn dispatch table for /api/value-form. Each pair is [type-name form-fn-name] (type-name may be a VECTOR for structural keys — the marker row [\"secret\" \"any\"] means [:secret :any]). Leaf types subtype-match, most-specific wins, falling back to _form-json; a COMPOSITE type matches only its exact row (the hiccup-node row) — see `app.forms/_form-exact-target`."
+   :parent :const
+   :args {:value [["text" "_form-text"]
+                  ["core.refinements/color" "_form-color"]
+                  ["int" "_form-number"]
+                  ["numeric" "_form-number"]
+                  ["float" "_form-number"]
+                  ["bool" "_form-bool"]
+                  ["keyword" "_form-keyword"]
+                  ["jsonb" "_form-json"]
+                  ["any" "_form-json"]
+                  ["js-source" "_form-js-source"]
+                  ["css-source" "_form-css-source"]
+                  ["hiccup-node" "_form-hiccup"]
+                  ["vf-rating" "_form-rating"]
+                  [["secret" "any"] "_form-secret-binding"]]}}
+
+  ;; --- /api/value-form endpoint — parse -> validate -> apply ---
+  ;;
+  ;; Mirrors the type-API handler pattern (web/crud): three base-fns
+  ;; glued by an `:if` over the validation result. POST with a JSON
+  ;; body `{binding-id | fn-id+slot-id, item-id?}`; the body shape
+  ;; matches the type-API endpoints rather than parsing a GET query
+  ;; string (no query-param precedent in the codebase).
+
+  {:name :_value-form-parsed-shape
+   :description "Output of `:_value-form-parsed` — the slot-identifying ids (a binding-id, or an fn-id + slot-id, optionally an item-id). Each field is `:nullable-uuid` because the JSON parser returns nil for missing keys, and the validation step (`:_value-form-validation`) — NOT this shape — is what enforces the actual contract (either `:binding-id` is present, or both `:fn-id` + `:slot-id` are). Consumer base-fns (`:resolve-slot-effective-type`, `:current-slot-value`, `:build-value-form`) all handle nil-id inputs gracefully via `when` / `or` guards in the Clojure impl."
+   :type {:binding-id :nullable-uuid :fn-id :nullable-uuid :slot-id :nullable-uuid :item-id :nullable-uuid}}
+
+  {:name :_value-form-result-shape
+   :description "Output of `:_value-form-apply` — the resolved editor form: `:form` is the control hiccup, `:value` the binding's current value (any type the slot holds)."
+   :type {:ok :bool :form :hiccup-node :value :any}}
+
+  ;; --- :_value-form-parsed — pure graph composition over
+  ;; :parse-json-body + 4 :parse-uuid + :zipmap (4 UUID fields off
+  ;; the JSON body).
+
+  {:name :_value-form-body
+   :parent :parse-json-body}
+
+  {:name :value-form-record
+   :description "`{:binding-id :fn-id :slot-id :item-id}` over `:vals` — the value-form parse and the provenance partial's synthesised twin inherit it."
+   :parent :zipmap
+   :args {:keys [{:value :binding-id} {:value :fn-id} {:value :slot-id} {:value :item-id}]}}
+
+  {:name :_value-form-parsed
+   :description "Stage 1 of value-form — JSON body -> {:binding-id :fn-id :slot-id :item-id}, each coerced to a UUID."
+   :parent :value-form-record
+   :args {:vals [{:parent :parse-uuid :args {:string {:parent :get :args {:coll :_value-form-body :key {:value :binding-id} :default nil}}}}
+                 {:parent :parse-uuid :args {:string {:parent :get :args {:coll :_value-form-body :key {:value :fn-id} :default nil}}}}
+                 {:parent :parse-uuid :args {:string {:parent :get :args {:coll :_value-form-body :key {:value :slot-id} :default nil}}}}
+                 {:parent :parse-uuid :args {:string {:parent :get :args {:coll :_value-form-body :key {:value :item-id} :default nil}}}}]}}
+
+  ;; --- :_value-form-validation — pure graph: `:if` over an `:or` of
+  ;; `:some?` / `:and :some?` guards + a `:const` envelope. The
+  ;; request must identify a slot (binding-id, or fn-id+slot-id).
+
+  {:name :_value-form-binding-id
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :binding-id} :default nil}}
+
+  {:name :_value-form-fn-id
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}
+
+  {:name :_value-form-slot-id
+   :parent :get
+   :args {:coll {:as :parsed} :key {:value :slot-id} :default nil}}
+
+  {:name :_value-form-well-formed?
+   :description "True iff the request identifies a slot — `binding-id`, OR both `fn-id` and `slot-id`."
+   :parent :or
+   :args {:values [{:parent :some? :args {:value :_value-form-binding-id}}
+                   {:parent :and
+                    :args {:values [{:parent :some? :args {:value :_value-form-fn-id}}
+                                    {:parent :some? :args {:value :_value-form-slot-id}}]}}]}}
+
+  {:name :_value-form-err-no-slot
+   :parent :const
+   :args {:value {:ok false
+                  :error "Request must include 'binding-id', or both 'fn-id' and 'slot-id'"}}}
+
+  {:name :_value-form-validation
+   :description "Stage 2 of value-form — the request must identify a slot (binding-id, or fn-id+slot-id). Returns the {:ok false :error} rejection, or nil when well-formed."
+   :parent :if
+   :args {:test :_value-form-well-formed?
+          :then nil
+          :else :_value-form-err-no-slot}}
+
+  ;; value-form apply. The §3.3 type-aware form-renderer
+  ;; (`:build-value-form`) stays atomic; the slot-type lookup, value
+  ;; pre-read, and response shape are graph composition. Admin who
+  ;; wants a different per-row attr set or response envelope reparents
+  ;; `:_value-form-root` or `:_value-form-apply` itself.
+  {:name :_slot-effective-type-raw
+   :description "Resolve the slot's effective type from the parsed shape — nil when the slot can't be located."
+   :args {:parsed {:type :_value-form-parsed-shape}}
+   :return-type [:union :null :type-expression]
+   :effects #{:db}}
+
+  {:name :_slot-effective-type-resolved
+   :parent :_slot-effective-type-raw
+   :args {:parsed {:as :parsed :type :_value-form-parsed-shape}}}
+
+  ;; The `:any` fallback for an unlocatable slot is a graph-visible
+  ;; `:coalesce` default, not a literal buried in Clojure.
+  {:name :resolve-slot-effective-type
+   :description "Resolve the slot's effective type from the parsed shape, falling back to `:any` when the slot can't be located (`:coalesce` default — graph-visible)."
+   :parent :coalesce
+   :args {:value :_slot-effective-type-resolved
+          :default {:value :any}}
+   :return-type :type-expression}
+
+  {:name :current-slot-value
+   :description "Pre-read the slot's currently-bound value (used to seed the form)."
+   :args {:parsed {:type :_value-form-parsed-shape}}
+   :return-type :any
+   :effects #{:db}}
+
+  ;; Canonical adapters below retain type algebra and registry execution only.
+  ;; Descriptor and renderer policy are graph compositions. Recursive callable
+  ;; projections declare typed literal args so their return contracts seed
+  ;; even when the fixture skips the type sweep (no implicit callable wrapping).
+  {:name :_form-canonical-type,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :type-expression}
+
+  {:name :_form-union-type?,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :bool}
+
+  {:name :_form-list-type?,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :bool}
+
+  {:name :_form-record-type?,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :bool}
+
+  {:name :_form-union-members,
+   :args {:type-expr {:type :type-expression}},
+   :return-type [:list :type-expression]}
+
+  {:name :_form-list-element,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :type-expression}
+
+  {:name :_form-refinement-base,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :type-expression}
+
+  {:name :_form-registry,
+   :args {},
+   :return-type [:list :any],
+   :effects #{:db}}
+
+  {:name :_form-run-target,
+   :args {:target {:type :text}},
+   :return-type :hiccup-node,
+   :effects #{:db}}
+
+  {:name :_form-refinement-type?,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :bool}
+
+  {:name :_form-refinement-constraint,
+   :args {:type-expr {:type :type-expression}},
+   :return-type :any}
+
+  {:name :_form-literal-refinement-verdict,
+   :args {:value {:type :any}, :constraint {:type :any}},
+   :return-type [:union :bool :keyword]}
+
+  {:name :_dispatch-pair,
+   :parent :const,
+   :args {:value {:as :pair, :type [:list :any]}}}
+
+  {:name :_dispatch-pair-type,
+   :parent :first,
+   :args {:coll :_dispatch-pair}}
+
+  {:name :_dispatch-accepts,
+   :parent :subtype?,
+   :args
+   {:candidate {:as :type-expr, :type :type-expression},
+    :expected :_dispatch-pair-type},
+   :return-type :bool,
+   :lambda-params [:pair]}
+
+  {:name :_dispatch-type
+   :parent :const
+   :args {:value {:as :type-expr :type :type-expression}}}
+
+  {:name :_dispatch-accepting,
+   :parent :filter,
+   :args
+   {:pred :_dispatch-accepts, :coll {:as :registry, :type [:list :any]}
+    :type-expr :_dispatch-type}}
+
+  {:name :_dispatch-candidate,
+   :parent :const,
+   :args {:value {:as :choice, :type [:list :any]}}}
+
+  {:name :_dispatch-candidate-type,
+   :parent :first,
+   :args {:coll :_dispatch-candidate}}
+
+  {:name :_dispatch-narrower,
+   :parent :subtype?,
+   :args
+   {:candidate :_dispatch-candidate-type,
+    :expected :_dispatch-pair-type},
+   :return-type :bool,
+   :lambda-params [:pair]}
+
+  {:name :_dispatch-most-specific?,
+   :parent :every?,
+   :args
+   {:pred :_dispatch-narrower,
+    :coll :_dispatch-accepting,
+    :choice :_dispatch-candidate},
+   :return-type :bool,
+   :lambda-params [:choice]}
+
+  {:name :_dispatch-most-specific,
+   :parent :first,
+   :args
+   {:coll
+    {:parent :filter,
+     :args
+     {:pred :_dispatch-most-specific?, :coll :_dispatch-accepting}}}}
+
+  {:name :_dispatch-sort-key,
+   :parent :vec,
+   :args
+   {:coll {:parent :list :args {:items
+                                [{:parent :if,
+                                  :args
+                                  {:test
+                                   {:parent :equal?,
+                                    :args {:a :_dispatch-pair-type, :b {:value :any}}},
+                                   :then 1,
+                                   :else 0}}
+                                 {:parent :to-str, :args {:value :_dispatch-pair-type}}]}}},
+   :return-type [:list :any],
+   :lambda-params [:pair]}
+
+  {:name :_dispatch-fallback,
+   :parent :first,
+   :args
+   {:coll
+    {:parent :sort-by,
+     :args {:key-fn :_dispatch-sort-key, :coll :_dispatch-accepting}}}}
+
+  {:name :_dispatch-selected,
+   :parent :coalesce,
+   :args {:value :_dispatch-most-specific, :default :_dispatch-fallback}}
+
+  {:name :form-registry-target,
+   :description "Select the first most-specific accepting registry row; incomparable matches prefer non-any, then alphabetical type order. Shared by forms and safe representations."
+   :parent :get,
+   :args {:coll :_dispatch-selected, :key {:value 1}, :default nil},
+   :return-type :nullable-text}
+
+  {:name :_form-leaf-target, :parent :form-registry-target, :args {}}
+
+  {:name :_dispatch-exact?,
+   :parent :and,
+   :args
+   {:values
+    [{:parent :subtype?,
+      :args
+      {:candidate {:as :type-expr, :type :type-expression},
+       :expected :_dispatch-pair-type}}
+     {:parent :subtype?,
+      :args
+      {:candidate :_dispatch-pair-type,
+       :expected {:as :type-expr, :type :type-expression}}}]},
+   :return-type :bool,
+   :lambda-params [:pair]}
+
+  {:name :_form-exact-target,
+   :description "First mutually-subtype registry match, before composite decomposition."
+   :parent :get,
+   :args
+   {:coll
+    {:parent :first,
+     :args
+     {:coll
+      {:parent :filter,
+       :args
+       {:pred :_dispatch-exact?,
+        :type-expr :_dispatch-type,
+        :coll {:as :registry, :type [:list :any]}}}}},
+    :key {:value 1},
+    :default nil},
+   :return-type :nullable-text}
+
+  {:name :_form-dispatch-input,
+   :parent :const,
+   :args
+   {:value
+    {:as :dispatch,
+     :type {:registry [:list :any], :type-expr :type-expression}}}}
+
+  {:name :form-registry-selector,
+   :parent :form-registry-target,
+   :args
+   {:registry
+    {:parent :get,
+     :args
+     {:coll :_form-dispatch-input,
+      :key {:value :registry},
+      :default nil}},
+    :type-expr
+    {:parent :get,
+     :args
+     {:coll :_form-dispatch-input,
+      :key {:value :type-expr},
+      :default nil}}},
+   :return-type :nullable-text,
+   :lambda-params [:dispatch]}
+
+  {:name :_form-policy-constraint,
+   :parent :_form-refinement-constraint,
+   :args {:type-expr {:as :type-expr, :type :type-expression}}}
+
+  {:name :_form-policy-base,
+   :parent :_form-refinement-base,
+   :args {:type-expr {:as :type-expr, :type :type-expression}}}
+
+  {:name :_form-enum,
+   :parent :if,
+   :args
+   {:test
+    {:parent :and,
+     :args
+     {:values
+      [{:parent :_form-refinement-type?,
+        :args {:type-expr {:as :type-expr, :type :type-expression}}}
+       {:parent :is-a?,
+        :args {:value :_form-policy-constraint, :type {:value :vector}}}
+       {:parent :equal?,
+        :args
+        {:a
+         {:parent :get,
+          :args
+          {:coll :_form-policy-constraint,
+           :key {:value 0},
+           :default nil}},
+         :b {:value :in}}}
+       {:parent :is-a?,
+        :args
+        {:value
+         {:parent :get,
+          :args
+          {:coll :_form-policy-constraint,
+           :key {:value 1},
+           :default nil}},
+         :type {:value :sequence}}}]}},
+    :then
+    {:parent :zipmap,
+     :args
+     {:keys [{:value :base} {:value :members}],
+      :vals
+      [:_form-policy-base
+       {:parent :vec,
+        :args
+        {:coll
+         {:parent :get,
+          :args
+          {:coll :_form-policy-constraint,
+           :key {:value 1},
+           :default nil}}}}]}},
+    :else nil},
+   :return-type :nullable-keyword-map}
+
+  {:name :_bounds-input,
+   :parent :const,
+   :args {:value {:as :input, :type :any}}}
+
+  {:name :_bounds-current,
+   :parent :get,
+   :args {:coll :_bounds-input, :key {:value :constraint}, :default nil}}
+
+  {:name :_bounds-current-vector?,
+   :parent :is-a?,
+   :args {:value :_bounds-current, :type {:value :vector}}}
+
+  {:name :_bounds-op,
+   :parent :if,
+   :args
+   {:test :_bounds-current-vector?,
+    :then
+    {:parent :get,
+     :args {:coll :_bounds-current, :key {:value 0}, :default nil}},
+    :else nil}}
+
+  {:name :_bounds-number,
+   :parent :if,
+   :args
+   {:test :_bounds-current-vector?,
+    :then
+    {:parent :get,
+     :args {:coll :_bounds-current, :key {:value 1}, :default nil}},
+    :else nil}}
+
+  {:name :_bounds-int?,
+   :parent :get,
+   :args {:coll :_bounds-input, :key {:value :int?}, :default nil}}
+
+  {:name :_bounds-number?,
+   :parent :is-a?,
+   :args {:value :_bounds-number, :type {:value :numeric}}}
+
+  {:name :_bounds-min,
+   :parent :if,
+   :args
+   {:test
+    {:parent :and,
+     :args
+     {:values
+      [:_bounds-int?
+       {:parent :equal?, :args {:a :_bounds-op, :b {:value :>}}}]}},
+    :then {:parent :add, :args {:nums [:_bounds-number 1]}},
+    :else :_bounds-number}}
+
+  {:name :_bounds-max,
+   :parent :if,
+   :args
+   {:test
+    {:parent :and,
+     :args
+     {:values
+      [:_bounds-int?
+       {:parent :equal?, :args {:a :_bounds-op, :b {:value :<}}}]}},
+    :then {:parent :sub, :args {:nums [:_bounds-number 1]}},
+    :else :_bounds-number}}
+
+  {:name :_bounds-one,
+   :parent :if,
+   :args
+   {:test :_bounds-number?,
+    :then
+    {:parent :cond,
+     :args
+     {:clauses
+      [{:parent :or,
+        :args
+        {:values
+         [{:parent :equal?, :args {:a :_bounds-op, :b {:value :>=}}}
+          {:parent :equal?, :args {:a :_bounds-op, :b {:value :>}}}]}}
+       {:parent :zipmap,
+        :args {:keys [{:value :min}], :vals [:_bounds-min]}}
+       {:parent :or,
+        :args
+        {:values
+         [{:parent :equal?, :args {:a :_bounds-op, :b {:value :<=}}}
+          {:parent :equal?, :args {:a :_bounds-op, :b {:value :<}}}]}}
+       {:parent :zipmap,
+        :args {:keys [{:value :max}], :vals [:_bounds-max]}}
+       true
+       {:value {}}]}},
+    :else {:value {}}}}
+
+  ;; Keep literal argument types explicit: this callable producer must retain
+  ;; its return signature during seed-only boot, before the type sweep.
+  {:name :_bounds-self,
+   :parent :get,
+   :args {:coll {:as :bounds-state :type :keyword-map}
+          :key {:value :recur :type :keyword} :default {:value nil :type :null}}
+   :return-type [:fn {:arg :any} :any]}
+
+  {:name :_bounds-child,
+   :parent :invoke,
+   :args
+   {:func {:ref :_bounds-self :type [:fn {:arg :any} :any]},
+    :arg
+    {:parent :zipmap,
+     :args
+     {:keys [{:value :constraint} {:value :int?}],
+      :vals [{:as :item, :type :any}
+             {:parent :get :args {:coll {:as :bounds-state :type :keyword-map}
+                                  :key {:value :int?} :default nil}}]}}},
+   :return-type :keyword-map,
+   :lambda-params [:item]}
+
+  {:name :_bounds-step,
+   :parent :if,
+   :args
+   {:test {:parent :equal?, :args {:a :_bounds-op, :b {:value :and}}},
+    :then
+    {:parent :coalesce,
+     :args
+     {:value
+      {:parent :merge,
+       :args
+       {:maps
+        {:parent :map,
+         :args
+         {:func :_bounds-child,
+          :coll {:parent :rest, :args {:coll :_bounds-current}}
+          :bounds-state {:parent :assoc
+                         :args {:map :_bounds-input
+                                :key {:value :recur}
+                                :value {:as :self :type [:fn {:arg :any} :any]}}}}}}},
+      :default {:value {}}}},
+    :else :_bounds-one},
+   :return-type :keyword-map,
+   :lambda-params [:input :self]}
+
+  {:name :_bounds-collected,
+   :parent :fix,
+   :args
+   {:step :_bounds-step,
+    :input
+    {:parent :zipmap,
+     :args
+     {:keys [{:value :constraint} {:value :int?}],
+      :vals
+      [:_form-policy-constraint
+       {:parent :equal?,
+        :args {:a :_form-policy-base, :b {:value :int}}}]}}},
+   :return-type :keyword-map}
+
+  {:name :_bounds-present,
+   :parent :if,
+   :args
+   {:test
+    {:parent :gt,
+     :args
+     {:nums [{:parent :count, :args {:coll :_bounds-collected}} 0]}},
+    :then :_bounds-collected,
+    :else nil},
+   :return-type :nullable-keyword-map}
+
+  {:name :_form-bounds,
+   :description "HTML inclusive numeric hints: integer exclusive bounds shift by one; conjunctions merge in source order, last bound wins. Canonical validation remains authoritative."
+   :parent :if,
+   :args
+   {:test
+    {:parent :and,
+     :args
+     {:values
+      [{:parent :_form-refinement-type?,
+        :args {:type-expr {:as :type-expr, :type :type-expression}}}
+       {:parent :contains?,
+        :args
+        {:coll {:value #{:numeric :int :float}},
+         :key :_form-policy-base}}]}},
+    :then :_bounds-present,
+    :else nil},
+   :return-type :nullable-keyword-map}
+
+  {:name :_form-fit-classified
+   :parent :classify-literal
+   :args {:value {:as :value :type :any}}}
+
+  {:name :_form-fit-actual
+   :parent :if
+   :args {:test {:parent :nil? :args {:value :_form-fit-classified}}
+          :then {:value :any}
+          :else :_form-fit-classified}
+   :return-type :type-expression}
+
+  {:name :_form-fit-verdict,
+   :parent :_form-literal-refinement-verdict,
+   :args
+   {:value {:as :value, :type :any},
+    :constraint :_form-policy-constraint}}
+
+  {:name :_form-value-fits?,
+   :parent :or,
+   :args
+   {:values
+    [{:parent :nil?, :args {:value {:as :value, :type :any}}}
+     {:parent :equal?, :args {:a :_form-fit-actual, :b {:value :any}}}
+     {:parent :equal?,
+      :args
+      {:a {:as :type-expr, :type :type-expression}, :b {:value :any}}}
+     {:parent :subtype?,
+      :args
+      {:candidate :_form-fit-actual,
+       :expected {:as :type-expr, :type :type-expression}}}
+     {:parent :and,
+      :args
+      {:values
+       [{:parent :_form-refinement-type?,
+         :args {:type-expr {:as :type-expr, :type :type-expression}}}
+        {:parent :subtype?,
+         :args
+         {:candidate :_form-fit-actual, :expected :_form-policy-base}}
+        {:parent :or,
+         :args
+         {:values
+          [{:parent :equal?, :args {:a :_form-fit-verdict, :b true}}
+           {:parent :equal?,
+            :args {:a :_form-fit-verdict, :b {:value :unknown}}}]}}]}}]},
+   :return-type :bool}
+
+  {:name :_descriptor-recursion,
+   :parent :get,
+   :args
+   {:coll {:as :descriptor-state, :type :keyword-map},
+    :key {:value :recur, :type :keyword},
+    :default {:value nil, :type :null}},
+   :return-type [:fn {:arg :any} :any]}
+
+  {:name :_descriptor-type,
+   :parent :_form-canonical-type,
+   :args
+   {:type-expr
+    {:parent :get,
+     :args
+     {:coll {:as :input}, :key {:value :type}, :default {:value nil}}}}}
+
+  {:name :_descriptor-depth,
+   :parent :get,
+   :args {:coll {:as :input}, :key {:value :depth}, :default {:value 0}}}
+
+  {:name :_descriptor-leaf,
+   :parent :zipmap,
+   :args
+   {:keys [{:value :kind} {:value :type}],
+    :vals [{:value :leaf} :_descriptor-type]},
+   :return-type :keyword-map}
+
+  {:name :_descriptor-child,
+   :parent :invoke,
+   :args
+   {:func {:ref :_descriptor-recursion, :type [:fn {:arg :any} :any]},
+    :arg
+    {:parent :zipmap,
+     :args
+     {:keys [{:value :type} {:value :depth}],
+      :vals
+      [{:as :child-type, :type :type-expression}
+       {:parent :add,
+        :args
+        {:nums
+         [{:parent :get,
+           :args
+           {:coll {:as :descriptor-state, :type :keyword-map},
+            :key {:value :depth},
+            :default {:value 0}}}
+          1]}}]}}},
+   :return-type :keyword-map}
+
+  {:name :_descriptor-union-branch,
+   :parent :zipmap,
+   :args
+   {:keys [{:value :type} {:value :form}],
+    :vals
+    [{:as :item, :type :type-expression}
+     {:parent :_descriptor-child,
+      :args {:child-type {:as :item, :type :type-expression}}}]},
+   :lambda-params [:item],
+   :return-type :keyword-map}
+
+  {:name :_descriptor-union,
+   :parent :zipmap,
+   :args
+   {:keys [{:value :kind} {:value :type} {:value :branches}],
+    :vals
+    [{:value :union}
+     :_descriptor-type
+     {:parent :vec,
+      :args
+      {:coll
+       {:parent :map,
+        :args
+        {:func :_descriptor-union-branch,
+         :coll
+         {:parent :_form-union-members,
+          :args {:type-expr :_descriptor-type}},
+         :descriptor-state
+         {:parent :assoc,
+          :args
+          {:map {:as :input},
+           :key {:value :recur},
+           :value {:as :self, :type [:fn {:arg :any} :any]}}}}}}}]}}
+
+  {:name :_descriptor-list,
+   :parent :zipmap,
+   :args
+   {:keys [{:value :kind} {:value :type} {:value :element}],
+    :vals
+    [{:value :list}
+     :_descriptor-type
+     {:parent :_descriptor-child,
+      :args
+      {:child-type
+       {:parent :_form-list-element,
+        :args {:type-expr :_descriptor-type}},
+       :descriptor-state
+       {:parent :assoc,
+        :args
+        {:map {:as :input},
+         :key {:value :recur},
+         :value {:as :self, :type [:fn {:arg :any} :any]}}}}}]}}
+
+  {:name :_descriptor-field-type,
+   :parent :get,
+   :args
+   {:coll {:as :record-type, :type :keyword-map},
+    :key {:as :item, :type :keyword},
+    :default nil}}
+
+  {:name :_descriptor-field,
+   :parent :zipmap,
+   :args
+   {:keys [{:value :name} {:value :type} {:value :form}],
+    :vals
+    [{:as :item, :type :keyword}
+     :_descriptor-field-type
+     {:parent :_descriptor-child,
+      :args {:child-type :_descriptor-field-type}}]},
+   :lambda-params [:item],
+   :return-type :keyword-map}
+
+  {:name :_descriptor-record,
+   :parent :zipmap,
+   :args
+   {:keys [{:value :kind} {:value :type} {:value :fields}],
+    :vals
+    [{:value :record}
+     :_descriptor-type
+     {:parent :vec,
+      :args
+      {:coll
+       {:parent :map,
+        :args
+        {:func :_descriptor-field,
+         :coll
+         {:parent :keys,
+          :args {:map {:ref :_descriptor-type, :type :keyword-map}}},
+         :record-type :_descriptor-type,
+         :descriptor-state
+         {:parent :assoc,
+          :args
+          {:map {:as :input},
+           :key {:value :recur},
+           :value {:as :self, :type [:fn {:arg :any} :any]}}}}}}}]}}
+
+  {:name :_descriptor-step,
+   :parent :cond,
+   :args
+   {:clauses
+    [{:parent :gt, :args {:nums [:_descriptor-depth 12]}}
+     :_descriptor-leaf
+     {:parent :_form-union-type?, :args {:type-expr :_descriptor-type}}
+     :_descriptor-union
+     {:parent :_form-list-type?, :args {:type-expr :_descriptor-type}}
+     :_descriptor-list
+     {:parent :_form-record-type?, :args {:type-expr :_descriptor-type}}
+     :_descriptor-record
+     true
+     :_descriptor-leaf]},
+   :lambda-params [:input :self],
+   :return-type :keyword-map}
+
+  {:name :resolve-form,
+   :parent :fix,
+   :args
+   {:type-expr {:type :type-expression}
+    :step :_descriptor-step,
+    :input
+    {:parent :zipmap,
+     :args
+     {:keys [{:value :type} {:value :depth}],
+      :vals [{:as :type-expr, :type :type-expression} 0]}}},
+   :return-type :keyword-map,
+   :description
+   "Graph descriptor construction over canonical type predicates. Recurses through records, lists and unions; types deeper than 12 become leaf descriptors."}
+
+  {:name :_form-label-type,
+   :parent :get,
+   :args {:coll {:as :input}, :key {:value :type}, :default {:value nil}}}
+
+  {:name :_form-label-step,
+   :parent :to-str,
+   :args
+   {:value
+    {:parent :cond,
+     :args
+     {:clauses
+      [{:parent :is-a?,
+        :args {:value :_form-label-type, :type {:value :keyword}}}
+       {:parent :name, :args {:value :_form-label-type}}
+       {:parent :_type-refined?, :args {:type :_form-label-type}}
+       {:parent :invoke,
+        :args
+        {:func {:as :self, :type [:fn {:arg :any} :any]},
+         :arg
+         {:parent :zipmap,
+          :args
+          {:keys [{:value :type}],
+           :vals
+           [{:parent :_form-refinement-base,
+             :args {:type-expr :_form-label-type}}]}}}}
+       {:parent :_form-list-type?, :args {:type-expr :_form-label-type}}
+       {:parent :str,
+        :args
+        {:parts
+         ["["
+          {:parent :invoke,
+           :args
+           {:func {:as :self, :type [:fn {:arg :any} :any]},
+            :arg
+            {:parent :zipmap,
+             :args
+             {:keys [{:value :type}],
+              :vals
+              [{:parent :_form-list-element,
+                :args {:type-expr :_form-label-type}}]}}}}
+          "]"]}}
+       {:parent :fn-type?, :args {:type :_form-label-type}}
+       "fn"
+       {:parent :is-a?,
+        :args {:value :_form-label-type, :type {:value :map}}}
+       "record"
+       {:parent :and,
+        :args
+        {:values
+         [{:parent :is-a?,
+           :args {:value :_form-label-type, :type {:value :vector}}}
+          {:parent :is-a?,
+           :args
+           {:value {:parent :first, :args {:coll :_form-label-type}},
+            :type {:value :keyword}}}]}}
+       {:parent :name,
+        :args {:value {:parent :first, :args {:coll :_form-label-type}}}}
+       true
+       {:parent :pr-str, :args {:value :_form-label-type}}]}}},
+   :lambda-params [:input :self],
+   :return-type :text}
+
+  {:name :_form-type-label,
+   :parent :to-str,
+   :args
+   {:value
+    {:parent :fix,
+     :args
+     {:step :_form-label-step,
+      :input
+      {:parent :zipmap,
+       :args
+       {:keys [{:value :type}],
+        :vals [{:as :type-expr, :type :type-expression}]}}}}},
+   :return-type :text}
+
+  {:name :_control-path-attrs,
+   :parent :if,
+   :args
+   {:test {:parent :empty?, :args {:coll {:as :form-path, :type :text}}},
+    :then {:value {}},
+    :else
+    {:parent :zipmap,
+     :args
+     {:keys [{:value "data-field-path"}],
+      :vals [{:as :form-path, :type :text}]}}}}
+
+  {:name :_control-label-attrs,
+   :parent :if,
+   :args
+   {:test
+    {:parent :some?, :args {:value {:as :id, :type :nullable-text}}},
+    :then
+    {:parent :zipmap,
+     :args
+     {:keys [{:value "id"}], :vals [{:as :id, :type :nullable-text}]}},
+    :else {:value {}}}}
+
+  {:name :_control-location-attrs,
+   :parent :merge,
+   :args {:maps [:_control-path-attrs :_control-label-attrs]}}
+
+  {:name :_control-enum,
+   :parent :_form-enum,
+   :args {:type-expr {:as :type-expr, :type :type-expression}}}
+
+  {:name :_control-option-text,
+   :parent :to-str,
+   :args {:value {:as :item, :type :any}}}
+
+  {:name :_control-option-value,
+   :parent :if,
+   :args
+   {:test
+    {:parent :and,
+     :args
+     {:values
+      [{:parent :equal?,
+        :args
+        {:a
+         {:parent :get,
+          :args
+          {:coll {:as :enum, :type :keyword-map},
+           :key {:value :base},
+           :default {:value nil}}},
+         :b {:value :keyword}}}
+       {:parent :not,
+        :args
+        {:value
+         {:parent :str-starts-with?,
+          :args {:string :_control-option-text, :prefix ":"}}}}]}},
+    :then {:parent :str, :args {:parts [":" :_control-option-text]}},
+    :else :_control-option-text}}
+
+  {:name :_control-option,
+   :parent :list,
+   :args
+   {:items
+    ["option"
+     {:parent :zipmap,
+      :args {:keys [{:value "value"}], :vals [:_control-option-value]}}
+     :_control-option-value]},
+   :lambda-params [:item],
+   :return-type :hiccup-node}
+
+  {:name :_control-enum-attrs,
+   :parent :merge,
+   :args
+   {:maps
+    [{:parent :zipmap,
+      :args
+      {:keys
+       [{:value "class"}
+        {:value "data-form-field"}
+        {:value "data-field-kind"}],
+       :vals ["arg-value-edit-input" "" "enum"]}}
+     :_control-location-attrs]}}
+
+  {:name :_control-enum-view,
+   :parent :vec,
+   :args
+   {:coll
+    {:parent :concat,
+     :args
+     {:colls
+      [{:parent :list, :args {:items ["select" :_control-enum-attrs]}}
+       {:parent :vec,
+        :args
+        {:coll
+         {:parent :map,
+          :args
+          {:func :_control-option,
+           :coll
+           {:parent :get,
+            :args
+            {:coll :_control-enum,
+             :key {:value :members},
+             :default {:value []}}},
+           :enum :_control-enum}}}}]}}},
+   :return-type :hiccup-node}
+
+  {:name :_control-bounds,
+   :parent :_form-bounds,
+   :args {:type-expr {:as :type-expr, :type :type-expression}}}
+
+  {:name :_control-bound-attrs,
+   :parent :merge,
+   :args
+   {:maps
+    [{:parent :if,
+      :args
+      {:test
+       {:parent :some?,
+        :args
+        {:value
+         {:parent :get,
+          :args
+          {:coll :_control-bounds,
+           :key {:value :min},
+           :default {:value nil}}}}},
+       :then
+       {:parent :zipmap,
+        :args
+        {:keys [{:value "min"}],
+         :vals
+         [{:parent :get,
+           :args
+           {:coll :_control-bounds,
+            :key {:value :min},
+            :default {:value nil}}}]}},
+       :else {:value {}}}}
+     {:parent :if,
+      :args
+      {:test
+       {:parent :some?,
+        :args
+        {:value
+         {:parent :get,
+          :args
+          {:coll :_control-bounds,
+           :key {:value :max},
+           :default {:value nil}}}}},
+       :then
+       {:parent :zipmap,
+        :args
+        {:keys [{:value "max"}],
+         :vals
+         [{:parent :get,
+           :args
+           {:coll :_control-bounds,
+            :key {:value :max},
+            :default {:value nil}}}]}},
+       :else {:value {}}}}]}}
+
+  {:name :_control-extra-attrs,
+   :parent :merge,
+   :args
+   {:maps
+    [{:parent :zipmap,
+      :args
+      {:keys [{:value "data-form-type"}],
+       :vals
+       [{:parent :to-json-string,
+         :args {:data {:as :type-expr, :type :type-expression}}}]}}
+     :_control-location-attrs
+     :_control-bound-attrs]}}
+
+  {:name :_control-raw,
+   :parent :_form-run-target,
+   :args {:target {:as :target, :type :text}}}
+
+  {:name :_control-second,
+   :parent :get,
+   :args {:coll :_control-raw, :key 1, :default nil}}
+
+  {:name :_control-merged,
+   :parent :if,
+   :args
+   {:test
+    {:parent :is-a?,
+     :args {:value :_control-raw, :type {:value :vector}}},
+    :then
+    {:parent :if,
+     :args
+     {:test
+      {:parent :is-a?,
+       :args {:value :_control-second, :type {:value :map}}},
+      :then
+      {:parent :assoc,
+       :args
+       {:map :_control-raw,
+        :key {:value 1},
+        :value
+        {:parent :merge,
+         :args {:maps [:_control-second :_control-extra-attrs]}}}},
+      :else
+      {:parent :vec,
+       :args
+       {:coll
+        {:parent :concat,
+         :args
+         {:colls
+          [{:parent :list,
+            :args
+            {:items
+             [{:parent :first, :args {:coll :_control-raw}}
+              :_control-extra-attrs]}}
+           {:parent :rest, :args {:coll :_control-raw}}]}}}}}},
+    :else :_control-raw},
+   :return-type :hiccup-node}
+
+  {:name :_control-leaf-target,
+   :parent :coalesce,
+   :args
+   {:value
+    {:parent :_form-leaf-target,
+     :args
+     {:registry :_form-registry,
+      :type-expr {:as :type-expr, :type :type-expression}}},
+    :default "_form-json"}}
+
+  {:name :_form-build-leaf,
+   :parent :if,
+   :args
+   {:test {:parent :some?, :args {:value :_control-enum}},
+    :then :_control-enum-view,
+    :else
+    {:parent :_control-merged, :args {:target :_control-leaf-target}}},
+   :return-type :hiccup-node}
+
+  {:name :_render-recursion,
+   :parent :get,
+   :args
+   {:coll {:as :render-state, :type :keyword-map},
+    :key {:value :recur, :type :keyword},
+    :default {:value nil, :type :null}},
+   :return-type [:fn {:arg :any} :any]}
+
+  {:name :_render-form,
+   :parent :get,
+   :args {:coll {:as :input}, :key {:value :form}, :default {:value nil}}}
+
+  {:name :_render-type,
+   :parent :get,
+   :args
+   {:coll :_render-form, :key {:value :type}, :default {:value nil}}}
+
+  {:name :_render-kind,
+   :parent :get,
+   :args
+   {:coll :_render-form, :key {:value :kind}, :default {:value nil}}}
+
+  {:name :_render-path,
+   :parent :get,
+   :args {:coll {:as :input}, :key {:value :path}, :default {:value ""}}}
+
+  {:name :_render-id,
+   :parent :get,
+   :args {:coll {:as :input}, :key {:value :id}, :default {:value nil}}}
+
+  {:name :_render-value,
+   :parent :get,
+   :args
+   {:coll {:as :input}, :key {:value :value}, :default {:value nil}}}
+
+  {:name :_render-exact-target,
+   :parent :if,
+   :args
+   {:test {:parent :equal?, :args {:a :_render-kind, :b {:value :leaf}}},
+    :then nil,
+    :else
+    {:parent :_form-exact-target,
+     :args {:registry :_form-registry, :type-expr :_render-type}}}}
+
+  {:name :_render-exact,
+   :parent :_control-merged,
+   :args
+   {:target {:ref :_render-exact-target, :type :text},
+    :type-expr :_render-type,
+    :form-path :_render-path,
+    :id :_render-id}}
+
+  {:name :_render-field-name,
+   :parent :name,
+   :args
+   {:value
+    {:parent :get,
+     :args
+     {:coll {:as :field, :type :keyword-map},
+      :key {:value :name},
+      :default {:value nil}}}}}
+
+  {:name :_render-field-path,
+   :parent :if,
+   :args
+   {:test
+    {:parent :blank?,
+     :args
+     {:string
+      {:parent :get,
+       :args
+       {:coll {:as :render-state, :type :keyword-map},
+        :key {:value :path},
+        :default {:value ""}}}}},
+    :then :_render-field-name,
+    :else
+    {:parent :str,
+     :args
+     {:parts
+      [{:parent :get,
+        :args
+        {:coll {:as :render-state, :type :keyword-map},
+         :key {:value :path},
+         :default {:value ""}}}
+       "."
+       :_render-field-name]}}}}
+
+  {:name :_render-field-form,
+   :parent :get,
+   :args
+   {:coll {:as :field, :type :keyword-map},
+    :key {:value :form},
+    :default {:value nil}}}
+
+  {:name :_render-field-id,
+   :parent :if,
+   :args
+   {:test
+    {:parent :or,
+     :args
+     {:values
+      [{:parent :equal?,
+        :args
+        {:a
+         {:parent :get,
+          :args
+          {:coll :_render-field-form,
+           :key {:value :kind},
+           :default {:value nil}}},
+         :b {:value :record}}}
+       {:parent :equal?,
+        :args
+        {:a
+         {:parent :get,
+          :args
+          {:coll :_render-field-form,
+           :key {:value :kind},
+           :default {:value nil}}},
+         :b {:value :union}}}]}},
+    :then nil,
+    :else {:parent :str, :args {:parts ["vf-" :_render-field-path]}}}}
+
+  {:name :_render-parent-value,
+   :parent :get,
+   :args
+   {:coll {:as :render-state, :type :keyword-map},
+    :key {:value :value},
+    :default {:value nil}}}
+
+  {:name :_render-field-key,
+   :parent :str-to-keyword,
+   :args {:string :_render-field-name}}
+
+  {:name :_render-field-value,
+   :parent :if,
+   :args
+   {:test
+    {:parent :is-a?,
+     :args {:value :_render-parent-value, :type {:value :map}}},
+    :then
+    {:parent :if,
+     :args
+     {:test
+      {:parent :contains?,
+       :args {:coll :_render-parent-value, :key :_render-field-key}},
+      :then
+      {:parent :get,
+       :args
+       {:coll :_render-parent-value,
+        :key :_render-field-key,
+        :default nil}},
+      :else
+      {:parent :get,
+       :args
+       {:coll :_render-parent-value,
+        :key :_render-field-name,
+        :default nil}}}},
+    :else nil}}
+
+  {:name :_render-field,
+   :parent :_form-record-field,
+   :args
+   {:field-id :_render-field-id,
+    :field-name :_render-field-name,
+    :control
+    {:parent :invoke,
+     :args
+     {:func {:ref :_render-recursion, :type [:fn {:arg :any} :any]},
+      :arg
+      {:parent :zipmap,
+       :args
+       {:keys
+        [{:value :form} {:value :path} {:value :id} {:value :value}],
+        :vals
+        [:_render-field-form
+         :_render-field-path
+         :_render-field-id
+         :_render-field-value]}}}}},
+   :lambda-params [:field],
+   :return-type :hiccup-node}
+
+  {:name :_render-record,
+   :parent :_form-record-group,
+   :args
+   {:fields
+    {:parent :vec,
+     :args
+     {:coll
+      {:parent :map,
+       :args
+       {:func :_render-field,
+        :coll
+        {:parent :get,
+         :args
+         {:coll :_render-form,
+          :key {:value :fields},
+          :default {:value []}}},
+        :render-state
+        {:parent :assoc,
+         :args
+         {:map {:as :input},
+          :key {:value :recur},
+          :value {:as :self, :type [:fn {:arg :any} :any]}}}}}}}},
+   :return-type :hiccup-node}
+
+  {:name :_render-branches,
+   :parent :get,
+   :args
+   {:coll :_render-form, :key {:value :branches}, :default {:value []}}}
+
+  {:name :_render-indices,
+   :parent :range,
+   :args
+   {:start 0,
+    :end {:parent :count, :args {:coll :_render-branches}},
+    :step 1}}
+
+  {:name :_render-indexed-branch,
+   :parent :get,
+   :args
+   {:coll {:as :branches, :type [:list :keyword-map]},
+    :key {:as :branch-index, :type :int},
+    :default nil}}
+
+  {:name :_render-branch-fits?,
+   :parent :_form-value-fits?,
+   :args
+   {:value {:as :current-value, :type :any},
+    :type-expr
+    {:parent :get,
+     :args
+     {:coll :_render-indexed-branch,
+      :key {:value :type},
+      :default {:value nil}}}},
+   :lambda-params [:branch-index]}
+
+  {:name :_render-active,
+   :parent :coalesce,
+   :args
+   {:value
+    {:parent :find-first,
+     :args
+     {:pred :_render-branch-fits?,
+      :coll :_render-indices,
+      :branches :_render-branches,
+      :current-value :_render-value}},
+    :default 0}}
+
+  {:name :_render-index-text,
+   :parent :to-str,
+   :args {:value {:as :branch-index, :type :int}}}
+
+  {:name :_render-index-active?,
+   :parent :equal?,
+   :args
+   {:a {:as :branch-index, :type :int},
+    :b {:as :selected-index, :type :int}}}
+
+  {:name :_render-option-attrs,
+   :parent :if,
+   :args
+   {:test :_render-index-active?,
+    :then
+    {:parent :zipmap,
+     :args
+     {:keys [{:value "value"} {:value "selected"}],
+      :vals [:_render-index-text "selected"]}},
+    :else
+    {:parent :zipmap,
+     :args {:keys [{:value "value"}], :vals [:_render-index-text]}}}}
+
+  {:name :_render-option,
+   :parent :list,
+   :args
+   {:items
+    ["option"
+     :_render-option-attrs
+     {:parent :_form-type-label,
+      :args
+      {:type-expr
+       {:parent :get,
+        :args
+        {:coll :_render-indexed-branch,
+         :key {:value :type},
+         :default {:value nil}}}}}]},
+   :lambda-params [:branch-index],
+   :return-type :hiccup-node}
+
+  {:name :_render-union-select,
+   :parent :_form-union-select,
+   :args
+   {:options
+    {:parent :vec,
+     :args
+     {:coll
+      {:parent :map,
+       :args
+       {:func :_render-option,
+        :coll :_render-indices,
+        :branches :_render-branches,
+        :selected-index :_render-active}}}}}}
+
+  {:name :_render-branch-leaf-type,
+   :parent :if,
+   :args
+   {:test
+    {:parent :equal?,
+     :args
+     {:a
+      {:parent :get,
+       :args
+       {:coll
+        {:parent :get,
+         :args
+         {:coll :_render-indexed-branch,
+          :key {:value :form},
+          :default {:value nil}}},
+        :key {:value :kind},
+        :default {:value nil}}},
+      :b {:value :leaf}}},
+    :then
+    {:parent :get,
+     :args
+     {:coll :_render-indexed-branch,
+      :key {:value :type},
+      :default {:value nil}}},
+    :else {:value :any}}}
+
+  {:name :_render-branch,
+   :parent :_form-union-branch,
+   :args
+   {:index :_render-index-text,
+    :active? :_render-index-active?,
+    :control
+    {:parent :_form-build-leaf,
+     :args
+     {:type-expr :_render-branch-leaf-type,
+      :form-path {:as :form-path, :type :text},
+      :id nil}}},
+   :lambda-params [:branch-index],
+   :return-type :hiccup-node}
+
+  {:name :_render-union,
+   :parent :_form-union-wrap,
+   :args
+   {:select :_render-union-select,
+    :branches
+    {:parent :vec,
+     :args
+     {:coll
+      {:parent :map,
+       :args
+       {:func :_render-branch,
+        :coll :_render-indices,
+        :branches :_render-branches,
+        :selected-index :_render-active,
+        :form-path :_render-path}}}},
+    :active {:parent :to-str, :args {:value :_render-active}}},
+   :return-type :hiccup-node}
+
+  {:name :_render-leaf,
+   :parent :_form-build-leaf,
+   :args
+   {:type-expr
+    {:parent :if,
+     :args
+     {:test
+      {:parent :equal?, :args {:a :_render-kind, :b {:value :list}}},
+      :then {:value :any},
+      :else :_render-type}},
+    :form-path :_render-path,
+    :id :_render-id}}
+
+  {:name :_render-step,
+   :parent :cond,
+   :args
+   {:clauses
+    [{:parent :some?, :args {:value :_render-exact-target}}
+     :_render-exact
+     {:parent :equal?, :args {:a :_render-kind, :b {:value :record}}}
+     :_render-record
+     {:parent :equal?, :args {:a :_render-kind, :b {:value :union}}}
+     :_render-union
+     true
+     :_render-leaf]},
+   :lambda-params [:input :self],
+   :return-type :hiccup-node}
+
+  {:name :build-form,
+   :parent :fix,
+   :args
+   {:form {:type :keyword-map}
+    :current-value {:type :any}
+    :step :_render-step,
+    :input
+    {:parent :zipmap,
+     :args
+     {:keys [{:value :form} {:value :path} {:value :id} {:value :value}],
+      :vals
+      [{:as :form, :type :keyword-map}
+       ""
+       nil
+       {:as :current-value, :type :any}]}}},
+   :return-type :hiccup-node,
+   :description
+   "Graph form rendering: exact registry override, recursive record fields, union choice and enum/control attributes. Canonical type interpretation and scoped target execution remain native."}
+
+  {:name :_build-value-form-descriptor
+   :parent :resolve-form
+   :args {:type-expr {:as :eff-type :type :type-expression}}}
+
+  ;; The old opaque base-fn did resolve-form THEN build-form in one
+  ;; body — both stages are composed graph functions.
+  {:name :build-value-form
+   :description "Type-aware form-renderer — classify `:eff-type` into a descriptor (`:resolve-form`) and render it (`:build-form`). Pure graph composition; free args `:eff-type`, `:current-value`."
+   :parent :build-form
+   :args {:form :_build-value-form-descriptor
+          :current-value {:as :current-value :type :any}}
+   :return-type :hiccup-node}
+
+  {:name :_slot-type-provenance-facts
+   :description "Authorized canonical type and inheritance facts. Shared batched lookup, override precedence, marker restoration and composition visibility remain inside the boundary."
+   :args {:parsed {:type :_value-form-parsed-shape}}
+   :return-type :nullable-keyword-map
+   :effects #{:db}}
+
+  {:name :_slot-provenance-facts
+   :parent :get
+   :args {:coll {:as :provenance-facts} :key {:value :facts} :default nil}}
+
+  {:name :_slot-provenance-tier
+   :parent :assoc
+   :args {:map {:parent :get
+                :args {:coll :_slot-provenance-facts :key {:as :item} :default nil}}
+          :key {:value :key} :value {:as :item}}}
+
+  {:name :_slot-provenance-tiers
+   :parent :vec
+   :args {:coll {:parent :map
+                 :args {:func :_slot-provenance-tier
+                        :coll {:value [:override :unified :ref-return :slot]}}}}}
+
+  {:name :_slot-provenance-tier-winner
+   :parent :if
+   :args {:test {:parent :some?
+                 :args {:value {:parent :get
+                                :args {:coll {:as :item} :key {:value :type} :default nil}}}}
+          :then {:parent :get :args {:coll {:as :item} :key {:value :key} :default nil}}
+          :else nil}}
+
+  {:name :_slot-provenance-presentation
+   :parent :zipmap
+   :args {:keys [:winner :tiers :inheritance-chain]
+          :vals [{:parent :some
+                  :args {:pred :_slot-provenance-tier-winner :coll :_slot-provenance-tiers}}
+                 :_slot-provenance-tiers
+                 {:parent :get
+                  :args {:coll {:as :provenance-facts}
+                         :key {:value :inheritance-chain} :default []}}]}}
+
+  {:name :slot-type-provenance
+   :description "Ordered override/unified/ref-return/slot type provenance, its first nonnil winner, and the authorized inheritance chain. nil for hidden or unresolved sites and list items."
+   :parent :if
+   :args {:test {:parent :some? :args {:value :_slot-type-provenance-facts}}
+          :then :_slot-provenance-presentation :else nil
+          :provenance-facts :_slot-type-provenance-facts
+          :parsed {:type :_value-form-parsed-shape}}
+   :return-type :nullable-keyword-map}
+
+  {:name :_value-form-apply
+   :description "Stage 3 of value-form — resolve the slot's effective type, pick the matching form-fn, execute it, and wrap the control in a data-form-root div. Returns {:ok true :form <hiccup> :value <current>}."
+   :parent :zipmap
+   :args {:keys [{:value :ok} {:value :form} {:value :value}]
+          :vals [{:value true}
+                 :_value-form-hiccup
+                 :_value-form-current]}
+   :return-type :_value-form-result-shape
+   :return-type-wide? true}
+
+  ;; The editor's "as:" chooser on a wide (`:any` / `:jsonb`) slot asks
+  ;; for a NARROWER type's form by name — `:resolve-form` reads a text
+  ;; alias as a type, so the name passes straight through. Absent (the
+  ;; normal case), the slot's own effective type decides. Read off the
+  ;; request body directly: the parsed record is the slot ADDRESS the
+  ;; provenance partial synthesises too, and `as` is not part of it.
+  ;; Only a non-blank STRING counts as a request: a blank or non-string
+  ;; `as` used to flow straight into `:resolve-form` as a type, and
+  ;; `""` / `7` came back as the secret-binding widget instead of the
+  ;; slot's own form.
+  {:name :_value-form-as-raw
+   :parent :get
+   :args {:coll :_value-form-body :key {:value :as} :default nil}}
+  {:name :_value-form-as-given?
+   :description "True iff the body's `as` is a non-blank string — a type NAME the editor's \"as:\" chooser sent."
+   :parent :and
+   :args {:values [{:parent :is-a? :args {:value :_value-form-as-raw :type {:value :text}}}
+                   {:parent :non-blank? :args {:string :_value-form-as-raw}}]}}
+  {:name :_value-form-as
+   :parent :if
+   :args {:test :_value-form-as-given?
+          :then :_value-form-as-raw
+          :else {:value nil}}}
+  {:name :_value-form-slot-type
+   :parent :resolve-slot-effective-type}
+  ;; `(or as slot-type)` — a text `as` or the slot's own type expression:
+  ;; the declared return pins `:coalesce`'s `a` to the wider of the two
+  ;; (first-binding-wins would pin it to `as`'s `:text` and refuse the
+  ;; default).
+  {:name :_value-form-eff-type
+   :parent :coalesce
+   :args {:value :_value-form-as
+          :default :_value-form-slot-type}
+   :return-type :type-expression}
+
+  {:name :_value-form-current
+   :parent :current-slot-value
+   :args {:parsed {:as :parsed}}}
+
+  {:name :_value-form-control
+   :parent :build-value-form
+   :args {:eff-type :_value-form-eff-type
+          :current-value :_value-form-current}}
+
+  {:name :_value-form-hiccup
+   :description "`[\"div\" <root-attrs> <control>]` hiccup shell."
+   :parent :vec
+   :args {:coll [{:value "div"}
+                 :_value-form-root-attrs
+                 :_value-form-control]}}
+
+  ;; Root attributes: always carries `data-form-root`, conditionally
+  ;; adds `data-binding-id` / `data-fn-id` / `data-slot-id` /
+  ;; `data-item-id` when the parsed shape has the corresponding id.
+  ;; Stringified via `:to-str` to match the legacy `(str (:binding-id parsed))`.
+  {:name :_value-form-root-attrs
+   :parent :merge
+   :args {:maps [{:value {"data-form-root" ""}}
+                 :_value-form-binding-id-attr
+                 :_value-form-fn-id-attr
+                 :_value-form-slot-id-attr
+                 :_value-form-item-id-attr]}}
+
+  {:name :_value-form-binding-id-attr
+   :parent :if
+   :args {:test :_value-form-binding-id-present?
+          :then {:parent :zipmap
+                 :args {:keys [{:value "data-binding-id"}]
+                        :vals [{:parent :to-str
+                                :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :binding-id} :default nil}}}}]}}
+          :else {:value {}}}}
+
+  {:name :_value-form-binding-id-present?
+   :parent :some?
+   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :binding-id} :default nil}}}}
+
+  {:name :_value-form-fn-id-attr
+   :parent :if
+   :args {:test :_value-form-fn-id-present?
+          :then {:parent :zipmap
+                 :args {:keys [{:value "data-fn-id"}]
+                        :vals [{:parent :to-str
+                                :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}}}]}}
+          :else {:value {}}}}
+
+  {:name :_value-form-fn-id-present?
+   :parent :some?
+   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :fn-id} :default nil}}}}
+
+  {:name :_value-form-slot-id-attr
+   :parent :if
+   :args {:test :_value-form-slot-id-present?
+          :then {:parent :zipmap
+                 :args {:keys [{:value "data-slot-id"}]
+                        :vals [{:parent :to-str
+                                :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :slot-id} :default nil}}}}]}}
+          :else {:value {}}}}
+
+  {:name :_value-form-slot-id-present?
+   :parent :some?
+   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :slot-id} :default nil}}}}
+
+  {:name :_value-form-item-id-attr
+   :parent :if
+   :args {:test :_value-form-item-id-present?
+          :then {:parent :zipmap
+                 :args {:keys [{:value "data-item-id"}]
+                        :vals [{:parent :to-str
+                                :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :item-id} :default nil}}}}]}}
+          :else {:value {}}}}
+
+  {:name :_value-form-item-id-present?
+   :parent :some?
+   :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :item-id} :default nil}}}}
+
+  {:name :value-form
+   :description "POST /api/value-form — parse the JSON body identifying a binding/slot, validate, and on success resolve the type-aware editor form. Returns {:ok true :form :value} or {:ok false :error}."
+   :parent :if
+   :args {:test :rejected?
+          :then :_value-form-validation
+          :else :_value-form-apply
+          :validation :_value-form-validation
+          :parsed :_value-form-parsed}}
+
+  {:name :value-form-handler
+   :lambda-params [:request]
+   :description "Ring handler for `POST /api/value-form` — wraps `:value-form` in a JSON 200 response."
+   :parent :json-handler
+   :args {:data :value-form}}]}

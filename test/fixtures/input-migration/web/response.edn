@@ -1,0 +1,184 @@
+;; HTTP response matrix — status × content-type, composed over core's
+;; `:ring-response`.
+;;
+;; Two orthogonal axes inherit from `:ring-response` and bind one arg
+;; each:
+;;   STATUS axis     binds :status
+;;   CONTENT-TYPE    binds :headers
+;;
+;; Concrete responses combine one of each via `:parents [<ct> <status>]`.
+;; Diamond inheritance from `:ring-response` is OK: each axis binds a
+;; different arg, the remaining `:body` propagates to the child.
+;;
+;; This lives in its own `web.response` module (not `app.common`) so a
+;; web package never depends UP into an app package: `web.crud` +
+;; `web.reitit-text` consume these responses, and a web package can't
+;; depend on app. Keeping them here leaves web independently
+;; publishable; `app.*` consumers (`:html-ok-response`,
+;; `:cached-svg-ok-response`, …) resolve app→web, which is valid.
+
+{:namespace "web.response"
+ :description "HTTP response matrix — status × content-type fn-defs over core's :ring-response (200/404/405/500 × json/html/text/svg/immutable-js/css)."
+ :fns
+ [;; =============================================================================
+  ;; STATUS axis
+  ;; =============================================================================
+
+  {:name :ok-response
+   :description "Status axis: 200. Combine with a content-type fn-def to get a concrete response (e.g. `:json-ok-response`)."
+   :parent :ring-response
+   :args {:status 200}}
+
+  {:name :not-modified-response
+   :description "Status axis: 304 Not Modified — the validator the client sent (`If-None-Match`) still holds; pair with the validator headers and an empty body."
+   :parent :ring-response
+   :args {:status 304}}
+
+  {:name :not-found-response
+   :description "Status axis: 404 Not Found."
+   :parent :ring-response
+   :args {:status 404}}
+
+  {:name :method-not-allowed-response
+   :description "Status axis: 405 Method Not Allowed."
+   :parent :ring-response
+   :args {:status 405}}
+
+  {:name :error-response
+   :description "Status axis: 500 Internal Server Error."
+   :parent :ring-response
+   :args {:status 500}}
+
+  ;; NOTE (round-3 reachability audit): :unauthorized-response /
+  ;; :too-many-requests-response and their text-* twins are currently
+  ;; UNREFERENCED by first-party routes (core emits 401/429 through the
+  ;; web.errors envelope seam). They stay DELIBERATELY: web.response is
+  ;; user-facing starter vocabulary (like web.components) and the
+  ;; status × content-type matrix is kept complete — do not re-flag as
+  ;; dead code.
+  {:name :unauthorized-response
+   :description "Status axis: 401 Unauthorized."
+   :parent :ring-response
+   :args {:status 401}}
+
+  {:name :too-many-requests-response
+   :description "Status axis: 429 Too Many Requests (rate limited)."
+   :parent :ring-response
+   :args {:status 429}}
+
+  ;; =============================================================================
+  ;; CONTENT-TYPE axis
+  ;; =============================================================================
+
+  {:name :json-content-type
+   :description "Content-type axis: `application/json`. Combine with a status fn-def via MI to make a concrete response."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "application/json"}}}
+
+  {:name :html-content-type
+   :description "Content-type axis: `text/html; charset=utf-8`."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "text/html; charset=utf-8"}}}
+
+  {:name :text-content-type
+   :description "Content-type axis: `text/plain`."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "text/plain"}}}
+
+  {:name :edn-content-type
+   :description "Content-type axis: `application/edn`. For responses whose body is an EDN string (e.g. a graph-export bundle) — EDN round-trips keywords faithfully where JSON would flatten them."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "application/edn"}}}
+
+  ;; Cached SVG content-type — its own fn because the :headers map can't be
+  ;; merged via MI (it's a single arg, so the whole map is set in one place).
+  {:name :cached-svg-content-type
+   :description "Content-type axis: `image/svg+xml` + `Cache-Control: public, max-age=86400`. Separate fn because the headers map can't be merged via MI."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "image/svg+xml"
+                    "Cache-Control" "public, max-age=86400"}}}
+
+  ;; Long-lived immutable cache for hash-busted JS/CSS bundles. The URL
+  ;; carries the frontend build hash (`?v=<hash>`); when the hash
+  ;; changes the URL changes, so the browser fetches the new bundle.
+  ;; With the URL stable, `immutable` lets the browser skip even the
+  ;; conditional request — much cheaper than re-validating ETag.
+  ;; Plain (non-immutable) CSS — for USER-editable stylesheets served
+  ;; from the graph (`:stylesheet-route`): an edit must show on the
+  ;; next reload, so no long-lived cache; the hash-busted immutable
+  ;; variant below stays for build artefacts.
+  {:name :css-content-type
+   :description "Content-type axis: `text/css; charset=utf-8`, no cache directives — for user-editable stylesheets served from the graph."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "text/css; charset=utf-8"}}}
+
+  {:name :immutable-js-content-type
+   :description "Content-type axis: `application/javascript; charset=utf-8` + `Cache-Control: public, max-age=31536000, immutable`. Pair with a status axis for a hash-busted JS bundle response."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "application/javascript; charset=utf-8"
+                    "Cache-Control" "public, max-age=31536000, immutable"}}}
+
+  {:name :html-no-cache-content-type
+   :description "Content-type axis: `text/html; charset=utf-8` + `Cache-Control: no-cache` — the browser revalidates on every load. For HTML shells whose asset URLs carry a content hash that can roll BETWEEN deploys (asset overrides): without it heuristic caching serves a stale shell pointing at the old `?v=`."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "text/html; charset=utf-8"
+                    "Cache-Control" "no-cache"}}}
+
+  {:name :immutable-css-content-type
+   :description "Content-type axis: `text/css; charset=utf-8` + `Cache-Control: public, max-age=31536000, immutable`. Pair with a status axis for a hash-busted CSS bundle response."
+   :parent :ring-response
+   :args {:headers {"Content-Type" "text/css; charset=utf-8"
+                    "Cache-Control" "public, max-age=31536000, immutable"}}}
+
+  ;; =============================================================================
+  ;; MATRIX (status × content-type)
+  ;; =============================================================================
+
+  {:name :json-ok-response
+   :description "200 OK with `application/json` content-type. Free arg: `:body` (already a JSON string)."
+   :parents [:json-content-type :ok-response]}
+  {:name :edn-ok-response
+   :description "200 OK with `application/edn` content-type. Free arg: `:body` (already an EDN string, e.g. from `:pr-str`)."
+   :parents [:edn-content-type :ok-response]}
+  {:name :html-ok-response
+   :description "200 OK with `text/html` content-type. Free arg: `:body` (already an HTML string)."
+   :parents [:html-content-type :ok-response]}
+  {:name :text-ok-response
+   :description "200 OK with `text/plain` content-type. Free arg: `:body`."
+   :parents [:text-content-type :ok-response]}
+  {:name :css-ok-response
+   :description "200 OK with `text/css` content-type and no cache directives — for user-editable stylesheets. Free arg: `:body` (a CSS string)."
+   :parents [:css-content-type :ok-response]}
+  {:name :text-unauthorized-response
+   :description "401 Unauthorized with `text/plain` content-type. Free arg: `:body`."
+   :parents [:text-content-type :unauthorized-response]}
+  {:name :text-too-many-requests-response
+   :description "429 Too Many Requests with `text/plain` content-type. Free arg: `:body`."
+   :parents [:text-content-type :too-many-requests-response]}
+  {:name :cached-svg-ok-response
+   :description "200 OK with `image/svg+xml` content-type and a 24-hour `Cache-Control` header. Used for the favicon."
+   :parents [:cached-svg-content-type :ok-response]}
+
+  {:name :immutable-js-ok-response
+   :description "200 OK with `application/javascript` content-type and a 1-year `immutable` `Cache-Control`. Used for hash-busted editor JS bundle at `/assets/editor.js?v=<hash>`."
+   :parents [:immutable-js-content-type :ok-response]}
+
+  {:name :immutable-css-ok-response
+   :description "200 OK with `text/css` content-type and a 1-year `immutable` `Cache-Control`. Used for hash-busted editor CSS bundle at `/assets/editor.css?v=<hash>`."
+   :parents [:immutable-css-content-type :ok-response]}
+
+  {:name :html-no-cache-ok-response
+   :description "200 OK, `text/html`, `Cache-Control: no-cache` — always-revalidated HTML shell (see `:html-no-cache-content-type`)."
+   :parents [:html-no-cache-content-type :ok-response]}
+
+  {:name :text-method-not-allowed-response
+   :description "405 Method Not Allowed with `text/plain` content-type. Used by the reitit fallback handler."
+   :parents [:text-content-type :method-not-allowed-response]}
+
+  {:name :text-not-found-response
+   :description "404 Not Found with `text/plain` content-type. Used by the reitit fallback handler."
+   :parents [:text-content-type :not-found-response]}
+
+  {:name :text-error-response
+   :description "500 Internal Server Error with `text/plain` content-type. Used by the reitit fallback handler."
+   :parents [:text-content-type :error-response]}]}

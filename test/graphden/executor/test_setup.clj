@@ -23,6 +23,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
     [graphden.system.branch-router.epoch :as br-epoch]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.schemas :as schemas]
     [graphden.test-infra.shared-bootstrap :as sb]
     [graphden.test-infra.shared-container :as sc]
@@ -474,8 +475,13 @@
          (sb/ensure-ns-database-from-golden! ns-ident package-names)
          storage (sc/register-storage! (pg/create-storage db-config))
          versioned (vs/wrap-with-versioning storage "main")
-         ctx (exec/create-context {:storage versioned})]
-     (cr/rebuild! ctx)
+         ctx (if (:stock-catalog bootstrap)
+               (installed/bind-context
+                 (exec/create-context {:storage versioned :base-fns (:base-fns bootstrap)})
+                 versioned bootstrap)
+               (exec/create-context {:storage versioned}))]
+     (when-not (:stock-catalog bootstrap)
+       (cr/rebuild! ctx))
      (assoc bootstrap :storage versioned :ctx ctx))))
 
 
@@ -613,7 +619,7 @@
       (contains? valid-args :storage-query)
       (assoc :storage-query
              (let [pg-id (:id (first (sp/query-entities storage :fn {:name "pg-query"})))]
-               (exec/make-single-arg-callable ctx pg-id))))))
+               (exec/make-single-arg-callable (installed/prepare ctx pg-id) pg-id))))))
 
 
 (defn exec-with-storage
@@ -621,7 +627,8 @@
    propagates it. Use this in place of `(exec/execute ctx fn-id args)`
    in tests where the target chain hits storage-protocol calls."
   [ctx storage fn-id args]
-  (exec/execute ctx fn-id (inject-storage-query ctx storage fn-id args)))
+  (let [ready (installed/prepare ctx fn-id)]
+    (exec/execute ready fn-id (inject-storage-query ready storage fn-id args))))
 
 
 (defn via-graph
@@ -640,7 +647,8 @@
     (when-not fn-id
       (throw (ex-info (str "No fn-id for " fn-name " — bootstrap missed it?")
                       {:type :test/missing-fn-id :fn-name fn-name})))
-    (let [valid-args (set (cr/free-arg-ext-names ctx fn-id))
+    (let [ctx (installed/prepare ctx fn-id)
+          valid-args (set (cr/free-arg-ext-names ctx fn-id))
           ;; Storage-protocol injection (Block 1 Step 3): production
           ;; binds `:storage-query` at `:web-server`. Tests call
           ;; handlers directly, so they need the same binding
@@ -655,7 +663,7 @@
                  (assoc :request request)
 
                  (and storage-query-id (contains? valid-args :storage-query))
-                 (assoc :storage-query (exec/make-single-arg-callable ctx storage-query-id)))]
+                 (assoc :storage-query (exec/make-single-arg-callable (installed/prepare ctx storage-query-id) storage-query-id)))]
       (exec/execute-with-named-args ctx fn-id args))))
 
 

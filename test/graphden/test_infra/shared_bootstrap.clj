@@ -40,6 +40,7 @@
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.config :as sp-config]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.schemas :as schemas]
     [graphden.test-infra.shared-container :as sc]
     [graphden.util.counters :as counters]
@@ -144,21 +145,27 @@
         storage (pg/create-storage config)]
     (try
       (sp/initialize storage (full-schema))
-      (sp/upsert-entities storage :fn
-                          (mapv #(dissoc % :kind)
-                                (records/boot-primitive-records)))
-      (let [versioned (vs/wrap-with-versioning storage "main")]
-        ;; `*max-batch-size*` shrunk to 100: the bulk package sync MUST
-        ;; bind its own ceiling (`sync-fn-entities-from-packages!` /
-        ;; `register-base-fns-from-packages!`). The cloud graph once
-        ;; outgrew the global 10000 cap and every FRESH-DB boot died
-        ;; :batch-error/batch-too-large while incremental deployments
-        ;; kept working. Every golden is such a fresh boot, so any
-        ;; un-ceilinged batch path in the sync overflows here at once.
+      (if-let [release (installed/release packages)]
         (binding [registry/*registry-override* nil
+                  registry-core/*rich-types-override* (atom (registry-core/snapshot-for-isolation))
                   sp-config/*max-batch-size* 100]
-          (pkg-sync/bootstrap-from-packages! versioned packages
-                                             {:skip-type-check? true})))
+          (installed/install! storage packages release))
+        (do
+          (sp/upsert-entities storage :fn
+                              (mapv #(dissoc % :kind)
+                                    (records/boot-primitive-records)))
+          (let [versioned (vs/wrap-with-versioning storage "main")]
+            ;; `*max-batch-size*` shrunk to 100: the bulk package sync MUST
+            ;; bind its own ceiling (`sync-fn-entities-from-packages!` /
+            ;; `register-base-fns-from-packages!`). The cloud graph once
+            ;; outgrew the global 10000 cap and every FRESH-DB boot died
+            ;; :batch-error/batch-too-large while incremental deployments
+            ;; kept working. Every golden is such a fresh boot, so any
+            ;; un-ceilinged batch path in the sync overflows here at once.
+            (binding [registry/*registry-override* nil
+                      sp-config/*max-batch-size* 100]
+              (pkg-sync/bootstrap-from-packages! versioned packages
+                                                 {:skip-type-check? true})))))
       (finally
         (sp/close storage)))))
 
@@ -231,7 +238,9 @@
   (let [k (set-key packages)
         ;; Interned monitor — see the note in `ensure-golden!`.
         set-lock (lock-for :sweep k)]
-    (or (get @swept-state k)
+    (or (when (installed/release k)
+          (get-in (ensure-golden! k) [:bootstrap ::installed/rich-types]))
+        (get @swept-state k)
         (locking set-lock
           (or (get @swept-state k)
               (let [{:keys [db-config]} (ensure-ns-database-from-golden!

@@ -887,3 +887,35 @@ For each stock module under `resources/packages`, tests verify the converted
 file digest and the canonical digest of the complete original declaration
 vector. The installed-package smoke tests independently check public input
 signatures and effects on the linked V2 graph.
+
+### Testing a pinned installation in PostgreSQL
+
+Use a checkout containing the converted modules, including any external
+packages in the release. Set `GRAPHDEN_TEST_RELEASES` to the path of a
+private EDN file. Each key is the **ordered, dependency-resolved** package
+vector. Copy the three pins from the separately reviewed release report.
+For example, the manifest for a release of the application alone has this
+shape (replace the placeholders with 64 lowercase hexadecimal digits).
+
+```clojure
+{["core" "storage" "web" "app-base" "app"]
+ {:directory "/absolute/path/to/release"
+  :sha256 "<layout digest>"
+  :image-fingerprint "<fresh image fingerprint>"
+  :installation-digest "<installation receipt digest>"}}
+```
+
+With Docker available, run the following in a fresh JVM. Supply the package
+names for the release being checked.
+
+```sh
+GRAPHDEN_TEST_RELEASES=/private/releases.edn clojure -J-Xmx5g -M:test \
+  -m graphden.test-infra.installed-stock-smoke core web app
+```
+
+The check compares module bytes with the classpath, installs the image in
+a disposable template database and opens two clones. Each clone executes
+a native arithmetic function and builds a Ring response through composed
+bindings. Tests using shared golden databases use the same manifest.
+With the variable set, a missing package set or incomplete pin fails the
+run. A larger release cannot stand in for a smaller dependency set.

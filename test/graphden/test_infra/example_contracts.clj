@@ -3,23 +3,15 @@
   (:require
     [clojure.test :refer [is testing]]
     [graphden.executor.compile-runtime :as runtime]
-    [graphden.input.compile :as compiled]
-    [graphden.input.read-view :as view]
-    [graphden.input.stock-source :as stock]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (defn- run
   ([ctx target] (run ctx target {}))
   ([ctx target args]
    (let [root (ids/fn-id (namespace target) (keyword (name target)))
-         ready (if (:stock-source ctx)
-                 (stock/with-snapshot ctx
-                                      (fn [storage authorize!]
-                                        (let [frozen (view/collect storage root authorize!)
-                                              {:keys [invoke]} (compiled/compile-boot-stored (:base-fns ctx) frozen root)]
-                                          (assoc ctx ::runtime/named-root [root invoke]))))
-                 ctx)]
+         ready (installed/prepare ctx root)]
      (runtime/execute ready root args))))
 
 

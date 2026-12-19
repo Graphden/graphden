@@ -471,18 +471,31 @@
   ([ns-ident]
    (bootstrap-crud-graph-from-golden!* ns-ident ["core" "web" "app"]))
   ([ns-ident package-names]
+   (bootstrap-crud-graph-from-golden!* ns-ident package-names {}))
+  ([ns-ident package-names {:keys [pool-size auth-provider]}]
    (let [{:keys [db-config bootstrap]}
          (sb/ensure-ns-database-from-golden! ns-ident package-names)
-         storage (sc/register-storage! (pg/create-storage db-config))
+         config (cond-> db-config pool-size (assoc :pool-size pool-size))
+         storage (sc/register-storage! (pg/create-storage config))
          versioned (vs/wrap-with-versioning storage "main")
-         ctx (if (:stock-catalog bootstrap)
-               (installed/bind-context
-                 (exec/create-context {:storage versioned :base-fns (:base-fns bootstrap)})
-                 versioned bootstrap)
-               (exec/create-context {:storage versioned}))]
-     (when-not (:stock-catalog bootstrap)
-       (cr/rebuild! ctx))
-     (assoc bootstrap :storage versioned :ctx ctx))))
+         options (cond-> {:storage versioned}
+                   auth-provider (assoc :auth-provider auth-provider)
+                   (:stock-catalog bootstrap) (assoc :base-fns (:base-fns bootstrap)))
+         ctx (exec/create-context options)]
+     (if (:stock-catalog bootstrap)
+       (assoc bootstrap :storage versioned :ctx (installed/bind-context ctx versioned bootstrap))
+       (do
+         (cr/rebuild! ctx)
+         (assoc bootstrap :storage versioned :ctx ctx))))))
+
+
+(defn bootstrap-application!
+  "Clone the application with its full type snapshot in an isolated fixture."
+  [ns-ident options]
+  (assert registry-core/*rich-types-override* "Use with-isolated-rich-types")
+  (let [packages ["core" "web" "app"]]
+    (reset! registry-core/*rich-types-override* (sb/ensure-swept-rich-types! packages))
+    (bootstrap-crud-graph-from-golden!* ns-ident packages options)))
 
 
 (defn ensure-build-hashes-fixture

@@ -229,7 +229,7 @@
    The map is a snapshot of `*rich-types-override*` AFTER the sweep —
    the global-registry seed PLUS every composed fn-def's computed
    return / effects. Seed a fresh isolated override with it (see
-   `bootstrap-with-cached-sweep!`) and the compile that follows sees
+   `bootstrap-application!`) and the compile that follows sees
    the identical types running the sweep inline would have produced.
 
    Sweeping in a bound `*rich-types-override*` keeps the capture off
@@ -270,27 +270,6 @@
                     captured)
                   (finally
                     (sp/close storage)))))))))
-
-
-(defn bootstrap-with-cached-sweep!
-  "Drop-in for `(bootstrap-from-packages! storage packages
-   {:skip-type-check? false})` inside a `with-isolated-rich-types`
-   fixture: runs the storage-sync + seed passes but SKIPS the ~30 s
-   topological sweep, then overwrites the ambient isolated
-   `*rich-types-override*` with the cached swept snapshot for
-   `packages` (`ensure-swept-rich-types!`). The compile that follows
-   sees the same computed types the inline sweep would have produced,
-   for ~30 s less per NS after the first.
-
-   MUST run inside a bound `*rich-types-override*` (the isolation
-   fixture) — it `reset!`s that atom, and would otherwise clobber the
-   process-global registry."
-  [storage packages]
-  (assert (some? registry-core/*rich-types-override*)
-          "bootstrap-with-cached-sweep! must run inside with-isolated-rich-types")
-  (pkg-sync/bootstrap-from-packages! storage packages {:skip-type-check? true})
-  (reset! registry-core/*rich-types-override* (ensure-swept-rich-types! packages))
-  nil)
 
 
 (defn drop-all-golden-databases!

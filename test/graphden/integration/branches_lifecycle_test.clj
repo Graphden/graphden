@@ -23,7 +23,6 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.crud.type-check :as type-check]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
@@ -34,7 +33,6 @@
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.epoch :as br-epoch]
     [graphden.system.branch-router.recheck :as br-recheck]
-    [graphden.test-infra.shared-bootstrap :as sb]
     [graphden.versioning.storage.core :as vs]
     [graphden.web.errors :as web-errors]))
 
@@ -59,12 +57,10 @@
       ;; spawn a post-commit thread; at size 2 those contend the test
       ;; thread and a borrowed connection intermittently breaks under load
       ;; ("HikariPool marked broken / Socket closed").
-      #(let [storage (setup/create-versioned-test-storage 6)
-             _ (sb/bootstrap-with-cached-sweep! storage ["core" "web" "app"])
-             ctx (exec/create-context
-                   {:storage storage
-                    :auth-provider (auth/single-token-provider test-auth-token)})
-             _ (cr/rebuild! ctx)
+      #(let [{:keys [ctx storage]}
+             (setup/bootstrap-application! "graphden.integration.branches-lifecycle-test"
+                                           {:pool-size 6
+                                            :auth-provider (auth/single-token-provider test-auth-token)})
              router (br/create-router ctx "_app-ring-response")]
          ;; Register the router as the process-active one — same as prod's
          ;; `:exec/branch-router` init-key. The merge post-commit reaches

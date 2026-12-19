@@ -15,12 +15,10 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
-    [graphden.system.branch-router :as br]
-    [graphden.test-infra.shared-bootstrap :as sb]))
+    [graphden.system.branch-router :as br]))
 
 
 (def ^:dynamic *router* nil)
@@ -38,12 +36,10 @@
       ;; pool-size 6 (vs default 2): merges spawn a post-commit thread, so
       ;; several threads contend the pool; the extra connections keep this
       ;; ns off the size-2 connection break.
-      #(let [storage (setup/create-versioned-test-storage 6)
-             _ (sb/bootstrap-with-cached-sweep! storage ["core" "web" "app"])
-             ctx (exec/create-context
-                   {:storage storage
-                    :auth-provider (auth/single-token-provider test-auth-token)})
-             _ (cr/rebuild! ctx)
+      #(let [{:keys [ctx storage]}
+             (setup/bootstrap-application! "graphden.integration.branch-review-guards-test"
+                                           {:pool-size 6
+                                            :auth-provider (auth/single-token-provider test-auth-token)})
              router (br/create-router ctx "_app-ring-response")]
          (br/set-active-router! router)
          (try

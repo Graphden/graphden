@@ -10,7 +10,6 @@
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.demo-branches :as db]
-    [graphden.test-infra.shared-bootstrap :as sb]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -22,8 +21,7 @@
   exec/with-isolated-rich-types
   (fn [t]
     (exec/with-clean-registry
-      #(let [storage (setup/create-versioned-test-storage)]
-         (sb/bootstrap-with-cached-sweep! storage ["core" "web" "app"])
+      #(let [{:keys [storage]} (setup/bootstrap-application! "graphden.system.demo-branches-test" {})]
          (try
            (binding [*storage* storage] (t))
            (finally (sp/close storage)))))))

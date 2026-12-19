@@ -12,16 +12,16 @@
     [graphden.input.source-read-checks :as reads]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snap]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (deftest lookup-of-a-fixed-record-through-an-original-environment-writer
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
     (let [calls (atom 0)
           cell-value (atom nil)
-          builtins (select-keys (:base-fn-defs (loader/load-packages ["core"])) [:get :zipmap])
+          builtins (select-keys (:base-fn-defs (native-packages/load-native ["core"])) [:get :zipmap])
           native (merge builtins
                         {:cell {:namespace "fixture" :name :cell :args {} :return-type :any
                                 :impl (fn [_ _] (swap! calls inc) @cell-value)}

@@ -11,9 +11,9 @@
     [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -28,7 +28,7 @@
   []
   (let [record {:id :uuid :payload :jsonb :title :text}
         _ (types/register-type-alias! :record-shape record)
-        functions (:base-fn-defs (loader/load-packages ["core"]))
+        functions (:base-fn-defs (native-packages/load-native ["core"]))
         module (migration-fixture/original-module "packages/core/hof/fns.edn")
         map-source (assoc (some #(when (= :map (:name %)) %) (:fns module)) :namespace (:namespace module))
         source (into [map-source]

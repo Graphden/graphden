@@ -14,18 +14,18 @@
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-scope :as scope]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
     [graphden.packages.type-seed :as type-seed]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
 (defn- descriptor-fixture
   []
-  (let [builtins (select-keys (:base-fn-defs (loader/load-packages ["app"]))
+  (let [builtins (select-keys (:base-fn-defs (native-packages/load-native ["app"]))
                               [:get :assoc :zipmap :invoke :add :_form-list-element :_form-canonical-type])
         forms (vec (concat (mapcat (fn [[file names]] (fixtures/declarations file names))
                                    {"packages/core/collections/fns.edn" #{:get :assoc :zipmap}

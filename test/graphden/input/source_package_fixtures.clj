@@ -2,10 +2,10 @@
   "Authored package declarations and shared loaded bases for offline input tests."
   (:require
     [graphden.input.migration-fixture :as migration-fixture]
-    [graphden.packages.loader :as loader]))
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
-(def web-base-definitions (delay (:base-fn-defs (loader/load-packages ["core" "web"]))))
+(def web-base-definitions (delay (:base-fn-defs (native-packages/load-native ["core" "web"]))))
 
 
 (defn declarations

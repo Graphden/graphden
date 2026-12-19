@@ -10,9 +10,9 @@
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input-runtime]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -27,7 +27,7 @@
   []
   (let [record {:id :uuid :title :text :payload :int}
         _ (types/register-type-alias! :record-shape record)
-        functions (:base-fn-defs (loader/load-packages ["core"]))
+        functions (:base-fn-defs (native-packages/load-native ["core"]))
         hof (migration-fixture/original-module "packages/core/hof/fns.edn")
         logic (migration-fixture/original-module "packages/core/logic/fns.edn")
         natives [(assoc (some #(when (= :map (:name %)) %) (:fns hof)) :namespace (:namespace hof))
@@ -113,7 +113,7 @@
 
 (defn- literal-programs
   [value fallback]
-  (let [functions (:base-fn-defs (loader/load-packages ["core"]))
+  (let [functions (:base-fn-defs (native-packages/load-native ["core"]))
         fd (:coalesce functions)
         id (ids/fn-id "core.logic" :coalesce)
         module (migration-fixture/original-module "packages/core/logic/fns.edn")
@@ -140,7 +140,7 @@
 
 
 (deftest a-referenced-independent-default-is-a-lazy-value-with-public-inputs
-  (let [fd (:coalesce (:base-fn-defs (loader/load-packages ["core"])))
+  (let [fd (:coalesce (:base-fn-defs (native-packages/load-native ["core"])))
         native (ids/fn-id "core.logic" :coalesce)
         producer (ids/fn-id "coalesce-default-fixture" :producer)
         root (ids/fn-id "coalesce-default-fixture" :example)

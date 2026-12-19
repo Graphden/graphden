@@ -15,10 +15,10 @@
     [graphden.input.source-certification :as cert]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snap]
-    [graphden.packages.loader :as loader]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -31,7 +31,7 @@
                      :read-b (fn [args _] (rt/resolve-arg args :data))
                      :both (fn [args _] [(rt/resolve-arg args :left) (rt/resolve-arg args :right)])
                      :values (fn [_ _] (swap! calls inc) @db)}
-          fns (:base-fn-defs (loader/load-packages ["core"]))
+          fns (:base-fn-defs (native-packages/load-native ["core"]))
           donors (mapcat (fn [[group names]]
                            (let [m (migration-fixture/original-module (str "packages/core/" group "/fns.edn"))]
                              (mapv #(assoc % :namespace (:namespace m)) (filter #(names (:name %)) (:fns m)))))

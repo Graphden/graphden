@@ -8,9 +8,9 @@
     [graphden.input.history-method-memo :as history-method]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.memo :as memo]
-    [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (deftest ^:serial install-version-reads-require-the-owned-recursive-scope
@@ -82,7 +82,7 @@
 
 
 (deftest ^:serial repeated-version-lookups-keep-the-effect-check-and-frame-boundary
-  (let [query (get-in (loader/load-packages ["web"]) [:base-fn-defs :query-entities :impl])
+  (let [query (get-in (native-packages/load-native ["web"]) [:base-fn-defs :query-entities :impl])
         input-read {:entity-type "package-version" :where {:name "example" :version "1.0.0"}}
         calls (atom [])
         effects (atom [])

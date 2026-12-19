@@ -23,7 +23,6 @@
     [graphden.input.source-certification :as certification]
     [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -31,6 +30,7 @@
     [graphden.packages.sync :as sync]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.protocol.config :as storage-config]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator])
   (:import
@@ -51,8 +51,8 @@
                    (map #(assoc % :namespace module-ns))) fns)))
 
 
-(def ^:private loaded (delay (:base-fn-defs (loader/load-packages ["core"]))))
-(def ^:private mathx-loaded (delay (:base-fn-defs (loader/load-packages ["core" "mathx"]))))
+(def ^:private loaded (delay (:base-fn-defs (native-packages/load-native ["core"]))))
+(def ^:private mathx-loaded (delay (:base-fn-defs (native-packages/load-native ["core" "mathx"]))))
 
 
 (defn- runtimes
@@ -127,7 +127,7 @@
 
 (deftest form-decode-replays-one-value-across-the-lazy-callback-branches
   (binding [types/*type-aliases-override* (atom {})]
-    (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages ["web"])
+    (let [{:keys [base-fn-defs fn-defs]} (native-packages/load-native ["web"])
           type-forms (filter #(some % [:type :list :map :union :refine :variant :fn-type]) fn-defs)
           source (into (vec type-forms)
                        cat
@@ -151,7 +151,7 @@
 
 (deftest auth-middleware-routes-the-ring-request-and-continuation-in-v2
   (binding [types/*type-aliases-override* (atom {})]
-    (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages ["web"])
+    (let [{:keys [base-fn-defs fn-defs]} (native-packages/load-native ["web"])
           type-forms (filter #(some % [:type :list :map :union :refine :variant :fn-type]) fn-defs)
           source (into (vec type-forms)
                        cat
@@ -1794,7 +1794,7 @@
                                     (map :code (:blockers (source/plan-module [writer] context)))))
                           (execution/compile-staged-module certified owner roots implementations
                                                            (staged-options legacy staged (set (keys (:declarations certified)))))))
-        natives (:base-fn-defs (loader/load-packages ["web"]))
+        natives (:base-fn-defs (native-packages/load-native ["web"]))
         request {:request-method :get :uri "/" :headers {} :body nil :async-channel nil}]
     (doseq [id [root child]
             :let [{:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
@@ -2004,7 +2004,7 @@
                                       (declarations "packages/storage/pg/fns.edn" #{:pg-query :decode-row})))
         reads (atom [])
         rows (atom {})
-        natives (-> (:base-fn-defs (loader/load-packages ["storage"]))
+        natives (-> (:base-fn-defs (native-packages/load-native ["storage"]))
                     (assoc-in [:pg-query :impl]
                               (fn [args _]
                                 (let [id (peek (:where (runtime/resolve-arg args :hsql)))]
@@ -2257,7 +2257,7 @@
 
 (deftest entity-parameter-extraction-requires-only-the-request-uri
   (binding [types/*type-aliases-override* (atom {})]
-    (let [base-fn-defs (:base-fn-defs (loader/load-packages ["web"]))
+    (let [base-fn-defs (:base-fn-defs (native-packages/load-native ["web"]))
           source (into (declarations "packages/web/crud-delete/fns.edn"
                                      #{:extract-entity-params :_entity-route-params :_entity-uri-params
                                        :_entity-type-from-string :_entity-type-str :_entity-id-str})

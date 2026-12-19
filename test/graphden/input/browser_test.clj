@@ -18,10 +18,10 @@
     [graphden.input.obligations :as obligations]
     [graphden.input.source-primitive :as primitive]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
@@ -47,7 +47,7 @@
             :bindings {[:dividend] {:value 1} [:divisor] {:value 0}}}})
 
 
-(def ^:private loaded (delay (:base-fn-defs (loader/load-packages ["core"]))))
+(def ^:private loaded (delay (:base-fn-defs (native-packages/load-native ["core"]))))
 
 
 (defn- checked-model
@@ -557,7 +557,7 @@
                 (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))
 
 
-(def ^:private loaded-hiccup (delay (:base-fn-defs (loader/load-packages ["core" "web"]))))
+(def ^:private loaded-hiccup (delay (:base-fn-defs (native-packages/load-native ["core" "web"]))))
 
 
 (defn- stored-default-projection

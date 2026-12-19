@@ -11,9 +11,9 @@
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input-runtime]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -28,7 +28,7 @@
   [filtered? escape? & [external?]]
   (let [record {:id :uuid :title :text :flag :bool :payload :int}
         _ (types/register-type-alias! :record-shape record)
-        functions (:base-fn-defs (loader/load-packages ["core"]))
+        functions (:base-fn-defs (native-packages/load-native ["core"]))
         module (migration-fixture/original-module "packages/core/hof/fns.edn")
         natives (mapv #(assoc % :namespace (:namespace module)) (filter #(#{:map :filter} (:name %)) (:fns module)))
         collection (if filtered? {:parent :filter :args {:pred :predicate :coll :producer}} :producer)

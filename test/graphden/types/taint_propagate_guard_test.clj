@@ -1,4 +1,4 @@
-;; CI reads this marker because load-packages consumes impls.clj dynamically.
+;; CI reads this marker because load-native consumes impls.clj dynamically.
 (ns ^:ci/package-impl-consumer graphden.types.taint-propagate-guard-test
   "Anti-drift guard for the `:secret` information-flow marker (SECRETS.md § T3).
 
@@ -19,7 +19,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
@@ -315,7 +315,7 @@
 
 
 (deftest taint-propagate-set-has-not-drifted
-  (let [defs (:base-fn-defs (loader/load-packages package-set))
+  (let [defs (:base-fn-defs (native-packages/load-native package-set))
         names (set (keys defs))
         tainted (set (keep (fn [[nm d]] (when (:taint-propagate? d) nm)) defs))]
     (is (= golden-base-fns names)
@@ -335,7 +335,7 @@
 
 
 (deftest exact-deletion-receipts-preserve-argument-taint
-  (let [definitions (:base-fn-defs (loader/load-packages ["web"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["web"]))]
     (doseq [[primitive slot input-type]
             [[:parse-fn-delete-receipts :input :jsonb]
              [:delete-fn-receipts :receipts [:list {:id :uuid :name :text :namespace-id :uuid}]]]]
@@ -350,7 +350,7 @@
 
 
 (deftest preview-export-preserves-argument-taint
-  (let [definitions (:base-fn-defs (loader/load-packages ["app"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["app"]))]
     (doseq [[primitive input-type] [[:_ui-preview-export :fn-ref]
                                     [:_ui-preview-export-ids :uuid]]]
       (let [plain (zipmap [:initial :update :view] (repeat {:type input-type}))]
@@ -369,7 +369,7 @@
 
 
 (deftest personal-theme-evaluation-preserves-input-taint
-  (let [definitions (:base-fn-defs (loader/load-packages ["app"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["app"]))]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               registry/*per-org-rich-override* (atom {})]
       (registry/record-rich-types! :_ui-theme-evaluate (get definitions :_ui-theme-evaluate))
@@ -381,7 +381,7 @@
 
 
 (deftest fn-definition-identity-does-not-declassify-its-source
-  (let [definition (get (:base-fn-defs (loader/load-packages ["core"])) :fn-def-id)]
+  (let [definition (get (:base-fn-defs (native-packages/load-native ["core"])) :fn-def-id)]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               registry/*per-org-rich-override* (atom {})]
       (registry/record-rich-types! :fn-def-id definition)
@@ -391,7 +391,7 @@
 
 
 (deftest inheritance-intents-preserve-argument-taint
-  (let [definitions (:base-fn-defs (loader/load-packages ["app"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["app"]))]
     (doseq [[primitive plain]
             [[:_preview-inheritance-model {:command {:type :keyword-map}
                                            :request {:type :ring-request-shape}}]
@@ -410,7 +410,7 @@
 
 
 (deftest component-and-view-commands-preserve-and-redact-input-taint
-  (let [definitions (:base-fn-defs (loader/load-packages ["app"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["app"]))]
     (doseq [primitive [:_editor-configuration-plan-facts :_ui-components-create-preview-facts
                        :_ui-components-create-apply-facts :_save-explorer-view-operation
                        :_save-explorer-view-safe-error]]
@@ -436,7 +436,7 @@
 
 
 (deftest component-configuration-only-assembles-function-identities
-  (let [definition (get (:base-fn-defs (loader/load-packages ["app"])) :ui-components)
+  (let [definition (get (:base-fn-defs (native-packages/load-native ["app"])) :ui-components)
         slots #{:menu-initial :menu-update :menu-view :picker-view}
         identities (zipmap slots (repeatedly 4 random-uuid))]
     (is (= (zipmap slots (repeat :fn-ref))
@@ -449,7 +449,7 @@
 
 
 (deftest typed-server-boundaries-preserve-every-argument-marker
-  (let [definitions (:base-fn-defs (loader/load-packages ["app"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["app"]))]
     (doseq [[primitive plain return-type]
             [[:server-call {:func {:type [:fn {:arg :text} :text :any #{:jvm-server}]}
                             :arg {:type :text}} :text]
@@ -468,7 +468,7 @@
 
 
 (deftest typed-server-callback-return-markers-are-preserved
-  (let [definition (get (:base-fn-defs (loader/load-packages ["core"])) :server-call)]
+  (let [definition (get (:base-fn-defs (native-packages/load-native ["core"])) :server-call)]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               registry/*per-org-rich-override* (atom {})]
       (registry/record-rich-types! :server-call definition)
@@ -480,14 +480,14 @@
 
 
 (deftest active-branch-name-is-a-context-reader-without-caller-content
-  (let [definition (get (:base-fn-defs (loader/load-packages ["storage"])) :current-branch-name)]
+  (let [definition (get (:base-fn-defs (native-packages/load-native ["storage"])) :current-branch-name)]
     (is (empty? (:args definition)))
     (is (= :text (:return-type definition)))
     (is (not (:taint-propagate? definition)))))
 
 
 (deftest compatibility-boundaries-preserve-bundle-markers
-  (let [definitions (:base-fn-defs (loader/load-packages ["registry"]))]
+  (let [definitions (:base-fn-defs (native-packages/load-native ["registry"]))]
     (doseq [primitive [:_compat-local-name :_compat-fn-changes]
             :let [definition (get definitions primitive)
                   plain (:args definition)
@@ -504,7 +504,7 @@
 
 
 (deftest vault-receipts-consume-only-the-payload-marker
-  (let [defs (:base-fn-defs (loader/load-packages package-set))
+  (let [defs (:base-fn-defs (native-packages/load-native package-set))
         receipt {:id :uuid :path :text}
         secret [:secret :text]
         parsed {:value secret :path :text}]

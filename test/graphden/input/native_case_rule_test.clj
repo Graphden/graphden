@@ -7,9 +7,9 @@
     [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.signatures :as signatures]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
 
@@ -26,7 +26,7 @@
           package (snapshot/package-index prepared forms)
           base (ids/fn-id "core.logic" :case)
           owner (ids/fn-id "case-rule" :host)
-          native (get-in (loader/load-packages ["core"]) [:base-fn-defs :case])
+          native (get-in (native-packages/load-native ["core"]) [:base-fn-defs :case])
           _ (registry/record-rich-types! base :case native)
           roots (:by-id @registry/*rich-types-override*)
           frozen (get roots base)
@@ -64,7 +64,7 @@
           package (snapshot/package-index (parse/prepare-module forms {} {}) forms)
           base (ids/fn-id "web.html" :encode-view)
           owner (ids/fn-id "encode-rule" :host)
-          native (get-in (loader/load-packages ["web"]) [:base-fn-defs :encode-view])
+          native (get-in (native-packages/load-native ["web"]) [:base-fn-defs :encode-view])
           _ (registry/record-rich-types! base :encode-view native)
           roots (:by-id @registry/*rich-types-override*)
           frozen (get roots base)

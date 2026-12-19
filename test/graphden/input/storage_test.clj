@@ -46,6 +46,7 @@
     [graphden.storage.remote.core :as remote]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]
     [graphden.types.nominal :as nominal]
     [graphden.versioning.identity-repair :as identity-repair]
@@ -540,64 +541,66 @@
 
 
 (deftest offline-artifact-applies-and-restores-published-list-chains
-  (with-storage [base (base-storage)]
-    (let [storage (vs/wrap-with-versioning base)
-          module "core.arithmetic"
-          native (record-ids/fn-id module :sub)
-          root (record-ids/fn-id module :sample-subtract)
-          nested-root (record-ids/fn-id module :nested-subtract)
-          scoped-root (record-ids/fn-id module :scoped-subtract)
-          pass (record-ids/fn-id module :pass-number)
-          receive (record-ids/fn-id module :receive-number)
-          operand (record-ids/fn-id module :number-from-input)
-          declarations [{:name :sub :args {:nums {:type [:list :numeric]}} :return-type :numeric}
-                        {:name :sample-prefix :parent :sub :args {:nums [20 3]}}
-                        {:name :sample-subtract :parent :sample-prefix
-                         :args {:nums {:append [2 4] :closed true}}}
-                        {:name :pass-number :args {:number {:type :numeric}} :return-type :numeric}
-                        {:name :receive-number :args {:payload {:type :numeric}} :return-type :numeric}
-                        {:name :number-from-input :args {:operand {:type :numeric}} :return-type :numeric}
-                        {:name :nested-subtract :parent :pass-number
-                         :args {:number :receive-number :payload :sample-subtract}}
-                        {:name :scoped-subtract :parent :sample-prefix
-                         :args {:nums {:append [:number-from-input] :closed true} :operand 4}}]
-          legacy (install-original! storage module [:numeric :sequence] declarations with-variation-list-identities)
-          natives (native-registry
-                    (trusted-native native :sub {:nums '[:list :numeric]} :numeric
-                                    (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :sub :impl]))
-                    (trusted-native pass :pass-number {:number :numeric} :numeric
-                                    (fn [args _] (runtime/resolve-arg args :number)))
-                    (trusted-native receive :receive-number {:payload :numeric} :numeric
-                                    (fn [args _] (runtime/resolve-arg args :payload)))
-                    (trusted-native operand :number-from-input {:operand :numeric} :numeric
-                                    (fn [args _] (runtime/resolve-arg args :operand))))
-          branch (vs/switch-branch storage (:id (vs/create-branch! storage "different-subtrahend")))
-          edited (:id (some #(when (= 3 (:value %)) %) (:binding-list-item legacy)))
-          _ (sp/update-entity branch :binding-list-item edited {:value 5})
-          contexts #(mapv (fn [st] (exec-context/create-context {:storage st :base-fns natives})) [storage branch])
-          original (mapv #(exec/execute-with-named-args % root {}) (contexts))
-          original-nested (mapv #(exec/execute-with-named-args % nested-root {}) (contexts))
-          original-scoped (mapv #(exec/execute-with-named-args % scoped-root {}) (contexts))
-          source (offline/snapshot base)
-          artifact (-> (offline/artifact source {:package-names ["core"]}) offline/encode offline/decode)]
-      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
-      (is (= {:status :applied} (offline/apply! base artifact)))
-      (is (= {:status :already-applied} (offline/apply! base artifact)))
-      (let [old-ids (into #{} (map :id) (concat (:binding legacy) (:binding-list-item legacy)))
-            run (fn [target cold]
-                  (let [{:keys [invoke]} (structured-run/plan cold target {})]
-                    (invoke {} cold)))]
-        (is (= [11 9] original (mapv #(run root %) (contexts))))
-        (is (= [11 9] original-nested (mapv #(run nested-root %) (contexts))))
-        (is (= [13 11] original-scoped (mapv #(run scoped-root %) (contexts))))
-        (let [item (some #(when (= operand (:ref-fn-id %)) %) (:binding-list-item legacy))
-              local-literal (some #(when (and (= scoped-root (:fn-id %)) (= 4 (:value %))) %) (:binding legacy))
-              migrated (rows/normalize (sp/read-entity storage :input-binding (:id local-literal)))]
-          (is (= 3 (count (:scope-path migrated))))
-          (is (= (:id item) (peek (:scope-path migrated)))))
-        (is (= old-ids (set (keys (sp/read-entities storage :input-binding old-ids))))))
-      (is (= {:status :restored} (offline/restore! base artifact)))
-      (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))
+  ;; Plan, retry and restore all read the same historical core declarations.
+  (with-redefs [package-loader/read-resource-edn-with-meta migration-fixture/original-module]
+    (with-storage [base (base-storage)]
+      (let [storage (vs/wrap-with-versioning base)
+            module "core.arithmetic"
+            native (record-ids/fn-id module :sub)
+            root (record-ids/fn-id module :sample-subtract)
+            nested-root (record-ids/fn-id module :nested-subtract)
+            scoped-root (record-ids/fn-id module :scoped-subtract)
+            pass (record-ids/fn-id module :pass-number)
+            receive (record-ids/fn-id module :receive-number)
+            operand (record-ids/fn-id module :number-from-input)
+            declarations [{:name :sub :args {:nums {:type [:list :numeric]}} :return-type :numeric}
+                          {:name :sample-prefix :parent :sub :args {:nums [20 3]}}
+                          {:name :sample-subtract :parent :sample-prefix
+                           :args {:nums {:append [2 4] :closed true}}}
+                          {:name :pass-number :args {:number {:type :numeric}} :return-type :numeric}
+                          {:name :receive-number :args {:payload {:type :numeric}} :return-type :numeric}
+                          {:name :number-from-input :args {:operand {:type :numeric}} :return-type :numeric}
+                          {:name :nested-subtract :parent :pass-number
+                           :args {:number :receive-number :payload :sample-subtract}}
+                          {:name :scoped-subtract :parent :sample-prefix
+                           :args {:nums {:append [:number-from-input] :closed true} :operand 4}}]
+            legacy (install-original! storage module [:numeric :sequence] declarations with-variation-list-identities)
+            natives (native-registry
+                      (trusted-native native :sub {:nums '[:list :numeric]} :numeric
+                                      (get-in (native-packages/load-native ["core"]) [:base-fn-defs :sub :impl]))
+                      (trusted-native pass :pass-number {:number :numeric} :numeric
+                                      (fn [args _] (runtime/resolve-arg args :number)))
+                      (trusted-native receive :receive-number {:payload :numeric} :numeric
+                                      (fn [args _] (runtime/resolve-arg args :payload)))
+                      (trusted-native operand :number-from-input {:operand :numeric} :numeric
+                                      (fn [args _] (runtime/resolve-arg args :operand))))
+            branch (vs/switch-branch storage (:id (vs/create-branch! storage "different-subtrahend")))
+            edited (:id (some #(when (= 3 (:value %)) %) (:binding-list-item legacy)))
+            _ (sp/update-entity branch :binding-list-item edited {:value 5})
+            contexts #(mapv (fn [st] (exec-context/create-context {:storage st :base-fns natives})) [storage branch])
+            original (mapv #(exec/execute-with-named-args % root {}) (contexts))
+            original-nested (mapv #(exec/execute-with-named-args % nested-root {}) (contexts))
+            original-scoped (mapv #(exec/execute-with-named-args % scoped-root {}) (contexts))
+            source (offline/snapshot base)
+            artifact (-> (offline/artifact source {:package-names ["core"]}) offline/encode offline/decode)]
+        (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+        (is (= {:status :applied} (offline/apply! base artifact)))
+        (is (= {:status :already-applied} (offline/apply! base artifact)))
+        (let [old-ids (into #{} (map :id) (concat (:binding legacy) (:binding-list-item legacy)))
+              run (fn [target cold]
+                    (let [{:keys [invoke]} (structured-run/plan cold target {})]
+                      (invoke {} cold)))]
+          (is (= [11 9] original (mapv #(run root %) (contexts))))
+          (is (= [11 9] original-nested (mapv #(run nested-root %) (contexts))))
+          (is (= [13 11] original-scoped (mapv #(run scoped-root %) (contexts))))
+          (let [item (some #(when (= operand (:ref-fn-id %)) %) (:binding-list-item legacy))
+                local-literal (some #(when (and (= scoped-root (:fn-id %)) (= 4 (:value %))) %) (:binding legacy))
+                migrated (rows/normalize (sp/read-entity storage :input-binding (:id local-literal)))]
+            (is (= 3 (count (:scope-path migrated))))
+            (is (= (:id item) (peek (:scope-path migrated)))))
+          (is (= old-ids (set (keys (sp/read-entities storage :input-binding old-ids))))))
+        (is (= {:status :restored} (offline/restore! base artifact)))
+        (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))
 
 
 (deftest resolved-callback-capture-survives-stored-run-test
@@ -722,7 +725,7 @@
                  {:name :capture-join :args join-args :return-type :text}
                  {:name :map-with-capture :parent :map :args {:func :capture-join :coll :capture-feed}}]
           legacy (install-original! storage module [:text :sequence :fn] forms)
-          map-impl (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :map :impl])
+          map-impl (get-in (native-packages/load-native ["core"]) [:base-fn-defs :map :impl])
           natives (native-registry
                     (trusted-native (fn-id :map) :map map-args list-type map-impl)
                     (trusted-native (fn-id :capture-feed) :capture-feed feed-args list-type
@@ -1229,7 +1232,7 @@
 (deftest offline-validator-resolves-a-named-type-from-its-stored-identity
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)
-          native (assoc (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :ensure-type]) :name :ensure-type)
+          native (assoc (get-in (native-packages/load-native ["core"]) [:base-fn-defs :ensure-type]) :name :ensure-type)
           type {:namespace "core.refinements" :name :keyword-map :map {:key :keyword :value :any}}
           checked {:namespace "test.validated-literal" :name :checked :parent :ensure-type
                    :args {:type {:value :keyword-map}}}
@@ -1598,7 +1601,7 @@
           source (install-original! storage module [:text :sequence :fn] declarations)
           callable (some #(when (= (id :cb) (:ref-fn-id %)) %) (:binding source))
           observed (atom [])
-          map-impl (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :map :impl])
+          map-impl (get-in (native-packages/load-native ["core"]) [:base-fn-defs :map :impl])
           natives (native-registry
                     (trusted-native (id :join) :join join-args :text
                                     (fn [args _] (runtime/resolve-arg args :item)))

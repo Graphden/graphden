@@ -9,10 +9,10 @@
     [graphden.input.source :as source]
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -37,7 +37,7 @@
           producer (ids/fn-id "map-forward" :producer)
           base (ids/fn-id "core.collections" :update-in)
           _ (sync/register-type-aliases! originals)
-          _ (registry/record-rich-types! base :update-in (get-in (loader/load-packages ["core"]) [:base-fn-defs :update-in]))
+          _ (registry/record-rich-types! base :update-in (get-in (native-packages/load-native ["core"]) [:base-fn-defs :update-in]))
           _ (registry/record-rich-types! producer :producer {:namespace "map-forward" :args {:payload {:type :text}}
                                                              :return-type {:value :text} :effects #{}})
           roots (:by-id @registry/*rich-types-override*)
@@ -102,7 +102,7 @@
 (deftest update-in-frozen-callbacks-preserve-path-null-and-default-behavior
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})]
-    (let [original (get-in (loader/load-packages ["core"]) [:base-fn-defs :update-in])
+    (let [original (get-in (native-packages/load-native ["core"]) [:base-fn-defs :update-in])
           base (ids/fn-id "core.collections" :update-in)
           _ (sync/register-type-aliases! (shipped "refinements" #{:path-segment}))
           _ (registry/record-rich-types! base :update-in original)
@@ -136,7 +136,7 @@
 (deftest frozen-value-rules-use-only-the-checked-binding-facts
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})]
-    (let [native (:base-fn-defs (loader/load-packages ["core"]))
+    (let [native (:base-fn-defs (native-packages/load-native ["core"]))
           facts [["core.arithmetic" :add {:nums {:type [:list :int]}} :int]
                  ["core.arithmetic" :mul {:nums {:type [:list :numeric]}} :any]
                  ["core.arithmetic" :mod {:dividend {:type :int} :divisor {:type :int}} :int]

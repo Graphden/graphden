@@ -10,9 +10,9 @@
     [graphden.input.source-joint :as joint]
     [graphden.input.source-scope :as scope]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (use-fixtures :each
@@ -27,7 +27,7 @@
     (mapv #(assoc % :namespace ns-id) (filter #(contains? names (:name %)) fns))))
 
 
-(def ^:private implementations (delay (:base-fn-defs (loader/load-packages ["core"]))))
+(def ^:private implementations (delay (:base-fn-defs (native-packages/load-native ["core"]))))
 
 
 (defn- fixture

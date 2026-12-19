@@ -14,10 +14,10 @@
     [graphden.input.source-original-operands :as operands]
     [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-snapshot :as snap]
-    [graphden.packages.loader :as loader]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -46,7 +46,7 @@
     (let [forms (feedback-forms)
           observed (atom [])
           db-result (atom nil)
-          implementations (assoc (select-keys (:base-fn-defs (loader/load-packages ["core"])) [:first :get :coalesce])
+          implementations (assoc (select-keys (:base-fn-defs (native-packages/load-native ["core"])) [:first :get :coalesce])
                                  :pg-query {:impl (fn [args _]
                                                     (rt/resolve-arg args :hsql)
                                                     (swap! observed conj :query)

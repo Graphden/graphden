@@ -4,9 +4,9 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.context :as context]
     [graphden.input.signatures :as signatures]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
 
@@ -15,7 +15,7 @@
   [name samples fallback]
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})]
-    (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages ["core"])
+    (let [{:keys [fn-defs base-fn-defs]} (native-packages/load-native ["core"])
           _ (sync/register-type-aliases! fn-defs)
           native (get base-fn-defs name)
           base (ids/fn-id "core.collections" name)

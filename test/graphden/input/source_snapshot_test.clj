@@ -23,10 +23,10 @@
     [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-scope :as scope]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
@@ -72,7 +72,7 @@
   (filterv #(contains? #{:str-upper :_csv-escape-cell} (:name %)) (sources "strings")))
 
 
-(def ^:private loaded-bases (delay (:base-fn-defs (loader/load-packages ["core"]))))
+(def ^:private loaded-bases (delay (:base-fn-defs (native-packages/load-native ["core"]))))
 
 
 (def ^:private roots

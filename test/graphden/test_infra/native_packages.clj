@@ -1,0 +1,37 @@
+(ns graphden.test-infra.native-packages
+  "Native implementations and type aliases for isolated compiler tests.
+   No composition graph, registration, installation or execution authority."
+  (:require
+    [graphden.input.format :as format]
+    [graphden.packages.loader :as loader]))
+
+
+(defn- declarations
+  [package module]
+  (let [path (str "packages/" package "/" module "/fns.edn")
+        source (#'loader/read-resource-edn-with-meta path)]
+    (when-not (and (map? source) (vector? (:fns source)))
+      (throw (ex-info "Missing test declarations" {:resource path})))
+    (if (= 2 (:input-format source))
+      (format/require-v2! source)
+      (format/require-legacy! source path))
+    (let [rows (filterv #(or (#'loader/base-fn? %) (#'loader/type-row? %)) (:fns source))]
+      (when (some #(some (partial contains? %) [:bind :configure]) rows)
+        (throw (ex-info "Unexpected bound native declaration" {:resource path})))
+      {:ns-path (:namespace source) :fns rows})))
+
+
+(defn load-native
+  "Read all declarations before evaluating implementations. Only type rows
+   are returned in :fn-defs for sync/register-type-aliases!."
+  [names]
+  (let [{:keys [ordered metas]} (#'loader/resolve-package-set names)
+        sources (vec (for [package ordered module (:modules (metas package))]
+                       [package module (declarations package module)]))]
+    (reduce (fn [acc [package module source]]
+              (let [{:keys [base-fn-defs fn-defs]} (#'loader/process-module package module source)]
+                (-> acc
+                    (update :base-fn-defs merge base-fn-defs)
+                    (update :fn-defs into fn-defs))))
+            {:base-fn-defs {} :fn-defs []}
+            sources)))

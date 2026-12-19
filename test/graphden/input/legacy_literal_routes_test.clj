@@ -18,10 +18,10 @@
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.staged-module :as staged]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -104,7 +104,7 @@
         child (origins/child-at @(:inline-origins package) owner [:args :a])]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               types/*type-aliases-override* (atom {})]
-      (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+      (let [{:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
             _ (sync/register-type-aliases! fn-defs)
             _ (doseq [[name {module-ns :namespace :as base}] base-fn-defs]
                 (registry/record-rich-types! (ids/fn-id module-ns name) name base))
@@ -166,7 +166,7 @@
         visible (set (keys (:declarations package)))]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               types/*type-aliases-override* (atom {})]
-      (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+      (let [{:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
             _ (sync/register-type-aliases! fn-defs)
             _ (doseq [[n d] base-fn-defs]
                 (registry/record-rich-types! (ids/fn-id (:namespace d) n) n d))

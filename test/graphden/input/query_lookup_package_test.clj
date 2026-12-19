@@ -12,10 +12,10 @@
     [graphden.input.response-signature :as response]
     [graphden.input.source-certification :as certification]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]
     [graphden.util.hex :as hex])
   (:import
@@ -69,7 +69,7 @@
           local-id (ids/fn-id "fixture" :local-value)
           forms (conj (source) (assoc original :namespace module-ns) lookup-fallback local-value)
           package (snapshot/package-index (parse/prepare-module forms {} {}) forms)
-          {:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+          {:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
           _ (sync/register-type-aliases! fn-defs)
           implementations (into {} (for [{name :name module :namespace} forms :when (contains? base-fn-defs name)
                                          :let [id (ids/fn-id module name) entry (get base-fn-defs name)]]
@@ -143,7 +143,7 @@
                   {:name :two :parent :query-param :args {:param-name {:value "b"}}}]
           forms (into (source) (map #(assoc % :namespace module)) owners)
           package (snapshot/package-index (parse/prepare-module forms {} {}) forms)
-          {:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+          {:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
           _ (sync/register-type-aliases! fn-defs)
           _ (doseq [[name {module-ns :namespace :as base}] base-fn-defs]
               (registry/record-rich-types! (ids/fn-id module-ns name) name base))
@@ -207,7 +207,7 @@
         prepared (parse/prepare-module forms {} {})]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               types/*type-aliases-override* (atom {})]
-      (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+      (let [{:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
             _ (sync/register-type-aliases! fn-defs)
             impls (into {} (for [{module-ns :namespace :keys [name]} forms :let [entry (get base-fn-defs name)] :when entry]
                              (let [id (ids/fn-id module-ns name)]
@@ -260,7 +260,7 @@
                       {:name :caller :namespace "web.tests" :parent :const :args {:value name}})
           sources (parse/prepare-module forms {} {})
           original (some #(when (= name (:name %)) %) forms)
-          {:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+          {:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
           _ (sync/register-type-aliases! fn-defs)
           impls (into {} (for [{:keys [name] module-ns :namespace} forms :let [base (get base-fn-defs name)] :when base
                                :let [id (ids/fn-id module-ns name)]]
@@ -299,7 +299,7 @@
                                                               "core/refinements" #{:nullable-uuid}}))
                       (assoc original :namespace module))
           package (snapshot/package-index (parse/prepare-module forms {} {}) forms)
-          {:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+          {:keys [fn-defs base-fn-defs]} (native-packages/load-native ["web"])
           _ (sync/register-type-aliases! fn-defs)
           impls (into {} (for [[name {ns :namespace :keys [impl] :as base}] base-fn-defs
                                :let [id (ids/fn-id ns name)]]

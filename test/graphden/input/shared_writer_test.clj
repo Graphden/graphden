@@ -13,9 +13,9 @@
     [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snapshot]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (use-fixtures :each
@@ -134,7 +134,7 @@
 
 (deftest an-existing-reader-plan-keeps-the-map-guard-before-the-map-read
   (let [base-names #{:and :is-a? :some? :const :assert-eq :get}
-        native (select-keys (:base-fn-defs (loader/load-packages ["core"])) base-names)
+        native (select-keys (:base-fn-defs (native-packages/load-native ["core"])) base-names)
         writer-value (atom "const")
         observed (atom [])
         native (-> native
@@ -270,7 +270,7 @@
 
 (deftest a-separate-local-reader-retains-the-writer-id-and-the-other-operand
   (let [base-names #{:re-find? :str-lower}
-        base (select-keys (:base-fn-defs (loader/load-packages ["core"])) base-names)
+        base (select-keys (:base-fn-defs (native-packages/load-native ["core"])) base-names)
         forms (vec (concat (fixtures/declarations "packages/core/strings/fns.edn" base-names)
                            [{:namespace "local-writer" :name :subject :parent :str-lower :args {:string "ALPHA"}}
                             {:namespace "local-writer" :name :needle :parent :str-lower :args {:string "PHA"}}

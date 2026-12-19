@@ -1,7 +1,6 @@
 (ns ^:serial graphden.input.source-test
   (:require
     [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
     [graphden.input.format :as format]
@@ -804,7 +803,7 @@
 
 (deftest callable-rename-through-a-shared-implementation-keeps-its-narrowed-field
   (let [read-defs (fn [path names]
-                    (let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource path)))]
+                    (let [{module-ns :namespace :keys [fns]} (migration-fixture/original-module path)]
                       (into [] (comp (filter (comp names :name)) (map #(assoc % :namespace module-ns))) fns)))
         core (read-defs "packages/core/collections/fns.edn" #{:assoc :assoc-fn :assoc-empty})
         [handler] (read-defs "packages/app-base/common/fns.edn" #{:assoc-handler})

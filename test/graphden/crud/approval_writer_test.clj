@@ -4,11 +4,11 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.context :as context]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.loader :as loader]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tc]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.test-infra.seams :as seams]
     [graphden.versioning.merge.core :as policy]
     [graphden.versioning.storage.core :as versioned]
@@ -23,7 +23,7 @@
   seams/isolated-seams-fixture
   (fn [tests]
     (tc/install-org-cap-fn! nil)
-    (let [packages (loader/load-packages ["app"])]
+    (let [packages (native-packages/load-native ["app"])]
       (binding [*approve* (get-in packages [:base-fn-defs :approve-proposal! :impl])]
         (tests)))))
 

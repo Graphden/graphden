@@ -9,13 +9,13 @@
    instance — this pins the posture structurally."
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.packages.loader :as loader]))
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (deftest metrics-routes-are-auth-required
   (let [defs (into {}
                    (keep (fn [fd] (when (:name fd) [(:name fd) fd])))
-                   (:fn-defs (loader/load-packages ["app"])))]
+                   (:fns (native-packages/module-source "app" "routes")))]
     (testing "metrics endpoints ride the auth-required template"
       (is (= :get-auth-required (:parent (get defs :metrics))))
       (is (= :get-auth-required (:parent (get defs :metrics-prometheus)))))

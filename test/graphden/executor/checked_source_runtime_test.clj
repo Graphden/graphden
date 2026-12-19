@@ -6,10 +6,10 @@
     [graphden.executor.checked-source-memo :as memo]
     [graphden.executor.checked-source-runtime :as runtime]
     [graphden.executor.compile-runtime :as compile]
-    [graphden.packages.loader :as loader]
     [graphden.storage.remote.core :as remote]
     [graphden.system.init.exec]
     [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.native-packages :as native-packages]
     [integrant.core :as ig])
   (:import
     (java.util.concurrent
@@ -19,7 +19,7 @@
 
 
 (deftest shipped-local-rule-keeps-the-approved-cache-callback
-  (let [definitions (:base-fn-defs (loader/load-packages ["core"]))
+  (let [definitions (:base-fn-defs (native-packages/load-native ["core"]))
         cache (runtime/create-cache)]
     (try
       (doseq [name [:assoc :if]

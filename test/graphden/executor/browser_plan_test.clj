@@ -6,6 +6,7 @@
     [clojure.java.shell :as sh]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.executor.browser-plan :as browser]
     [graphden.executor.capabilities :as capabilities]
     [graphden.executor.compile-eager :as eager]
@@ -15,7 +16,6 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as rt]
-    [graphden.packages.loader :as loader]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records :as records]
     [graphden.packages.records.ids :as ids]
@@ -25,6 +25,7 @@
     [graphden.test-infra.browser-map-cases :as browser-map]
     [graphden.test-infra.browser-picker-cases :as browser-picker]
     [graphden.test-infra.browser-recents-cases :as recents]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.check.execution :as execution]))
 
@@ -431,7 +432,7 @@
 (defn- map-fixture
   ([] (map-fixture browser-map/definitions))
   ([definitions]
-   (let [loaded (loader/load-packages ["web"])
+   (let [loaded (native-packages/load-native ["web"])
          base-defs (select-keys (:base-fn-defs loaded)
                                 [:const :if :list :mod :get :equal? :nil? :coalesce :count :map :filter :take :concat
                                  :vals :group-by :partition-by :sort-by :str :str-join :str-starts-with? :str-lower :str-trim
@@ -1018,7 +1019,7 @@
 
 
 (deftest browser-runtime-matches-jvm-for-stored-compositions-test
-  (let [loaded (loader/load-packages ["core"])
+  (let [loaded (native-packages/load-native ["core"])
         base-defs (select-keys (:base-fn-defs loaded) [:const :if :list :mod :get :assoc :equal? :nil? :coalesce :count :zipmap :add])
         type-defs (remove #(or (:parent %) (:parents %)) (:fn-defs loaded))
         primitive-rows (into (vec type-defs) (map (fn [[n d]] (assoc d :name n))) base-defs)
@@ -1028,12 +1029,14 @@
 
 
 (deftest real-account-menu-matches-jvm-and-json-input-boundary
-  (let [loaded (loader/load-packages ["web"])
+  (let [loaded (native-packages/load-native ["web"])
         base-defs (select-keys (:base-fn-defs loaded)
                                [:const :if :list :mod :get :assoc :equal? :count :zipmap :add :hiccup])
         type-defs (remove #(or (:parent %) (:parents %)) (:fn-defs loaded))
+        refinements (native-packages/module-source "core" "refinements")
+        color (first (filter #(= :color-const (:name %)) (:fns refinements)))
         primitive-rows (conj (into (vec type-defs) (map (fn [[n d]] (assoc d :name n))) base-defs)
-                             (first (filter #(= :color-const (:name %)) (:fn-defs loaded))))
+                             (compiler/interface (assoc color :namespace (:namespace refinements))))
         cases (account-menu/cases)
         definitions (module-entry-definitions "ui-account-menu" (map :entry cases))
         impls (into {} (map (fn [[n d]] [n (:impl d)])) base-defs)]

@@ -26,7 +26,7 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
-    [graphden.packages.loader :as loader]))
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (def ^:private registry-path "tools/graph-reachability.edn")
@@ -42,8 +42,8 @@
    the same set the reachability audit walks."
   []
   (let [{:keys [base-fn-defs fn-defs]}
-        (loader/load-packages ["core" "storage" "web" "app-base" "app"
-                               "registry" "mcp"])]
+        (native-packages/authored-packages ["core" "storage" "web" "app-base" "app"
+                                            "registry" "mcp"])]
     (into (set (keys base-fn-defs))
           (keep :name)
           fn-defs)))

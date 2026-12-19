@@ -42,3 +42,16 @@
                     (update :fn-defs into fn-defs))))
             {:base-fn-defs {} :fn-defs []}
             sources)))
+
+
+(defn authored-packages
+  "Inspect the complete authored roster for package structure tests. The
+   structured path never registers a package or supplies an execution graph."
+  [names]
+  (let [{:keys [ordered metas]} (#'loader/resolve-package-set names)
+        modules (into {} (for [package ordered module (:modules (metas package))]
+                           [(str "resources/packages/" package "/" module "/fns.edn")
+                            (module-source package module)]))]
+    (if (every? #(= 2 (:input-format %)) (vals modules))
+      (#'loader/assemble-packages (#'loader/structured-sources ordered metas modules {}))
+      (loader/load-packages names))))

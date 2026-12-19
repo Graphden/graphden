@@ -4,6 +4,7 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.packages.loader :as loader]
     [graphden.storage.protocol.core]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -244,13 +245,19 @@
       (is (empty? (:packages result))))))
 
 
+(deftest ordinary-loader-rejects-unlinked-structured-compositions
+  (is (= :unsupported-input-format
+         (try (#'loader/load-module-fns "inputfixture" "power")
+              (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
+
+
 (deftest load-packages-default-set-test
   (testing "loads core, web, app packages"
     ;; The default set IS the product and is always on the classpath here, so a
     ;; "Package not found" is a genuine regression — it used to be caught and
     ;; asserted as an acceptable outcome, which made the whole test pass on a
     ;; broken tree. Same reasoning as `resolve-dependencies-test` below.
-    (let [result (loader/load-packages ["core" "web" "app"])
+    (let [result (native-packages/authored-packages ["core" "web" "app"])
           pkgs (set (map :name (:packages result)))]
       (is (contains? pkgs "core"))
       (is (contains? pkgs "web"))
@@ -268,7 +275,7 @@
     ;; `core`/`web`/`app` ARE the product and always load in this env, so a
     ;; thrown `load-packages` (broken dep graph, unparseable package) is a
     ;; genuine regression — let it fail, don't swallow it into a green pass.
-    (let [result (loader/load-packages ["core" "web" "app"])]
+    (let [result (native-packages/authored-packages ["core" "web" "app"])]
       ;; Check that packages are loaded in dependency order
       (is (vector? (:packages result)))
       (is (<= 1 (count (:packages result)))))))
@@ -283,7 +290,7 @@
   ;; `:partial-packages-panel` / an `:api-packages-*` to app's route lists,
   ;; booting a deployment that omitted the package would fail with an
   ;; unknown-ref at sync — this catches it early.
-  (let [without (loader/load-packages ["core" "web" "app-base" "app"])
+  (let [without (native-packages/authored-packages ["core" "web" "app-base" "app"])
         pkgs (set (map :name (:packages without)))
         names (into #{} (keep :name) (:fn-defs without))]
     (testing "app loads without mcp or registry"
@@ -299,13 +306,13 @@
       (is (not (contains? names :api-packages-installed))))
     (testing "adding mcp brings its router back"
       (let [with (into #{} (keep :name)
-                       (:fn-defs (loader/load-packages
+                       (:fn-defs (native-packages/authored-packages
                                    ["core" "web" "app-base" "app" "mcp"])))]
         (is (contains? with :mcp-route))
         (is (contains? with :mcp-router))))
     (testing "adding registry brings its router + routes back"
       (let [with (into #{} (keep :name)
-                       (:fn-defs (loader/load-packages
+                       (:fn-defs (native-packages/authored-packages
                                    ["core" "web" "app-base" "app" "registry"])))]
         (is (contains? with :registry-router))
         (is (contains? with :partial-packages-panel))
@@ -333,7 +340,7 @@
 
 (deftest load-packages-collects-seeded-services
   (testing "the :app package declares its default web-server service"
-    (let [result (loader/load-packages ["core" "web" "app"])
+    (let [result (native-packages/authored-packages ["core" "web" "app"])
           svcs (:seeded-services result)
           default (first (filter #(= "app" (:package-name %)) svcs))]
       (is (some? default) "the app package contributes a seed entry")
@@ -342,7 +349,7 @@
 
 (deftest load-packages-collects-namespaces
   (testing "loaded packages expose a set of declared namespace paths"
-    (let [result (loader/load-packages ["core" "web" "app"])
+    (let [result (native-packages/authored-packages ["core" "web" "app"])
           nss (:namespaces result)]
       (is (set? nss))
       (is (contains? nss "core") "parent ns implicit")
@@ -351,7 +358,7 @@
 
 (deftest load-packages-fn-defs-have-namespace-metadata
   (testing "every fn-def from a namespaced module carries :namespace"
-    (let [result (loader/load-packages ["core" "web" "app"])]
+    (let [result (native-packages/authored-packages ["core" "web" "app"])]
       ;; Not gated behind `(when (seq …))` — an empty result is itself a
       ;; regression, so assert presence explicitly.
       (is (seq (:fn-defs result)) "packages produce fn-defs")

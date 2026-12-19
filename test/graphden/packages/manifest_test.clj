@@ -2,8 +2,8 @@
   "Tests for the executor-packages.edn manifest reader."
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.packages.loader :as loader]
-    [graphden.packages.manifest :as manifest]))
+    [graphden.packages.manifest :as manifest]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (deftest package-names-test
@@ -41,7 +41,7 @@
   ;; (external-packages/mathx, on the classpath via deps.edn :local/root)
   ;; contributes BOTH a base-fn impl (:gcd) and a composed fn-def
   ;; (:gcd-with-12) through the same loader path as the built-ins.
-  (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages ["core" "mathx"])]
+  (let [{:keys [base-fn-defs fn-defs]} (native-packages/authored-packages ["core" "mathx"])]
     (testing "the external base-fn impl registered"
       (is (contains? base-fn-defs :gcd))
       (is (fn? (:impl (get base-fn-defs :gcd)))))

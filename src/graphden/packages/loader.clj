@@ -717,24 +717,11 @@
     (or signatures {})))
 
 
-(defn- load-packages*
-  [package-names admissions structured]
-  (let [{:keys [ordered metas]} (resolve-package-set package-names)
-        _ (log/info "Loading packages in order:" ordered)
-        ;; Eager preflight of the complete resolved closure. In particular a
-        ;; late v2/unknown-format module cannot follow an earlier impl effect.
-        sources (if structured
-                  (structured-sources ordered metas (:modules structured) admissions)
-                  (mapv #(snapshot-package-source % (get metas %) admissions) ordered))
-        _ (when (seq admissions)
-            (let [admitted-modules (set (for [{:keys [package-name modules]} sources
-                                              [module source] modules
-                                              :when (or (:primitive source) (:in-place source))]
-                                          [package-name module]))]
-              (when-not (= (set (keys admissions)) admitted-modules)
-                (throw (ex-info "Admitted primitive module missing" {:type :package-error/primitive-admission})))))
-        _ (when structured (verify-linked-declarations! structured))
-        results (mapv load-single-package sources)
+(defn- assemble-packages
+  "Evaluate implementations and assemble preflighted module sources.
+   Registration and graph admission belong to load-packages*."
+  [sources]
+  (let [results (mapv load-single-package sources)
         ;; Single pass over results to build all aggregations
         combined (reduce (fn [acc result]
                            (let [pkg-name (get-in result [:meta :name])
@@ -781,6 +768,27 @@
         in-place (for [package sources [_ source] (:modules package) :when (:in-place source)] (:in-place source))
         combined (cond-> (assoc combined :namespaces all-namespaces)
                    (seq in-place) (vary-meta assoc ::arithmetic/modules (vec in-place)))]
+    combined))
+
+
+(defn- load-packages*
+  [package-names admissions structured]
+  (let [{:keys [ordered metas]} (resolve-package-set package-names)
+        _ (log/info "Loading packages in order:" ordered)
+        ;; Eager preflight of the complete resolved closure. In particular a
+        ;; late v2/unknown-format module cannot follow an earlier impl effect.
+        sources (if structured
+                  (structured-sources ordered metas (:modules structured) admissions)
+                  (mapv #(snapshot-package-source % (get metas %) admissions) ordered))
+        _ (when (seq admissions)
+            (let [admitted-modules (set (for [{:keys [package-name modules]} sources
+                                              [module source] modules
+                                              :when (or (:primitive source) (:in-place source))]
+                                          [package-name module]))]
+              (when-not (= (set (keys admissions)) admitted-modules)
+                (throw (ex-info "Admitted primitive module missing" {:type :package-error/primitive-admission})))))
+        _ (when structured (verify-linked-declarations! structured))
+        combined (assemble-packages sources)]
     ;; the loaded-package roster (packages.loaded) — recorded HERE, not in
     ;; the init-key, so every loader use (boot, the test golden bootstrap)
     ;; leaves the same read model behind

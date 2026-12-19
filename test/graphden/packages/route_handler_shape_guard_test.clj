@@ -20,8 +20,8 @@
    unit suite."
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.web.route-shape :as route-shape]))
 
 
@@ -37,7 +37,7 @@
 ;; three enforcement points can't drift.
 
 (deftest bare-route-handlers-declare-request-or-empty-params
-  (let [fn-defs (:fn-defs (loader/load-packages package-set))
+  (let [fn-defs (:fn-defs (native-packages/authored-packages package-set))
         by-name (route-shape/handler-index fn-defs)
         bare-routes (filter #(route-shape/bare-route-parents (:parent %)) fn-defs)
         offenders (for [r bare-routes
@@ -72,7 +72,7 @@
 ;; `/api/graph/entities` drags these along instead of silently diverging.
 
 (deftest tenant-private-graph-partials-gate-like-source-apis
-  (let [fn-defs (:fn-defs (loader/load-packages package-set))
+  (let [fn-defs (:fn-defs (native-packages/authored-packages package-set))
         by-name (into {} (map (juxt :name identity)) fn-defs)
         source-parent (:parent (by-name :api-entities))
         ;; partials that project graph/binding/type structure the source

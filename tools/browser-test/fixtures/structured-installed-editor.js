@@ -8,10 +8,6 @@ const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const [origin, owner] = process.argv.slice(2);
 const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
-assert.equal(new URL(origin).hostname, '127.0.0.1');
-assert.equal(new URL(origin).origin, origin);
-assert.equal(owner, '2b1cfe62-0271-5a29-9312-e1394ea7cc3c');
-assert.ok(token);
 const expected = {id: '1', name: 'Second browser edit', email: 'second@example.org'};
 const alias = {'display-name': 'Ada', 'contact-email': 'a@example.org', id: '1'};
 
@@ -53,7 +49,15 @@ async function revealInputs(page, name) {
 }
 
 async function main() {
+  const preflight = origin === '--preflight' && process.argv.length === 3;
+  if (!preflight) {
+    assert.equal(new URL(origin).hostname, '127.0.0.1');
+    assert.equal(new URL(origin).origin, origin);
+    assert.equal(owner, '2b1cfe62-0271-5a29-9312-e1394ea7cc3c');
+    assert.ok(token);
+  }
   const browser = await chromium.launch({executablePath: process.env.GD_LESSON_CHROMIUM || undefined, args: ['--no-sandbox']});
+  if (preflight) return browser.close();
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
   const problems = [];
   const successful = new Set();
@@ -66,6 +70,13 @@ async function main() {
   page.on('response', r => {
     const url = new URL(r.url());
     if (process.env.GD_BROWSER_TRACE) console.log(new Date().toISOString(), r.status(), url.pathname);
+    if (process.env.GD_BROWSER_TRACE && r.status() === 422) {
+      // Only record the refusal category. Never log response bodies or tokens.
+      r.json().then(result => {
+        const code = /^[a-z-]{1,60}$/.test(result?.code || '') ? result.code : 'unclassified';
+        console.log('refusal', url.pathname, code, result?.retryable === true);
+      }).catch(() => console.log('refusal', url.pathname, 'body-unavailable'));
+    }
     if (r.status() >= 400) problems.push([url.pathname, r.status()]);
     if (r.ok()) successful.add(url.pathname + (url.searchParams.has('scope') ? '/' + url.searchParams.get('scope') : ''));
   });

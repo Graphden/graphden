@@ -594,7 +594,10 @@ clojure -J-Xmx6g -M:dev -m graphden.packages.structured-editor-smoke \
   /private/new-release "$LAYOUT_SHA256" "$IMAGE_FINGERPRINT" "$INSTALLATION_DIGEST"
 ```
 
-The runner creates a disposable PostgreSQL database, installs the image
+The runner first checks that Playwright can launch Chromium before
+allocating the test database. To check just the browser, run
+`node tools/browser-test/fixtures/structured-installed-editor.js --preflight`.
+The runner then creates a disposable PostgreSQL database, installs the image
 and four lesson packages, then executes the installed examples using their
 qualified function IDs. The checks cover literal and reference bindings,
 shared and renamed inputs, higher-order functions and lazy branches.

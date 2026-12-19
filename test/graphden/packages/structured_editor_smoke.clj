@@ -32,7 +32,9 @@
     [org.httpkit.client :as client])
   (:import
     (java.io
-      File)))
+      File)
+    (java.util.concurrent
+      TimeUnit)))
 
 
 (defn- request
@@ -45,6 +47,19 @@
     response))
 
 
+(def ^:private editor-script "tools/browser-test/fixtures/structured-installed-editor.js")
+
+
+(defn- check-browser!
+  []
+  (let [process (ProcessBuilder/.start (ProcessBuilder/.inheritIO (ProcessBuilder. ["node" editor-script "--preflight"])))]
+    (try
+      (when-not (and (Process/.waitFor process 60 TimeUnit/SECONDS) (zero? (Process/.exitValue process)))
+        (throw (ex-info "Check tools/browser-test dependencies and GD_LESSON_CHROMIUM" {})))
+      (finally
+        (when (Process/.isAlive process) (Process/.destroyForcibly process))))))
+
+
 (defn- check-editor!
   [origin token storage]
   (let [owner (ids/fn-id "people.records" :ada)
@@ -54,7 +69,7 @@
                           {:content-type "application/edn" :body (pr-str {:fns [definition]})})]
     (when (is (= 200 (:status imported)))
       (is (= "ada" (:name (sp/read-entity storage :fn owner))))
-      (browser/exercise-origin! 1200 origin token "tools/browser-test/fixtures/structured-installed-editor.js" owner)
+      (browser/exercise-origin! 1200 origin token editor-script owner)
       (let [rows (sp/query-entities storage :input-binding {:fn-id owner})]
         (is (= 3 (count rows)))
         (is (= #{"display-name" "contact-email"} (into #{} (keep :public-name) rows)))
@@ -119,6 +134,7 @@
   [args]
   (when-not (= 4 (count args))
     (throw (ex-info "Expected release directory, layout SHA-256, image fingerprint and receipt digest" {})))
+  (check-browser!)
   ;; Finish the branch refresh before releasing the temporary database.
   (binding [test/*report-counters* (ref test/*initial-report-counters*)
             epoch/*epoch-heal-sync?* true]
@@ -131,7 +147,7 @@
            (try
              (sp/initialize db (schemas/full-schema {:packages? true :stats? true}))
              (apply exercise! db args)
-             (finally (sp/close db))))))
+             (finally (executor-setup/close-graph! {:storage db}))))))
       (let [{:keys [fail error] :as report} @test/*report-counters*]
         (when (pos? (+ fail error)) (throw (ex-info "Installed editor smoke failed" report)))
         (prn (assoc (select-keys report [:pass :fail :error]) :status :passed)))

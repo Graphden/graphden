@@ -84,6 +84,23 @@
     (is (roundtrips-exactly? fns) (pr-str (diff-report fns)))))
 
 
+(deftest inline-set-domains-retain-their-record-identities
+  (doseq [shape [[:set :text] [:union :null [:set :keyword]] [:tuple :int [:set :text]]]]
+    (let [defs [{:name :unique :namespace "ex" :args {:xs shape} :return-type shape}]
+          exported (first (export/records->fn-defs (parse/parse-module defs)))]
+      (is (= shape (:return-type exported)))
+      (is (roundtrips-exactly? defs) (pr-str (diff-report defs))))))
+
+
+(deftest revised-field-type-retains-the-original-storage-slot
+  (let [shape '[:union :null [:map a :any] [:list :any] [:set :any]]
+        defs [{:name :get :namespace "core.collections" :args {:coll shape} :return-type :any}]
+        rows (parse/parse-module defs)]
+    (is (= shape (get-in (export/records->fn-defs rows) [0 :args :coll])))
+    (is (= :any (get-in (export/records->fn-defs (mapv #(with-meta % nil) rows)) [0 :args :coll])))
+    (is (roundtrips-exactly? defs) (pr-str (diff-report defs)))))
+
+
 (deftest legacy-named-callable-roundtrip-retains-row-and-slot-identities
   (let [shape [:fn {:request :int} :text]
         fns [{:name :handler :namespace "ex" :fn-type (vec (rest shape))}]

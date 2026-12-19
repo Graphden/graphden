@@ -69,6 +69,7 @@
   (:require
     [clojure.string :as str]
     [graphden.executor.compile.lookups :as compile-lookups]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
@@ -172,7 +173,7 @@
   "Reverse of `records.types/resolve-type-ref`: a `type-fn-id` → the
    EDN type reference an author would have written. Primitives become
    their keyword; named type-rows become a keyword ref (`:my-type`);
-   anonymous `[:fn …]` rows emit their structural constraint verbatim
+   anonymous callable and collection rows emit their exact constraint
    (so re-parse hashes to the same anonymous id); anonymous inline
    composites reconstruct their `{field type}` shape recursively."
   [id ctx]
@@ -184,7 +185,7 @@
       (cond
         (nil? fnr) :any
         (:name fnr) (ref-kw id ctx)
-        (and (vector? (:constraint fnr)) (#{:fn :map :list} (first (:constraint fnr))))
+        (and (vector? (:constraint fnr)) (#{:fn :map :list :set :union :tuple} (first (:constraint fnr))))
         (:constraint fnr)
         (seq (slots-of id ctx)) (reconstruct-record-shape id ctx)
         :else :any))))
@@ -207,6 +208,14 @@
 ;; variant / fn-type)
 ;; =============================================================================
 
+(defn- declared-type
+  "The parser can retain the historical FK while declaring a newer field
+   contract. Only the parser's revision token authorizes that logical type."
+  [slot ctx]
+  (or (:after (history/resolve-token (history/token slot)))
+      (id->type-ref (:type-fn-id slot) ctx)))
+
+
 (defn- arg-spec
   "Surface form for a declared slot (base-fn arg or record field): a
    bare type keyword when `required` is the default (true) and there is
@@ -214,7 +223,7 @@
    D}` map. Mirrors `emit-composite-records`' defaults so the round-trip
    is exact."
   [slot ctx]
-  (let [t (id->type-ref (:type-fn-id slot) ctx)
+  (let [t (declared-type slot ctx)
         req (:required slot)
         desc (:description slot)]
     (if (and (not= req false) (nil? desc))
@@ -240,7 +249,7 @@
    arg-value is a map carrying `:type`; a bare keyword would re-parse as
    a binding on a non-existent inherited slot."
   [slot ctx]
-  (cond-> {:type (id->type-ref (:type-fn-id slot) ctx)}
+  (cond-> {:type (declared-type slot ctx)}
     (false? (:required slot)) (assoc :required false)
     (some? (:description slot)) (assoc :description (:description slot))))
 

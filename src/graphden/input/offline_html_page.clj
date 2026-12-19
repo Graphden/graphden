@@ -552,9 +552,12 @@
         private-id #(migration/derived-id :html-assets-instance (:htmx fns) (fns %))
         copy-id #(migration/derived-id :html-assets-expression (:htmx fns) (:id (edges %)))
         at (fn [r owner path] (assoc r :fn-id owner :scope-path [] :target-path path))
+        ;; These specializations capture the editor's URL. Keeping a copy
+        ;; in web.html would make web depend on its downstream caller.
+        namespace-id (:namespace-id (stored (fns :htmx)))
         local-fn (fn [role parent input-from]
                    (assoc (stored (fns role)) :id (private-id role) :name (str "_private-assets-" (name role))
-                          :parent-ids [(fns parent)] :input-type-fn-id (:input-type-fn-id (stored (fns input-from)))))
+                          :namespace-id namespace-id :parent-ids [(fns parent)] :input-type-fn-id (:input-type-fn-id (stored (fns input-from)))))
         nodes [(local-fn :htmx :conj :conj) (local-fn :tag :hiccup :tag) (local-fn :attrs :assoc :assoc)]
         copies (for [[key holder] [[:map :attrs] [:key :attrs] [:tag :tag] [:children :tag] [:element-attrs :tag] [:item :htmx]]
                      :let [r (assoc (row key) :id (copy-id key) :fn-id (private-id holder))]]
@@ -589,7 +592,7 @@
         occupied (set (mapcat #(map :id (% target)) [:fn :fn-version :input-binding :input-binding-version]))
         ids (map :id (concat nodes new-rows nv ev))
         additions (get-in plan [:additions :input-binding])]
-    (when (and (every? some? nv) (every? (fn [w] (= historic (select-keys (allocation-stamp source branch w) (keys historic)))) (vals edges))
+    (when (and (uuid? namespace-id) (every? some? nv) (every? (fn [w] (= historic (select-keys (allocation-stamp source branch w) (keys historic)))) (vals edges))
                (= (count ids) (count (set ids))) (not-any? occupied ids)
                (every? (set (map :id additions)) (keys changes))
                (every? (fn [r] (= (:id r) (origins (address r)))) old)

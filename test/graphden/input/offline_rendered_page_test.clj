@@ -78,3 +78,30 @@
       (is (nil? (rendered/pending-writers (assoc-in source [:binding-version 0 :value] "changed") history)))
       (is (nil? (rendered/pending-writers (update source :binding rest) history)))
       (is (nil? (rendered/pending-writers (assoc-in source [:branch 0 :base-branch-id] (random-uuid)) history))))))
+
+
+(deftest editor-asset-instances-stay-in-the-calling-package
+  (let [app (random-uuid)
+        web (random-uuid)
+        branch (random-uuid)
+        stamp {:branch-id branch :change-id (random-uuid) :change-revision 1 :created-at (java.time.Instant/now)}
+        roles [:htmx :tag :attrs :conj :assoc :hiccup]
+        fns (zipmap roles (repeatedly random-uuid))
+        nodes (mapv (fn [role]
+                      {:id (fns role) :namespace-id (if (= role :htmx) app web)
+                       :name (name role) :input-type-fn-id (random-uuid)}) roles)
+        edges (into {} (for [k [:map :key :tag :children :element-attrs :item :head :url :caller :collection :value]]
+                         [k {:id (random-uuid) :slot-id (random-uuid) :fn-id (fns :htmx)}]))
+        inputs (mapv #(assoc % :scope-path [] :target-path [(:slot-id %)]) (vals edges))
+        version (fn [fk row] (assoc (merge row stamp) fk (:id row) :id (random-uuid)))
+        source {:binding-version (mapv (partial version :binding-id) (vals edges))}
+        target {:fn nodes :fn-version (mapv (partial version :fn-id) nodes) :input-binding inputs}
+        plan {:additions {:input-binding inputs}
+              :mapping {:binding-origins (into {} (map (fn [{:keys [fn-id target-path id]}]
+                                                         [[[fn-id []] target-path] id])) inputs)}}
+        replay #(#'html/asset-instance source plan % branch {:fns fns :edges edges})
+        additions (get-in (replay target) [:additions :fn])]
+    (is (= 3 (count additions)))
+    (is (= #{app} (set (map :namespace-id additions))))
+    (is (nil? (replay (update-in target [:fn 0] dissoc :namespace-id))))
+    (is (nil? (replay (update target :fn conj {:id (random-uuid) :namespace-id app :name "_private-assets-tag"}))))))

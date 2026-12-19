@@ -85,3 +85,20 @@
     (is (= descriptor-id (get-in reused [:mapping :return-type-origins (:id owner) :target-type-fn-id])))
     (is (= 1 (count (get-in fresh [:additions :fn]))))
     (is (not= descriptor-id (get-in fresh [:mapping :return-type-origins (:id owner) :target-type-fn-id])))))
+
+
+(deftest unrelated-package-alias-does-not-change-structural-list-identity
+  (let [{:keys [source domains owner primitive stamp]} (archived-owner)
+        other (random-uuid)
+        list-row {:id (ids/fn-id "other" :ids) :namespace-id other :name "ids"
+                  :element-fn-id primitive :parent-ids []}
+        version (merge stamp (select-keys list-row [:name :element-fn-id])
+                       {:id (random-uuid) :fn-id (:id list-row)})
+        extended (-> source
+                     (update :ns conj {:id other :name "other"})
+                     (update :fn conj list-row)
+                     (update :fn-version conj version))
+        original (list-returns/replay source {} domains)
+        actual (list-returns/replay extended {} domains)]
+    (is (uuid? (get-in actual [:mapping :return-type-origins (:id owner) :target-type-fn-id])))
+    (is (migration/same-edn? original actual))))

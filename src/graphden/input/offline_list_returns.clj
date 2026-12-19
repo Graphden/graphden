@@ -105,8 +105,11 @@
 
 (defn- reused-list
   [branch target earliest candidates]
-  (first (sort (keep (fn [{:keys [id base-fn-id constraint anonymous-hash input-type-fn-id]}]
-                       (when (and (not-any? some? [base-fn-id constraint anonymous-hash input-type-fn-id])
+  ;; A structural annotation does not name a package alias. Picking a
+  ;; namespaced descriptor by UUID can add a dependency on an unrelated
+  ;; package that happens to publish a list of the same element type.
+  (first (sort (keep (fn [{:keys [id namespace-id base-fn-id constraint anonymous-hash input-type-fn-id]}]
+                       (when (and (not-any? some? [namespace-id base-fn-id constraint anonymous-hash input-type-fn-id])
                                   (visible-type? branch target id (:change-revision earliest)))
                          id))
                      candidates))))

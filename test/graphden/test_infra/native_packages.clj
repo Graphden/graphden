@@ -3,7 +3,8 @@
    No composition graph, registration, installation or execution authority."
   (:require
     [graphden.input.format :as format]
-    [graphden.packages.loader :as loader]))
+    [graphden.packages.loader :as loader]
+    [graphden.packages.primitive-input :as primitive]))
 
 
 (defn module-source
@@ -55,3 +56,20 @@
     (if (every? #(= 2 (:input-format %)) (vals modules))
       (#'loader/assemble-packages (#'loader/structured-sources ordered metas modules {}))
       (loader/load-packages names))))
+
+
+(defn lesson-packages
+  "Prepare native core dependencies and checksum-admitted extensions for
+   isolated storage tests. Never install classpath compositions as lessons."
+  [names options]
+  (let [{:keys [ordered metas]} (#'loader/resolve-package-set names)
+        admissions (#'loader/primitive-admissions options)
+        core (into {} (for [module (:modules (metas "core"))
+                            :let [{:keys [ns-path fns]} (declarations "core" module)]]
+                        [(str "resources/packages/core/" module "/fns.edn")
+                         {:namespace ns-path :fns fns}]))
+        sources (#'loader/structured-sources ordered metas core admissions)
+        packages (#'loader/assemble-packages sources)
+        definitions (:base-fn-defs packages)]
+    (primitive/check-implementations! (primitive/declarations definitions) definitions {})
+    packages))

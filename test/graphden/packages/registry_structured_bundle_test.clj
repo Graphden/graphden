@@ -10,7 +10,6 @@
     [graphden.input.authoring-principal :as principal]
     [graphden.input.compile :as compile]
     [graphden.input.read-view :as view]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-shared :as shared]
     [graphden.packages.sync :as sync]
@@ -19,6 +18,7 @@
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.impls :as impls]
     [graphden.test-infra.lesson-profile :as lesson]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as resolution]))
 
@@ -59,7 +59,7 @@
 
 (deftest registry-persisted-structured-bundle
   (let [storage (setup/create-versioned-test-storage)
-        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        packages (native-packages/lesson-packages ["lessons"] {:primitive-input lesson/admission})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
@@ -238,7 +238,7 @@
 
 (deftest registry-version-rewrites-structured-project-references
   (let [storage (setup/create-versioned-test-storage)
-        packages (loader/load-packages ["lessons" "reftext"] {:primitive-inputs [lesson/admission uppercase]})
+        packages (native-packages/lesson-packages ["lessons" "reftext"] {:primitive-inputs [lesson/admission uppercase]})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})

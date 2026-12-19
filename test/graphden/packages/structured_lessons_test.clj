@@ -11,6 +11,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.system.config :as config]
     [graphden.system.init.packages]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig])
   (:import
@@ -23,7 +24,7 @@
 
 (deftest pinned-lesson-addition-does-not-republish-core
   (let [storage (setup/create-versioned-test-storage)
-        _ (sync/register-base-fns-from-packages! storage (loader/load-packages ["core"]))
+        _ (sync/register-base-fns-from-packages! storage (native-packages/lesson-packages ["core"] {}))
         versions #(set (map :id (sp/query-entities (vs/unwrap storage) :fn-version {})))
         core-ids (mapv :id (sp/query-entities storage :fn {}))
         core-history #(set (map :id (sp/query-entities (vs/unwrap storage) :fn-version {:fn-id core-ids})))
@@ -33,7 +34,7 @@
         receipt {:format :graphden/stock-installation-v1 :catalog catalog :package-names ["core"]}
         original (stock/installation-digest receipt)
         {:keys [primitive-inputs extra-package-names]} (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
-        packages (loader/load-packages (into ["core"] extra-package-names) {:primitive-inputs primitive-inputs})
+        packages (native-packages/lesson-packages (into ["core"] extra-package-names) {:primitive-inputs primitive-inputs})
         linked (assoc packages :structured-graph {:fns {(:id root) root} :members {} :fields {} :bindings {}})
         release {:structured-directory "release" :structured-sha256 (apply str (repeat 64 "a"))}
         install (fn [digest]

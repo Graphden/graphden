@@ -19,6 +19,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.lesson-profile :as lesson]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as resolution]))
 
@@ -33,7 +34,7 @@
 
 (deftest authored-module-writes-only-structured-bindings
   (let [storage (setup/create-versioned-test-storage)
-        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        packages (native-packages/lesson-packages ["lessons"] {:primitive-input lesson/admission})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
@@ -84,7 +85,7 @@
 
 (deftest mixed-graph-install-owns-one-commit-test
   (let [storage (setup/create-versioned-test-storage)
-        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        packages (native-packages/lesson-packages ["lessons"] {:primitive-input lesson/admission})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
@@ -141,7 +142,7 @@
 
 (deftest whole-graph-bundles-carry-checked-structured-references
   (let [storage (setup/create-versioned-test-storage)
-        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        packages (native-packages/lesson-packages ["lessons"] {:primitive-input lesson/admission})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
@@ -180,7 +181,7 @@
 
 (deftest graph-export-rebases-editor-references-and-retains-input-names
   (let [storage (setup/create-versioned-test-storage)
-        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        packages (native-packages/lesson-packages ["lessons"] {:primitive-input lesson/admission})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})

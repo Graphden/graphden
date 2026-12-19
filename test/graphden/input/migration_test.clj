@@ -170,3 +170,22 @@
               :additions {:fn [last-row]}}]
     (is (= {:fn [first-row last-row] :ns (:ns source)}
            (migration/target-snapshot source plan)))))
+
+
+(deftest replay-reuses-only-identical-tables-within-one-plan
+  (let [id (random-uuid)
+        source {:fn [{:id id}] :slot [{:id id}]}
+        plan {:changes {:fn [{:id id :constraint [:a]}] :slot []}}
+        edited (assoc-in plan [:changes :fn 0 :constraint] '(:a))]
+    (binding [migration/*target-tables* (atom {})]
+      (let [first-view (migration/target-snapshot source plan)
+            changed (migration/target-snapshot source edited)]
+        (is (identical? (:slot first-view) (:slot changed)))
+        (is (list? (get-in changed [:fn 0 :constraint])))
+        (is (vector? (get-in first-view [:fn 0 :constraint])))
+        (is (= :new (get-in (migration/target-snapshot (assoc-in source [:slot 0 :name] :new) edited)
+                            [:slot 0 :name])))
+        (is (= :last (get-in (migration/target-snapshot source (assoc-in edited [:additions :fn] [{:id id :name :last}]))
+                             [:fn 0 :name])))
+        (is (= 2 (count @migration/*target-tables*)))))
+    (is (nil? migration/*target-tables*))))

@@ -366,15 +366,33 @@
     (compare (str a) (str b))))
 
 
+(def ^:dynamic *target-tables*
+  "One entry per entity for the duration of a single offline replay."
+  nil)
+
+
+(defn- target-table
+  [entity original edits extra]
+  ;; Clojure equality conflates some representations (e.g. lists and
+  ;; vectors). Only the exact immutable inputs can reuse a sorted table.
+  (let [[prior-source prior-edits prior-extra rows] (when *target-tables* (get @*target-tables* entity))]
+    (if (and rows (identical? original prior-source) (identical? edits prior-edits)
+             (identical? extra prior-extra))
+      rows
+      (let [index (fn [acc row] (assoc! acc (:id row) row))
+            merged (persistent! (reduce (fn [acc table] (reduce index acc table))
+                                        (transient {}) [original edits extra]))
+            result (mapv val (sort-by key compare-row-ids merged))]
+        (when *target-tables*
+          (swap! *target-tables* assoc entity [original edits extra result]))
+        result))))
+
+
 (defn target-snapshot
   "Expected raw rows after apply, used for exact no-op retries and restore."
   [source {:keys [changes additions]}]
   (reduce (fn [snapshot entity]
-            (let [all (into {} (map (juxt :id identity)) (get source entity))
-                  merged (merge all
-                                (into {} (map (juxt :id identity)) (get changes entity))
-                                (into {} (map (juxt :id identity)) (get additions entity)))]
-              (assoc snapshot entity (mapv val (sort-by key compare-row-ids merged)))))
+            (assoc snapshot entity (target-table entity (get source entity) (get changes entity) (get additions entity))))
           source (set/union (set (keys changes)) (set (keys additions)))))
 
 

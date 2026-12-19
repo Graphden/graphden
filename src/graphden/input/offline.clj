@@ -392,7 +392,8 @@
 
 (defn- source-plan
   [source package-names]
-  (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
+  (binding [callbacks/*implementation-calls* (IdentityHashMap.)
+            migration/*target-tables* (atom {})]
     (let [packages (when (seq package-names) (loader/load-packages package-names))
           field-domains (when packages (types/package-fields packages source))
           archived-packages (when packages (types/archived-native-packages packages field-domains source))

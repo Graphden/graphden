@@ -6,7 +6,8 @@
     [graphden.packages.loader :as loader]))
 
 
-(defn- declarations
+(defn module-source
+  "Read authored declarations for structure assertions without installing them."
   [package module]
   (let [path (str "packages/" package "/" module "/fns.edn")
         source (#'loader/read-resource-edn-with-meta path)]
@@ -15,10 +16,16 @@
     (if (= 2 (:input-format source))
       (format/require-v2! source)
       (format/require-legacy! source path))
-    (let [rows (filterv #(or (#'loader/base-fn? %) (#'loader/type-row? %)) (:fns source))]
-      (when (some #(some (partial contains? %) [:bind :configure]) rows)
-        (throw (ex-info "Unexpected bound native declaration" {:resource path})))
-      {:ns-path (:namespace source) :fns rows})))
+    source))
+
+
+(defn- declarations
+  [package module]
+  (let [source (module-source package module)
+        rows (filterv #(or (#'loader/base-fn? %) (#'loader/type-row? %)) (:fns source))]
+    (when (some #(some (partial contains? %) [:bind :configure]) rows)
+      (throw (ex-info "Unexpected bound native declaration" {:package package :module module})))
+    {:ns-path (:namespace source) :fns rows}))
 
 
 (defn load-native

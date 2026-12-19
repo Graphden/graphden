@@ -13,7 +13,8 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.test-infra.impls :as impls]))
+    [graphden.test-infra.impls :as impls]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (use-fixtures :once (impls/impls-fixture "core" "concurrency"))
@@ -351,13 +352,12 @@
   (testing ":future declares :process; :schedule parents from :future — the
             inheritance is what makes `{:parent :schedule}` fn-defs
             service-eligible without per-fn-def re-declaration."
-    (let [pkg ((requiring-resolve 'graphden.packages.loader/load-packages)
-               ["core"])
+    (let [pkg (native-packages/load-native ["core"])
           ;; `:future` is a BASE-fn (declared with a Clojure impl), so it
           ;; lives in `:base-fn-defs`. `:schedule` is a COMPOSED fn-def
-          ;; (no impl, all graph), so it's in `:fn-defs`.
+          ;; (no impl, all graph), read directly from the module.
           future-def (get (:base-fn-defs pkg) :future)
-          composed (:fn-defs pkg)
+          composed (:fns (native-packages/module-source "core" "concurrency"))
           schedule-def (first (filter #(= :schedule (:name %)) composed))]
       (is (some? future-def) ":future base-fn present in core.concurrency")
       (is (some? schedule-def) ":schedule composed fn-def present in core.concurrency")
@@ -511,20 +511,29 @@
 
 (deftest interval-inherits-process-effect-from-future-test
   (testing ":interval parents from :future like :schedule — a `{:parent :interval}` fn-def is service-eligible"
-    (let [pkg ((requiring-resolve 'graphden.packages.loader/load-packages) ["core"])
-          composed (:fn-defs pkg)
+    (let [pkg (native-packages/load-native ["core"])
+          composed (:fns (native-packages/module-source "core" "concurrency"))
           by-name (fn [n] (first (filter #(= n (:name %)) composed)))]
       (is (= :future (:parent (by-name :interval))))
-      (is (= :_interval-loop (get-in (by-name :interval) [:args :body])))
-      (is (= [:_interval-sleep :_fire-target] (get-in (by-name :_interval-step) [:args :steps]))
-          "sleep one period, then fire the SAME captured :fn as the cron loop")
-      (is (= {:as :every-ms} (get-in (by-name :_interval-sleep) [:args :ms]))
-          "the period is public under :every-ms")
+      (if (contains? (by-name :interval) :bind)
+        (do
+          (is (= [:ref :core.concurrency/_interval-loop] (get-in (by-name :interval) [:bind :body])))
+          (is (= [:project [:every-ms]] (get-in (by-name :_interval-sleep) [:bind :ms])))
+          (doseq [[step items] [[:_interval-step [:core.concurrency/_interval-sleep :core.concurrency/_fire-target]]
+                                [:_interval-now-body [:core.concurrency/_fire-target :core.concurrency/_interval-loop]]]]
+            (is (= [:list-builder {:tail :append-only :items (mapv #(vector :ref %) items)}]
+                   (get-in (by-name step) [:bind :steps])))))
+        (do
+          (is (= :_interval-loop (get-in (by-name :interval) [:args :body])))
+          (is (= [:_interval-sleep :_fire-target] (get-in (by-name :_interval-step) [:args :steps]))
+              "sleep one period, then fire the SAME captured :fn as the cron loop")
+          (is (= {:as :every-ms} (get-in (by-name :_interval-sleep) [:args :ms]))
+              "the period is public under :every-ms")
+          (is (= [:_fire-target :_interval-loop] (get-in (by-name :_interval-now-body) [:args :steps]))
+              ":interval-now fires once at start, then runs the same loop")))
       (is (contains? (set (:effects (get (:base-fn-defs pkg) :start-all))) :process)
           ":start-all declares :process — a trigger list is a service")
-      (is (= :future (:parent (by-name :interval-now))))
-      (is (= [:_fire-target :_interval-loop] (get-in (by-name :_interval-now-body) [:args :steps]))
-          ":interval-now fires once at start, then runs the same loop"))))
+      (is (= :future (:parent (by-name :interval-now)))))))
 
 
 ;; ============================================================================

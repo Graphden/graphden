@@ -9,7 +9,7 @@
    `:fn`-typed record fields."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.packages.loader :as loader]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.core :as types]))
 
 
@@ -22,7 +22,7 @@
 
 (deftest storage-package-loads
   (testing "loader accepts storage/protocol + storage/pg"
-    (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages ["core" "storage"])]
+    (let [{:keys [fn-defs base-fn-defs]} (native-packages/load-native ["core" "storage"])]
       (testing "base-fns from storage/pg surface in base-fn-defs"
         (is (contains? base-fn-defs :pg-query))
         (is (contains? base-fn-defs :pg-execute))
@@ -37,11 +37,14 @@
               "three abstract operations expressed as record fields")))
 
       (testing ":postgres-storage-impl parents to :Storage and binds slots"
-        (let [impl (some #(when (= :postgres-storage-impl (:name %)) %) fn-defs)]
+        (let [module (native-packages/module-source "storage" "pg")
+              impl (some #(when (= :postgres-storage-impl (:name %)) %) (:fns module))]
           (is (some? impl) ":postgres-storage-impl was emitted")
           (is (= :Storage (:parent impl)) "parents to the protocol type-row")
-          (is (= {:query :pg-query
-                  :execute :pg-execute
-                  :tx :pg-tx}
-                 (:args impl))
-              "each abstract slot bound to its concrete base-fn"))))))
+          (if (= 2 (:input-format module))
+            (is (= {:query [:ref :storage.pg/pg-query]
+                    :execute [:ref :storage.pg/pg-execute]
+                    :tx [:ref :storage.pg/pg-tx]}
+                   (:bind impl)))
+            (is (= {:query :pg-query :execute :pg-execute :tx :pg-tx}
+                   (:args impl)))))))))

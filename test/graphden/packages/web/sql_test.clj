@@ -14,8 +14,8 @@
     [graphden.clients.sql-pool :as sql-pool]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
     [graphden.test-infra.impls :as impls]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
@@ -85,7 +85,7 @@
 
 
 (deftest public-sql-output-is-an-explicit-plain-result-boundary
-  (let [defs (:base-fn-defs (loader/load-packages ["web"]))
+  (let [defs (:base-fn-defs (native-packages/load-native ["web"]))
         public-type (:return-type (get defs :sql-query-public))]
     (registry/record-rich-types! :sql-query-public (get defs :sql-query-public))
     (is (= [:list :keyword-map] public-type))

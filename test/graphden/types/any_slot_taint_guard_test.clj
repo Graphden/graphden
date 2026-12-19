@@ -27,8 +27,8 @@
     [graphden.crud.fn-execution.persist :as persist]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
-    [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.native-packages :as native-packages]
     [graphden.types.check :as check]))
 
 
@@ -142,7 +142,7 @@
 
 
 (deftest every-wide-slotted-base-fn-propagates-or-is-allow-listed
-  (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages package-set)
+  (let [{:keys [base-fn-defs fn-defs]} (native-packages/load-native package-set)
         aliases (alias-map fn-defs)
         wide (into {}
                    (keep (fn [[nm d]]
@@ -176,7 +176,7 @@
 (deftest recursion-preserves-the-secret-marker-and-hides-the-result
   (exec/with-isolated-rich-types
     (fn []
-      (let [{:keys [base-fn-defs]} (loader/load-packages ["core"])
+      (let [{:keys [base-fn-defs]} (native-packages/load-native ["core"])
             id (random-uuid)]
         (registry/record-rich-types! :fix (get base-fn-defs :fix))
         (let [ret (check/rule-return :fix {:input {:type [:secret :text]}} :any)]

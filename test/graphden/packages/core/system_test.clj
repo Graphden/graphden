@@ -10,7 +10,8 @@
    reachable WITHOUT a normal require — same path the runtime takes."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.test-infra.impls :as impls]))
+    [graphden.test-infra.impls :as impls]
+    [graphden.test-infra.native-packages :as native-packages]))
 
 
 (use-fixtures :once (impls/impls-fixture "core" "system"))
@@ -122,11 +123,13 @@
 (deftest sha256-hex-is-a-graph-preset-test
   ;; The old base-fn name survives as a fn-def pinning the algorithm —
   ;; the ladder must not silently flatten back into a hardcoded impl.
-  (let [fd (->> (:fn-defs ((requiring-resolve 'graphden.packages.loader/load-packages) ["core"]))
+  (let [fd (->> (:fns (native-packages/module-source "core" "system"))
                 (some #(when (= :sha256-hex (:name %)) %)))]
     (is (some? fd) ":sha256-hex exists as a composed fn-def")
     (is (= :digest-hex (:parent fd)))
-    (is (= "SHA-256" (get-in fd [:args :algorithm])))))
+    (if (contains? fd :bind)
+      (is (= [:value "SHA-256"] (get-in fd [:bind :algorithm])))
+      (is (= "SHA-256" (get-in fd [:args :algorithm]))))))
 
 
 (deftest call-noargs-traced-calls-an-identity-less-callable-untraced-test

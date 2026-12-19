@@ -9,6 +9,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
@@ -53,10 +54,7 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[n expected-args] [[:str-clip #{:string :limit}] [:non-blank? #{:string}]
-                             [:str-pad-left #{:string :length :pad}] [:str-pad-right #{:string :length :pad}]
-                             [:header-get #{:headers :header-name}] [:pick-encoding #{:headers}]
-                             [:ui-prefs-read #{}] [:_live-service-endpoint #{:rows}]]]
+  (doseq [[n expected-args] public/small-policy]
     (is (= expected-args (set (keys (:args (registry/rich-type-of n))))) (str n)))
   (registry/record-rich-types! :_small-policy-secret-source
                                {:args {} :return-type [:secret :text]})

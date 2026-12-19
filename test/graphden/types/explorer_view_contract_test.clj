@@ -6,6 +6,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.test-infra.type-contract :as type-contract]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
@@ -34,8 +35,7 @@
               (doseq [definition sorted]
                 (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides))))
           (let [rt (registry/rich-type-of :explorer-view)]
-            (is (= #{:name :uses :uses-all :also :also-all :effects :kinds
-                     :problems :namespaces :exclude :unused} (set (keys (:args rt)))))
+            (is (= (:explorer-view public/explorer-view) (set (keys (:args rt)))))
             (is (= :fn-ref (get-in rt [:args :uses])))
             (is (= :fn-ref (get-in rt [:args :also])))
             (is (= #{:db} (:effects rt)))

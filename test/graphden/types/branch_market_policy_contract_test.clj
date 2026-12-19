@@ -6,6 +6,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.test-infra.type-contract :as type-contract]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
@@ -54,10 +55,5 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[n expected-args] [[:moderate-package-version! #{:pkg-name :pkg-version :decision :note}]
-                             [:semver-rank #{:version}] [:moderation-queue #{}]
-                             [:approvals-report #{:stamp :target-branch-id :approver-ids :approvals :author-id :allow-self?}]
-                             [:set-branch-policy! #{:branch-id :write-policy}]
-                             [:set-branch-review-policy! #{:branch-id :required-approvals :allow-self-approval? :approver-ids}]
-                             [:add-branch-comment! #{:source-branch-id :body :entity-name :entity-id}]]]
+  (doseq [[n expected-args] public/branch-market-policy]
     (is (= expected-args (set (keys (:args (registry/rich-type-of n))))) (str n))))

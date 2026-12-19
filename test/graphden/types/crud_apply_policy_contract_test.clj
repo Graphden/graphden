@@ -8,6 +8,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
@@ -52,9 +53,5 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[n expected-args] [[:try-apply-create #{:entity-type :entity-data :type-str :form-data}]
-                             [:try-apply-update #{:entity-type :entity-data :type-str :form-data :id-uuid}]
-                             [:try-apply-seq-append #{:parsed :seq-binding}]
-                             [:try-apply-seq-update #{:parsed :item}]
-                             [:try-apply-seq-move #{:parsed :item}]]]
+  (doseq [[n expected-args] public/crud-apply-policy]
     (is (= expected-args (set (keys (:args (registry/rich-type-of n))))) (str n))))

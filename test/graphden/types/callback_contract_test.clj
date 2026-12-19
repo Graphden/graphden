@@ -8,6 +8,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
@@ -29,8 +30,7 @@
 (deftest callbacks-preserve-their-required-input-and-computed-return-test
   (let [by-name (into {} (map (juxt :name identity)) (:fn-defs loaded))]
     (doseq [[fn-name expected-args expected-return]
-            [[:_form-body-kw-callback {:value :text} :keyword]
-             [:_mkv-package-name {:item {:package-name :text}} :text]]]
+            public/callbacks]
       (testing (str fn-name " is checked from its shipped definition")
         (check/check-fn-def! (get by-name fn-name))
         (let [rt (registry/rich-type-of fn-name)]

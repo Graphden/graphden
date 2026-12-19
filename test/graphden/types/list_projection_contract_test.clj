@@ -9,6 +9,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
@@ -53,10 +54,7 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[n expected-args] [[:graph-tree #{}]
-                             [:_types-usages-apply #{:parsed}]
-                             [:graph-search #{:q :descriptions?}]
-                             [:graph-namespace-fns #{:namespace-id}]]]
+  (doseq [[n expected-args] public/list-projection]
     (let [contract (registry/rich-type-of n)]
       (is (= expected-args (set (keys (:args contract)))) (str n))
       (is (= #{:db} (:effects contract)) (str n))))

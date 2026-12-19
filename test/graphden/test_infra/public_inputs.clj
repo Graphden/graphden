@@ -1,0 +1,118 @@
+(ns graphden.test-infra.public-inputs
+  "Public input names shared by source inference and installed signatures."
+  (:require
+    [clojure.test :refer [is]]))
+
+
+(def branch-market-policy
+  {:moderate-package-version! #{:pkg-name :pkg-version :decision :note}
+   :semver-rank #{:version}
+   :moderation-queue #{}
+   :approvals-report #{:stamp :target-branch-id :approver-ids :approvals :author-id :allow-self?}
+   :set-branch-policy! #{:branch-id :write-policy}
+   :set-branch-review-policy! #{:branch-id :required-approvals :allow-self-approval? :approver-ids}
+   :add-branch-comment! #{:source-branch-id :body :entity-name :entity-id}})
+
+
+(def crud-apply-policy
+  {:try-apply-create #{:entity-type :entity-data :type-str :form-data}
+   :try-apply-update #{:entity-type :entity-data :type-str :form-data :id-uuid}
+   :try-apply-seq-append #{:parsed :seq-binding}
+   :try-apply-seq-update #{:parsed :item}
+   :try-apply-seq-move #{:parsed :item}})
+
+
+(def explorer-view
+  {:explorer-view #{:name :uses :uses-all :also :also-all :effects :kinds :problems :namespaces :exclude :unused}})
+
+
+(def history-presentation
+  {:load-fn-change-events #{:fn-id :limit :offset}
+   :preview-fn-history-restore #{:fn-id :branch-id :revision}
+   :commit-fn-history-restore #{:fn-id :branch-id :revision :expected-current}
+   :save-explorer-view #{:command :request}
+   :apply-inheritance #{:command :request}})
+
+
+(def layout-representation
+  {:parse-json-body #{:request}
+   :_parse-layout-body #{:request}
+   :_fn-slot-seals #{:fn-id}
+   :_layout-strip-facts-apply #{:elements :graph}
+   :_layout-literal-reprs-apply #{:elements :graph}
+   :slot-type-provenance #{:parsed}
+   :render-value-repr #{:value :fn-id}
+   :form-registry-target #{:registry :type-expr}
+   :form-registry-selector #{:dispatch}
+   :_form-exact-target #{:registry :type-expr}
+   :_form-bounds #{:type-expr}
+   :_form-value-fits? #{:value :type-expr}
+   :trace-headers #{}})
+
+
+(def list-projection
+  {:graph-tree #{}
+   :_types-usages-apply #{:parsed}
+   :graph-search #{:q :descriptions?}
+   :graph-namespace-fns #{:namespace-id}})
+
+
+(def registry-receipt-policy
+  {:current-user-label #{}
+   :create-owned-branch! #{:branch-name}
+   :secret-path-args #{:fn-defs}
+   :strip-secret-paths #{:fn-defs}
+   :materialize-package-fns #{:ns-root :version :fns}
+   :package-version-materialized? #{:ns-root :version :fns}
+   :package-upsert-pin #{:pkg-name :pkg-version}
+   :package-pin-receipt #{:pkg-name :pkg-version}
+   :remove-package-pin-apply #{:pkg-name :expected-id}
+   :mirror-store-package-version! #{:pkg-name :version :row :origin-url :origin}})
+
+
+(def small-policy
+  {:str-clip #{:string :limit}
+   :non-blank? #{:string}
+   :str-pad-left #{:string :length :pad}
+   :str-pad-right #{:string :length :pad}
+   :header-get #{:headers :header-name}
+   :pick-encoding #{:headers}
+   :ui-prefs-read #{}
+   :_live-service-endpoint #{:rows}})
+
+
+(def view-member-policy
+  {:view-members #{:name :views :uses :effects :kinds :problems :namespaces :exclude :unused}})
+
+
+(def callbacks
+  [[:_form-body-kw-callback {:value :text} :keyword]
+   [:_mkv-package-name {:item {:package-name :text}} :text]])
+
+
+(defn exercise!
+  "Only use a native declaration when the function has no composition
+   signature. Missing and ambiguous signatures must fail even for no inputs."
+  [{:keys [structured-signatures base-fn-defs]}]
+  (let [by-name (group-by :name (vals structured-signatures))]
+    (doseq [group [branch-market-policy
+                   crud-apply-policy
+                   explorer-view
+                   history-presentation
+                   layout-representation
+                   list-projection
+                   registry-receipt-policy
+                   small-policy
+                   view-member-policy]
+            [n expected] group]
+      (let [[signature & more] (by-name n)
+            native (base-fn-defs n)
+            inputs (if signature (:input-types signature) (:args native))]
+        (is (and (or signature native) (empty? more) (= expected (set (keys inputs))))
+            (str n " expected " expected ", got " (keys inputs)))))
+    (doseq [[n inputs result] callbacks]
+      (let [[signature & more] (by-name n)]
+        (is (and (empty? more) (= inputs (:input-types signature)) (= result (:return signature)))
+            (str n " callback signature"))))
+    (doseq [n (conj (keys list-projection) :explorer-view)]
+      (is (= #{:db} (:effects (first (by-name n)))) (str n " database effect")))))

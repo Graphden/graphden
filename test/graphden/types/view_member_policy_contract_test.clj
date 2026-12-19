@@ -9,6 +9,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
@@ -49,5 +50,5 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (is (= #{:name :views :uses :effects :kinds :problems :namespaces :exclude :unused}
+  (is (= (:view-members public/view-member-policy)
          (set (keys (:args (registry/rich-type-of :view-members)))))))

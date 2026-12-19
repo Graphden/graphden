@@ -9,6 +9,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
@@ -60,12 +61,5 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[n expected-args] [[:current-user-label #{}] [:create-owned-branch! #{:branch-name}]
-                             [:secret-path-args #{:fn-defs}] [:strip-secret-paths #{:fn-defs}]
-                             [:materialize-package-fns #{:ns-root :version :fns}]
-                             [:package-version-materialized? #{:ns-root :version :fns}]
-                             [:package-upsert-pin #{:pkg-name :pkg-version}]
-                             [:package-pin-receipt #{:pkg-name :pkg-version}]
-                             [:remove-package-pin-apply #{:pkg-name :expected-id}]
-                             [:mirror-store-package-version! #{:pkg-name :version :row :origin-url :origin}]]]
+  (doseq [[n expected-args] public/registry-receipt-policy]
     (is (= expected-args (set (keys (:args (registry/rich-type-of n))))) (str n))))

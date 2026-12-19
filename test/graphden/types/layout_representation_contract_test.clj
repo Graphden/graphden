@@ -5,6 +5,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.packages.loader :as loader]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.test-infra.type-contract :as type-contract]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
@@ -46,18 +47,6 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[fn-name expected] [[:parse-json-body #{:request}]
-                              [:_parse-layout-body #{:request}]
-                              [:_fn-slot-seals #{:fn-id}]
-                              [:_layout-strip-facts-apply #{:elements :graph}]
-                              [:_layout-literal-reprs-apply #{:elements :graph}]
-                              [:slot-type-provenance #{:parsed}]
-                              [:render-value-repr #{:value :fn-id}]
-                              [:form-registry-target #{:registry :type-expr}]
-                              [:form-registry-selector #{:dispatch}]
-                              [:_form-exact-target #{:registry :type-expr}]
-                              [:_form-bounds #{:type-expr}]
-                              [:_form-value-fits? #{:value :type-expr}]
-                              [:trace-headers #{}]]]
+  (doseq [[fn-name expected] public/layout-representation]
     (is (= expected (set (keys (:args (registry/rich-type-of fn-name)))))
         (str fn-name))))

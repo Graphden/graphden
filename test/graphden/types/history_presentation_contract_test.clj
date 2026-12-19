@@ -9,6 +9,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.sync :as sync]
+    [graphden.test-infra.public-inputs :as public]
     [graphden.types.check :as check]
     [graphden.types.check.narrowing :as narrowing]
     [graphden.types.core :as types]))
@@ -54,9 +55,5 @@
       (binding [check/*ref-return-memo* (atom {})]
         (doseq [definition sorted]
           (narrowing/check-fn-def-with-narrowings! definition caller-narrowings overrides)))))
-  (doseq [[fn-name expected] [[:load-fn-change-events #{:fn-id :limit :offset}]
-                              [:preview-fn-history-restore #{:fn-id :branch-id :revision}]
-                              [:commit-fn-history-restore #{:fn-id :branch-id :revision :expected-current}]
-                              [:save-explorer-view #{:command :request}]
-                              [:apply-inheritance #{:command :request}]]]
+  (doseq [[fn-name expected] public/history-presentation]
     (is (= expected (set (keys (:args (registry/rich-type-of fn-name))))) (str fn-name))))

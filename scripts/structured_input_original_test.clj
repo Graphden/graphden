@@ -27,6 +27,8 @@
                     "--external-package" "graphden" "mathx"])
            (#'original/main-args "/old" args)))
     (is (nil? (#'original/main-args "/old" (conj args "--repo")))))
+  (is (= ["-m" "structured-input-checker-fixtures" "modules" "pin" "out"]
+         (#'original/main-args "/old" ["checker-fixtures" "modules" "pin" "out"])))
   (is (nil? (#'original/main-args "/old" ["provision-empty"])))
   (is (= ["-m" "graphden.packages.structured-stock-capture" "--rehearse" "out" "core"]
          (#'original/main-args "/old" ["capture" "--rehearse" "out" "core"]))))

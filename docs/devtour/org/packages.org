@@ -258,26 +258,26 @@ Synchronizes packaged definitions into storage, repairs moved identities, remove
 :PROPERTIES:
 :CUSTOM_ID: packages/records->fn-defs
 :FILE: src/graphden/packages/export.clj
-:LINE: 571
+:LINE: 580
 :MINS: 1.8
 :END:
 
 Converts stored graph records back into function definitions for export and distribution. Parsing the exported definitions must reconstruct the same graph: ~parse(export(parse(x))) == parse(x)~. The corpus test verifies this property on actual packages.
 
-- source :: [[file:../../../src/graphden/packages/export.clj::(defn records->fn-defs][src/graphden/packages/export.clj:571]]
+- source :: [[file:../../../src/graphden/packages/export.clj::(defn records->fn-defs][src/graphden/packages/export.clj:580]]
 - same file :: [[file:packages.org::#packages/ref-kw][ref-kw]]
 
 * 20. ref-kw
 :PROPERTIES:
 :CUSTOM_ID: packages/ref-kw
 :FILE: src/graphden/packages/export.clj
-:LINE: 109
+:LINE: 110
 :MINS: 1.9
 :END:
 
 Chooses an unqualified [[file:glossary.org::#term/edn][keyword]] for a unique reference name and a namespace-qualified [[file:glossary.org::#term/edn][keyword]] when names repeat. Some version-qualified namespaces produce valid in-memory [[file:glossary.org::#term/edn][keywords]] whose printed form is not valid [[file:glossary.org::#term/edn][EDN]]; the next step handles that text boundary.
 
-- source :: [[file:../../../src/graphden/packages/export.clj::(defn- ref-kw][src/graphden/packages/export.clj:109]]
+- source :: [[file:../../../src/graphden/packages/export.clj::(defn- ref-kw][src/graphden/packages/export.clj:110]]
 - same file :: [[file:packages.org::#packages/records->fn-defs][records->fn-defs]]
 
 * 21. encode-unreadable-kws

@@ -862,3 +862,28 @@ forwarding links. The existing forwarding type admission still applies:
 callable declarations require their exact authored origin, and a declaration
 that narrows an inherited field without a unique reference destination cannot
 be recast as a forwarding route.
+
+## Reproducing the migration checker fixtures
+
+The historical type inference, record export and seal tests need the exact
+checker input from before conversion. The test archive reuses existing
+migration fixtures and native declarations. For other modules it records
+only the input fields and lambda parameters replaced by conversion.
+The archive is test data. Application builds and release loading never
+consult it.
+
+To regenerate the two EDN files in `test/fixtures/input-migration`, run
+the following command from the project root with a new output directory.
+Use the module digest approved separately for the release.
+
+```sh
+bb scripts/structured_input_original.clj checker-fixtures \
+  /private/release/modules "$GRAPHDEN_STRUCTURED_SHA256" /private/new-checker-fixtures
+```
+
+The generator verifies the linked graph and signatures before writing
+`checker-pairs.edn` and `checker-fields.edn`. Review both files together.
+For each stock module under `resources/packages`, tests verify the converted
+file digest and the canonical digest of the complete original declaration
+vector. The installed-package smoke tests independently check public input
+signatures and effects on the linked V2 graph.

@@ -32,6 +32,7 @@
 (defn- main-args
   [root [command & args]]
   (case command
+    "checker-fixtures" (when (= 3 (count args)) (into ["-m" "structured-input-checker-fixtures"] args))
     "capture" (into ["-m" "graphden.packages.structured-stock-capture"] args)
     "repl" (when (empty? args) ["-r"])
     ("stage-stock" "stage-fresh")
@@ -48,7 +49,7 @@
   (fs/with-temp-dir [root {:prefix "graphden-original-"}]
                     (let [main (main-args root args)]
                       (when-not main
-                        (throw (ex-info "Expected capture, stage-stock, stage-fresh or repl with the documented arguments" {})))
+                        (throw (ex-info "Expected capture, checker-fixtures, stage-stock, stage-fresh or repl with the documented arguments" {})))
                       (checkout! root)
                       (let [current (process/shell {:out :string} "clojure" "-Spath" "-M:dev:input-source-migration")
                             classpath (str/join (System/getProperty "path.separator")

@@ -122,6 +122,11 @@ source fingerprint, ordered package names, branch UUID and set of stock owner
 UUIDs (including generated declarations). Use the same package names when
 building the artifact. Keep the receipt private.
 
+For the stock package set, start `bb scripts/structured_input_original.clj repl`
+from the repository root for artifact generation, installation and rollback.
+Each operation reconstructs the plan from the [pinned original packages](STRUCTURED_INPUT_SOURCE.md#staging-an-installed-package-set).
+Run release verification and provisioning in a separate JVM.
+
 ```clojure
 (require '[graphden.input.stock-catalog :as stock])
 (def receipt (stock/installation-receipt checked admission))
@@ -195,11 +200,11 @@ with the history-preserving workflow above. The release builder needs the
 original package snapshot. The new database receives only V2 bindings.
 
 For a new development installation, capture the complete package set in a
-disposable PostgreSQL container. Run this command from the pinned checkout
-with Docker available. The destination directory must be new.
+disposable PostgreSQL container. Run the [offline helper](STRUCTURED_INPUT_SOURCE.md#staging-an-installed-package-set)
+from the repository root with Docker available. The destination directory must be new.
 
 ```sh
-clojure -J-Xmx6g -M:dev -m graphden.packages.structured-stock-capture \
+bb scripts/structured_input_original.clj capture \
   /private/capture core storage web app-base app registry mcp examples mathx
 ```
 
@@ -209,7 +214,7 @@ parent. The command creates its own PostgreSQL container and never accepts
 a connection to an existing installation.
 
 ```sh
-clojure -J-Xmx6g -M:dev -m graphden.packages.structured-stock-capture \
+bb scripts/structured_input_original.clj capture \
   --rehearse /private/rehearsal core storage web app-base app registry mcp examples mathx
 ```
 
@@ -241,13 +246,11 @@ snapshots with all user history.
 Review `/private/capture/proposal.edn` against the approved package list,
 branch, owner IDs and independently verified source fingerprint. Only after
 approval, save the reviewed admission as `admission.edn`. Keep the approved
-source backup separately. Build the release from the same pinned checkout.
+source backup separately. Use the same package pin for the release build.
 
 ```sh
-clojure -J-Xmx6g -M:dev:input-source-migration stage-fresh \
-  /private/capture/snapshot.edn.gz admission.edn /private/new-release \
-  --repo graphden . --external-package graphden examples \
-  --external-package graphden mathx
+bb scripts/structured_input_original.clj stage-fresh \
+  /private/capture/snapshot.edn.gz admission.edn /private/new-release
 ```
 
 The command prepares the database image, checks the modules against the

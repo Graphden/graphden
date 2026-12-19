@@ -1,22 +1,27 @@
 # Structured input source transition tools
 
 Source staging leaves installed graphs untouched. Both application profiles
-require a pinned structured directory. The default checkout retains original
-package sources for offline conversion. See [database provisioning](STRUCTURED_INPUT_STORAGE.md#provisioning-a-new-database-directly-from-v2)
+require a pinned structured directory. Offline conversion reads the original
+package trees from a pinned Git commit. See [database provisioning](STRUCTURED_INPUT_STORAGE.md#provisioning-a-new-database-directly-from-v2)
 for the separate command that installs an approved image.
 
 ## Staging an installed package set
 
-Use a fresh JVM and the same trusted native implementations as the installation.
-The dev alias below supplies the in-tree examples and mathx resources. The
-installation receipt determines which packages to compile. An external
+Run the helper from the repository root with Git, Babashka, Clojure and
+Java 21 available. The local object store must contain commit
+`9eacbc6f0a0316944d3c9d541d860eb400d3a400`. Fetch the branch history first
+if a shallow clone omits it. The helper creates a temporary local sparse
+clone containing the original packages, examples and mathx. It runs the
+current compiler in a fresh JVM with those resources first on its classpath
+and removes the clone on exit. Use this command for installations built
+with that package set. Application startup and release verification use
+their ordinary classpaths.
+The installation receipt determines which packages to compile. An external
 package in the source inventory does not add it to the installation.
 
 ```sh
-clojure -J-Xmx4g -M:dev:input-source-migration stage-stock \
-  snapshot.edn.gz receipt.edn approval.edn new-package-directory \
-  --repo graphden . --external-package graphden examples \
-  --external-package graphden mathx
+bb scripts/structured_input_original.clj stage-stock \
+  snapshot.edn.gz receipt.edn approval.edn new-package-directory
 ```
 
 The gzipped EDN snapshot wraps the pre-migration rows under `:source`.

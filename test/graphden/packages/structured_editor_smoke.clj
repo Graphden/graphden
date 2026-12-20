@@ -2,6 +2,7 @@
   "Opt-in destructive browser scenario against a disposable PostgreSQL instance.
    Run from a fresh development JVM with an independently pinned fresh release."
   (:require
+    [cheshire.core :as json]
     [clojure.edn :as edn]
     [clojure.java.io :as io]
     [clojure.test :as test :refer [is]]
@@ -69,6 +70,15 @@
                           {:content-type "application/edn" :body (pr-str {:fns [definition]})})]
     (when (is (= 200 (:status imported)))
       (is (= "ada" (:name (sp/read-entity storage :fn owner))))
+      ;; An edit can replace the import-time diagnostic. Verify the three
+      ;; inherited leaf bindings before the browser changes any of them.
+      (let [response (request origin token :post "/api/execute"
+                              {:content-type "application/json"
+                               :body (json/generate-string {:fn-id (str owner) :args {} :persist? false
+                                                            :trace? false :capture-values? false})})
+            body (json/parse-string (:body response) true)]
+        (is (= 200 (:status response)) (pr-str (select-keys body [:status :error])))
+        (is (= {:id "1" :name "Ada" :email "a@example.org"} (:result body))))
       (browser/exercise-origin! 1200 origin token editor-script owner)
       (let [rows (sp/query-entities storage :input-binding {:fn-id owner})]
         (is (= 3 (count rows)))

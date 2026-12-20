@@ -678,6 +678,29 @@
      :fn-defs (vec others)}))
 
 
+(defn compiler-declarations
+  "Offline build metadata for the fixed UI compiler. Read all declarations
+   before evaluating native type rules. Never return implementations or
+   register a package. Compositions retain their authored input format."
+  [package-names]
+  (let [{:keys [ordered metas]} (resolve-package-set package-names)
+        sources (mapv (fn [[package module]]
+                        (let [rows (authored-module package module)
+                              {native true others false} (group-by base-fn? rows)]
+                          (when (some #(or (contains? % :bind) (contains? % :configure)) native)
+                            (throw (ex-info "Unexpected bound native declaration"
+                                            {:package package :module module})))
+                          [package module native (attach-source-meta others (str "packages/" package "/" module "/fns.edn"))]))
+                      (for [package ordered module (:modules (metas package))] [package module]))]
+    (reduce (fn [acc [package module native others]]
+              (let [source {:ns-path (:namespace (first native)) :fns native}
+                    primitives (when (seq native) (:base-fn-defs (process-module package module source)))]
+                (-> acc
+                    (update :base-fn-defs merge (update-vals primitives #(dissoc % :impl)))
+                    (update :fn-defs into others))))
+            {:base-fn-defs {} :fn-defs []} sources)))
+
+
 (defn- primitive-admissions
   [{:keys [primitive-input primitive-inputs]}]
   (when (or (and (some? primitive-input) (some? primitive-inputs))

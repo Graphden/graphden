@@ -7,6 +7,7 @@
     [clojure.string :as str]
     [clojure.walk :as walk]
     [graphden.crud.type-check :as type-check]
+    [graphden.editor.template-compiler :as compiler]
     [graphden.executor.browser-plan :as plan]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.compile-runtime :as runtime]
@@ -103,20 +104,20 @@
 
 (defn- source-definitions
   []
-  (let [loaded (loader/load-packages ["web"])
-        primitives (->> (:base-fn-defs loaded)
-                        (map (fn [[n d]] (assoc d :name n)))
-                        (filter #((plan/supported-primitive-ids) (ids/fn-id (:namespace %) (:name %)))))
+  (let [loaded (loader/compiler-declarations ["web"])
+        native (map (fn [[n d]] (assoc d :name n)) (:base-fn-defs loaded))
+        primitives (filter #((plan/supported-primitive-ids) (ids/fn-id (:namespace %) (:name %))) native)
         dependencies (filter #(or (not (or (:parent %) (:parents %)))
                                   (= ["core.refinements" :color-const] [(:namespace %) (:name %)]))
                              (:fn-defs loaded))
         ui (mapcat (fn [module]
-                     (let [{module-namespace :namespace :keys [fns]}
+                     (let [{module-namespace :namespace :keys [fns private-fns]}
                            (edn/read-string (slurp (io/resource (str "packages/app/" module "/fns.edn"))))]
-                       (map #(assoc % :namespace module-namespace) fns))) modules)]
-    (complete-dependencies (concat primitives dependencies ui)
-                           (concat (map (fn [[n d]] (assoc d :name n)) (:base-fn-defs loaded))
-                                   (:fn-defs loaded)))))
+                       (map #(assoc % :namespace module-namespace) (concat fns private-fns)))) modules)
+        source (complete-dependencies (concat primitives dependencies ui) (concat native (:fn-defs loaded)))]
+    ;; Both checks use the same direct-call view. Fingerprint the authored
+    ;; fields as well, including input policies erased by projection.
+    (with-meta (mapv compiler/component source) {::authored source})))
 
 
 (defn- source-graph
@@ -154,7 +155,7 @@
                     (pr-str (canonical
                               {:definitions (mapv #(dissoc % :impl :return-type-rule :slot-types-rule :nav-types-rule
                                                            :local-type-rules :local-type-rule-aliases)
-                                                  definitions)
+                                                  (or (::authored (meta definitions)) definitions))
                                :theme-template theme-template
                                :runtime runtime-source})))))
 

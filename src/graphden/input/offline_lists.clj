@@ -161,15 +161,23 @@
                       (every? #(and (= branch (:branch-id %)) (uuid? (:id %))
                                     (= (:binding-id local) (:binding-id %))
                                     (instance? (class created) (:created-at %))
-                                    (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
-                                                 :merge-source-version-id :merge-selected-version-id])) versions)
-                      (= (count versions) (count (set (map :created-at versions))))))]
+                                    (not-any? % [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id])
+                                    (or (nil? (:change-id %)) (uuid? (:change-id %)))
+                                    (or (nil? (:change-revision %))
+                                        (and (uuid? (:change-id %)) (pos-int? (:change-revision %))))) versions)
+                      (= (count versions) (count (set (map :created-at versions))))
+                      (= (sort-by :created-at versions) (sort-by (juxt :change-revision :created-at) versions))))]
     (when (and (uuid? branch) (empty? more) (inst? created) (every? valid? (cons edges items)))
       (let [births (mapv earliest items)
             start (earliest edges)
-            times (map :created-at births)]
-        (when (and (apply = (map (juxt :author-id :author-label) (cons start births)))
-                   (= times (sort times)))
+            times (map :created-at births)
+            events (cons start births)]
+        ;; Content edits keep their own stamps. Only births introduce
+        ;; constructor fields, and each batch has its own author.
+        (when (and (not-any? #(or (:change-id %) (:change-revision %)) events)
+                   (= times (sort times))
+                   (every? #(apply = (map (juxt :author-id :author-label) %))
+                           (partition-by :created-at events)))
           (cond
             (every? #{(:created-at start)} times) []
             (neg? (compare (:created-at start) (first times))) (partition-by :created-at births)))))))

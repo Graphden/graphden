@@ -113,3 +113,27 @@
         (is (= n (count (filter #(and (= :fn-version (:kind %)) (= (:builder-id (fragments edge)) (:fn-id %))) rows))))
         (is (every? (set (map :id rows)) (map :id (mapcat val (:item-versions source)))))))
     (is (thrown? clojure.lang.ExceptionInfo (versions (assoc local :item-versions (:item-versions ctx)))))))
+
+
+(deftest historical-batches-retain-their-authors-across-later-versioned-edits
+  (let [{:keys [fragments] :as ctx} (fixture)
+        [[edge {:keys [builder-id items]}]] (seq fragments)
+        [a b] (map :id items)
+        late #inst "2026-01-01T00:00:02"
+        ctx (-> ctx
+                (assoc-in [:item-versions a 0 :author-label] "first")
+                (assoc-in [:item-versions b 0 :author-label] "second")
+                (assoc-in [:item-versions b 0 :created-at] late))
+        edit (assoc (get-in ctx [:item-versions a 0]) :id (random-uuid) :author-label "third"
+                    :created-at #inst "2026-01-01T00:00:03" :value "edited"
+                    :change-id (random-uuid) :change-revision 7)
+        replay #(#'lists/lower-chain (update-in ctx [:item-versions a] conj %) [edge])
+        rows (replay edit)
+        builders (filter #(and (= :fn-version (:kind %)) (= builder-id (:fn-id %))) rows)
+        [actual & extra] (filter #(= (:id edit) (:id %)) rows)]
+    (is (= [nil "first" "second"] (mapv :author-label (sort-by :created-at builders))))
+    (is (empty? extra))
+    (is (= ["third" "edited" (:change-id edit) 7] (mapv actual [:author-label :value :change-id :change-revision])))
+    (doseq [changed [(assoc edit :created-at #inst "2025-12-31") (dissoc edit :change-id)
+                     (assoc edit :position 4) (assoc edit :branch-id (random-uuid))]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))

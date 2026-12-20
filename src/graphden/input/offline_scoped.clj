@@ -204,7 +204,8 @@
                 (merge index (literal-index (:owner index) binding))
                 index)]
     (when (:complete? index)
-      (let [readers (into #{}
+      (let [index (assoc index :historical-writer? (when-let [historical? (:historical-writer? layout)] (historical? (:id binding))))
+            readers (into #{}
                           (mapcat (fn [[origin readers]]
                                     (when (and (= (:id binding) (:binding-id origin))
                                                (or (not (contains? forwarded-writers (:id binding)))
@@ -800,6 +801,7 @@
                                              (:by-id @registry/*rich-types-override*))
                                       reader-history))
                     :graph graph :parser-transport local-parser-transport :query-transport local-query-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
+                    :historical-writer? #(boolean (revisions/historical-event (:id root) (versions %)))
                     :forwarded-writers forwarded-writers
                     :occupied (into #{} (keep #(when (and (empty? (:scope-path %)) (= 1 (count (:target-path %))))
                                                  [(:fn-id %) (first (:target-path %))])) scoped-rows)

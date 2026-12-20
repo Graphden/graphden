@@ -655,12 +655,23 @@
        callbacks])))
 
 
+(defn- shared-reference?
+  "One physical binding can supply both a native argument and its renamed
+   environment cell. Both observations must enter the same value scope."
+  [native [writer & extra]]
+  (and writer (empty? extra)
+       (nil? (:env-name native)) (some? (:base-name native))
+       (simple-keyword? (:env-name writer)) (= (:ext-name native) (:env-name writer))
+       (= (:ref-id native) (:ref-id writer))
+       (not-any? #(or (:is-fn %) (:produces-callable? %)) [native writer])))
+
+
 (defn writer-at-native-read?
   "Must-origin transfer over physical keys. The incoming named and UUID keys
    are arbitrary. Only unconditional original writes and value-call renames
    can establish a known physical origin. A certified lexical callback keeps
    those known keys which no positional parameter can overwrite."
-  [{:keys [graph owner allow-lexical-callbacks? list-uses]} writer-id {:keys [fn-id uses callbacks slot-id]}]
+  [{:keys [graph owner allow-lexical-callbacks? list-uses historical-writer?]} writer-id {:keys [fn-id uses callbacks slot-id]}]
   (when (and (uuid? writer-id) (uuid? slot-id) (or allow-lexical-callbacks? (empty? callbacks)))
     (loop [fid owner remaining uses incoming {} callback-path callbacks]
       (let [native (bindings/collect-bindings fid graph)
@@ -683,10 +694,12 @@
               (and item (empty? duplicate) (nil? edge))
               (recur (:ref-fn-id item) (subvec remaining 1) known callback-path)
 
-              (and edge (empty? more) (nil? item))
-              (let [writer (if (:env-name edge)
-                             edge
-                             (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers))
+              (and edge (nil? item)
+                   (or (empty? more) (and historical-writer? (shared-reference? edge more))))
+              (let [writer (cond
+                             (seq more) (first more)
+                             (:env-name edge) edge
+                             :else (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers))
                     value-env (if writer
                                 (#'eager/binding-scope known incoming (:env-name writer) (writer-routes graph fid native writer))
                                 known)]

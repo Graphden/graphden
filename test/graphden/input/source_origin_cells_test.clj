@@ -510,3 +510,41 @@
       (is (prove reader))
       (is (not (prove (assoc reader :slot-id item))))
       (is (not (prove (update reader :callbacks pop)))))))
+
+
+(deftest native-reference-and-environment-cell-require-one-value-scope
+  (let [target (random-uuid)
+        native {:ref-id target :base-name :coll :ext-name :tree}
+        writer {:ref-id target :env-name :tree}
+        shared? #'routes/shared-reference?]
+    (is (shared? native [writer]))
+    (is (not (shared? native [writer writer])))
+    (is (not (shared? native [(assoc writer :ref-id (random-uuid))])))
+    (is (not (shared? native [(assoc writer :env-name :other)])))
+    (is (not (shared? native [native])))
+    (is (not (shared? writer [writer])))
+    (doseq [flag [:is-fn :produces-callable?]]
+      (is (not (shared? (assoc native flag true) [writer])))
+      (is (not (shared? native [(assoc writer flag true)]))))))
+
+
+(deftest historical-rename-enters-one-native-value-scope
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [module "historical-native-rename"
+          id (partial ids/fn-id module)
+          forms [{:name :host :args {:coll :any} :return-type :any}
+                 {:name :read :args {:label :any} :return-type :any}
+                 {:name :renamed :parent :host :args {:coll {:as :tree}}}
+                 {:name :root :parent :renamed :args {:tree :read :label {:value false}}}]
+          rows (group-by :kind (parse/parse-prepared-module (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})))
+          graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows) :bindings (:binding rows)})
+          root (id :root)
+          index (routes/origin-cell-index graph root)
+          [[{:keys [binding-id]} readers]] (filter (fn [[origin _]] (= :value (:writer-kind origin)))
+                                                   (:readers-by-origin index))]
+      (is (:complete? index))
+      (is (seq readers))
+      (doseq [reader readers]
+        (is (not (routes/writer-at-native-read? index binding-id reader)))
+        (is (routes/writer-at-native-read? (assoc index :historical-writer? true) binding-id reader))))))

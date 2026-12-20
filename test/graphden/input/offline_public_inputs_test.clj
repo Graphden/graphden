@@ -97,3 +97,23 @@
     (is (thrown? clojure.lang.ExceptionInfo (recover routes (assoc-in sites [0 :callbacks] [left]) #{})))
     (is (thrown? clojure.lang.ExceptionInfo (recover (assoc-in routes [[:c :arg] :type] :int) sites #{})))
     (is (thrown? clojure.lang.ExceptionInfo (recover (assoc-in routes [[:c :arg] :required] true) sites #{})))))
+
+
+(deftest recovered-request-needs-exact-coverage-of-the-original-reads
+  (let [[owner a b child field] (repeatedly 5 random-uuid)
+        shape {:request-method :keyword :uri :text :query-string [:union :null :text]
+               :headers [:map :text :text] :body [:union :input-stream :jsonb] :async-channel :any}
+        route (fn [via name]
+                {:address [[owner via] [field]] :path [name :request] :required false
+                 :type [:union :null shape] :whole-bindable? true})
+        inputs [(route [a] :body) (route [b] :status)]
+        reads [{:name :request :uses [a child]} {:name :request :uses [b child]}]
+        match (partial #'inputs/request-scopes owner)]
+    (is (= inputs (match (reverse inputs) reads)))
+    (is (nil? (match inputs (rest reads))))
+    (is (nil? (match inputs (conj reads {:name :request :uses [child]}))))
+    (is (nil? (match (conj inputs (route [a child] :nested)) reads)))
+    (is (nil? (match (assoc-in inputs [0 :required] true) reads)))
+    (is (nil? (match (assoc-in inputs [0 :whole-bindable?] false) reads)))
+    (is (nil? (match (assoc-in inputs [1 :type] [:union :null {:uri :text}]) reads)))
+    (is (nil? (match inputs (assoc-in reads [0 :name] :other))))))

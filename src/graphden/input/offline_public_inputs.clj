@@ -4,6 +4,7 @@
    the complete reference path and field identity."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.ambient-method :as ambient]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
@@ -12,7 +13,8 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
-    [graphden.input.source-env-routes :as env]))
+    [graphden.input.source-env-routes :as env]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- fields
@@ -235,9 +237,79 @@
           ports)))))
 
 
+(defn- request-scopes
+  "Match each captured request read to exactly one exposed occurrence.
+   Never combine an unrelated, bound, or unused optional input."
+  [owner routes reads]
+  (let [scopes (set (map (comp second first :address) routes))
+        matches (for [{:keys [uses name]} reads]
+                  (when (= :request name)
+                    (let [[scope & more] (filter #(= % (vec (take (count %) uses))) scopes)]
+                      (when-not (seq more) scope))))]
+    (when (and (seq scopes) (= (count routes) (count scopes))
+               (every? seq scopes) (= scopes (set matches))
+               (every? (fn [{:keys [path address type required whole-bindable?]}]
+                         (and (= owner (ffirst address)) (= :request (peek path))
+                              (false? required) whole-bindable?
+                              (vector? type) (= :union (first type)) (= 3 (count type))
+                              (= :null (second type)) (map? (last type))
+                              (= ambient/request-keys (set (keys (last type))))))
+                       routes))
+      (sort-by :path routes))))
+
+
+(defn- captured-request
+  [graph owner]
+  (when (= [{:ext-name :request :captured? true}]
+           (mapv #(select-keys % [:ext-name :captured?]) (surface/public-free-entries owner graph)))
+    (let [token (Object.)
+          trace (env/origin-cell-index graph owner {:request token})]
+      (when (:complete? trace)
+        (into #{} (keep #(when (identical? token (get-in % [:origin :value])) (:reader %))) (:reads trace))))))
+
+
+(defn- recover-request
+  [source target {:keys [graph latest cuts births]} trusted plan owner]
+  (let [birth (births owner)
+        reads (when birth (captured-request (graph latest) owner))]
+    (or
+      (when (and (seq reads)
+                 (every? #(= reads (captured-request (graph %) owner)) (subseq cuts >= birth < latest)))
+        (let [definition (get-in target [:fns owner])
+              input (:input-type-fn-id definition)
+              members (get-in target [:members input])
+              port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)
+              [stamp & older] (filter #(= owner (:fn-id %)) (:fn-version source))
+              analysis (:analysis (compile/analyze-stored (view/collect-frozen owner target) owner trusted))
+              routes (request-scopes owner (fields analysis) reads)
+              attach (fn [key rows] (mapv #(cond-> % (= owner (key %)) (assoc :lambda-params ["request"])) rows))]
+          (when (and routes (= :checked (:status analysis)) (= [] (:lambda-params definition))
+                     (= birth (:change-revision stamp)) (empty? older)
+                     (= (ids/fn-id "web.ring-adapter" :ring-request-shape) (get-in target [:fields port :type-fn-id]))
+                     (not-any? #(= "request" (get-in target [:fields (:slot-id %) :name])) members))
+            (let [claim {:owner owner :name "request" :public :request :stamp stamp
+                         :position (inc (reduce max -1 (keep :position members)))
+                         :member {:id (ids/fn-slot-id input port) :fn-id input :slot-id port}
+                         :reads (mapv (fn [{[[_ via] path] :address}] (paths/project owner port [via path])) routes)}]
+              (ordinary/install-group
+                source
+                (-> plan
+                    (update-in [:changes :fn] (partial attach :id))
+                    (update-in [:changes :fn-version] (partial attach :fn-id))
+                    (update-in [:mapping :inferred-nullary-handlers] disj owner)
+                    (update-in [:mapping :inferred-request-handlers] (fnil conj #{}) owner))
+                [claim]
+                (fn [index]
+                  (let [compiled (compile/compile-stored (view/collect-frozen owner index) owner trusted)]
+                    (= [:request] (mapv :name (get-in compiled [:analysis :public-input :root :fields]))))))))))
+      plan)))
+
+
 (defn replay
   [source plan history trusted]
   (let [target (ordinary/index-target source plan)
+        plan (reduce (partial recover-request source target history trusted) plan
+                     (sort (get-in plan [:mapping :inferred-nullary-handlers])))
         latest (:latest history)
         original ((:graph history) latest)
         evidence {:original original

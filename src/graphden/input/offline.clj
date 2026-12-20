@@ -628,7 +628,8 @@
         proved (when (seq parent-changes)
                  (into #{} (filter (comp parent-changes :id)) (concat (:fn source) (get-in plan [:changes :fn]))))
         origins (get-in plan [:mapping :return-type-origins])
-        nullaries (get-in plan [:mapping :inferred-nullary-handlers] #{})
+        handlers (into (get-in plan [:mapping :inferred-nullary-handlers] #{})
+                       (get-in plan [:mapping :inferred-request-handlers]))
         retry-step (retry/verified-step source plan)
         request-handler (inspector-lint-routes/verified-request-handler source plan)
         owner (case entity :fn :id :fn-version :fn-id)
@@ -639,7 +640,7 @@
             (cond-> (assoc (select-keys row [:id :constraint]) :input-type-fn-id (:input-type-fn-id row))
               (contains? proved row) (assoc :parent-ids (:parent-ids row))
               (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row))
-              (or (nullaries (owner row)) (= retry-step (owner row)) (= request-handler (owner row))) (assoc :lambda-params (:lambda-params row)))) rows)))
+              (or (handlers (owner row)) (= retry-step (owner row)) (= request-handler (owner row))) (assoc :lambda-params (:lambda-params row)))) rows)))
 
 
 (defn- write-changes!

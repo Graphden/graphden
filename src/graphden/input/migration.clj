@@ -276,7 +276,8 @@
             memberships)))
 
 
-(defn- path-binding
+(defn path-binding
+  "Translate an original binding or version without changing its identity or provenance."
   [renames row version?]
   (let [alias-id (get-in renames [(if version? (:binding-id row) (:id row)) :alias-id])]
     (cond-> (-> row

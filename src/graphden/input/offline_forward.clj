@@ -365,11 +365,97 @@
                                  owner input-alias src (keyword (:name field)) birth))))))))
 
 
+(defn- root-event
+  [root [event & more]]
+  (when (and event (empty? more) (uuid? (:id event)) (= root (:branch-id event))
+             (inst? (:created-at event))
+             (not-any? event [:change-id :change-revision :deleted-at]))
+    event))
+
+
+(defn- trail-origin
+  "The projection exists only after the alias, every reference and the
+   receiver membership exist. Require one root event per step and reject
+   competing historical writers, including tombstoned ones."
+  [{:keys [graph root binding-versions member-versions]} birth source {:keys [steps lineages]}]
+  (let [target (peek lineages)
+        [member & more] (filter #(= source (:slot-id %)) (mapcat (:fn-slots-by-fn graph) target))
+        destination (root-event root (member-versions (:id member)))
+        events (mapv (fn [owners {:keys [id target-path ref-fn-id]}]
+                       (let [at (first target-path)
+                             rows (mapcat #(binding-versions [% at]) owners)
+                             event (root-event root rows)]
+                         (when (and event (= id (:binding-id event)) (= ref-fn-id (:ref-fn-id event)))
+                           event)))
+                     lineages steps)
+        origins (into [birth destination] events)]
+    (when (and member (empty? more) (seq steps) (every? some? origins)
+               (not-any? #(binding-versions [% source]) target)
+               (apply = (map (juxt :author-id :author-label) origins))
+               (apply = (map (comp class :created-at) origins)))
+      (last (sort-by (juxt :created-at :id) origins)))))
+
+
+(defn- original-pin-target
+  "A reference can change targets without moving its address. Require an
+   exact copy of every event and prove both the initial and current target."
+  [root raw versions {:keys [id fn-id field target owners]}]
+  (let [events (sort-by :created-at (mapcat #(raw [% field]) owners))
+        emitted (versions id)]
+    (and (seq events)
+         (= target (:ref-fn-id (last events)))
+         (= (count events) (count (set (map :created-at events))))
+         (every? #(and (= [id fn-id field root] (mapv % [:binding-id :fn-id :slot-id :branch-id]))
+                       (uuid? (:ref-fn-id %))
+                       (not-any? % [:deleted-at :value-present :resolver-fn-id :list-closed :list-append
+                                    :terminal :type-override-fn-id])) events)
+         (or (and (= 1 (count events)) (pos-int? (:change-revision (first events))))
+             (not-any? #(or (:change-id %) (:change-revision %)) events))
+         (apply = (map (juxt :author-id :author-label) events))
+         (= (frequencies (map #(migration/path-binding {} % true) events))
+            (frequencies emitted))
+         (:ref-fn-id (first events)))))
+
+
+(defn- original-pins
+  [versions {:keys [pins pin-root pin-events] :as claim}]
+  (if pin-root
+    (assoc claim :pins (mapv #(assoc % :target (original-pin-target pin-root pin-events versions %)) pins))
+    claim))
+
+
+(defn- old-forward
+  [{:keys [graph root member-versions binding-versions nested-fields] child-ids :descendants :as ctx}
+   {:keys [fn-id slot-id id] :as member}]
+  (let [field (get-in graph [:slot-map slot-id])
+        {:keys [source] :as receiver} (nested-fields slot-id)
+        birth (root-event root (member-versions id))
+        family (child-ids fn-id)]
+    (when (and birth receiver (some #{fn-id} family)
+               (= [fn-id slot-id] [(:fn-id birth) (:slot-id birth)])
+               (nil? (:input-default member)) (nil? (:input-default birth))
+               (= (:org-id field) (:org-id member) (get-in graph [:fn-map fn-id :org-id]))
+               (not (binding-versions [fn-id slot-id]))
+               (not-any? #(binding-versions [% source]) family)
+               (not (contains? (lookups/fn-owned-slot-ids fn-id graph) source)))
+      (let [trails (paths/current-trails (assoc ctx :nested-receiver receiver) fn-id slot-id source (keyword (:name field)))
+            stamps (mapv #(trail-origin ctx birth source %) trails)]
+        (when (and (seq trails) (every? some? stamps))
+          (mapv (fn [{:keys [scope lineages] :as trail} event]
+                  (merge (projection member slot-id [scope [source]] scope source [event]) trail
+                         {:pin-root root :pin-events binding-versions
+                          :receiver (assoc receiver :owners (peek lineages))}))
+                trails stamps))))))
+
+
 (defn claims
   "Forward original public fields only along proven native reader paths
    in the declaring frame and every descendant."
   [source with-schema & [{:keys [lists domains owners native-reader-paths?]}]]
-  (let [[root & more] (:branch source)
+  (let [[root & more] (filter #(nil? (:base-branch-id %)) (:branch source))
+        old? (and (next (:branch source)) (some #(nil? (:change-revision %)) (:fn-slot-version source)))
+        live (when old? (revisions/live-root source))
+        rows (or live source)
         fields (into {} (map (juxt :id identity)) (:slot source))
         scalars (scalar-types source)
         list-fields (when (seq (:bindings lists))
@@ -385,22 +471,22 @@
                                (and (or (nil? owners) (owners fn-id))
                                     (or (contains? nested-fields slot-id) (contains? list-fields slot-id)
                                         (collection-field? domains fields field)
-                                        (same-field? field (fields (:source-slot-id field))))))) (:fn-slot source))]
-    (when (and (seq candidates) (uuid? (:id root)) (nil? (:base-branch-id root)) (empty? more) (empty? (:branch-merge source)))
-      (let [graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
-                                                 :bindings (:binding source) :list-items (:binding-list-item source)})
+                                        (same-field? field (fields (:source-slot-id field))))))) (:fn-slot rows))]
+    (when (and (seq candidates) (uuid? (:id root)) (nil? (:base-branch-id root)) (empty? more) (or live (= 1 (count (:branch source)))) (empty? (:branch-merge source)))
+      (let [graph (assoc (lookups/build-lookups {:fns (:fn rows) :slots (:slot source) :fn-slots (:fn-slot rows)
+                                                 :bindings (:binding rows) :list-items (:binding-list-item rows)})
                          :namespace-paths (ns-path/path-map (:ns source)))
             owners (set (map :fn-id candidates))
             descendant-ids (reduce (fn [r {:keys [id]}]
                                      (reduce #(update %1 %2 (fnil conj []) id)
-                                             r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn source))
+                                             r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn rows))
             list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
-            ctx {:graph graph :descendants descendant-ids :list-fields list-fields :list-rows list-rows :scalars scalars
+            ctx {:graph graph :root (:id root) :descendants descendant-ids :list-fields list-fields :list-rows list-rows :scalars scalars
                  :nested-fields nested-fields
                  :reader-history (delay
                                    (let [namespaces (into #{} (map :namespace) (:declarations domains))]
                                      (revisions/reader-history source namespaces)))
-                 :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
+                 :bindings-by-id (into {} (map (juxt :id identity)) (:binding rows))
                  :list-uses (if (seq list-rows) (scoped/list-uses source list-rows (:bindings lists) (:id root)) {})
                  :last-birth (history source (:id root))
                  :fn-birth (update-vals (group-by :fn-id (:fn-version source)) #(when (every? (comp pos-int? :change-revision) %)
@@ -409,7 +495,7 @@
                  :member-versions (group-by :fn-slot-id (:fn-slot-version source))}]
         (with-schema (fn []
                        (into [] (mapcat (fn [member]
-                                          (try (prove ctx member)
+                                          (try (if live (old-forward ctx member) (prove ctx member))
                                                (catch clojure.lang.ExceptionInfo _ nil)))) (sort-by :id candidates))))))))
 
 
@@ -420,6 +506,7 @@
     (let [rows (get-in plan [:additions :input-binding])
           at-path (group-by (juxt :scope-path :target-path) rows)
           by-id (group-by :id rows)
+          versions (delay (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
           scoped-step (fn [step]
                         (let [[compiled & duplicates] (by-id (:id step))
                               field (migration/derived-id :lexical-field (:id step))]
@@ -431,7 +518,8 @@
           conflicts (for [{:keys [row owners receiver steps] :as claim} forwards
                           :let [address [(:scope-path row) (:target-path row)]
                                 visible (filter #(owners (:fn-id %)) (at-path address))
-                                claim (cond-> claim (and receiver (seq steps)) (update :steps #(mapv scoped-step %)))]
+                                claim (cond-> (if (:pin-root claim) (original-pins @versions claim) claim)
+                                        (and receiver (seq steps)) (update :steps #(mapv scoped-step %)))]
                           :when (or (not= [row] (by-id (:id row))) (not= [row] (vec visible))
                                     (and steps (not (paths/visible-trail? at-path claim)))
                                     (and receiver (not= (:native receiver) (:source receiver))

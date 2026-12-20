@@ -276,13 +276,11 @@
           (lookups/inheritance-chain* target graph))))
 
 
-(defn prove
-  "Prove each named reader or inherited pin against its original uses.
-   Each resulting projection retains the complete physical path."
-  [{:keys [graph] descendant-ids :descendants :as ctx} owner input-alias source field birth]
+(defn- checked-trails
+  [{:keys [graph] descendant-ids :descendants :as ctx} owner source birth observe]
   (let [children (remove #{owner} (descendant-ids owner))
-        readers (:readers (frame-readers ctx owner input-alias source field birth true))
-        inherited (when (seq readers) (mapv #(frame-readers ctx % input-alias source field birth false) children))]
+        readers (:readers (observe owner true))
+        inherited (when (seq readers) (mapv #(observe % false) children))]
     (when (and (seq readers) (= 1 (count (set (map :fn-id readers))))
                (or (:nested-receiver ctx) (some #(next (:uses %)) readers))
                (every? #(= readers (:readers %)) inherited))
@@ -298,10 +296,26 @@
              :lineages (into [owners] (map (fn [{:keys [ref-fn-id]}] (conj (set (lookups/inheritance-chain* ref-fn-id graph)) ref-fn-id))) steps)}))))))
 
 
+(defn prove
+  "Prove each named reader or inherited pin against its original uses.
+   Each resulting projection retains the complete physical path."
+  [ctx owner input-alias source field birth]
+  (checked-trails ctx owner source birth #(frame-readers ctx %1 input-alias source field birth %2)))
+
+
+(defn current-trails
+  "Compare the live readers of every descendant. These are candidate paths
+   only. The caller must prove visibility of each step in the raw history."
+  [ctx owner input-alias source field]
+  (let [direct (assoc ctx :list-uses {})]
+    (checked-trails direct owner source nil
+                    #(first (reader-observations direct %1 input-alias source field %2)))))
+
+
 (defn- visible-pin?
   [at-path {:keys [id fn-id field target owners input]}]
   (let [[one & more] (filter #(owners (:fn-id %)) (at-path [[] [field]]))]
-    (and one (empty? more) (= [id fn-id target "ref"] (mapv one [:id :fn-id :ref-fn-id :expression-kind]))
+    (and (uuid? target) one (empty? more) (= [id fn-id target "ref"] (mapv one [:id :fn-id :ref-fn-id :expression-kind]))
          (or (nil? input)
              (let [{:keys [field native lineage]} input
                    local (fn [path] (filter #(lineage (:fn-id %)) (at-path [[] [path]])))

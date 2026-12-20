@@ -113,6 +113,13 @@ the membership must precede the binding. This proves that the alias exists
 whenever the projection is visible. The migration keeps each timestamp and
 leaves missing revision numbers unset.
 
+For a scoped literal or reference without a revision, the original
+reader trace must resolve to the same fields for every inheriting function.
+The planner checks that every edge and dependency has one live root
+version, that its stored expression agrees with that version and that
+the edge and its owner existed by the writer's timestamp. A competing
+writer on the same field prevents this conversion.
+
 For an immutable root append without revision stamps, the planner can
 reconstruct an empty list followed by a single batch of operands. The
 first layout uses the binding's timestamp. The populated signature, tail

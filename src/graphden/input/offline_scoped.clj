@@ -557,14 +557,38 @@
                :position-reads (position-reads initializer))))))
 
 
+(defn- unrevisioned-path?
+  "Every edge on this original reader path must already be visible when
+   the sole writer appears. Never compare a timestamp to a revision."
+  [{:keys [bindings-by-id versions versions-by-field root-branch function-versions]} binding uses dependencies]
+  (let [[writer] (versions (:id binding))
+        created (:created-at writer)
+        shape [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
+               :required :terminal :list-append :list-closed]
+        live? (fn [[row & more]]
+                (and (empty? more) (uuid? (:id row)) (= root-branch (:branch-id row))
+                     (not-any? row [:change-id :change-revision :deleted-at :merge-edge-id
+                                    :merge-source-version-id :merge-selected-version-id])
+                     (instance? (class created) (:created-at row))
+                     (not (pos? (compare (:created-at row) created)))))]
+    (and (inst? created) (seq uses)
+         (every? (fn [id]
+                   (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
+                         history (versions id)
+                         event (first history)]
+                     (and edge (value-expression? edge) (live? history)
+                          (live? (function-versions fn-id))
+                          (= (mapv edge shape) (mapv event shape))
+                          (= [id] (mapv :binding-id (versions-by-field [fn-id slot-id]))))))
+                 (conj (into dependencies uses) (:id binding))))))
+
+
 (defn- stable-path?
-  [{:keys [graph bindings-by-id versions versions-by-field root-branch migrated-lists] list-readers :list-uses} binding
+  [{:keys [graph bindings-by-id versions versions-by-field root-branch migrated-lists] list-readers :list-uses :as context} binding
    [uses _ reader fields] dependencies]
   (let [writer-versions (versions (:id binding))
         birth (historical-identity binding writer-versions)]
-    (and birth
-         (every? value-expression? writer-versions)
-         (some #(and (= root-branch (:branch-id %)) (= birth (:change-revision %))) writer-versions)
+    (and (every? value-expression? writer-versions)
          (not-any? (fn [version]
                      (or (bindings/value-binding? version) (bindings/ref-binding? version)
                          (bindings/list-binding? version)))
@@ -572,16 +596,19 @@
                          slot-id fields
                          version (versions-by-field [ancestor slot-id])]
                      version))
-         (every? #(<= (get-in list-readers [% :revision] 0) birth) uses)
-         (every? (fn [id]
-                   (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
-                         history (versions id)
-                         first-revision (when (or (value-expression? edge) (migrated-lists id))
-                                          (historical-identity edge history))]
-                     (and first-revision (<= first-revision birth)
-                          (some #(and (= root-branch (:branch-id %)) (= first-revision (:change-revision %))) history)
-                          (every? #(= id (:binding-id %)) (versions-by-field [fn-id slot-id])))))
-                 (into dependencies (mapcat #(if-let [path (get-in list-readers [% :path])] (pop path) [%])) uses)))))
+         (if-not birth
+           (unrevisioned-path? context binding uses dependencies)
+           (and (some #(and (= root-branch (:branch-id %)) (= birth (:change-revision %))) writer-versions)
+                (every? #(<= (get-in list-readers [% :revision] 0) birth) uses)
+                (every? (fn [id]
+                          (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
+                                history (versions id)
+                                first-revision (when (or (value-expression? edge) (migrated-lists id))
+                                                 (historical-identity edge history))]
+                            (and first-revision (<= first-revision birth)
+                                 (some #(and (= root-branch (:branch-id %)) (= first-revision (:change-revision %))) history)
+                                 (every? #(= id (:binding-id %)) (versions-by-field [fn-id slot-id])))))
+                        (into dependencies (mapcat #(if-let [path (get-in list-readers [% :path])] (pop path) [%])) uses)))))))
 
 
 (def ^:private version-stamp-keys
@@ -729,7 +756,7 @@
                                                                                (not implicit?) (assoc :implicit (constantly nil))) id))]
                                         (with-edges id (routes/origin-cell-index graph id (into {} args))))))
             context {:graph graph :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
-                     :versions versions
+                     :versions versions :function-versions (group-by :fn-id (:fn-version source))
                      :versions-by-field (group-by (juxt :fn-id :slot-id) (:binding-version source))
                      :root-branch (:id root) :migrated-lists migrated-lists :list-uses list-readers}]
         (complete-public-claims

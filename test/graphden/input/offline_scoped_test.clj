@@ -33,3 +33,32 @@
                      (update-in plan [:additions :input-binding] conj
                                 (assoc (last rows) :id (random-uuid) :scope-path [edge]))]]
       (is (= changed (scoped/relay-shared-reads changed))))))
+
+
+(deftest historical-reader-path-needs-each-edge-at-the-writer-cutoff
+  (let [[root owner destination writer edge slot] (repeatedly 6 random-uuid)
+        before #inst "2026-01-01T00:00:00"
+        cutoff #inst "2026-01-01T00:00:01"
+        after #inst "2026-01-01T00:00:02"
+        literal {:id writer :fn-id owner :slot-id destination :value-present true :value false}
+        reference {:id edge :fn-id owner :slot-id slot :ref-fn-id (random-uuid)}
+        stamp (fn [row created] (assoc row :id (random-uuid) :branch-id root :created-at created :binding-id (:id row)))
+        history [(stamp literal cutoff) (stamp reference before)]
+        ctx {:root-branch root :bindings-by-id {writer literal edge reference}
+             :function-versions {owner [{:id (random-uuid) :branch-id root :created-at before}]}
+             :versions (group-by :binding-id history)
+             :versions-by-field (group-by (juxt :fn-id :slot-id) history)}
+        check #(#'scoped/unrevisioned-path? % literal [edge] #{})]
+    (is (check ctx))
+    (is (check (assoc-in ctx [:versions edge 0 :created-at] cutoff)))
+    (doseq [changed [(assoc-in ctx [:versions edge 0 :created-at] after)
+                     (assoc-in ctx [:function-versions owner 0 :created-at] after)
+                     (assoc-in ctx [:versions edge 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:versions writer 0 :value] nil)
+                     (assoc-in ctx [:versions writer 0 :change-revision] 4)
+                     (assoc-in ctx [:versions edge 0 :deleted-at] cutoff)
+                     (update-in ctx [:versions writer] conj (stamp literal after))
+                     (update-in ctx [:versions-by-field [owner slot]] conj (stamp reference before))
+                     (update ctx :bindings-by-id dissoc edge)]]
+      (is (not (check changed))))
+    (is (not (#'scoped/unrevisioned-path? ctx literal [edge] #{(random-uuid)})))))

@@ -8,6 +8,11 @@
     [clojure.tools.logging.impl :as log-impl]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.browser-source :as source]
+    [graphden.executor.registry.core :as registry]
+    [graphden.input.compile :as input-compile]
+    [graphden.input.read-view :as input-view]
+    [graphden.input.stored-implementations :as implementations]
+    [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.system.branch-router.recheck-lifecycle :as lifecycle]))
 
@@ -153,3 +158,28 @@
       (let [read! (#'recheck/input-reader ctx [a b])]
         (is (thrown? clojure.lang.ExceptionInfo (read! {:id a})))
         (is (= {:fns [{:id b}]} (read! {:id b})))))))
+
+
+(deftest branch-recovery-publishes-only-checked-remaining-inputs
+  (let [[parent child ns-id] (repeatedly 3 random-uuid)
+        row {:id child :name "local" :namespace-id ns-id :parent-ids [parent] :input-type-fn-id (random-uuid)}
+        ctx {:storage {} :stock-application-source {:fns {parent {:id parent}}}}
+        calls (atom [])
+        status (atom :checked)
+        record! #(#'recheck/record-structured! ctx % (delay {ns-id "test.space"}))]
+    (with-redefs [sp/read-entity (fn [_ _ id] (is (= child id)) row)
+                  input-view/collect (fn [_ id _] {:fns {id row}})
+                  implementations/boot-native-roots (constantly {})
+                  input-compile/analyze-stored
+                  (fn [_ _ _]
+                    {:analysis {:status @status
+                                :scopes {[] {:signature {:args {:value :int :default :text}
+                                                         :return :int :effects #{:time}}}}
+                                :public-input {:root {:fields [{:name :default :type :text}]}}}})
+                  registry/record-rich-types-raw! (fn [& args] (swap! calls conj (vec args)))]
+      (is (nil? (record! parent)))
+      (is (true? (record! child)))
+      (reset! status :rejected)
+      (is (thrown? clojure.lang.ExceptionInfo (record! child)))
+      (is (= [[child :local {:namespace "test.space" :args {:default :text} :return :int :effects #{:time}}]]
+             @calls)))))

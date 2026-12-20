@@ -20,6 +20,7 @@
     [graphden.input.wire-values :as wire-values]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
+    [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
     [graphden.util.abort-shield :as shield]
     [graphden.versioning.storage.core :as vs]
@@ -216,6 +217,8 @@
   [ctx storage owner result]
   (try
     (entities/publish-write! ctx storage :fn owner)
+    (when (or (:stock-source ctx) (:stock-application-source ctx))
+      (recheck/record-imported-fn-types! (assoc ctx :storage storage) (vs/current-branch-id storage) [(:id owner)]))
     result
     (catch Exception _
       (assoc result :publication-warning "The binding committed. Refresh the editor to see it."))))

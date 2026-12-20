@@ -743,13 +743,14 @@
    reads."
   ([storage fn-id]
    (type-check-fn-after-mutation! storage fn-id nil))
-  ([storage fn-id {:keys [reject-secret? namespace-paths input-source]}]
+  ([storage fn-id {:keys [reject-secret? namespace-paths input-source record-structured!]}]
    (with-org-alias-view*
      storage
      (fn []
        (let [result
              (try
                (when-let [fn-def (cond
+                                   (and record-structured! (record-structured! fn-id)) nil
                                    input-source (reconstruct-fn-def* storage fn-id namespace-paths input-source)
                                    namespace-paths (reconstruct-fn-def storage fn-id namespace-paths)
                                    :else (reconstruct-fn-def storage fn-id))]

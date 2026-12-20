@@ -2,6 +2,7 @@
   "Prepare named Run from authorized, versioned input rows and boot-owned native code."
   (:require
     [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.request :as request]
     [graphden.crud.structured-comparison :as comparison]
     [graphden.executor.browser-server-values :as values]
     [graphden.executor.browser-source :as source]
@@ -15,6 +16,7 @@
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
     [graphden.packages.records.ids :as ids]
+    [graphden.storage.protocol.core :as sp]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
@@ -179,6 +181,22 @@
       (cond
         (and closed? (= [:map :any :any] result)) (validator/checked-type result)
         (types/record-type? result) (projected-field (validator/checked-type result))))))
+
+
+(defn public-free-slots
+  "Read the checked public input even when the result cannot cross HTTP.
+   Resolve the root and its bindings in the same authorized snapshot."
+  [ctx root]
+  (source/with-context-snapshot
+    ctx (request/require-storage ctx)
+    (fn [storage authorize!]
+      (let [ctx (assoc ctx :storage storage)]
+        (if (:input-type-fn-id (sp/read-entity storage :fn root))
+          (do
+            (authorize-dependencies! ctx [root])
+            (let [frozen (view/collect storage root authorize!)]
+              (free-slots (get-in (checked-input ctx frozen root) [:analysis :public-input]))))
+          (lookup/free-arg-slot-map ctx root))))))
 
 
 (defn- prepare-run

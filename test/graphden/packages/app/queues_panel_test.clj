@@ -21,10 +21,14 @@
 (defn- panel
   ([] (panel :_partial-queues-panel-handler :get "/partials/queues-panel" nil))
   ([handler method uri message-id]
-   (:body (setup/via-graph *graph* handler
-                           (cond-> {:uri uri :request-method method}
-                             message-id (assoc :query-string (str "message-id=" message-id)
-                                               :query-params {"message-id" (str message-id)}))))))
+   (let [route (case handler
+                 :_partial-queues-panel-handler :partial-queues-panel
+                 :_partial-queues-requeue-handler :partial-queues-requeue
+                 :_partial-queues-delete-handler :partial-queues-delete)]
+     (:body (gh/via-route route handler
+                          (cond-> {:uri uri :request-method method :headers {}}
+                            message-id (assoc :query-string (str "message-id=" message-id)
+                                              :query-params {"message-id" (str message-id)})))))))
 
 
 (deftest queues-panel-test

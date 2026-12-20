@@ -13,6 +13,7 @@
     [graphden.crud.fn-execution.lookup :as fn-exec-lookup]
     [graphden.crud.request :as request]
     [graphden.crud.structured-input :as structured-input]
+    [graphden.crud.structured-run :as structured-run]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
@@ -73,15 +74,8 @@
 
 
 (defbase free-arg-slot-map
-  "`{arg-name → slot-id}` for `fn-id`'s free args, BFS'd across the
-   inheritance chain + transitive captured-args of referenced fn-graphs.
-   Returns `{}` for nil fn-id (defensive — callers usually guard for
-   `:some? fn-id` upstream).
-
-   Single-library boundary over `lookup/free-arg-slot-map`. The BFS
-   itself is a graph-traversal algorithm with shared state (cycle-
-   tracking set) that doesn't decompose cleanly into atomic graph
-   primitives — exactly the §3.3 invariant carve-out.
+  "Map each free argument to its field ID from the checked public input.
+   Older graphs use inherited slots and transitive captures. Nil yields {}.
 
    Lives in `web/crud` so CRUD-write-time guards
    (`:_create-service-free-args-rej`) can reference it without forcing
@@ -89,9 +83,7 @@
    reuses it transitively via the `app → web` package edge."
   [fn-id]
   (cr/record-effect! :db)
-  (if (some? fn-id)
-    (fn-exec-lookup/free-arg-slot-map ctx fn-id)
-    {}))
+  (if fn-id (structured-run/public-free-slots ctx fn-id) {}))
 
 
 (defbase with-graph-load-memo

@@ -10,7 +10,8 @@
   (:require
     [cheshire.core :as cheshire]
     [graphden.executor.interface :as exec]
-    [graphden.executor.test-setup :as setup]))
+    [graphden.executor.test-setup :as setup]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *graph* nil)
@@ -81,3 +82,20 @@
     (when-not fn-id
       (throw (ex-info (str "No fn-id for " nm) {:nm nm})))
     (setup/exec-with-storage ctx storage fn-id args)))
+
+
+(defn via-route
+  "Use the declared route callback for nested request bindings in stock graphs."
+  [route-name handler-name {:keys [request-method uri] :as request}]
+  (if (:stock-source (:ctx *graph*))
+    (let [[path verbs] (exec-name route-name {})
+          handler (get-in verbs [(name request-method) "handler"])]
+      (when-not (and (= path uri) (ifn? handler))
+        (throw (ex-info "Unexpected route contract" {:route route-name :path path :method request-method})))
+      (let [request (installed/ring-request request)]
+        (if (= [:storage-query :request] (:graphden.executor/lambda-params (meta handler)))
+          (let [backend (get-in *graph* [:all-name->id :pg-query])
+                ctx (installed/prepare (:ctx *graph*) backend)]
+            (handler {:request request :storage-query (exec/make-single-arg-callable ctx backend)}))
+          (handler request))))
+    (via handler-name request)))

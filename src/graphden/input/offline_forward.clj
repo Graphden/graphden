@@ -340,18 +340,41 @@
                                  owner input-alias src (keyword (:name field)) birth))))))))
 
 
+(defn- sealed-append-birth
+  "An appended operand keeps its reader when a later seal changes only
+   the tail. Require both stored references to the very same constructor."
+  [root rows emitted target item]
+  (when (and (= 2 (count rows) (count emitted)) (uuid? target) item
+             (every? #(revisions/historical-event root [%]) (conj (vec rows) item)))
+    (let [[start close] (sort-by :created-at rows)
+          stamp [:id :branch-id :created-at :author-id :author-label :change-id :change-revision]
+          id (:binding-id start)]
+      (when (and (not= (:id start) (:id close))
+                 (true? (:list-append start)) (not (:list-closed start)) (true? (:list-closed close))
+                 (= id (:binding-id item) (:binding-id close))
+                 (= (mapv start [:fn-id :slot-id]) (mapv close [:fn-id :slot-id]))
+                 (not (pos? (compare (:created-at start) (:created-at item))))
+                 (neg? (compare (:created-at item) (:created-at close)))
+                 (= (set (map #(mapv % stamp) rows)) (set (map #(mapv % stamp) emitted)))
+                 (every? #(and (= [id (:fn-id start) [] [(:slot-id start)] "ref" target]
+                                  (mapv % [:input-binding-id :fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                               (nil? (:deleted-at %))) emitted))
+        start))))
+
+
 (defn- trail-origin
   "The projection exists only after the alias, every reference and the
    receiver membership exist. Require one root event per step and reject
    competing historical writers, including tombstoned ones."
-  [{:keys [graph root binding-versions member-versions]} birth source {:keys [steps lineages]}]
+  [{:keys [graph root binding-versions member-versions list-versions]} birth source {:keys [steps lineages]}]
   (let [target (peek lineages)
         [member & more] (filter #(= source (:slot-id %)) (mapcat (:fn-slots-by-fn graph) target))
         destination (revisions/historical-event root (member-versions (:id member)))
         events (mapv (fn [owners {:keys [id target-path ref-fn-id item-event]} following]
                        (let [at (first target-path)
                              rows (mapcat #(binding-versions [% at]) owners)
-                             event (revisions/historical-event root rows)]
+                             event (or (revisions/historical-event root rows)
+                                       (sealed-append-birth root rows (get list-versions id) ref-fn-id (:item-event following)))]
                          (cond
                            item-event
                            (when (and (empty? rows) (= id (:item-id item-event))

@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.list-builder :as builder]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as records]
     [graphden.input.offline-lists :as lists]
     [graphden.packages.records.types :as types]))
@@ -137,3 +138,30 @@
     (doseq [changed [(assoc edit :created-at #inst "2025-12-31") (dissoc edit :change-id)
                      (assoc edit :position 4) (assoc edit :branch-id (random-uuid))]]
       (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))
+
+
+(deftest historical-close-preserves-the-open-prefix-and-stamps-only-the-seal
+  (let [{:keys [fragments binding-versions] :as ctx} (fixture)
+        [[edge {:keys [builder-id] :as fragment}]] (seq fragments)
+        start (dissoc (first (binding-versions edge)) :list-closed)
+        close (assoc start :id (random-uuid) :list-closed true :created-at #inst "2026-01-03")
+        migrate (fn [versions]
+                  (#'lists/lower-chain (assoc-in ctx [:binding-versions edge] versions) [edge]))
+        rows (migrate [close start])
+        seal (:id (builder/empty-tail-binding fragment))
+        events (fn [key id] (sort-by :created-at (filter #(= id (key %)) rows)))
+        states (events :fn-id builder-id)
+        constructors (filter #(= :fn-version (:kind %)) states)]
+    (is (= rows (migrate [start close])))
+    (is (= [(:id start) (:id close)] (mapv :id (events :input-binding-id edge))))
+    (is (= [(:created-at close)] (mapv :created-at (events :input-binding-id seal))))
+    (is (= [true true false] (mapv #(boolean (receipt/append-only? (:constraint %))) constructors)))
+    (is (= (:created-at close) (:created-at (last constructors))))
+    (is (= [] (:value (first (events :input-binding-id seal)))))
+    (doseq [changed [(assoc close :branch-id (random-uuid))
+                     (assoc close :id (:id start))
+                     (assoc close :slot-id (random-uuid))
+                     (assoc close :created-at #inst "2026-01-01T00:00:00.500")
+                     (assoc close :deleted-at (:created-at close))
+                     (assoc close :change-revision 1 :change-id (random-uuid))]]
+      (is (thrown? clojure.lang.ExceptionInfo (migrate [start changed]))))))

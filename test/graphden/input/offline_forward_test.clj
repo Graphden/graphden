@@ -85,3 +85,22 @@
     (doseq [changed [[] [emitted emitted] [(assoc emitted :ref-fn-id (random-uuid))]
                      [(assoc emitted :branch-id (random-uuid))] [(assoc emitted :author-label "other")]]]
       (is (nil? (match changed))))))
+
+
+(deftest historical-forward-requires-the-same-constructor-before-and-after-sealing
+  (let [[root owner edge field target] (repeatedly 5 random-uuid)
+        open {:id (random-uuid) :branch-id root :binding-id edge :fn-id owner :slot-id field
+              :list-append true :created-at #inst "2026-01-01"}
+        item {:id (random-uuid) :branch-id root :binding-id edge :created-at #inst "2026-01-02"}
+        close (assoc open :id (random-uuid) :list-closed true :created-at #inst "2026-01-03")
+        rows (mapv #(assoc (select-keys % [:id :branch-id :created-at :fn-id])
+                           :input-binding-id edge :scope-path [] :target-path [field]
+                           :expression-kind "ref" :ref-fn-id target) [open close])
+        proof #(#'forward/sealed-append-birth root [close open] %1 target %2)]
+    (is (= open (proof rows item)))
+    (is (nil? (proof rows (assoc item :created-at "invalid"))))
+    (is (nil? (proof (pop rows) item)))
+    (is (nil? (proof (assoc-in rows [0 :ref-fn-id] (random-uuid)) item)))
+    (is (nil? (proof (assoc-in rows [1 :author-label] "changed") item)))
+    (is (nil? (proof rows (assoc item :branch-id (random-uuid)))))
+    (is (nil? (proof rows (assoc item :created-at (:created-at close)))))))

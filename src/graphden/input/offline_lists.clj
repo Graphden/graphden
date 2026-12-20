@@ -204,6 +204,33 @@
     (records/replay-constructor-versions chain rows edges)))
 
 
+(defn- historical-close
+  "One append-only constructor was sealed after its operands were installed.
+   Replay the original edge at both cutoffs. Only the constructor receipt and
+   the empty continuation are introduced or changed at close."
+  [root chain field names edges items batches]
+  (when (and batches (= 1 (count chain)) (= 2 (count edges)))
+    (let [[start close] (sort-by :created-at edges)
+          open (assoc-in chain [0 :tail] :append-only)
+          closed (assoc-in chain [0 :tail] :closed)]
+      (when (and (= root (:branch-id start) (:branch-id close))
+                 (not= (:id start) (:id close))
+                 (not (:list-closed start)) (true? (:list-closed close))
+                 (not-any? #(or (:change-id %) (:change-revision %)) edges)
+                 (every? #(neg? (compare (:created-at %) (:created-at close))) items))
+        (let [before (records/materialize-chain open field names)
+              after (records/materialize-chain closed field names)
+              prior (into {} (map (juxt (juxt :kind :id) identity)) before)
+              delta (remove #(= % (prior [(:kind %) (:id %)])) after)
+              versions (concat (records/replay-binding-versions open before [start])
+                               (records/replay-binding-versions closed after [close])
+                               (records/replay-item-versions open before items))]
+          (concat after
+                  (constructor-history open field names before [start] batches)
+                  (records/replay-constructor-versions closed delta [close])
+                  (map #(assoc % :kind :input-binding-version) versions)))))))
+
+
 (defn- lower-chain
   [{:keys [fields names fragments binding-versions item-versions root-branch]} ids]
   (let [chain (mapv fragments ids)
@@ -217,12 +244,13 @@
           _ (when-not batches (chain-history root-branch chain binding-versions item-versions))
           rows (records/materialize-chain chain field names)
           old-edges (mapcat binding-versions ids)
-          old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))
-          edges (records/replay-binding-versions chain rows old-edges)
-          items (records/replay-item-versions chain rows old-items)]
-      (concat rows
-              (constructor-history chain field names rows old-edges batches)
-              (map #(assoc % :kind :input-binding-version) (concat edges items))))))
+          old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))]
+      (or (historical-close root-branch chain field names old-edges old-items batches)
+          (let [edges (records/replay-binding-versions chain rows old-edges)
+                items (records/replay-item-versions chain rows old-items)]
+            (concat rows
+                    (constructor-history chain field names rows old-edges batches)
+                    (map #(assoc % :kind :input-binding-version) (concat edges items))))))))
 
 
 (defn- unique-rows

@@ -1358,9 +1358,10 @@
 
 (defn- vec-effects-read-type
   [analysis expressions scopes address expected]
-  ;; The archived popover coerces the registry's effect set or its empty
-  ;; vector fallback before sorting. The native vec accepts both values.
-  (when (and (= [:list :any] expected)
+  ;; Registry consumers sort a realized vector of effects. The gallery
+  ;; retains vec's free element variable until the field validator runs.
+  (when (and (or (= [:list :any] expected)
+                 (and (types/list-type? expected) (types/type-var? (types/list-elem expected))))
              (native-argument? analysis address "core.collections" :vec :coll)
              (lookup-with-empty-list-default? analysis expressions scopes address #{:effects}))
     [:union [:list :any] [:set :any]]))

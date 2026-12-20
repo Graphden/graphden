@@ -14,6 +14,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
@@ -141,6 +142,13 @@
     (executor/execute (assoc ctx ::executor/named-root [root invoke] :allowed-effects #{}) root args)))
 
 
+(defn- hiccup-result?
+  [t]
+  (and (types/union-type? t)
+       (= #{:null :text :int :float :bool [:list :any] :hiccup-raw-string}
+          (set (types/union-members t)))))
+
+
 (defn- projected-field
   "Record results can contain heterogeneous lists. The bounded result codec
    checks every element before projection. Exclude JVM-only raw HTML from
@@ -149,25 +157,28 @@
   (cond
     (types/record-type? t) (update-vals t projected-field)
     (types/list-type? t) [:list (projected-field (types/list-elem t))]
-    (and (types/union-type? t)
-         (= #{:null :text :int :float :bool [:list :any] :hiccup-raw-string}
-            (set (types/union-members t))))
+    (hiccup-result? t)
     (types/make-union (remove #{:hiccup-raw-string} (types/union-members t)))
     :else (values/contract t)))
 
 
 (defn- configured-data-return
-  "Pure graphs keep configured intermediates on the JVM. Check all public
-   arguments separately and validate the projected result before HTTP."
+  "Check public arguments and the projected result separately. A closed
+   Hiccup component has only JVM intermediates. Keep its effects on the
+   execution plan so the normal confirmation and runtime guards apply."
   [analysis]
-  (when (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
-    (let [result (get-in analysis [:scopes [] :signature :return])]
-      (cond
-        (and (= {} (get-in analysis [:public-input :root :type])) (= [:map :any :any] result))
-        (validator/checked-type result)
+  (let [root (get-in analysis [:scopes []])
+        result (get-in root [:signature :return])
+        closed? (= {} (get-in analysis [:public-input :root :type]))]
+    (cond
+      (and closed? (empty? (:closures analysis)) (hiccup-result? result)
+           (= (ids/fn-id "web.html" :hiccup) (get-in root [:signature-source :base-fn-id])))
+      (projected-field (validator/checked-type result))
 
-        (types/record-type? result)
-        (projected-field (validator/checked-type result))))))
+      (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
+      (cond
+        (and closed? (= [:map :any :any] result)) (validator/checked-type result)
+        (types/record-type? result) (projected-field (validator/checked-type result))))))
 
 
 (defn- prepare-run

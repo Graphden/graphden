@@ -65,6 +65,29 @@
       (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe result))))))
 
 
+(deftest closed-hiccup-run-preserves-effects-and-rejects-opaque-output
+  (let [root (random-uuid)
+        signature {:execution #{:jvm-server} :effects #{:env}
+                   :return [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]}
+        analysis {:public-input {:root {:type {}}}
+                  :scopes {[] {:signature signature
+                               :signature-source {:base-fn-id (ids/fn-id "web.html" :hiccup)}
+                               :configured-contract {:type {:content :any}}}}}
+        prepare (fn [a value]
+                  (#'run/prepare-run {} {} root {:analysis a :invoke (constantly value)}))
+        result [:div {} "env-dependent"]
+        prepared (prepare analysis result)]
+    (is (= #{:env} (:declared-effects prepared)))
+    (is (= result ((:invoke prepared) {} {})))
+    (is (thrown? clojure.lang.ExceptionInfo ((:invoke (prepare analysis [:div {} (Object.)])) {} {})))
+    (doseq [unsafe [(assoc-in analysis [:public-input :root :type] {:input :text})
+                    (assoc analysis :closures {:callback {}})
+                    (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
+                    (assoc-in analysis [:scopes [] :signature :execution] #{:browser})
+                    (assoc-in analysis [:scopes [] :signature :return] [:list :any])]]
+      (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe result))))))
+
+
 (defn- migrate-floor!
   [storage floor]
   (binding [access/*offline?* true]

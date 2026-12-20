@@ -165,3 +165,59 @@
                      (assoc close :deleted-at (:created-at close))
                      (assoc close :change-revision 1 :change-id (random-uuid))]]
       (is (thrown? clojure.lang.ExceptionInfo (migrate [start changed]))))))
+
+
+(deftest identity-only-lists-never-invent-version-history
+  (let [{:keys [fragments] :as ctx} (fixture)
+        [[edge {:keys [owner-id items]}]] (seq fragments)
+        base (assoc ctx :identity-owners #{owner-id} :binding-versions {} :item-versions {})
+        replay #(#'lists/lower-chain % [edge])
+        rows (replay base)]
+    (is (uuid? owner-id))
+    (is (every? (set (map :id rows)) (cons edge (map :id items))))
+    (is (not-any? #(or (:created-at %) (:branch-id %) (:change-revision %)) rows))
+    (doseq [changed [(dissoc base :identity-owners)
+                     (assoc-in base [:fragments edge :items 0]
+                               {:id (:id (first items)) :kind :ref :fn-id (random-uuid)})
+                     (assoc base :identity-owners #{(random-uuid)})
+                     (assoc base :binding-versions (:binding-versions ctx))
+                     (assoc base :item-versions (:item-versions ctx))]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))
+
+
+(deftest single-change-before-revisions-keeps-its-physical-batches
+  (let [{:keys [fragments] :as ctx} (fixture)
+        [[edge {:keys [items builder-id]}]] (seq fragments)
+        change (random-uuid)
+        stamp #(update-vals % (fn [vs] (mapv (fn [v] (assoc v :change-id change)) vs)))
+        source (-> ctx (update :binding-versions stamp) (update :item-versions stamp))
+        replay #(#'lists/lower-chain % [edge])
+        states (filter #(and (= builder-id (:fn-id %)) (= :fn-version (:kind %))) (replay source))
+        item (:id (first items))]
+    (is (= 2 (count (set (map :created-at states)))))
+    (is (= #{change} (set (map :change-id states))))
+    (is (every? (comp nil? :change-revision) states))
+    (doseq [changed [{:change-id nil} {:change-id (random-uuid)}
+                     {:author-id "another"} {:change-revision 1}]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay (update-in source [:item-versions item 0] merge changed)))))))
+
+
+(deftest historical-prefixes-can-cross-the-start-of-revision-tracking
+  (let [{:keys [fragments] :as ctx} (fixture)
+        [[edge {:keys [items builder-id]}]] (seq fragments)
+        [a b] (map :id items)
+        early {:change-id (random-uuid) :author-label "first"}
+        late {:change-id (random-uuid) :change-revision 9 :author-label "second"
+              :created-at #inst "2026-01-02"}
+        replay (fn [x y]
+                 (#'lists/lower-chain (-> ctx
+                                          (update-in [:item-versions a 0] merge x)
+                                          (update-in [:item-versions b 0] merge y)) [edge]))
+        states (filter #(and (= builder-id (:fn-id %)) (= :fn-version (:kind %))) (replay early late))]
+    (is (= [nil (:change-id early) (:change-id late)] (mapv :change-id (sort-by :created-at states))))
+    (is (= [nil nil 9] (mapv :change-revision (sort-by :created-at states))))
+    (doseq [[x y] [[early (dissoc late :change-id :change-revision)]
+                   [early (assoc late :change-id (:change-id early))]
+                   [(assoc early :change-revision 10) late]
+                   [(assoc early :change-revision 9) late]]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay x y))))))

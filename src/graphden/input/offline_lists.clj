@@ -148,6 +148,24 @@
       (reject! :list-constructor-history-required (:binding-id (peek chain))))))
 
 
+(defn- ordered-imports?
+  "Old imports gained change IDs before revision numbers. Each new
+   prefix must retain its actual batch, author and position in that order."
+  [events]
+  (let [changes (partition-by :change-id events)
+        ids (map (comp :change-id first) changes)
+        groups (remove (comp nil? :change-id first) changes)
+        revisions (map (comp :change-revision first) groups)
+        stamp (juxt :change-id :change-revision :author-id :author-label)]
+    (and (nil? (:change-revision (first events)))
+         (not-any? nil? (rest ids))
+         (= (count ids) (count (set ids)))
+         (= revisions (sort revisions))
+         (apply distinct? (cons nil (keep identity revisions)))
+         (every? #(apply = (map stamp %)) groups)
+         (every? #(apply = (map stamp %)) (partition-by :created-at events)))))
+
+
 (defn- unstamped-batches
   "Older installations inserted the append before its operands. Prove
    increasing prefixes on a single branch. Separate content edits keep
@@ -174,10 +192,7 @@
             events (cons start births)]
         ;; Content edits keep their own stamps. Only births introduce
         ;; constructor fields, and each batch has its own author.
-        (when (and (not-any? #(or (:change-id %) (:change-revision %)) events)
-                   (= times (sort times))
-                   (every? #(apply = (map (juxt :author-id :author-label) %))
-                           (partition-by :created-at events)))
+        (when (and (= times (sort times)) (ordered-imports? events))
           (cond
             (every? #{(:created-at start)} times) []
             (neg? (compare (:created-at start) (first times))) (partition-by :created-at births)))))))
@@ -232,7 +247,7 @@
 
 
 (defn- lower-chain
-  [{:keys [fields names fragments binding-versions item-versions root-branch]} ids]
+  [{:keys [fields names fragments binding-versions item-versions root-branch identity-owners]} ids]
   (let [chain (mapv fragments ids)
         field (fields (:target-id (first chain)))]
     (when-not (and field (every? some? chain))
@@ -240,11 +255,18 @@
     ;; A branch-local append has no earlier root version. Its constructor
     ;; and operands must remain on that branch, including an atomic birth.
     (let [branch (:branch-id (first (binding-versions (first ids))))
-          batches (unstamped-batches branch chain binding-versions item-versions)
-          _ (when-not batches (chain-history root-branch chain binding-versions item-versions))
-          rows (records/materialize-chain chain field names)
           old-edges (mapcat binding-versions ids)
-          old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))]
+          old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))
+          ;; An identity-only graph contributes no versions. Keep that
+          ;; visibility for the constructor. References and reads need
+          ;; independent evidence of their domain at the original call.
+          identity-only? (and (= 1 (count chain)) (contains? identity-owners (:owner-id (first chain)))
+                              (every? #(= :value (:kind %)) (:items (first chain)))
+                              (empty? old-edges) (empty? old-items))
+          batches (unstamped-batches branch chain binding-versions item-versions)
+          _ (when-not (or identity-only? batches)
+              (chain-history root-branch chain binding-versions item-versions))
+          rows (records/materialize-chain chain field names)]
       (or (historical-close root-branch chain field names old-edges old-items batches)
           (let [edges (records/replay-binding-versions chain rows old-edges)
                 items (records/replay-item-versions chain rows old-items)]
@@ -287,7 +309,7 @@
                                {:fragment (retain-reference-types authored-context local binding raw)
                                 :chains (keep (comp not-empty vec :list-binding-ids) resolved)})))
         sources (into {} (map (juxt :id read-one)) appends)
-        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch])
+        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch :identity-owners])
                        {:fragments (update-vals sources :fragment)})
         chains (into (sorted-set) (mapcat :chains) (vals sources))
         results (mapv (fn [ids] (attempt (peek ids) #(hash-map :ids ids :rows (vec (lower-chain context ids))))) chains)
@@ -329,7 +351,10 @@
                                      (cond-> definition
                                        (and (nil? fn-id) (string? ns-label) (simple-keyword? name))
                                        (assoc :fn-id (ids/fn-id ns-label name))))))
-          authored-context {:definitions (into {} (map (juxt :fn-id identity)) (:declarations contracts))
+          versioned (into #{} (map :fn-id) (concat (:fn-version source) (:fn-slot-version source)
+                                                   (:binding-version source)))
+          authored-context {:identity-owners (into #{} (remove versioned) (keys (:fn-map graph)))
+                            :definitions (into {} (map (juxt :fn-id identity)) (:declarations contracts))
                             :prepared prepared :graph graph :namespaces (ns-path/path-map (:ns source))
                             :item-versions item-versions :binding-versions binding-versions
                             :owner-versions (group-by :fn-id (:fn-version source)) :root-branch root-branch}

@@ -2,7 +2,7 @@
   "Typed value representations in the execute-result body — the
    `:_value-repr-registry` dispatch (`app/reprs`), the component-
    preview clause, and the safety properties: repr purity enforcement
-   and hiccup sanitization. Runs `:_er-succeeded-body` over the real
+   and hiccup sanitization. Runs `:_er-body` over the real
    synced graph (golden clone)."
   (:require
     [clojure.edn :as edn]
@@ -41,26 +41,12 @@
         (tree-seq coll? seq form)))
 
 
-(def ^:private shipped-repr-registry
-  "The shipped `:_value-repr-registry` value — MUST mirror
-   `resources/packages/app/reprs/fns.edn`. Tests that overwrite the
-   registry restore THIS, so a stale copy silently strips shipped
-   rows for whatever deftest runs next."
-  [["core.refinements/color" "_repr-color-value"]
-   [["list" "numeric"] "_repr-numeric-list"]
-   [["list" ["map" "keyword" "any"]] "_repr-record-list"]
-   ["script-tag" "_repr-asset-tag"]
-   ["style-tag" "_repr-asset-tag"]
-   ["js-source" "_repr-source-text"]
-   ["css-source" "_repr-source-text"]])
-
-
 (defn- succeeded-body
   ([result] (succeeded-body result nil))
   ([result fn-id]
-   (exec/execute-by-name harness/*context* "_er-succeeded-body"
-                         {:exec (cond-> {:status "succeeded" :result result}
-                                  fn-id (assoc :fn-id (str fn-id)))})))
+   (harness/execute-stock "_er-body"
+                          {:exec (cond-> {:status "succeeded" :result result}
+                                   fn-id (assoc :fn-id (str fn-id)))})))
 
 
 (deftest numeric-list-sparkline-test
@@ -94,8 +80,8 @@
                    :return-type :int
                    :args {:value 42}}])
   (testing "the declared return type is recorded and readable"
-    (let [rt (exec/execute-by-name harness/*context* "fn-return-type"
-                                   {:fn-id (str (harness/fn-id "vr-comp"))})]
+    (let [rt (harness/execute-stock "fn-return-type"
+                                    {:fn-id (str (harness/fn-id "vr-comp"))})]
       (is (some? rt) (str "fn-return-type for vr-comp: " (pr-str rt)))))
   (testing "a declared :hiccup-node return renders the sandboxed component preview"
     (let [f (succeeded-body ["div" {"class" "c"} "hello-comp"]
@@ -119,76 +105,72 @@
       (is (in-tree? f "execute-result-scalar")))))
 
 
+(defn- with-repr-target
+  "Override only the selected registry row. Keep renderer execution, effect
+   checks and sanitization real without rewriting a shipped function."
+  [target run]
+  (let [read-pairs vform/registry-pairs]
+    (with-redefs [vform/registry-pairs
+                  (fn
+                    ([ctx] (read-pairs ctx))
+                    ([ctx registry-name]
+                     (if (= vrepr/registry-fn-name registry-name)
+                       [[:any target]]
+                       (read-pairs ctx registry-name))))]
+      (run))))
+
+
 (deftest repr-safety-test
-  (try
-    (testing "an effectful repr target is refused (runtime effect gate)"
-      ;; The `:env` read is FORCED (it is coalesce's `:value`), so the
-      ;; repr genuinely performs an effect at render time — the
-      ;; `:allowed-effects #{}` gate must throw. The represented value
-      ;; arrives via `:default {:as :value}`.
+  (let [installed? (:stock-source harness/*context*)
+        effectful (if installed? "current-time-ms" "_vr-effectful-repr")
+        identity-target (if installed? "const" "_vr-identity-repr")]
+    (if installed?
+      (is (= :effectful-presentation
+             (try (vform/execute-presentation harness/*context* effectful {})
+                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
       (harness/sync! [{:name :_vr-effectful-repr
                        :parent :coalesce
                        :args {:value {:parent :env
                                       :args {:name {:value "GRAPHDEN_VR_TEST_UNSET"}}}
                               :default {:as :value}}}
-                      {:name :_value-repr-registry
-                       :namespace "app.reprs"
-                       :parent :const
-                       :args {:value [["any" "_vr-effectful-repr"]]}}])
-      (let [f (succeeded-body [1 2 3])]
+                      {:name :_vr-identity-repr
+                       :parent :coalesce
+                       :args {:default {:value "n/a"}}}]))
+    (testing "an effectful repr target is refused (runtime effect gate)"
+      (let [f (with-repr-target effectful #(succeeded-body [1 2 3]))]
         (is (not (tree-string-containing f "execute-result-repr")))
         (is (in-tree? f "execute-result-list") "falls back to the shape pane")))
-
-    (testing "repr output passes the hiccup sanitizer before inlining"
-      (harness/sync! [{:name :_vr-identity-repr
-                       :parent :coalesce
-                       :args {:default {:value "n/a"}}}
-                      {:name :_value-repr-registry
-                       :namespace "app.reprs"
-                       :parent :const
-                       :args {:value [["any" "_vr-identity-repr"]]}}])
-      (testing "hostile attrs are stripped, content survives"
-        (let [f (succeeded-body ["div" {"hx-get" "/api/secret"
-                                        "onclick" "alert(1)"
-                                        "class" "ok"}
-                                 "evil-content"])]
-          (is (tree-string-containing f "execute-result-repr") "repr pane fired")
-          (is (in-tree? f "evil-content"))
-          (is (not (in-tree? f "hx-get")))
-          (is (not (in-tree? f "onclick")))))
-      (testing "a script-rooted repr sanitizes to nothing and falls through"
-        (let [f (succeeded-body ["script" {} "alert(1)"])]
-          (is (not (tree-string-containing f "execute-result-repr")))
-          (is (in-tree? f "execute-result-list")))))
-
-    (finally
-      ;; Restore the FULL shipped registry so sibling deftests in this
-      ;; NS (whatever order kaocha runs them in) see the real dispatch —
-      ;; a partial restore is an order-dependent flake (caught by a
-      ;; landing gate whose seed ran repr-safety first).
-      (harness/sync! [{:name :_value-repr-registry
-                       :namespace "app.reprs"
-                       :parent :const
-                       :args {:value shipped-repr-registry}}]))))
+    (testing "hostile attrs are stripped, content survives"
+      (let [f (with-repr-target identity-target
+                #(succeeded-body ["div" {"hx-get" "/api/secret" "onclick" "alert(1)" "class" "ok"}
+                                  "evil-content"]))]
+        (is (tree-string-containing f "execute-result-repr") "repr pane fired")
+        (is (in-tree? f "evil-content"))
+        (is (not (in-tree? f "hx-get")))
+        (is (not (in-tree? f "onclick")))))
+    (testing "a script-rooted repr sanitizes to nothing and falls through"
+      (let [f (with-repr-target identity-target #(succeeded-body ["script" {} "alert(1)"]))]
+        (is (not (tree-string-containing f "execute-result-repr")))
+        (is (in-tree? f "execute-result-list"))))))
 
 
 (deftest render-value-repr-direct-test
   (testing "the base-fn itself: numeric list -> sanitized sparkline hiccup"
-    (let [h (exec/execute-by-name harness/*context* "render-value-repr"
-                                  {:value [1 2 3] :fn-id nil})]
+    (let [h (harness/execute-stock "render-value-repr"
+                                   {:value [1 2 3] :fn-id nil})]
       (is (vector? h))
       (is (in-tree? h "polyline"))))
 
   (testing "nil / unrepresentable values -> nil"
-    (is (nil? (exec/execute-by-name harness/*context* "render-value-repr"
-                                    {:value nil :fn-id nil})))
-    (is (nil? (exec/execute-by-name harness/*context* "render-value-repr"
-                                    {:value "plain" :fn-id nil})))))
+    (is (nil? (harness/execute-stock "render-value-repr"
+                                     {:value nil :fn-id nil})))
+    (is (nil? (harness/execute-stock "render-value-repr"
+                                     {:value "plain" :fn-id nil})))))
 
 
 (deftest tabulate-records-projection-test
-  (let [run #(exec/execute-by-name harness/*context* "tabulate-records"
-                                   {:records %1 :columns %2})
+  (let [run #(harness/execute-stock "tabulate-records"
+                                    {:records %1 :columns %2})
         id #uuid "123e4567-e89b-12d3-a456-426614174000"]
     (is (= [["a" "1" "true" "word" (str id) "" "{\"deep\":true}" "[1,2]" ""]
             ["b" "2.5" "false" "other" "" "" "" "" ""]]
@@ -205,14 +187,6 @@
 
 
 (deftest record-list-table-repr-test
-  ;; Self-contained: sync the shipped registry value explicitly — the
-  ;; golden template DB is cached per PACKAGE-NAME set (not content)
-  ;; and shared across the gate's unit/perf JVMs, so a clone may carry
-  ;; a pre-table registry row regardless of this checkout's fns.edn.
-  (harness/sync! [{:name :_value-repr-registry
-                   :namespace "app.reprs"
-                   :parent :const
-                   :args {:value shipped-repr-registry}}])
   (testing "a list of keyword-keyed records renders as a table"
     (let [v [{:name "a" :n 1 :extra {:deep true}}
              {:name "b" :n 2 :extra nil}]
@@ -221,8 +195,8 @@
           (str "DIAG dt=" (pr-str (vrepr/runtime-repr-type v))
                " pairs=" (pr-str (vform/registry-pairs
                                    harness/*context* "_value-repr-registry"))
-               " direct=" (pr-str (try (exec/execute-by-name harness/*context* "render-value-repr"
-                                                             {:value v :fn-id nil})
+               " direct=" (pr-str (try (harness/execute-stock "render-value-repr"
+                                                              {:value v :fn-id nil})
                                        (catch Exception e (ex-message e))))))
       (is (in-tree? f "th") "header cells present")
       (is (in-tree? f "name") "column from record keys")
@@ -247,8 +221,6 @@
 
 
 (deftest asset-tag-repr-test
-  ;; Self-contained registry sync — same golden-template-cache rationale
-  ;; as record-list-table-repr-test above.
   ;; The golden bootstrap seeds rich-types WITHOUT the fn-def sweep,
   ;; so the shipped `:wrap-script` return declaration is not recorded
   ;; in a fresh clone and the harness checker cannot re-derive it for
@@ -259,11 +231,7 @@
   ;; `:wrap-script`'s declared return; editor-created descendants
   ;; inherit the computed form) is covered end-to-end by the tour
   ;; e2e's lesson-15 Run step, whose check requires this repr.
-  (harness/sync! [{:name :_value-repr-registry
-                   :namespace "app.reprs"
-                   :parent :const
-                   :args {:value shipped-repr-registry}}
-                  {:name :vr-script
+  (harness/sync! [{:name :vr-script
                    :parent :wrap-custom-script
                    :return-type :script-tag
                    :args {:body {:value "document.title = 'Graphden';"}}}
@@ -286,7 +254,9 @@
       (is (not (types/subtype? style script)))))
 
   (testing "running a wrap-custom-script child shows the source repr, not a blank iframe"
-    (let [result (exec/execute-by-name harness/*context* "vr-script" {})
+    (let [result (if (:stock-source harness/*context*)
+                   (harness/execute-stock "wrap-custom-script" {:content "document.title = 'Graphden';"})
+                   (exec/execute-by-name harness/*context* "vr-script" {}))
           f (succeeded-body result (harness/fn-id "vr-script"))]
       (is (= "document.title = 'Graphden';" (last result)) "sanity: the composition builds the tag")
       (is (tree-string-containing f "repr-source-wrap"))
@@ -302,7 +272,9 @@
       (is (tree-string-containing f "document.title = 'Graphden';"))))
 
   (testing "a style tag captions as ‹style›"
-    (let [f (succeeded-body (exec/execute-by-name harness/*context* "vr-style" {})
+    (let [f (succeeded-body (if (:stock-source harness/*context*)
+                              (harness/execute-stock "wrap-custom-style" {:content ".x { color: red; }"})
+                              (exec/execute-by-name harness/*context* "vr-style" {}))
                             (harness/fn-id "vr-style"))]
       (is (tree-string-containing f "‹style› tag"))
       (is (tree-string-containing f ".x { color: red; }"))))
@@ -325,13 +297,8 @@
 
 
 (deftest source-text-repr-test
-  (harness/sync! [{:name :_value-repr-registry
-                   :namespace "app.reprs"
-                   :parent :const
-                   :args {:value shipped-repr-registry}}
-                  ;; Same seed-vs-sweep note as asset-tag-repr-test
-                  ;; above — declare the return explicitly.
-                  {:name :vr-js-const
+  ;; As in asset-tag-repr-test, declare the return explicitly.
+  (harness/sync! [{:name :vr-js-const
                    :parent :const
                    :return-type :js-source
                    :args {:value "console.log(1);\nconsole.log(2);"}}])
@@ -345,6 +312,17 @@
     (let [f (succeeded-body "just a string")]
       (is (not (tree-string-containing f "repr-source-wrap")))
       (is (in-tree? f "execute-result-scalar")))))
+
+
+(defn- attach-literal-reprs
+  [elements graph]
+  (harness/execute-stock
+    "_layout-literal-reprs-apply"
+    (if (:stock-source harness/*context*)
+      (let [model {:elements elements :graph (merge {:args [] :fn-slots [] :list-items []} graph)}]
+        {:elements elements :test {:a {:elements elements}}
+         :else {:elements elements :value {:coll {:coll model}}}})
+      {:elements elements :graph graph})))
 
 
 (deftest compact-literal-representations
@@ -374,8 +352,7 @@
                              [(node "#abc") (node "#abc") (node "wrong")
                               (assoc-in (node "#abc") [:data :secretRef] true)])
                 :edges []}
-        rendered (exec/execute-by-name harness/*context* "_layout-literal-reprs-apply"
-                                       {:elements values :graph graph})
+        rendered (attach-literal-reprs values graph)
         [first-node second-node invalid-node secret-node] (drop 100 (:nodes rendered))]
     (is (vector? (:nodes rendered)) "literal preview attachment keeps indexed layout nodes")
     (is (= first-node (get-in rendered [:nodes 100])))
@@ -387,8 +364,7 @@
     (is (nil? (get-in invalid-node [:data :literalRepr])))
     (is (nil? (get-in secret-node [:data :literalRepr])))
     (is (= (:edges values) (:edges rendered)))
-    (let [empty-rendered (exec/execute-by-name harness/*context* "_layout-literal-reprs-apply"
-                                               {:elements {:nodes [] :edges []} :graph graph})]
+    (let [empty-rendered (attach-literal-reprs {:nodes [] :edges []} graph)]
       (is (= [] (:nodes empty-rendered)))
       (is (vector? (:nodes empty-rendered))))))
 
@@ -429,13 +405,19 @@
   (let [source (->> (edn/read-string (slurp "resources/packages/core/refinements/fns.edn"))
                     :fns (filter #(= :color-const (:name %))) first
                     (#(assoc % :namespace "core.refinements")))
-        _ (check/check-fn-def! source)
-        id (harness/fn-id "color-const")
-        stored (type-check/reconstruct-fn-def harness/*storage* id)]
-    (is (= {:value {:type :core.refinements/color}} (:args stored)))
-    (is (provenance/matches? (registry/rich-type-of-id id)
-                             (check/checker-view stored))
-        "the browser backend accepts the exact stored specialization it checked")))
+        id (harness/fn-id "color-const")]
+    (if (:stock-source harness/*context*)
+      (let [run (harness/prepare-stock "color-const")]
+        (is (= {[:value] {:type :core.refinements/color}} (:configure source)))
+        (is (= "#abc" (run {:value "#abc"})))
+        (is (= :execution-error/type-mismatch
+               (try (run {:value "wrong"}) (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+      (let [_ (check/check-fn-def! source)
+            stored (type-check/reconstruct-fn-def harness/*storage* id)]
+        (is (= {:value {:type :core.refinements/color}} (:args stored)))
+        (is (provenance/matches? (registry/rich-type-of-id id)
+                                 (check/checker-view stored))
+            "the browser backend accepts the exact stored specialization it checked")))))
 
 
 (deftest typed-same-name-rename-checker-view
@@ -452,7 +434,7 @@
     (let [builtin (types/resolve-alias :core.refinements/color)
           inline (vform/registry-pairs harness/*context* "_value-inline-repr-registry")
           forms (vform/registry-pairs harness/*context*)]
-      (is (= "_repr-color" (exec/execute-by-name harness/*context* "form-registry-target" {:registry inline :type-expr builtin})))
-      (is (nil? (exec/execute-by-name harness/*context* "form-registry-target" {:registry inline :type-expr :color})))
-      (is (= "_form-color" (exec/execute-by-name harness/*context* "form-registry-target" {:registry forms :type-expr builtin})))
-      (is (not= "_form-color" (exec/execute-by-name harness/*context* "form-registry-target" {:registry forms :type-expr :color}))))))
+      (is (= "_repr-color" (harness/execute-stock "form-registry-target" {:registry inline :type-expr builtin})))
+      (is (nil? (harness/execute-stock "form-registry-target" {:registry inline :type-expr :color})))
+      (is (= "_form-color" (harness/execute-stock "form-registry-target" {:registry forms :type-expr builtin})))
+      (is (not= "_form-color" (harness/execute-stock "form-registry-target" {:registry forms :type-expr :color}))))))

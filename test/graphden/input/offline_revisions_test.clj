@@ -69,3 +69,34 @@
                      (assoc source :branch-merge [{:source-branch-id fork :target-branch-id root}])
                      (update source :branch conj {:id (random-uuid)})]]
       (is (nil? (revisions/live-root changed))))))
+
+
+(deftest immutable-readers-require-the-complete-graph-at-writer-birth
+  (let [[root owner base child edge item port] (repeatedly 7 random-uuid)
+        birth (java.util.Date. 1)
+        cutoff (java.util.Date. 2)
+        later (java.util.Date. 3)
+        fns [{:id owner :parent-ids [base]} {:id base} {:id child}]
+        member {:id (random-uuid) :fn-id child :slot-id port :position 0}
+        binding {:id edge :fn-id base :slot-id port :list-append true}
+        operand {:id item :binding-id edge :position 0 :ref-fn-id child}
+        event (fn [fk row]
+                (assoc row fk (:id row) :id (random-uuid) :branch-id root :created-at birth))
+        source {:fn fns :fn-version (mapv #(event :fn-id %) fns)
+                :fn-slot [member] :fn-slot-version [(event :fn-slot-id member)]
+                :binding [binding] :binding-version [(event :binding-id binding)]
+                :binding-list-item [operand] :binding-list-item-version [(event :item-id operand)]}
+        stable? #((revisions/immutable-readers % root) owner cutoff)]
+    (is (stable? source))
+    (is (stable? (assoc-in source [:binding-list-item-version 0 :created-at] cutoff)))
+    (doseq [changed [(assoc-in source [:binding-list-item-version 0 :created-at] later)
+                     (assoc-in source [:binding-version 0 :branch-id] (random-uuid))
+                     (assoc-in source [:binding-version 0 :fn-id] child)
+                     (assoc-in source [:fn-slot-version 0 :position] 1)
+                     (assoc-in source [:fn-version 2 :deleted-at] cutoff)
+                     (assoc-in source [:fn-version 1 :change-revision] 4)
+                     (update source :fn-version pop)
+                     (update source :fn-slot-version into (:fn-slot-version source))
+                     (update source :binding-version conj (event :binding-id (assoc binding :id (random-uuid))))
+                     (assoc-in source [:fn 2 :org-id] (random-uuid))]]
+      (is (not (stable? changed))))))

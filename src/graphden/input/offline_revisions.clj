@@ -1,5 +1,5 @@
 (ns graphden.input.offline-revisions
-  "Resolve original single-branch graphs for offline reader proofs."
+  "Resolve original graphs for offline reader proofs."
   (:require
     [clojure.edn :as edn]
     [clojure.java.io :as io]
@@ -55,6 +55,88 @@
              (not-any? event [:change-id :change-revision :deleted-at :merge-edge-id
                               :merge-source-version-id :merge-selected-version-id]))
     event))
+
+
+(def ^:private version-fields
+  {:fn [:return-type-fn-id :base-fn-id :element-fn-id :lambda-params :constraint :name]
+   :fn-slot [:fn-id :slot-id :position :input-default]
+   :binding [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
+             :required :terminal :list-append :list-closed]
+   :binding-list-item [:binding-id :position :value :ref-fn-id :literal]})
+
+
+(defn- frame-index
+  [source birth combine]
+  (let [binding-owners (into {} (map (juxt :id :fn-id)) (:binding source))]
+    (reduce-kv
+      (fn [frames kind fields]
+        (let [id-key (if (= :binding-list-item kind) :item-id (keyword (str (name kind) "-id")))
+              current (into {} (map (juxt :id identity)) (kind source))
+              versions (group-by id-key (get source (keyword (str (name kind) "-version"))))
+              owner-of (case kind :fn (constantly nil) :binding-list-item (comp binding-owners :binding-id) :fn-id)]
+          (reduce (fn [result id]
+                    (let [row (current id) vs (versions id)
+                          born (birth row fields vs)
+                          owners (if (= :fn kind) [id] (set (keep owner-of (cons row vs))))]
+                      (reduce #(update %1 %2 combine born) result owners)))
+                  frames (into (set (keys current)) (keys versions)))))
+      {} version-fields)))
+
+
+(defn frame-revisions
+  "Latest required revision per unchanged frame, or an unreachable cutoff."
+  [source root]
+  (frame-index source
+               (fn [row fields vs]
+                 (if (and row (seq vs)
+                          (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                                        (uuid? (:change-id %)) (pos-int? (:change-revision %))
+                                        (= (mapv row fields) (mapv % fields))) vs))
+                   (apply min (map :change-revision vs))
+                   Long/MAX_VALUE))
+               (fnil max 0)))
+
+
+(defn- later-event
+  [a b]
+  (cond
+    (nil? a) b
+    (or (= :unstable a) (= :unstable b) (not= (class a) (class b))) :unstable
+    (pos? (compare a b)) a
+    :else b))
+
+
+(defn immutable-readers
+  "Prove the entire original dependency graph was already fixed at a writer's
+   birth. A changed or moved row invalidates every owner it ever belonged to."
+  [source root]
+  (let [frames (frame-index source
+                            (fn [row fields vs]
+                              (let [event (historical-event root vs)]
+                                (if (and row event (nil? (:org-id row))
+                                         (migration/same-edn? (mapv row fields) (mapv event fields)))
+                                  (:created-at event)
+                                  :unstable)))
+                            later-event)
+        functions (into {} (map (juxt :id identity)) (:fn source))
+        edges (group-by :fn-id (:binding source))
+        items (group-by :binding-id (:binding-list-item source))]
+    (fn [owner cutoff]
+      (loop [pending [owner] seen #{}]
+        (if-let [id (peek pending)]
+          (let [born (frames id)
+                row (functions id)]
+            (cond
+              (seen id) (recur (pop pending) seen)
+              (or (nil? row) (not (inst? born)) (not= (class born) (class cutoff))
+                  (pos? (compare born cutoff))) false
+              :else
+              (let [bindings (edges id)
+                    operands (mapcat #(items (:id %)) bindings)
+                    refs (keep :ref-fn-id (concat bindings operands))]
+                (recur (into (pop pending) (concat (:parent-ids row) refs (keep :resolver-fn-id bindings)))
+                       (conj seen id)))))
+          true)))))
 
 
 (defn live-root

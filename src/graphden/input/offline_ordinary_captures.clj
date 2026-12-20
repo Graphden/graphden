@@ -20,6 +20,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.input :as inputs]))
 
 
@@ -83,6 +84,16 @@
       version)))
 
 
+(defn- fixed-writer-stamp
+  [{:keys [branch writers functions fixed?]} {:keys [id fn-id slot-id]}]
+  (let [event (revisions/historical-event branch (writers id))
+        owner (revisions/historical-event branch (functions fn-id))]
+    (when (and event owner (= id (ids/binding-id fn-id slot-id))
+               (not-any? #(or (:author-id %) (:author-label %)) [event owner])
+               (fixed? fn-id (:created-at event)))
+      event)))
+
+
 (defn index-target
   "Index the resolved functions, input fields and bindings of a migration plan."
   [source plan]
@@ -113,12 +124,16 @@
                (if type-port? exposed? (or initializer-proof? (not exposed?)))
                (= [id fn-id [] [slot-id] (cond value-present "value" ref-fn-id "ref") ref-fn-id value type-override-fn-id]
                   (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value :type-override-fn-id])))
-      (when-let [stamp (archived-writer-stamp stamps-context writer)]
+      (when-let [stamp (if (:fixed? stamps-context)
+                         (fixed-writer-stamp stamps-context writer)
+                         (archived-writer-stamp stamps-context writer))]
         (when-let [physical (trace-readers original fn-id effective)]
           (let [initializer-fields (into #{} (map ::initializer-field) physical)
                 initializer (when (= 1 (count initializer-fields)) (first initializer-fields))]
             (when (and (or type-port? (uuid? initializer) (not exposed?))
-                       (revisions/same-readers? history fn-id writer physical trace-readers))
+                       (if (:fixed? stamps-context)
+                         (= id (:id effective))
+                         (revisions/same-readers? history fn-id writer physical trace-readers)))
               (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
                                            (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical)]
                 (when (every? (fn [[scope path reader]]
@@ -631,14 +646,14 @@
         children (into #{} (mapcat :parent-ids) (:fn source))
         candidates (filter #(and (issues (:id %)) (not (children (:fn-id %))) (writer-shape %)
                                  (or (:value-present %) (uuid? (:ref-fn-id %)))) (:binding source))]
-    (if (and (:graph history) (seq candidates))
+    (if (and (or (:graph history) (:fixed-graph history)) (seq candidates))
       (let [target (index-target source plan)
-            original ((:graph history) (:latest history))
-            branch (get-in source [:branch 0 :id])
-            provenance {:branch branch :writers (group-by :binding-id (:binding-version source))
+            original (or (:fixed-graph history) ((:graph history) (:latest history)))
+            branch (or (:fixed-root history) (get-in source [:branch 0 :id]))
+            provenance {:branch branch :fixed? (:fixed? history) :writers (group-by :binding-id (:binding-version source))
                         :functions (group-by :fn-id (:fn-version source))}
             lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-            uses (scoped/list-uses source (:by-id target) lists branch)
+            uses ((if (:fixed? history) scoped/historical-list-uses scoped/list-uses) source (:by-id target) lists branch)
             previous (set (map address (vals (:by-id target))))
             trace-readers (partial readers reader-shape)
             claims (into [] (keep (partial recovered target history original provenance uses previous trace-readers)) candidates)
@@ -655,6 +670,26 @@
                 candidate
                 (recur remaining)))
             plan)))
+      plan)))
+
+
+(defn replay-immutable
+  "Recover private leaf captures only when all original frames are fixed
+   before the writer appears. No revisioned replay or public port inference."
+  [source plan reserved trusted]
+  (let [[root & others] (remove :base-branch-id (:branch source))
+        branch (:id root)]
+    (if (and (uuid? branch) (empty? others) (empty? (:branch-merge source))
+             (every? #(or (= branch (:id %)) (= branch (:base-branch-id %))) (:branch source))
+             (some #(= :cross-reference-input (:code %)) (:exceptions plan))
+             (some #(revisions/historical-event branch [%]) (:binding-version source)))
+      (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                          :bindings (:binding source) :list-items (:binding-list-item source)})
+            history {::reserved-writers reserved :fixed-root branch
+                     :fixed-graph (assoc graph :namespace-paths (ns-path/path-map (:ns source)))
+                     :fixed? (revisions/immutable-readers source branch)}]
+        (replay-writers source plan history trusted #(nil? (:type-override-fn-id %))
+                        (fn [_ reader] (empty? (:callbacks reader))) compile/compile-stored (constantly nil)))
       plan)))
 
 

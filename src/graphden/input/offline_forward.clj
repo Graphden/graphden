@@ -213,36 +213,11 @@
           (into #{} (mapcat :frames) [alone all missing other]))))))
 
 
-(def ^:private version-fields
-  {:fn [:return-type-fn-id :base-fn-id :element-fn-id :lambda-params :constraint :name]
-   :fn-slot [:fn-id :slot-id :position :input-default]
-   :binding [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
-             :required :terminal :list-append :list-closed]
-   :binding-list-item [:binding-id :position :value :ref-fn-id :literal]})
-
-
 (defn history
   "Latest original birth needed by each frame. A missing, moved, removed or
    altered row prevents replay of that frame at its declaration cutoff."
   [source root]
-  (let [binding-owners (into {} (map (juxt :id :fn-id)) (:binding source))]
-    (reduce-kv
-      (fn [frames kind fields]
-        (let [id-key (if (= :binding-list-item kind) :item-id (keyword (str (name kind) "-id")))
-              current (into {} (map (juxt :id identity)) (kind source))
-              versions (group-by id-key (get source (keyword (str (name kind) "-version"))))
-              owner-of (case kind :fn (constantly nil) :binding-list-item (comp binding-owners :binding-id) :fn-id)]
-          (reduce (fn [result id]
-                    (let [row (current id) vs (versions id)
-                          valid (and row (seq vs)
-                                     (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
-                                                   (uuid? (:change-id %)) (pos-int? (:change-revision %))
-                                                   (= (mapv row fields) (mapv % fields))) vs))
-                          birth (if valid (apply min (map :change-revision vs)) Long/MAX_VALUE)
-                          owners (if (= :fn kind) [id] (set (keep owner-of (cons row vs))))]
-                      (reduce #(update %1 %2 (fnil max 0) birth) result owners)))
-                  frames (into (set (keys current)) (keys versions)))))
-      {} version-fields)))
+  (revisions/frame-revisions source root))
 
 
 (defn- unique-reachable-field?

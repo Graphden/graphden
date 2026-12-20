@@ -389,7 +389,12 @@
                mcp-result (ordinary-captures/replay-mcp-result-member source mcp-request original)]
            (forward/replay-checked-native-reader-families source mcp-result with-schema trusted
                                                           {:lists list-result :domains field-domains})))
-      inherited)))
+      (if packages
+        (with-schema
+          #(ordinary-captures/replay-immutable source inherited
+                                               (conj (into inline-secret/guarded-writers reserved-writers) theme-create/parent-writer)
+                                               (native-links/stored-native-roots packages)))
+        inherited))))
 
 
 (defn- source-plan

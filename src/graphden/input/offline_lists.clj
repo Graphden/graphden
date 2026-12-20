@@ -150,28 +150,29 @@
 
 (defn- unstamped-batches
   "Older installations inserted the append before its operands. Prove
-   increasing prefixes on the root branch. Separate content edits keep
+   increasing prefixes on a single branch. Separate content edits keep
    their own version IDs and must pass replay-item-versions."
-  [root-branch [local & more] binding-versions item-versions]
+  [branch [local & more] binding-versions item-versions]
   (let [edges (binding-versions (:binding-id local))
         items (mapv #(item-versions (:id %)) (:items local))
         created (:created-at (first edges))
         valid? (fn [versions]
                  (and (seq versions)
-                      (every? #(and (= root-branch (:branch-id %)) (uuid? (:id %))
+                      (every? #(and (= branch (:branch-id %)) (uuid? (:id %))
                                     (= (:binding-id local) (:binding-id %))
                                     (instance? (class created) (:created-at %))
                                     (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
                                                  :merge-source-version-id :merge-selected-version-id])) versions)
                       (= (count versions) (count (set (map :created-at versions))))))]
-    (when (and (empty? more) (inst? created) (every? valid? (cons edges items)))
+    (when (and (uuid? branch) (empty? more) (inst? created) (every? valid? (cons edges items)))
       (let [births (mapv earliest items)
             start (earliest edges)
             times (map :created-at births)]
         (when (and (apply = (map (juxt :author-id :author-label) (cons start births)))
-                   (or (empty? times) (and (neg? (compare (:created-at start) (first times)))
-                                           (= times (sort times)))))
-          (partition-by :created-at births))))))
+                   (= times (sort times)))
+          (cond
+            (every? #{(:created-at start)} times) []
+            (neg? (compare (:created-at start) (first times))) (partition-by :created-at births)))))))
 
 
 (defn- constructor-history
@@ -201,7 +202,10 @@
         field (fields (:target-id (first chain)))]
     (when-not (and field (every? some? chain))
       (reject! :list-source-origin-required (peek ids)))
-    (let [batches (unstamped-batches root-branch chain binding-versions item-versions)
+    ;; A branch-local append has no earlier root version. Its constructor
+    ;; and operands must remain on that branch, including an atomic birth.
+    (let [branch (:branch-id (first (binding-versions (first ids))))
+          batches (unstamped-batches branch chain binding-versions item-versions)
           _ (when-not batches (chain-history root-branch chain binding-versions item-versions))
           rows (records/materialize-chain chain field names)
           old-edges (mapcat binding-versions ids)

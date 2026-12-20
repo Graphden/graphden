@@ -96,3 +96,20 @@
     (is (= (:id edited) (:id (last writes))))
     (is (thrown? clojure.lang.ExceptionInfo
           (#'lists/lower-chain (assoc-in input [:item-versions a 0 :position] 1) [edge])))))
+
+
+(deftest branch-local-constructors-never-create-a-root-version
+  (let [{:keys [fragments] :as ctx} (fixture)
+        [edge] (keys fragments)
+        branch (random-uuid)
+        move #(update-vals % (fn [versions] (mapv (fn [v] (assoc v :branch-id branch)) versions)))
+        local (-> ctx (update :binding-versions move) (update :item-versions move))
+        created (get-in local [:binding-versions edge 0 :created-at])
+        together (update local :item-versions update-vals #(assoc-in % [0 :created-at] created))
+        versions #(filter :branch-id (#'lists/lower-chain % [edge]))]
+    (doseq [[source n] [[local 2] [together 1]]]
+      (let [rows (versions source)]
+        (is (= #{branch} (set (map :branch-id rows))))
+        (is (= n (count (filter #(and (= :fn-version (:kind %)) (= (:builder-id (fragments edge)) (:fn-id %))) rows))))
+        (is (every? (set (map :id rows)) (map :id (mapcat val (:item-versions source)))))))
+    (is (thrown? clojure.lang.ExceptionInfo (versions (assoc local :item-versions (:item-versions ctx)))))))

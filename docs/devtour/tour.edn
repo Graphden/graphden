@@ -269,13 +269,16 @@
    :after []
    :steps
    [{:ns graphden.executor.interface :defn execute
-     :say "Graphden puts composition in stored data and small operations in Clojure. For example,
-           `{:name :three :parent :add :args {:nums [1 2]}}` describes a function returning 3;
-           it does not define a Clojure function body. It inherits `:add`'s `:nums` slot and binds
-           that slot to two list items. The stored form has a `fn` row, a `binding` row targeting
-           the inherited slot, and two `binding-list-item` rows. The parent's `fn-slot` links its
-           function to the immutable slot. See the existing arithmetic examples in
-           [core.tests](../../resources/packages/core/tests/fns.edn).
+     :say "A function can inherit addition and supply its numbers as data. In a format 2 module,
+           the input record declares the field and the binding supplies its value.
+           For example, `:input {:nums {:type [:list :numeric] :required true}}` declares
+           the argument of `:core.arithmetic/add`. With `:bind {:nums [:value [1 2]]}`,
+           the resulting function returns 3 without asking the caller for numbers.
+
+           An appendable list uses `:list-builder` instead. Its operands have separate
+           identities, so a later edit can change one of them. When reading an old snapshot,
+           follow the original `binding` and `binding-list-item` rows through the
+           list migration to the constructor and its input paths.
 
            The executor compiles this description into a callable Clojure function. References
            prepare deferred inputs: an `:if` implementation reads only its selected branch, so the
@@ -288,7 +291,7 @@
            arguments](#term/free-argument). The context determines which storage and branch the call
            sees. This public entry validates the argument map and delegates execution to
            `compile-runtime`."
-     :see [[:executor "create-context"] [:packages "add"] [:executor "arg-builder"]]}
+     :see [[:executor "create-context"] [:packages "add"] [:executor "arg-builder"] [:storage "plan"]]}
 
     {:ns graphden.executor.compile-runtime :defn execute
      :say "Runs a previously compiled [graph function](#term/graph-function). It first checks
@@ -503,6 +506,18 @@
            bounded transfer graph that reconstructs every original reference path.
            Unsupported semantic forms block the complete artifact. Restore refuses to erase changes made after the rehearsal."
      :see [[:storage "validate-view!"]]}
+    {:ns graphden.input.offline-lists :defn plan
+     :say "Rebuilds list constructors from the original append and operand records.
+           An empty list can exist before its first item arrives. Each new prefix needs
+           its own historical layout. An operand keeps the identity and timestamp of
+           the edit that introduced it."
+     :see [[:storage "apply!"] [:storage "replay"]]}
+    {:ns graphden.input.offline-scoped :defn replay
+     :say "Finds the input paths that read a value from an enclosing function. A shared
+           expression stays in its original scope so multiple readers use one evaluation.
+           When its initializer needs a caller input, trace that input separately.
+           A later edit to a dependency can invalidate the original path."
+     :see [[:storage "validate-view!"] [:types "remaining-input"]]}
     {:ns graphden.input.migration-renames :defn evidence
      :say "Matches an expression-free rename to its native field, alias membership and original
            binding ID. The planner also checks composed parents that reach one unshadowed native
@@ -856,10 +871,10 @@
            Re-parsing detects changed binding origins or declaration context. Rich declarations
            remain intact; source formatting and comments belong to the separate CST writer."}
     {:ns graphden.input.format :defn require-legacy!
-     :say "Keeps format 2 outside the production loader. Unsupported headers and mixed structured
-           definition keys fail during the entire package closure's preflight, before any impl
-           executes. Absent/version-1 headers still use legacy semantics; same-named argument
-           fields and literal map keys remain ordinary data."}
+     :say "Guards the legacy module reader. A missing header or version 1 selects the old
+           syntax. The guard checks definition keys, so a literal map can still contain
+           a key named `:input`. Follow the pinned package loader for format 2."
+     :see [[:packages "load-structured-directory"]]}
     {:ns graphden.input.descriptor :defn resolve-contract
      :say "Resolves an authored input declaration inside a frozen type snapshot. Stable field IDs
            come from memberships; aliases retain those identities, marker/refinement obligations
@@ -1213,6 +1228,21 @@
      :say "Loads configured packages in [dependency order](#term/topological-order) and combines their
            module definitions into `:base-fn-defs`, `:fn-defs`, and `:namespaces`. Boot uses these
            results to populate the stored graph and implementation registry."}
+    {:ns graphden.packages.loader :defn load-structured-directory
+     :say "Starts from a directory and an independently supplied SHA-256 digest.
+           The directory contains the layout and module files. Follow the digest into
+           the linker to see what the release actually authorizes."
+     :see [[:packages "load-sources"]]}
+    {:ns graphden.packages.structured-layout :defn load-sources
+     :say "Verifies the layout bytes before decoding them, checks the exact set of module
+           paths and links the sources. The resulting graph must match its recorded digest.
+           A changed module or a missing file stops loading before implementation evaluation."
+     :see [[:packages "load-structured-packages"] [:types "parse-module-v2"]]}
+    {:ns graphden.packages.loader :defn load-structured-packages
+     :say "Loads a verified graph with the package declarations. Public definitions enter
+           the registry. Private compositions remain reachable through their graph identities.
+           Use this entry point when the caller already has the layout and module bytes."
+     :see [[:storage "prepare-installation"]]}
     {:ns graphden.packages.loader :defn resolve-dependencies
      :say "Orders packages by their declared dependencies using [depth-first
            search](#term/reachable-graph) ([DFS](#term/reachable-graph)). Transitive dependencies are
@@ -1827,6 +1857,14 @@
            for keyboard users. The structured descriptor is the source of field identity for writes."
      :see [[:editor "format"] [:types "resolve-contract"]]}
 
+    {:file "resources/packages/app/editor/editor-overlay-strips.js" :defn structuredInputDisclosure
+     :say "The card and the Bindings tab choose their input view here. When analysis is
+           unavailable, the editor can show the declared fields or direct bindings in
+           read-only mode. An available descriptor can expose occupied fields even when
+           every required input is already bound. The identity check guards against editing
+           a descriptor left over from an earlier selection."
+     :see [[:editor "appendStructuredInputStrip"] [:crud "read-input"]]}
+
     {:file "resources/packages/app/editor/editor-overlay-strips.js" :defn appendStructuredInputStrip
      :say "The current root card opens the server's remaining input projection in the existing
            type popover. A captured projection is usable only while its root is current. Nested
@@ -1842,6 +1880,13 @@
            with its preview basis, then reloads the graph. A refused proposal keeps the draft
            in the popover."
      :see [[:editor "appendStructuredInputStrip"] [:crud "with-plan"] [:editor "loadGraphData"]]}
+
+    {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn structuredScalarControl
+     :say "The value selector distinguishes text from a keyword with the same spelling.
+           Try `:demo/name` in both modes and compare the payloads. Null supplies a value,
+           while Omit leaves the field out of the request. Restoring a draft restores
+           both the selected mode and the text."
+     :see [[:editor "openStructuredInputPopover"] [:editor "mountStructuredRunInputs"]]}
 
     {:file "resources/packages/app/editor/editor-main.js" :defn loadGraphData
      :say "After an edit, the browser fetches the namespace tree and type information in
@@ -1917,6 +1962,12 @@
            matches the saved run's identity and branch source fingerprint with a fresh authorized
            subtree before restoring any fields."
      :see [[:editor "submitExecution"] [:crud "apply-execute"]]}
+
+    {:file "resources/packages/app/editor/editor-execute-inputs.js" :defn makeStructuredRepeat
+     :say "Fetches a saved execution and a fresh subtree in parallel. Before restoring
+           the inputs, compare the branch, graph hash and field IDs. A newer Repeat request,
+           a change of selection or typing into the form can supersede the pending response."
+     :see [[:editor "mountStructuredRunInputs"] [:editor "submitExecution"]]}
 
     {:file "resources/packages/app/editor/editor-execute.js" :defn submitExecution
      :say "The selected card's Run button delegates to the existing Inspector Run owner; it does

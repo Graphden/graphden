@@ -12,17 +12,19 @@ From stored definitions to callable code and results.
 :CUSTOM_ID: executor/execute
 :FILE: src/graphden/executor/interface.clj
 :LINE: 72
-:MINS: 2.8
+:MINS: 2.9
 :END:
 
-Graphden puts composition in stored data and small operations in Clojure. For example, ~{:name :three :parent :add :args {:nums [1 2]}}~ describes a function returning 3; it does not define a Clojure function body. It inherits ~:add~'s ~:nums~ slot and binds that slot to two list items. The stored form has a ~fn~ row, a ~binding~ row targeting the inherited slot, and two ~binding-list-item~ rows. The parent's ~fn-slot~ links its function to the immutable slot. See the existing arithmetic examples in [[file:../../../resources/packages/core/tests/fns.edn][core.tests]].
+A function can inherit addition and supply its numbers as data. In a format 2 module, the input record declares the field and the binding supplies its value. For example, ~:input {:nums {:type [:list :numeric] :required true}}~ declares the argument of ~:core.arithmetic/add~. With ~:bind {:nums [:value [1 2]]}~, the resulting function returns 3 without asking the caller for numbers.
+
+An appendable list uses ~:list-builder~ instead. Its operands have separate identities, so a later edit can change one of them. When reading an old snapshot, follow the original ~binding~ and ~binding-list-item~ rows through the list migration to the constructor and its input paths.
 
 The executor compiles this description into a callable Clojure function. References prepare deferred inputs: an ~:if~ implementation reads only its selected branch, so the other branch does not run. Defaults and composition belong in ~fns.edn~; add an ~impls.clj~ primitive when an operation needs a host library or runtime facility. This keeps dependencies visible instead of hiding a pipeline inside one implementation.
 
 ~execute~ accepts an [[file:glossary.org::#term/context][execution context]], a [[file:glossary.org::#term/graph-function][graph function]] ID (~fn-id~), and named [[file:glossary.org::#term/free-argument][free arguments]]. The context determines which storage and branch the call sees. This public entry validates the argument map and delegates execution to ~compile-runtime~.
 
 - source :: [[file:../../../src/graphden/executor/interface.clj::(defn execute][src/graphden/executor/interface.clj:72]]
-- see also :: [[file:executor.org::#executor/create-context][create-context]], [[file:packages.org::#packages/add][add]], [[file:executor.org::#executor/arg-builder][arg-builder]]
+- see also :: [[file:executor.org::#executor/create-context][create-context]], [[file:packages.org::#packages/add][add]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:storage.org::#storage/plan][plan]]
 
 * 2. execute
 :PROPERTIES:

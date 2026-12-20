@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~221 min
+[[file:index.org][index]] · ~228 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -389,7 +389,21 @@ The argument type popover reads names and field types from the resolved record s
 - see also :: [[file:editor.org::#editor/format][format]], [[file:types.org::#types/resolve-contract][resolve-contract]]
 - referenced from :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
 
-* 29. appendStructuredInputStrip
+* 29. structuredInputDisclosure
+:PROPERTIES:
+:CUSTOM_ID: editor/structuredInputDisclosure
+:FILE: resources/packages/app/editor/editor-overlay-strips.js
+:LINE: 73
+:MINS: 1.9
+:END:
+
+The card and the Bindings tab choose their input view here. When analysis is unavailable, the editor can show the declared fields or direct bindings in read-only mode. An available descriptor can expose occupied fields even when every required input is already bound. The identity check guards against editing a descriptor left over from an earlier selection.
+
+- source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function structuredInputDisclosure(fnId, input, host) {][resources/packages/app/editor/editor-overlay-strips.js:73]]
+- see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/read-input][read-input]]
+- same file :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
+
+* 30. appendStructuredInputStrip
 :PROPERTIES:
 :CUSTOM_ID: editor/appendStructuredInputStrip
 :FILE: resources/packages/app/editor/editor-overlay-strips.js
@@ -401,9 +415,10 @@ The current root card opens the server's remaining input projection in the exist
 
 - source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function appendStructuredInputStrip(overlay, fnId) {][resources/packages/app/editor/editor-overlay-strips.js:98]]
 - see also :: [[file:editor.org::#editor/recordExpansionFields][recordExpansionFields]], [[file:crud.org::#crud/read-input][read-input]]
-- referenced from :: [[file:crud.org::#crud/read-input][read-input]], [[file:layout.org::#layout/build-graph-elements][build-graph-elements]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
+- same file :: [[file:editor.org::#editor/structuredInputDisclosure][structuredInputDisclosure]]
+- referenced from :: [[file:crud.org::#crud/read-input][read-input]], [[file:layout.org::#layout/build-graph-elements][build-graph-elements]], [[file:editor.org::#editor/structuredInputDisclosure][structuredInputDisclosure]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 
-* 30. openStructuredInputPopover
+* 31. openStructuredInputPopover
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
@@ -415,9 +430,24 @@ Uses the shared inline popover to bind, edit, remove or rename an input confirme
 
 - source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:34]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
-- referenced from :: [[file:editor.org::#editor/loadGraphData][loadGraphData]]
+- same file :: [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
+- referenced from :: [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 
-* 31. loadGraphData
+* 32. structuredScalarControl
+:PROPERTIES:
+:CUSTOM_ID: editor/structuredScalarControl
+:FILE: resources/packages/app/editor/editor-edit-structured-input.js
+:LINE: 254
+:MINS: 3.6
+:END:
+
+The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
+
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:254]]
+- see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
+- same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
+
+* 33. loadGraphData
 :PROPERTIES:
 :CUSTOM_ID: editor/loadGraphData
 :FILE: resources/packages/app/editor/editor-main.js
@@ -432,7 +462,7 @@ After an edit, the browser fetches the namespace tree and type information in pa
 - same file :: [[file:editor.org::#editor/initGraph][initGraph]]
 - referenced from :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 
-* 32. projection
+* 34. projection
 :PROPERTIES:
 :CUSTOM_ID: editor/projection~2
 :FILE: resources/packages/app/editor/editor-canvas-bindings-graph.js
@@ -445,7 +475,7 @@ Projects authorized source labels, finite seal facts and flag-form copy into a p
 - source :: [[file:../../../resources/packages/app/editor/editor-canvas-bindings-graph.js::  function projection(surface, facts) {][resources/packages/app/editor/editor-canvas-bindings-graph.js:14]]
 - see also :: [[file:editor.org::#editor/mountCanvasBody][mountCanvasBody]]
 
-* 33. mountCatalog
+* 35. mountCatalog
 :PROPERTIES:
 :CUSTOM_ID: editor/mountCatalog
 :FILE: resources/packages/app/editor/editor-tour-catalog-graph.js
@@ -459,7 +489,7 @@ Runs the selected root HOF's tutorial catalogue callback over browser-local disp
 - see also :: [[file:editor.org::#editor/openTutorialMenu][openTutorialMenu]], [[file:editor.org::#editor/createRuntime][createRuntime]]
 - referenced from :: [[file:editor.org::#editor/openTutorialMenu][openTutorialMenu]]
 
-* 34. openTutorialMenu
+* 36. openTutorialMenu
 :PROPERTIES:
 :CUSTOM_ID: editor/openTutorialMenu
 :FILE: resources/packages/app/editor/editor-tour-picker.js
@@ -473,7 +503,7 @@ Owns the tutorial catalogue's local reading history, requirement checks, stable 
 - see also :: [[file:editor.org::#editor/mountCatalog][mountCatalog]], [[file:editor.org::#editor/createRuntime][createRuntime]]
 - referenced from :: [[file:editor.org::#editor/mountCatalog][mountCatalog]]
 
-* 35. enterArgValueEditMode
+* 37. enterArgValueEditMode
 :PROPERTIES:
 :CUSTOM_ID: editor/enterArgValueEditMode
 :FILE: resources/packages/app/editor/editor-edit-modes.js
@@ -487,7 +517,7 @@ Asks ~/api/value-form~ for a widget appropriate to the [[file:glossary.org::#ter
 - see also :: [[file:crud.org::#crud/resolve-form][resolve-form]], [[file:editor.org::#editor/writeBindingFields][writeBindingFields]]
 - same file :: [[file:editor.org::#editor/writeBindingFields][writeBindingFields]]
 
-* 36. writeBindingFields
+* 38. writeBindingFields
 :PROPERTIES:
 :CUSTOM_ID: editor/writeBindingFields
 :FILE: resources/packages/app/editor/editor-edit-modes.js
@@ -502,7 +532,7 @@ Follow a user saving a literal input: this writer targets its function and slot,
 - same file :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 - referenced from :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 
-* 37. gdEnterDiffMode
+* 39. gdEnterDiffMode
 :PROPERTIES:
 :CUSTOM_ID: editor/gdEnterDiffMode
 :FILE: resources/packages/app/editor/editor-diff-mode.js
@@ -516,7 +546,7 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 - see also :: [[file:editor.org::#editor/mountDiffItem][mountDiffItem]], [[file:editor.org::#editor/selectDiffLens][selectDiffLens]]
 - referenced from :: [[file:editor.org::#editor/mountDiffItem][mountDiffItem]], [[file:editor.org::#editor/selectDiffLens][selectDiffLens]]
 
-* 38. mountStructuredRunInputs
+* 40. mountStructuredRunInputs
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
@@ -528,8 +558,24 @@ The Run pane builds named record inputs from the authorized residual descriptor 
 
 - source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:359]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
+- same file :: [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
+- referenced from :: [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
 
-* 39. submitExecution
+* 41. makeStructuredRepeat
+:PROPERTIES:
+:CUSTOM_ID: editor/makeStructuredRepeat
+:FILE: resources/packages/app/editor/editor-execute-inputs.js
+:LINE: 431
+:MINS: 2.0
+:END:
+
+Fetches a saved execution and a fresh subtree in parallel. Before restoring the inputs, compare the branch, graph hash and field IDs. A newer Repeat request, a change of selection or typing into the form can supersede the pending response.
+
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:431]]
+- see also :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]]
+- same file :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
+
+* 42. submitExecution
 :PROPERTIES:
 :CUSTOM_ID: editor/submitExecution
 :FILE: resources/packages/app/editor/editor-execute.js
@@ -541,9 +587,9 @@ The selected card's Run button delegates to the existing Inspector Run owner; it
 
 - source :: [[file:../../../resources/packages/app/editor/editor-execute.js::async function submitExecution(fnEntity, args, persist, trace, captureValues,][resources/packages/app/editor/editor-execute.js:291]]
 - see also :: [[file:crud.org::#crud/apply-execute][apply-execute]], [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]]
-- referenced from :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]]
+- referenced from :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]]
 
-* 40. aggregatePathTrace
+* 43. aggregatePathTrace
 :PROPERTIES:
 :CUSTOM_ID: editor/aggregatePathTrace
 :FILE: resources/packages/app/editor/editor-path-view.js
@@ -557,7 +603,7 @@ Groups a trace's invocations by function UUID, keeping call counts, cache hits a
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:executor.org::#executor/record-effect!][record-effect!]]
 - referenced from :: [[file:editor.org::#editor/submitExecution][submitExecution]]
 
-* 41. gdApplyThemePayload
+* 44. gdApplyThemePayload
 :PROPERTIES:
 :CUSTOM_ID: editor/gdApplyThemePayload
 :FILE: resources/packages/app/editor/editor-prefs.js
@@ -571,7 +617,7 @@ Applies a validated theme payload as inline CSS custom properties on the body. T
 - see also :: [[file:editor.org::#editor/evaluate][evaluate]]
 - referenced from :: [[file:editor.org::#editor/evaluate][evaluate]]
 
-* 42. evaluate
+* 45. evaluate
 :PROPERTIES:
 :CUSTOM_ID: editor/evaluate
 :FILE: src/graphden/editor/theme.clj
@@ -585,7 +631,7 @@ Evaluates a selected personal theme graph in the request's existing organisation
 - see also :: [[file:crud.org::#crud/apply-execute][apply-execute]], [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:editor.org::#editor/gdApplyThemePayload][gdApplyThemePayload]]
 - referenced from :: [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:editor.org::#editor/gdApplyThemePayload][gdApplyThemePayload]]
 
-* 43. paint
+* 46. paint
 :PROPERTIES:
 :CUSTOM_ID: editor/paint
 :FILE: resources/packages/app/editor/editor-inspector-graph.js
@@ -598,7 +644,7 @@ The ordinary app.ui-inspector initial/update/view graphs own the header, kind cl
 - source :: [[file:../../../resources/packages/app/editor/editor-inspector-graph.js::  function paint(view) {][resources/packages/app/editor/editor-inspector-graph.js:107]]
 - same file :: [[file:editor.org::#editor/compareView][compareView]]
 
-* 44. compareView
+* 47. compareView
 :PROPERTIES:
 :CUSTOM_ID: editor/compareView
 :FILE: resources/packages/app/editor/editor-inspector-graph.js
@@ -611,7 +657,7 @@ The same Inspector view role projects read-only compare head and entry surfaces 
 - source :: [[file:../../../resources/packages/app/editor/editor-inspector-graph.js::  function compareView(surface, diff) {][resources/packages/app/editor/editor-inspector-graph.js:32]]
 - same file :: [[file:editor.org::#editor/paint][paint]]
 
-* 45. requestHost
+* 48. requestHost
 :PROPERTIES:
 :CUSTOM_ID: editor/requestHost
 :FILE: resources/packages/app/editor/editor-inspector.js
@@ -623,7 +669,7 @@ Each server partial captures a latest-wins read token and exact native host. Tab
 
 - source :: [[file:../../../resources/packages/app/editor/editor-inspector.js::  function requestHost(id, retry) {][resources/packages/app/editor/editor-inspector.js:53]]
 
-* 46. definitions
+* 49. definitions
 :PROPERTIES:
 :CUSTOM_ID: editor/definitions
 :FILE: src/graphden/editor/component_templates.clj
@@ -636,7 +682,7 @@ Copies the fixed shipped theme, menu, picker, Recents, Inspector, Explorer, tuto
 - source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn definitions][src/graphden/editor/component_templates.clj:179]]
 - same file :: [[file:editor.org::#editor/selected-definitions][selected-definitions]]
 
-* 47. selected-definitions
+* 50. selected-definitions
 :PROPERTIES:
 :CUSTOM_ID: editor/selected-definitions
 :FILE: src/graphden/editor/component_templates.clj
@@ -649,7 +695,7 @@ The retained legacy selective-copy compatibility path keeps only the chosen comp
 - source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn selected-definitions][src/graphden/editor/component_templates.clj:280]]
 - same file :: [[file:editor.org::#editor/definitions][definitions]]
 
-* 48. apply!
+* 51. apply!
 :PROPERTIES:
 :CUSTOM_ID: editor/apply!
 :FILE: src/graphden/editor/component_creation.clj
@@ -662,7 +708,7 @@ Rebuilds the manifest, the fixed list of proposed objects and UUIDs, while holdi
 - source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:314]]
 - see also :: [[file:versioning.org::#versioning/call-with-write][call-with-write]]
 
-* 49. collect-closure
+* 52. collect-closure
 :PROPERTIES:
 :CUSTOM_ID: editor/collect-closure
 :FILE: src/graphden/executor/browser_source.clj
@@ -674,7 +720,7 @@ Collects only the selected [[file:glossary.org::#term/reachable-graph][reachable
 
 - source :: [[file:../../../src/graphden/executor/browser_source.clj::(defn collect-closure][src/graphden/executor/browser_source.clj:386]]
 
-* 50. export-resolved
+* 53. export-resolved
 :PROPERTIES:
 :CUSTOM_ID: editor/export-resolved
 :FILE: src/graphden/editor/components.clj
@@ -686,7 +732,7 @@ A protected ordinary resolver finds editor in the current principal/org/branch's
 
 - source :: [[file:../../../src/graphden/editor/components.clj::(defn export-resolved][src/graphden/editor/components.clj:222]]
 
-* 51. ensure-current!
+* 54. ensure-current!
 :PROPERTIES:
 :CUSTOM_ID: editor/ensure-current!
 :FILE: src/graphden/graph/personal_home.clj
@@ -698,7 +744,7 @@ Explicit profile infrastructure setup follows the configured personal namespace 
 
 - source :: [[file:../../../src/graphden/graph/personal_home.clj::(defn ensure-current!][src/graphden/graph/personal_home.clj:11]]
 
-* 52. apply-proposal!
+* 55. apply-proposal!
 :PROPERTIES:
 :CUSTOM_ID: editor/apply-proposal!
 :FILE: src/graphden/editor/config_activation.clj
@@ -710,7 +756,7 @@ Rebuilds the exact scoped preview and source expectations before writes. Small o
 
 - source :: [[file:../../../src/graphden/editor/config_activation.clj::(defn apply-proposal!][src/graphden/editor/config_activation.clj:386]]
 
-* 53. cleanup-preview!
+* 56. cleanup-preview!
 :PROPERTIES:
 :CUSTOM_ID: editor/cleanup-preview!
 :FILE: src/graphden/editor/config_receipts.clj
@@ -723,7 +769,7 @@ Read-only proposal for a new visible deletion decision on intentionally edited t
 - source :: [[file:../../../src/graphden/editor/config_receipts.clj::(defn cleanup-preview!][src/graphden/editor/config_receipts.clj:275]]
 - same file :: [[file:editor.org::#editor/reconcile-undo!][reconcile-undo!]]
 
-* 54. reconcile-undo!
+* 57. reconcile-undo!
 :PROPERTIES:
 :CUSTOM_ID: editor/reconcile-undo!
 :FILE: src/graphden/editor/config_receipts.clj
@@ -736,7 +782,7 @@ After a lost UNDO response, confirms only exact restored source and absence in t
 - source :: [[file:../../../src/graphden/editor/config_receipts.clj::(defn reconcile-undo!][src/graphden/editor/config_receipts.clj:188]]
 - same file :: [[file:editor.org::#editor/cleanup-preview!][cleanup-preview!]]
 
-* 55. gdTourRestoreUIComponentPreferences
+* 58. gdTourRestoreUIComponentPreferences
 :PROPERTIES:
 :CUSTOM_ID: editor/gdTourRestoreUIComponentPreferences
 :FILE: resources/packages/app/editor/editor-tour-ui-components.js
@@ -748,7 +794,7 @@ Restores Appearance preferences before deleting the lesson's exact selected grap
 
 - source :: [[file:../../../resources/packages/app/editor/editor-tour-ui-components.js::async function gdTourRestoreUIComponentPreferences(created, failed) {][resources/packages/app/editor/editor-tour-ui-components.js:261]]
 
-* 56. gdApplyKeymap
+* 59. gdApplyKeymap
 :PROPERTIES:
 :CUSTOM_ID: editor/gdApplyKeymap
 :FILE: resources/packages/app/editor/editor-shortcuts.js
@@ -760,7 +806,7 @@ Applies user key overrides by stable shortcut ID. The registry keeps defaults fo
 
 - source :: [[file:../../../resources/packages/app/editor/editor-shortcuts.js::function gdApplyKeymap(bindings) {][resources/packages/app/editor/editor-shortcuts.js:81]]
 
-* 57. authFetch
+* 60. authFetch
 :PROPERTIES:
 :CUSTOM_ID: editor/authFetch
 :FILE: resources/packages/app/editor/editor-auth.js
@@ -773,7 +819,7 @@ Sends authenticated editor requests and handles 401 by clearing the stored crede
 - source :: [[file:../../../resources/packages/app/editor/editor-auth.js::async function authFetch(url, opts = {}) {][resources/packages/app/editor/editor-auth.js:114]]
 - referenced from :: [[file:editor.org::#editor/initGraph][initGraph]], [[file:editor.org::#editor/gdTourBeginBranchCreation][gdTourBeginBranchCreation]], [[file:editor.org::#editor/gdTourRecordAppCreation][gdTourRecordAppCreation]]
 
-* 58. _tourTick
+* 61. _tourTick
 :PROPERTIES:
 :CUSTOM_ID: editor/_tourTick
 :FILE: resources/packages/app/editor/editor-tour.js
@@ -786,7 +832,7 @@ Evaluates the current interactive lesson step against editor state. Lesson data 
 - source :: [[file:../../../resources/packages/app/editor/editor-tour.js::function _tourTick() {][resources/packages/app/editor/editor-tour.js:323]]
 - referenced from :: [[file:editor.org::#editor/_tourStartPositioning][_tourStartPositioning]]
 
-* 59. gdTourBeginBranchCreation
+* 62. gdTourBeginBranchCreation
 :PROPERTIES:
 :CUSTOM_ID: editor/gdTourBeginBranchCreation
 :FILE: resources/packages/app/editor/editor-tour-receipts.js
@@ -801,7 +847,7 @@ Records a proposed branch UUID, its actual base branch UUID, and the current sig
 - same file :: [[file:editor.org::#editor/gdTourRecordPackageInstall][gdTourRecordPackageInstall]]
 - referenced from :: [[file:editor.org::#editor/gdTourRecordPackageInstall][gdTourRecordPackageInstall]], [[file:editor.org::#editor/gdTourRecordAppCreation][gdTourRecordAppCreation]]
 
-* 60. gdTourRecordPackageInstall
+* 63. gdTourRecordPackageInstall
 :PROPERTIES:
 :CUSTOM_ID: editor/gdTourRecordPackageInstall
 :FILE: resources/packages/app/editor/editor-tour-receipts.js
@@ -815,7 +861,7 @@ Records a successful lesson installation using the returned pin, branch, package
 - see also :: [[file:packages.org::#packages/sync-namespaces!][sync-namespaces!]], [[file:editor.org::#editor/gdTourBeginBranchCreation][gdTourBeginBranchCreation]]
 - same file :: [[file:editor.org::#editor/gdTourBeginBranchCreation][gdTourBeginBranchCreation]]
 
-* 61. gdTourRecordAppCreation
+* 64. gdTourRecordAppCreation
 :PROPERTIES:
 :CUSTOM_ID: editor/gdTourRecordAppCreation
 :FILE: resources/packages/app/editor/editor-tour-app-receipts.js
@@ -828,7 +874,7 @@ An Apps form is an ordinary server mutation, not a tutorial-only endpoint. Befor
 - source :: [[file:../../../resources/packages/app/editor/editor-tour-app-receipts.js::async function gdTourRecordAppCreation(ticket, xhr) {][resources/packages/app/editor/editor-tour-app-receipts.js:38]]
 - see also :: [[file:editor.org::#editor/gdTourBeginBranchCreation][gdTourBeginBranchCreation]], [[file:editor.org::#editor/authFetch][authFetch]]
 
-* 62. _tourStartPositioning
+* 65. _tourStartPositioning
 :PROPERTIES:
 :CUSTOM_ID: editor/_tourStartPositioning
 :FILE: resources/packages/app/editor/editor-tour-spot.js

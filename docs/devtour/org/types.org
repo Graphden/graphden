@@ -35,7 +35,7 @@ Describes locally missing fields and occupancy while retaining original rich typ
 
 - source :: [[file:../../../src/graphden/input/core.clj::(defn remaining-input][src/graphden/input/core.clj:185]]
 - same file :: [[file:types.org::#types/bind-input][bind-input]]
-- referenced from :: [[file:storage.org::#storage/validate-view!][validate-view!]], [[file:types.org::#types/bind-input][bind-input]]
+- referenced from :: [[file:storage.org::#storage/replay][replay]], [[file:storage.org::#storage/validate-view!][validate-view!]], [[file:types.org::#types/bind-input][bind-input]]
 
 * 3. parse-expression
 :PROPERTIES:
@@ -241,6 +241,7 @@ Reads an explicitly versioned source module with caller-resolved declarations an
 
 - source :: [[file:../../../src/graphden/input/module.clj::(defn parse-module-v2][src/graphden/input/module.clj:463]]
 - same file :: [[file:types.org::#types/emit-module-v2][emit-module-v2]]
+- referenced from :: [[file:packages.org::#packages/load-sources][load-sources]]
 
 * 18. emit-module-v2
 :PROPERTIES:
@@ -260,12 +261,13 @@ Exports offline definitions using the same declared descriptors and identity cal
 :CUSTOM_ID: types/require-legacy!
 :FILE: src/graphden/input/format.clj
 :LINE: 639
-:MINS: 1.7
+:MINS: 1.6
 :END:
 
-Keeps format 2 outside the production loader. Unsupported headers and mixed structured definition keys fail during the entire package closure's preflight, before any impl executes. Absent/version-1 headers still use legacy semantics; same-named argument fields and literal map keys remain ordinary data.
+Guards the legacy module reader. A missing header or version 1 selects the old syntax. The guard checks definition keys, so a literal map can still contain a key named ~:input~. Follow the pinned package loader for format 2.
 
 - source :: [[file:../../../src/graphden/input/format.clj::(defn require-legacy!][src/graphden/input/format.clj:639]]
+- see also :: [[file:packages.org::#packages/load-structured-directory][load-structured-directory]]
 
 * 20. resolve-contract
 :PROPERTIES:

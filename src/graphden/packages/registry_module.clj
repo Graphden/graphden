@@ -164,26 +164,56 @@
       (when-not (= (mapv :id data) (mapv :id created)) (reject! :creation-refused)))))
 
 
+(def ^:dynamic ^:private *module-rows* nil)
+
+
+(defn verified-batch?
+  "Only the current parser-produced batch may enter the tenant writer.
+   Authority also checks the originating store, principal and thread."
+  [storage rows]
+  (let [scope (authority/current storage)]
+    (and (seq rows) (identical? rows *module-rows*)
+         (= :registry-bindings (:operation scope)) (identical? rows (:rows scope)))))
+
+
+(defn- create-functions!
+  [storage branch functions decorated?]
+  (if decorated?
+    (doseq [row functions]
+      (inputs/authorized-call storage {:operation :extend :phase :write :child row}
+                              (fn []
+                                (writer/assert-creation-authorized! storage row branch)
+                                (when-not (= (:id row) (:id (sp/create-entity storage :fn row)))
+                                  (reject! :creation-refused)))))
+    (do
+      (doseq [row functions] (writer/assert-creation-authorized! storage row branch))
+      (create! storage :fn functions))))
+
+
 (defn- write!
-  [storage groups]
+  [storage groups decorated?]
   (let [branch (vs/current-branch-id storage)
         functions (mapv row-data (sort-by (comp boolean :input-type-fn-id) (:fn groups)))
         types (into {} (keep (fn [{:keys [id input-type-fn-id]}] (when input-type-fn-id [id input-type-fn-id]))) functions)
-        bindings (mapv row-data (:input-binding groups))]
-    (doseq [[kind records] groups]
+        bindings (mapv #(cond-> (row-data %) decorated? (assoc :org-id (tenancy/current-org))) (:input-binding groups))]
+    (doseq [[kind records] groups :when (not (and decorated? (= kind :input-binding)))]
       (when (seq (sp/read-entities (vs/unwrap storage) kind (mapv :id records))) (reject! :owner-conflict)))
-    (doseq [row functions] (writer/assert-creation-authorized! storage row branch))
     (binding [access/*package-input-types* types]
-      (create! storage :fn functions)
+      (create-functions! storage branch functions decorated?)
       (doseq [kind [:slot :fn-slot]]
         (let [rows (mapv row-data (groups kind))]
           (doseq [row rows] (writer/assert-write-authorized! storage kind row nil))
           (create! storage kind rows))))
     (when (seq bindings)
-      (doseq [{:keys [fn-id id] :as row} bindings]
-        (inputs/binding-call storage :check fn-id id (inputs/binding-proof storage :bind row nil)
-                             #(writer/assert-write-authorized! storage :input-binding row nil)))
-      (access/with-binding-creates branch bindings #(create! storage :input-binding bindings)))))
+      (let [insert-bindings! #(access/with-binding-creates branch bindings (fn [] (create! storage :input-binding bindings)))]
+        (if decorated?
+          (binding [*module-rows* bindings]
+            (inputs/authorized-call storage {:operation :registry-bindings :phase :write :rows bindings} insert-bindings!))
+          (do
+            (doseq [{:keys [fn-id id] :as row} bindings]
+              (inputs/binding-call storage :check fn-id id (inputs/binding-proof storage :bind row nil)
+                                   #(writer/assert-write-authorized! storage :input-binding row nil)))
+            (insert-bindings!)))))))
 
 
 (defn install!
@@ -192,13 +222,16 @@
   [ctx storage source ns-id]
   (when-not (:authenticated? (principal/current))
     (throw (ex-info "Authentication required" {:type :authz/forbidden})))
-  (when-not (and (vs/versioned-storage? storage) (vs/current-branch-id storage)
-                 (not (authority/operations (vs/unwrap storage))) (tenancy/current-platform-tier?)
-                 (not (tenancy/tenancy-addon-active?)))
+  (when-not (and (vs/versioned-storage? storage) (vs/current-branch-id storage))
     (reject! :unsupported-storage))
-  (let [groups (read-module ctx storage source ns-id)
+  (let [ops (authority/operations (vs/unwrap storage))
+        _ (when-not (if ops
+                      (and (:registry-bindings? ops) (tenancy/tenancy-addon-active?) (not (tenancy/current-platform-tier?)))
+                      (and (tenancy/current-platform-tier?) (not (tenancy/tenancy-addon-active?))))
+            (reject! :unsupported-storage))
+        groups (read-module ctx storage source ns-id)
         ids (mapv :id (:fn groups))]
-    (when (empty? (sp/read-entities storage :fn ids)) (write! storage groups))
+    (when (empty? (sp/read-entities storage :fn ids)) (write! storage groups (some? ops)))
     (when-not (matches? ctx storage groups) (reject! :body-mismatch))
     ids))
 

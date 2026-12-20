@@ -74,8 +74,11 @@
                  (seq package-names) (= package-names (:package-names artifact))
                  (uuid? branch-id) (set? owner-ids) (seq owner-ids) (every? uuid? owner-ids))
     (reject! :stock-installation-mismatch))
-  (when (seq (:exceptions plan))
-    (reject! :migration-incomplete)))
+  (when-let [issues (seq (:exceptions plan))]
+    (throw (ex-info "Stock migration has unresolved inputs"
+                    {:type :input/invalid-stock-catalog :code :migration-incomplete
+                     :issue-count (count issues)
+                     :issues (mapv #(select-keys % [:code :id :fn-id]) (take 10 issues))}))))
 
 
 (defn- installation-owners

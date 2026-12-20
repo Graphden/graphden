@@ -75,6 +75,22 @@
          (finally (when (fs/exists? temp) (fs/delete-tree temp))))))))
 
 
+(defn failure-report
+  "Keep staging failures bounded. Never print proposal values or source rows."
+  [{:keys [code issues issue-count] :as data}]
+  (cond-> {:status :failed :staged-repositories 0 :exit-code 2 :code (or code :migration-failed)}
+    (= :incomplete-closure code)
+    (merge (select-keys data [:blocked-owners :blocked-modules :owners :modules]))
+    (and (= :migration-incomplete code) (pos-int? issue-count))
+    (assoc :issue-count issue-count
+           :issues (mapv (fn [{:keys [code id fn-id]}]
+                           (cond-> {}
+                             (keyword? code) (assoc :code code)
+                             (uuid? id) (assoc :id id)
+                             (uuid? fn-id) (assoc :fn-id fn-id)))
+                         (take 10 issues)))))
+
+
 (defn -main
   [& args]
   (let [stdout System/out]
@@ -95,9 +111,5 @@
         (flush)
         (System/exit (:exit-code result)))
       (catch Exception error
-        (binding [*out* *err*] (let [{:keys [code] :as data} (ex-data error)]
-                                 (prn (cond-> {:status :failed :staged-repositories 0 :exit-code 2
-                                               :code (or code :migration-failed)}
-                                        (= :incomplete-closure code)
-                                        (merge (select-keys data [:blocked-owners :blocked-modules :owners :modules]))))))
+        (binding [*out* *err*] (prn (failure-report (ex-data error))))
         (System/exit 2)))))

@@ -105,5 +105,15 @@
               (is (not (fs/exists? (fs/path output "staging")))))))
 
 
+(deftest incomplete-migration-reports-only-bounded-issue-identities
+  (let [id (random-uuid)
+        issue {:id id :fn-id "private" :code :invalid-binding :value "private"}]
+    (is (= {:status :failed :staged-repositories 0 :exit-code 2
+            :code :migration-incomplete :issue-count 12
+            :issues (vec (repeat 10 {:id id :code :invalid-binding}))}
+           (migrate/failure-report {:code :migration-incomplete :issues (repeat 12 issue)
+                                    :issue-count 12 :source "private"})))))
+
+
 (when (= *file* (System/getProperty "babashka.file"))
   (let [{:keys [fail error]} (run-tests 'structured-input-migrate-test)] (System/exit (+ fail error))))

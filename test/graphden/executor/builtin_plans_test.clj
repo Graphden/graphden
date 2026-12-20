@@ -7,6 +7,7 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.browser-plan :as plan]
+    [graphden.executor.browser-preview :as preview]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
@@ -19,6 +20,7 @@
     [graphden.test-infra.browser-canvas-card-cases :as canvas-card]
     [graphden.test-infra.browser-canvas-structure-cases :as canvas-structure]
     [graphden.test-infra.browser-picker-cases :as picker]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]
     [graphden.ui.component-contracts :as shipped]))
@@ -282,13 +284,21 @@
             types/*type-aliases-override* (atom {})
             types/*alias-view* nil
             runtime/*per-org-aliases-override* (atom {})]
-    (let [{:keys [storage ctx]} (setup/bootstrap-crud-graph-from-golden!)]
+    (let [{:keys [storage ctx]} (setup/bootstrap-application! "graphden.executor.builtin-plans-test" {})]
       (try
-        (let [captured (snapshot/read-snapshot storage)
-              policy (tool 'check-source! (tool 'source-definitions) captured storage)
+        (let [stock? (:stock-source ctx)
+              captured (when-not stock? (snapshot/read-snapshot storage))
+              policy (if stock?
+                       (snapshot/capture-context-policy ctx)
+                       (tool 'check-source! (tool 'source-definitions) captured storage))
               row-id (ids/fn-id "app.ui-fn-picker" :picker-row)
               value-id (ids/fn-id "app.ui-fn-picker" :_picker-row-disabled-value)
-              exported (snapshot/export-snapshot captured {} {:view row-id} policy)
+              run-row (if stock?
+                        (partial installed/execute-repeated ctx row-id {:row 31})
+                        (partial exec/execute ctx row-id))
+              exported (if stock?
+                         (preview/export-current ctx {:view row-id})
+                         (snapshot/export-snapshot captured {} {:view row-id} policy))
               cases (filterv #(= :picker-row (:entry %)) picker/cases)
               request {:plan exported
                        :cases (mapv (fn [{:keys [inputs]}]
@@ -302,7 +312,7 @@
           (when (zero? exit)
             (doseq [[{:keys [inputs expected]} actual] (map vector cases (json/parse-string-strict out true))]
               (is (nil? (:error actual)) (:error actual))
-              (is (= expected (exec/execute ctx row-id inputs)
+              (is (= expected (run-row inputs)
                      (some-> (:value actual) plan/decode-value)) (pr-str inputs)))))
         (finally (sp/close storage))))))
 
@@ -310,7 +320,8 @@
 (defn- assert-stored-browser-views
   ([ctx root compiled cases] (assert-stored-browser-views ctx root compiled cases "view"))
   ([ctx root compiled cases entry]
-   (let [request {:plan compiled
+   (let [prepared (installed/prepare ctx root)
+         request {:plan compiled
                   :cases (mapv #(hash-map :entry entry :inputs {"inputs" (plan/encode-value %)}) cases)}
          {:keys [exit out err]} (sh/sh "node" "tools/runtime-test/browser-plan-runner.js"
                                        :in (json/generate-string request))]
@@ -318,7 +329,7 @@
      (when (zero? exit)
        (doseq [[input actual] (map vector cases (json/parse-string-strict out true))]
          (is (nil? (:error actual)) (:error actual))
-         (is (= (exec/execute ctx root {:inputs input})
+         (is (= (exec/execute prepared root {:inputs input})
                 (some-> (:value actual) plan/decode-value)) (:surface input)))))))
 
 
@@ -342,9 +353,9 @@
               artifact (json/parse-string-strict
                          (slurp "resources/packages/app/ui-preview/builtin-plans.json") true)]
           (assert-stored-browser-views ctx root (get-in artifact [:plans :canvas]) cases)
-          (is (nil? (:tree (exec/execute ctx root {:inputs (nth cases 2)}))))
+          (is (nil? (:tree (installed/execute ctx root {:inputs (nth cases 2)}))))
           (is (= "This fn inherits branch-local from `:source-label`. Version rows do not propagate across branches on merge."
-                 (:title (exec/execute ctx root {:inputs (nth cases 3)}))))
+                 (:title (installed/execute ctx root {:inputs (nth cases 3)}))))
           ;; Reuse this same stored fixture; the new passive component does not
           ;; need another database/bootstrap just to compare its three surfaces.
           (let [defaults {:label "" :secondary "" :secondary-kind "none" :secondary-title "" :history []}
@@ -373,6 +384,6 @@
           (assert-stored-browser-views ctx (ids/fn-id "app.ui-canvas-bindings" :bindings-view)
                                        (get-in artifact [:plans :canvasBindings]) canvas-structure/binding-cases)
           (is (= {:tone "body" :bold false}
-                 (exec/execute ctx (ids/fn-id "app.ui-canvas-inheritance" :inheritance-initial)
-                               {:inputs (last canvas-card/policy-cases)}))))
+                 (installed/execute ctx (ids/fn-id "app.ui-canvas-inheritance" :inheritance-initial)
+                                    {:inputs (last canvas-card/policy-cases)}))))
         (finally (sp/close storage))))))

@@ -7,6 +7,7 @@
     [graphden.input.callback-map :as callback]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
+    [graphden.input.provision :as provision]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-layout :as layout]
     [structured-input-inventory :as inventory]
@@ -233,3 +234,45 @@
     (testing "a forward reference to the same caller is still a dependency"
       (is (thrown? clojure.lang.ExceptionInfo (retained (assoc-in catalog [:fn 0 :constraint 1 0 2] (str route)))))
       (is (thrown? clojure.lang.ExceptionInfo (retained (assoc-in catalog [:input-binding 1 :ref-fn-id] route)))))))
+
+
+(deftest test-releases-share-verification-and-publish-together
+  (let [temp (fs/create-temp-dir)
+        path #(str (fs/path temp %))
+        args (mapv path ["source.edn" "requests.edn" "output"])
+        [manifest requests output] args
+        checks (atom [])
+        published (atom [])
+        pins {:sha256 "layout" :image-fingerprint "image" :installation-digest "receipt"}]
+    (try
+      (spit manifest (pr-str {["core" "storage" "web"] (assoc pins :directory "source")}))
+      (with-redefs [provision/verified-release (fn [params] (swap! checks conj params) :verified)]
+        (with-redefs-fn
+          {#'subset/publish-subset!
+           (fn [verified packages dir]
+             (is (= :verified verified))
+             (swap! published conj packages)
+             (fs/create-dir dir)
+             (when (= 2 (count @published)) (throw (java.io.IOException. "second release failed")))
+             (assoc pins :module-count 1))}
+          (fn []
+            (spit requests "[]")
+            (is (thrown? clojure.lang.ExceptionInfo (subset/stage-tests! args)))
+            (spit requests "[[\"core\" \"web\" \"app\"]]")
+            (is (thrown? clojure.lang.ExceptionInfo (subset/stage-tests! args)))
+            (is (empty? @checks))
+            (spit requests "[[\"core\"] [\"core\"] [\"core\" \"web\"]]")
+            (is (thrown? java.io.IOException (subset/stage-tests! args)))
+            (is (not (fs/exists? output)))
+            (is (= [["source" "layout" "image" "receipt" "core" "storage" "web"]] @checks))
+            (let [{:keys [manifest release-count]} (subset/stage-tests! args)
+                  entries (artifact/read-one (io/reader manifest))]
+              (is (= 2 release-count (count entries)))
+              (is (= 2 (count @checks)))
+              (is (= (set @published) (set (keys entries))))
+              (doseq [[_ {:keys [directory] :as entry}] entries]
+                (is (= pins (dissoc entry :directory)))
+                (is (and (fs/absolute? directory) (fs/directory? directory))))
+              (is (thrown? clojure.lang.ExceptionInfo (subset/stage-tests! args)))
+              (is (= 2 (count @checks)))))))
+      (finally (fs/delete-tree temp)))))

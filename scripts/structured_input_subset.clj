@@ -1,6 +1,7 @@
 (ns structured-input-subset
   "Derive a closed set of unchanged modules from a verified fresh release."
   (:require
+    [babashka.fs :as fs]
     [clojure.java.io :as io]
     [clojure.set :as set]
     [graphden.input.artifact-edn :as artifact]
@@ -14,7 +15,11 @@
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-layout :as layout]
     [graphden.util.ns-path :as ns-path]
-    [structured-input-stock-replay :as replay]))
+    [structured-input-stock-replay :as replay])
+  (:import
+    (java.nio.file
+      CopyOption
+      Files)))
 
 
 (defn- reject!
@@ -149,17 +154,69 @@
      :release {:snapshot snapshot :fingerprint fingerprint :receipt receipt}}))
 
 
+(defn- read-source
+  [manifest]
+  (let [pins (artifact/read-one (io/reader manifest :encoding "UTF-8"))]
+    (when-not (and (map? pins) (= 1 (count pins)) (vector? (ffirst pins)))
+      (reject! :invalid-source-manifest))
+    (first pins)))
+
+
+(defn- verify-source
+  [[source {:keys [directory sha256 image-fingerprint installation-digest]}] selections]
+  (when-not (every? #(set/subset? (set %) (set source)) selections)
+    (reject! :missing-packages))
+  (provision/verified-release (into [directory sha256 image-fingerprint installation-digest] source)))
+
+
+(defn- publish-subset!
+  [verified packages output]
+  (let [{:keys [closure release]} (extract verified packages)]
+    (replay/publish-fresh! output closure release)))
+
+
 (defn stage!
   "stage-subset SOURCE-MANIFEST NEWDIR PACKAGE ... . The manifest must
    contain exactly one independently approved source installation."
   [[manifest output & names]]
   (when-not (and manifest output (seq names)) (reject! :missing-stage-arguments))
-  (let [pins (artifact/read-one (io/reader manifest :encoding "UTF-8"))
-        _ (when-not (and (map? pins) (= 1 (count pins))) (reject! :invalid-source-manifest))
-        [source {:keys [directory sha256 image-fingerprint installation-digest]}] (first pins)
-        packages (loader/resolve-dependencies (vec names))]
-    (when-not (and (vector? source) (set/subset? (set packages) (set source))) (reject! :missing-packages))
-    (let [verified (provision/verified-release (into [directory sha256 image-fingerprint installation-digest] source))
-          {:keys [closure release]} (extract verified packages)]
-      (assoc (replay/publish-fresh! output closure release)
-             :package-names packages :status :complete :exit-code 0))))
+  (let [packages (loader/resolve-dependencies (vec names))
+        verified (verify-source (read-source manifest) [packages])]
+    (assoc (publish-subset! verified packages output)
+           :package-names packages :status :complete :exit-code 0)))
+
+
+(defn- package-sets
+  [file]
+  (let [requests (artifact/read-one (io/reader file :encoding "UTF-8"))]
+    (when-not (and (vector? requests) (seq requests)
+                   (every? #(and (vector? %) (seq %) (every? string? %)) requests))
+      (reject! :invalid-package-sets))
+    (into [] (comp (map loader/resolve-dependencies) (distinct)) requests)))
+
+
+(defn stage-tests!
+  "stage-tests SOURCE-MANIFEST PACKAGE-SETS.edn NEWDIR. Verify once and
+   publish a complete test manifest only after every requested set links."
+  [[manifest requests output & extra]]
+  (when-not (and manifest requests output (empty? extra)) (reject! :missing-stage-arguments))
+  (let [destination (fs/absolutize output)
+        _ (when (fs/exists? destination) (reject! :output-exists))
+        selections (package-sets requests)
+        verified (verify-source (read-source manifest) selections)
+        temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".test-releases-"})]
+    (try
+      (let [entries (reduce-kv
+                      (fn [result index packages]
+                        (let [name (str "release-" index)
+                              report (publish-subset! verified packages (fs/path temp name))
+                              pins (select-keys report [:sha256 :image-fingerprint :installation-digest])]
+                          (assoc result packages (assoc pins :directory (str (fs/path destination name))))))
+                      {} selections)]
+        (with-open [writer (io/writer (str (fs/path temp "releases.edn")) :encoding "UTF-8")]
+          (artifact/write-one! writer entries))
+        (Files/move temp destination (make-array CopyOption 0))
+        {:manifest (str (fs/path destination "releases.edn")) :release-count (count entries)
+         :status :complete :exit-code 0})
+      (finally
+        (when (fs/exists? temp) (fs/delete-tree temp))))))

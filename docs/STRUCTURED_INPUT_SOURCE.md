@@ -940,3 +940,21 @@ new release must link and match its own image before publication. Keep the
 returned package vector and three new pins separately for verification
 and testing. This command handles fresh installations only. Upgrading a
 database with user changes still requires its own historical snapshot.
+
+### Preparing several integration test databases
+
+To verify the source once for a whole test run, put the requested package
+vectors in a separate EDN file, for example `[["core" "web"] ["core" "web" "app"]]`.
+The following command resolves dependencies, removes duplicate selections
+and builds each distinct installation in a new directory.
+
+```sh
+clojure -J-Xmx6g -M:dev:input-source-migration stage-tests \
+  /private/source-release.edn /private/package-sets.edn /private/test-releases
+export GRAPHDEN_TEST_RELEASES=/private/test-releases/releases.edn
+```
+
+Every selection must be covered by the approved source release. If any
+selection fails validation, the command leaves the destination unpublished.
+The generated manifest contains absolute paths for this test run. Keep it
+with the disposable databases and use independent pins for deployment.

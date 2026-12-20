@@ -163,7 +163,7 @@
 (deftest branch-recovery-publishes-only-checked-remaining-inputs
   (let [[parent child ns-id] (repeatedly 3 random-uuid)
         row {:id child :name "local" :namespace-id ns-id :parent-ids [parent] :input-type-fn-id (random-uuid)}
-        ctx {:storage {} :stock-application-source {:fns {parent {:id parent}}}}
+        ctx {:storage {} :stock-application-source {:fns {parent {:id parent} (:input-type-fn-id row) {}}}}
         calls (atom [])
         status (atom :checked)
         record! #(#'recheck/record-structured! ctx % (delay {ns-id "test.space"}))]
@@ -178,6 +178,7 @@
                                 :public-input {:root {:fields [{:name :default :type :text}]}}}})
                   registry/record-rich-types-raw! (fn [& args] (swap! calls conj (vec args)))]
       (is (nil? (record! parent)))
+      (is (nil? (#'recheck/record-structured! (assoc ctx :stock-application-source {:fns {parent {}}}) child nil)))
       (is (true? (record! child)))
       (reset! status :rejected)
       (is (thrown? clojure.lang.ExceptionInfo (record! child)))

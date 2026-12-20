@@ -193,7 +193,10 @@
       storage
       (fn [snapshot]
         (let [{:keys [name parent-ids input-type-fn-id]} (sp/read-entity snapshot :fn id)]
-          (when (and name input-type-fn-id (seq parent-ids))
+          ;; Extend shares a boot-owned input descriptor with its parent.
+          ;; Editor wrapper cohorts have local descriptors and their own
+          ;; batched, projection-aware source reader.
+          (when (and name (seq parent-ids) (contains? (:fns (source/installed-catalog ctx)) input-type-fn-id))
             (let [frozen (input-view/collect snapshot id (tenancy/browser-source-policy snapshot))
                   owner (get-in frozen [:fns id])
                   trusted (implementations/boot-native-roots base-fns frozen)

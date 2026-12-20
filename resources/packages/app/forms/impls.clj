@@ -10,7 +10,6 @@
     [graphden.crud.value-form :as value-form]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
-    [graphden.executor.interface :as executor]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]))
 
@@ -79,7 +78,7 @@
 (defbase _form-run-target
   [target]
   (cr/record-effect! :db)
-  (executor/execute-by-name ctx target {}))
+  (value-form/execute-presentation ctx target {}))
 
 
 (defbase _slot-type-provenance-facts

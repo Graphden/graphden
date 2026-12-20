@@ -8,7 +8,8 @@
     [graphden.input.callback-input :as callback-input]
     [graphden.input.ir :as ir]
     [graphden.input.memo :as memo]
-    [graphden.input.runtime :as input])
+    [graphden.input.runtime :as input]
+    [graphden.packages.records.ids :as ids])
   (:import
     (clojure.lang
       MapEntry)
@@ -35,12 +36,15 @@
                {} paths)))
 
 
+(def ^:private layout-reader (ids/fn-id "app.layout" :_layout-read-json-body))
+
+
 (defn invoke-scope
   "Invoke a resolved base implementation with the legacy outer-thunk ABI.
    Root orchestration remains graphden.executor.compile-runtime/execute."
   [frame scope ctx]
   (executor/check-cancel!)
-  (let [{:keys [impl argument-paths record-constructor?]} (get-in frame [:ir :scopes scope])
+  (let [{:keys [impl argument-paths record-constructor? base-fn-id]} (get-in frame [:ir :scopes scope])
         args (if record-constructor?
                ;; The registry constructor expects IDeref values, unlike defbase's
                ;; tagged thunks. Missing native fields still contribute a nil key.
@@ -50,6 +54,8 @@
                                                 @(get-in frame [:cells address])))]))) argument-paths)
                (legacy-arguments frame scope argument-paths))]
     (impl args (cond-> ctx
+                 (= layout-reader base-fn-id)
+                 (assoc ::executor/layout-bodies (:layout-bodies frame))
                  (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
                  (assoc ::executor/registry-version-reads (:registry-version-reads frame))))))
 
@@ -265,6 +271,8 @@
                          :lifetime (if parent (:lifetime parent)
                                        (when (seq (:closures ir))
                                          {:thread (Thread/currentThread) :open? (volatile! true)}))}
+                  (::layout-reads ir)
+                  (assoc :layout-bodies (or (:layout-bodies parent) (IdentityHashMap.)))
                   (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
                   ;; The authored registry lookup has no arguments. Its reads
                   ;; in recursive form callbacks share their request's memo.
@@ -292,10 +300,44 @@
    (instantiate-frame ir validators (:root-scope ir) supplied sources nil nil ctx)))
 
 
+(def ^:private form-renderers
+  (into #{} (map #(ids/fn-id "app.forms" %)) [:build-form :_render-leaf :_render-exact]))
+
+
+(defn with-ui-boundaries
+  "Identify one-shot body readers and typed form outputs once per plan."
+  [plan analysis]
+  (let [{:keys [fn-id signature]} (get-in analysis [:scopes []])]
+    (cond-> plan
+      (some #(= layout-reader (:base-fn-id %)) (vals (:scopes plan)))
+      (assoc ::layout-reads true)
+      (and (form-renderers fn-id)
+           (= [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
+              (:return signature)))
+      (assoc ::form-result true))))
+
+
+(defn- realize-form!
+  "Finish lazy Hiccup children while callbacks are valid. Leave attributes
+   and opaque leaves untouched, and bound the walk like captured data."
+  [result]
+  (let [remaining (volatile! 10000)]
+    (letfn [(visit
+              [node depth]
+              (executor/check-cancel!)
+              (when (or (> depth 64) (neg? (vswap! remaining dec)))
+                (ir/reject! :form-result-too-large {}))
+              (when (sequential? node)
+                (doseq [child node] (visit child (inc depth)))))]
+      (visit result 0))))
+
+
 (defn- invoke-frame
   [frame scope ctx]
   (if-let [open? (get-in frame [:lifetime :open?])]
-    (try (invoke-scope frame scope ctx)
+    (try (let [result (invoke-scope frame scope ctx)]
+           (when (get-in frame [:ir ::form-result]) (realize-form! result))
+           result)
          (finally (vreset! open? false)))
     (invoke-scope frame scope ctx)))
 

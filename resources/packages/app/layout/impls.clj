@@ -64,7 +64,16 @@
 (defbase _layout-read-json-body
   "Decode the Ring body with the canonical JSON request codec."
   [request]
-  (request/read-json-body request))
+  ;; Multiple graph branches can inspect the same one-shot stream. Cache
+  ;; its decode, including nil or malformed input, in this invocation only.
+  (let [body (:body request)
+        ^java.util.IdentityHashMap bodies (:graphden.executor.compile-runtime/layout-bodies ctx)]
+    (if (and bodies (instance? java.io.InputStream body))
+      (force (or (.get bodies body)
+                 (let [decoded (delay (request/read-json-body request))]
+                   (.put bodies body decoded)
+                   decoded)))
+      (request/read-json-body request))))
 
 
 (defbase _layout-parse-expansions

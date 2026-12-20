@@ -2954,3 +2954,23 @@
     (is (not (prove analysis (assoc route :name :other) #{})))
     (is (not (prove (assoc-in analysis [:scopes path :remaining-contract :fields 0 :public-root] false) route #{})))
     (is (not (prove (assoc-in analysis [:scopes path :remaining-contract :fields 0 :public-name] "other") route #{})))))
+
+
+(deftest only-typed-form-roots-finish-lazy-children-before-closing-callbacks
+  (let [renderer (ids/fn-id "app.forms" :build-form)
+        hiccup [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
+        run (fn [id result-type]
+              (let [open? (volatile! true)
+                    seen (atom [])
+                    deferred (fn [tag] (lazy-seq (swap! seen conj [tag @open?]) (list tag)))
+                    result ["select" {"opaque" (deferred :attr)} [(deferred :child)]]
+                    root [id []]
+                    plan {:root-scope root :scopes {root {:argument-paths {} :impl (fn [_ _] result)}}}
+                    analysis {:scopes {[] {:fn-id id :signature {:return result-type}}}}
+                    invocation {:ir (frame/with-ui-boundaries plan analysis) :lifetime {:open? open?}}]
+                (is (identical? result (frame/invoke-root invocation {})))
+                (is (false? @open?))
+                @seen))]
+    (is (= [[:child true]] (run renderer hiccup)))
+    (is (empty? (run renderer :any)))
+    (is (empty? (run (random-uuid) hiccup)))))

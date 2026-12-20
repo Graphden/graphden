@@ -100,7 +100,7 @@
                      context
                      #(into (update-vals (:container-obligations plan) check-record-keys)
                             (into {} (map (fn [[address types]] [address (field-validator analysis (:scopes plan) address types)])) checks)))
-        plan (cell/bake plan)]
+        plan (frame/with-ui-boundaries (cell/bake plan) analysis)]
     {:whole-record-inputs (:whole-record-inputs plan)
      :invoke (fn [supplied sources ctx]
                (let [ctx (eager/invocation-context ctx)

@@ -4,9 +4,9 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.value-form :as value-form]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.interface :as exec]
     [graphden.storage.protocol.core :as sp]
-    [graphden.test-infra.exec-harness :as harness]))
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
@@ -14,7 +14,20 @@
 
 (defn- call
   [name args]
-  (exec/execute-by-name harness/*context* (clojure.core/name name) args))
+  (let [target (clojure.core/name name)
+        installed? (:stock-source harness/*context*)
+        args (cond-> args
+               (and installed? (= name :slot-type-provenance))
+               (update :parsed #(merge {:binding-id nil :fn-id nil :slot-id nil :item-id nil} %))
+               (and installed? (= name :_layout-strip-facts-apply))
+               (update :graph #(merge {:args [] :slots [] :fn-slots [] :bindings [] :list-items []} %)))
+        repeated (case name
+                   :_seal-entry {:item 9}
+                   :_layout-strip-facts-apply {:elements 4 :graph 2}
+                   nil)]
+    (if (and installed? repeated)
+      (installed/execute-repeated harness/*context* (harness/fn-id target) repeated args)
+      (harness/execute-stock target args))))
 
 
 ;; =============================================================================
@@ -143,7 +156,8 @@
 
 (defn- body
   [s]
-  {:body (java.io.ByteArrayInputStream. (String/.getBytes ^String s "UTF-8"))})
+  {:request-method :post :uri "/api/layout"
+   :body (java.io.ByteArrayInputStream. (String/.getBytes ^String s "UTF-8"))})
 
 
 ;; =============================================================================

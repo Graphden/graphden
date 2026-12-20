@@ -198,8 +198,8 @@
 (defn installed-source
   "Recover the single-caller input policy from a pinned, unexpanded graph.
    All selector operands must exist at this revision and encode exactly.
-   This policy cannot authorize a different occurrence or an independent
-   installation. Carrier and operand identities are derived, never supplied."
+   A subset can omit the entire calling route. Its dormant receipt still
+   identifies the exact route writer and grants no active occurrence."
   [view owner]
   (let [row (get-in view [:fns owner])]
     (when (callback-map/packed? row)
@@ -207,7 +207,10 @@
             [[writer caller carrier locals forwarded :as claim] & more] (callback-map/entries row)
             incoming (get-in view [:bindings writer])]
         (when-not (and claim (empty? more)
-                       (= [writer caller "ref" owner] ((juxt :id :fn-id :expression-kind :ref-fn-id) incoming))
+                       (or (= [writer caller "ref" owner] ((juxt :id :fn-id :expression-kind :ref-fn-id) incoming))
+                           (and (not (contains? (:bindings view) writer))
+                                (not (contains? (:fns view) caller))
+                                (= writer (callback-map/route-writer-id caller))))
                        (= carrier (migration/derived-id :callback-envelope-input owner writer)))
           (context/reject! :invalid-callback-envelope {:fn-id owner}))
         (let [selectors (mapv (partial source-selector expanded owner claim) (get-in row [:constraint 2]))

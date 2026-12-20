@@ -39,6 +39,12 @@
       (when (= text (str id)) id))))
 
 
+(defn route-writer-id
+  "The package binding identity for an incoming route handler."
+  [caller]
+  (ids/binding-id caller (first handler-path)))
+
+
 (defn declaration
   [binding owner carrier local-ids forwarded]
   [tag [(cond-> [(str binding) (str owner) (str carrier) (mapv str (sort local-ids))]

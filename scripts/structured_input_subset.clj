@@ -4,6 +4,7 @@
     [clojure.java.io :as io]
     [clojure.set :as set]
     [graphden.input.artifact-edn :as artifact]
+    [graphden.input.callback-map :as callback]
     [graphden.input.fresh-stock :as fresh]
     [graphden.input.migration :as migration]
     [graphden.input.provision :as provision]
@@ -40,6 +41,25 @@
     owners))
 
 
+(defn- constraint-dependencies
+  "A callback receipt identifies the incoming route for occurrence matching.
+   Verify that reverse edge before omitting it from the forward traversal.
+   Keep the original receipt intact, including for dormant occurrences."
+  [rows {:keys [id constraint] :as row}]
+  (let [claims (callback/entries row)]
+    (if (and (seq claims) (= (count claims) (count (second constraint))))
+      (assoc constraint 1
+             (mapv (fn [[binding caller] encoded]
+                     (let [edge (rows binding)]
+                       (if (and (= binding (callback/route-writer-id caller))
+                                (contains? rows caller)
+                                (= [caller "ref" id] ((juxt :fn-id :expression-kind :ref-fn-id) edge)))
+                         (subvec encoded 2)
+                         encoded)))
+                   claims (second constraint)))
+      constraint)))
+
+
 (defn retained-ids
   "Follow physical IDs, including type fields and nested binding addresses.
    Any dependency on an excluded module invalidates the extraction."
@@ -65,7 +85,7 @@
                                                (when (and (string? value) (= 36 (count value)))
                                                  (let [ref (parse-uuid value)]
                                                    (when (contains? rows ref) ref))))
-                                             (tree-seq coll? seq (:constraint row))))))]
+                                             (tree-seq coll? seq (constraint-dependencies rows row))))))]
           (recur known (into #{} (comp (mapcat dependencies) (remove known)) pending)))))))
 
 

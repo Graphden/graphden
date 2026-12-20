@@ -2,8 +2,9 @@
   (:require
     [babashka.fs :as fs]
     [clojure.java.io :as io]
-    [clojure.test :refer [deftest is]]
+    [clojure.test :refer [deftest is testing]]
     [graphden.input.artifact-edn :as artifact]
+    [graphden.input.callback-map :as callback]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
@@ -213,3 +214,22 @@
                       [:input-binding 0 :ref-fn-id] [:input-binding 0 :resolver-fn-id]]]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"independent package set"
             (retained (assoc-in catalog location foreign)))))))
+
+
+(deftest package-extraction-verifies-incoming-callback-edges-before-skipping-them
+  (let [[handler route carrier local] (repeatedly 4 random-uuid)
+        writer (callback/route-writer-id route)
+        receipt [(str writer) (str route) (str carrier) [(str local)]]
+        catalog {:fn [{:id handler :constraint ["graphden.input/callback-envelope/2" [receipt]]}
+                      {:id route} {:id carrier}]
+                 :input-binding [{:id writer :fn-id route :expression-kind "ref" :ref-fn-id handler}
+                                 {:id local :fn-id handler}]}
+        owners {handler "web" route "app"}
+        retained #(subset/retained-ids % owners #{"web"})]
+    (is (= #{handler local carrier} (retained catalog)))
+    (is (= #{handler local carrier route writer} (subset/retained-ids catalog owners #{"web" "app"})))
+    (doseq [[key value] [[:fn-id handler] [:expression-kind "literal"] [:ref-fn-id carrier]]]
+      (is (thrown? clojure.lang.ExceptionInfo (retained (assoc-in catalog [:input-binding 0 key] value)))))
+    (testing "a forward reference to the same caller is still a dependency"
+      (is (thrown? clojure.lang.ExceptionInfo (retained (assoc-in catalog [:fn 0 :constraint 1 0 2] (str route)))))
+      (is (thrown? clojure.lang.ExceptionInfo (retained (assoc-in catalog [:input-binding 1 :ref-fn-id] route)))))))

@@ -450,6 +450,17 @@
                               [left (fd "a" :child :parent :left :bind (assoc writes :data [:ref :other]))])))))
 
 
+(deftest shared-provider-requires-a-compatible-input-test
+  (let [sibling (fn [n type x]
+                  (fd "a" n :parent :assoc :input {:data {:type type}}
+                      :bind {:data [:ref :source] [:data :a] [:value 1]
+                             [:data :b] [:value 2] :x [:value x]}))
+        left (sibling :left [:list :int] 1)
+        findings #(findings-for :fan-in-extract-parent [left (sibling :right % 2)])]
+    (is (empty? (findings [:list :text])))
+    (is (= 3 (:weight (first (findings [:list :int])))))))
+
+
 (deftest structured-signature-contract-test
   (let [left (fd "a" :left :parent :assoc
                  :bind {:x [:value 1] :y [:value 2] :z [:value 3]}

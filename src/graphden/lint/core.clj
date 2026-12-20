@@ -728,11 +728,14 @@
 (defn- sig-pairs
   "A shallow signature's own args as `[arg canonical-value]` pairs, bound
    values only (a rename, a type pin or `:default nil` weighs nothing)."
-  [[_ _ [_ args]]]
-  ;; A write below a provider is extractable only with that provider.
+  [[_ _ [_ args contract]]]
+  ;; A nested write can move only with its provider and that provider's
+  ;; input contract. Equal literals on incompatible fields cannot share it.
   (into #{} (keep (fn [[arg c]]
                     (when (pos? (canon-weight c))
-                      [arg c (select-keys args (provider-paths arg))]))) args))
+                      (let [field (if (vector? arg) (first arg) arg)]
+                        [arg c (select-keys args (provider-paths arg))
+                         (get-in contract [:input field])])))) args))
 
 
 (defn- fan-in-findings

@@ -1040,7 +1040,9 @@
    concrete element validator, including refinements hidden behind aliases."
   [analysis scopes [scope :as address] producer declared expected result]
   (and (or (and (types/type-var? declared)
-                (generated-list-source analysis address :operand))
+                (or (generated-list-source analysis address :operand)
+                    (native-argument? analysis address "core.logic" :if :then)
+                    (native-argument? analysis address "core.logic" :if :else)))
            (and (= '[:list a] declared)
                 (native-argument? analysis address "core.collections" :vec :coll)
                 (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :vec)

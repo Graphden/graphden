@@ -98,7 +98,11 @@
           fns (filter #(= :fn (:kind %)) records)
           expected (templates/definitions root)
           expected-ids (set (map #(ids/fn-id (:namespace %) (:name %)) expected))
-          anonymous (remove #(contains? expected-ids (:id %)) fns)
+          ;; V2 modules name the private helpers before the parser runs.
+          ;; Include every unexpected row too, so no extra identity escapes the check.
+          anonymous (filter #(or (not (contains? expected-ids (:id %)))
+                                 (re-matches #"_anon-.*" (or (:name %) ""))) fns)
+          owned-paths (set (map :namespace expected))
           color-id (ids/fn-id "core.refinements" :color)
           wrapper-id (ids/fn-id (str root ".theme") :color-const)
           const-slot (ids/slot-id (ids/fn-id "core.logic" :const) :value)
@@ -107,6 +111,7 @@
                                                (= const-slot (:slot-id %))) records))]
       (is (= (count expected) (count (filter #(contains? expected-ids (:id %)) fns))))
       (is (seq anonymous))
+      (is (every? #(contains? owned-paths (:namespace-id %)) anonymous))
       (is (every? #(and (re-matches #"_anon-[0-9a-f]{16}" (:name %))
                         (= (:id %) (ids/fn-id (:namespace-id %) (keyword (:name %)))))
                   anonymous))

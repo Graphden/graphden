@@ -2898,17 +2898,25 @@
   (let [root (random-uuid)
         scope [root []]
         producer [root [(random-uuid)]]
-        native (fn [name fields result]
-                 (let [id (ids/fn-id "core.collections" name)]
+        native (fn [module name fields result]
+                 (let [id (ids/fn-id module name)]
                    {:base-fn-id id
-                    :root-entry {:fn-id id :namespace "core.collections" :name name :args fields :return result :effects #{}}
+                    :root-entry {:fn-id id :namespace module :name name :args fields :return result :effects #{}}
                     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
-        receiver (native :vec '{:coll [:list a]} '[:list a])
-        built (native :list {:items [:list :any]} [:list :any])
+        receiver (native "core.collections" :vec '{:coll [:list a]} '[:list a])
+        built (native "core.collections" :list {:items [:list :any]} [:list :any])
+        choice (native "core.logic" :if '{:test :any :then a :else b} :any)
         address [scope (get-in receiver [:argument-paths :coll])]
         scopes {scope receiver producer built}
         analysis {:scopes (into {} (map (fn [[[_ path] row]] [path {:signature-source row}])) scopes)}
         prove #(#'ir/inferred-list-operand? analysis %1 address producer '[:list a] [:list :text] %2)]
+    (let [choice-analysis (assoc-in analysis [:scopes [] :signature-source] choice)
+          branch (fn [port]
+                   (#'ir/inferred-list-operand? choice-analysis (assoc scopes scope choice)
+                                                [scope (get-in choice [:argument-paths port])] producer
+                                                'b [:list :text] [:list :text]))]
+      (is (branch :else))
+      (is (not (branch :test))))
     (is (prove scopes [:list :text]))
     (is (not (prove scopes [:list :int])))
     (is (not (prove (assoc-in scopes [producer :root-entry :effects] #{:db}) [:list :text])))

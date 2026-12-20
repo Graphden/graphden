@@ -2864,3 +2864,52 @@
     (is (nil? (proof (assoc-in graph [:scopes [edge] :signature :return] :any))))
     (is (nil? (proof (update-in graph [:scopes []] dissoc :signature-source))))
     (is (nil? (#'ir/record-choice [:union {:a [:list :text]} {:b [:list :int]}])))))
+
+
+(deftest only-public-supplied-sibling-cells-can-keep-a-callback-attached
+  (let [[id left right field target] (repeatedly 5 random-uuid)
+        root [id []]
+        owner [id [left]]
+        callback [id [right]]
+        source [owner [field]]
+        address [callback [target]]
+        analysis {:root-scope root
+                  ::ir/callback-scopes #{callback}
+                  :scopes {[right] {:bindings {address {:expression {:kind :projection :scope owner :path [field]}}}}}
+                  :public-input {:routes {[:value] {:kind :input-field :address source}}}}
+        expressions {source {:op :supplied} address {:op :read :source source}}
+        creator [root [(random-uuid)]]
+        layouts (fn [a e detachable?]
+                  (let [reads (#'ir/public-projection-reads a e)
+                        closures {creator {:scope callback :detachable? detachable? :record-addresses #{}}}]
+                    (try (set (keys (#'ir/frame-layouts root {root {} owner {} callback {}} reads closures [] #{} nil)))
+                         (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))]
+    (is (= #{callback} (:dependent (#'ir/projection-lifetimes analysis (#'ir/public-projection-reads analysis expressions)))))
+    (is (= #{root callback} (layouts analysis expressions false)))
+    (is (= :cross-frame-expression (layouts analysis expressions true)))
+    (is (= :cross-frame-expression (layouts (dissoc analysis :public-input) expressions false)))
+    (is (= :cross-frame-expression (layouts (update analysis ::ir/callback-scopes conj owner) expressions false)))
+    (is (= :cross-frame-expression (layouts analysis (assoc-in expressions [source :op] :literal) false)))
+    (is (= :cross-frame-expression (layouts (assoc-in analysis [:scopes [right] :bindings address :expression :path] [target])
+                                            expressions false)))))
+
+
+(deftest list-operand-inference-keeps-native-and-substitution-evidence
+  (let [root (random-uuid)
+        scope [root []]
+        producer [root [(random-uuid)]]
+        native (fn [name fields result]
+                 (let [id (ids/fn-id "core.collections" name)]
+                   {:base-fn-id id
+                    :root-entry {:fn-id id :namespace "core.collections" :name name :args fields :return result :effects #{}}
+                    :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
+        receiver (native :vec '{:coll [:list a]} '[:list a])
+        built (native :list {:items [:list :any]} [:list :any])
+        address [scope (get-in receiver [:argument-paths :coll])]
+        scopes {scope receiver producer built}
+        analysis {:scopes (into {} (map (fn [[[_ path] row]] [path {:signature-source row}])) scopes)}
+        prove #(#'ir/inferred-list-operand? analysis %1 address producer '[:list a] [:list :text] %2)]
+    (is (prove scopes [:list :text]))
+    (is (not (prove scopes [:list :int])))
+    (is (not (prove (assoc-in scopes [producer :root-entry :effects] #{:db}) [:list :text])))
+    (is (not (prove (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]) [:list :text])))))

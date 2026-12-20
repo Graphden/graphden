@@ -1035,6 +1035,21 @@
         false))))
 
 
+(defn- inferred-list-operand?
+  "Check the substituted type at a polymorphic list operand. Keep the
+   concrete element validator, including refinements hidden behind aliases."
+  [analysis scopes [scope :as address] producer declared expected result]
+  (and (or (and (types/type-var? declared)
+                (generated-list-source analysis address :operand))
+           (and (= '[:list a] declared)
+                (native-argument? analysis address "core.collections" :vec :coll)
+                (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :vec)
+                                     '{:coll [:list a]} '[:list a] #{})))
+       (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
+                            {:items [:list :any]} [:list :any] #{})
+       (= expected (types/resolve-alias result))))
+
+
 (defn- stored-list-read
   [analysis expressions scopes [scope field :as address] expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
@@ -1056,8 +1071,10 @@
                 callable? (some #(types/type-any? (some-fn types/fn-type? #{:fn :fn-ref}) %) (vals args))]
             (when (and producer (or (map? args) generated)
                        (not callable?) (= "ref" (:expression-kind row))
-                       (= target-id (:ref-fn-id row)) (= expected (:type declared))
-                       (types/list-type? result) (= result (:actual-type reference)))
+                       (= target-id (:ref-fn-id row))
+                       (types/list-type? result) (= result (:actual-type reference))
+                       (or (= expected (:type declared))
+                           (inferred-list-operand? analysis scopes address producer (:type declared) expected result)))
               (let [element (types/list-elem domain)
                     concat-id (ids/fn-id "core.collections" :concat)]
                 ;; The native concat treats nil operands as empty, including
@@ -3202,6 +3219,31 @@
     (supplied-record-containers! by-address expressions targets)))
 
 
+(defn- public-projection-reads
+  "An input exposed on the root can physically belong to a sibling call.
+   Keep the reading callback attached to the caller only for a checked
+   projection of that supplied cell. Callback parameters stay local."
+  [analysis expressions]
+  (let [callbacks (::callback-scopes analysis)
+        public (into #{} (comp (filter #(= :input-field (:kind %))) (map :address))
+                     (vals (get-in analysis [:public-input :routes])))]
+    (if (and (seq callbacks) (seq public))
+      (reduce-kv
+        (fn [result [[owner path :as reader] :as address] {:keys [op source] :as expr}]
+          (let [[scope field] source]
+            (if (and (= :read op) (contains? public source) (= owner (first scope))
+                     (= :supplied (get-in expressions [source :op]))
+                     (not (ancestor-scope? scope reader))
+                     (enclosing-callback callbacks reader)
+                     (not (enclosing-callback callbacks scope))
+                     (= {:kind :projection :scope scope :path field}
+                        (get-in analysis [:scopes path :bindings address :expression])))
+              (assoc result address (assoc expr :public-projection? true))
+              result)))
+        expressions expressions)
+      expressions)))
+
+
 (defn- projection-lifetimes
   [analysis expressions]
   (let [root (:root-scope analysis)
@@ -3219,6 +3261,7 @@
           (cond
             (and projection? (= root (first source)) (= :literal (get-in expressions [source :op])))
             (reduce #(update-in %1 [:literal-addresses %2] (fnil conj #{}) source) lifetimes parents)
+            (:public-projection? (get expressions address)) (update lifetimes :dependent into parents)
             projection? (update lifetimes :dependent into (drop (count (second (first source))) parents))
             enclosing-default? (update lifetimes :dependent into parents)
             :else lifetimes)))
@@ -3706,6 +3749,9 @@
                         (and (not= local (if (external source) (owner (first source)) (address-owner source)))
                              (or (and (:detachable? callback) (not detached-literal?))
                                  (and (not= root (first source))
+                                      (not (and (:public-projection? (get expressions address))
+                                                (= root (address-owner source))
+                                                (= :supplied (get-in expressions [source :op]))))
                                       (not (and (= enclosing-projection (first source))
                                                 (ancestor-scope? (address-owner source) local)))
                                       (not (and (contains? lexical-addresses source)
@@ -3851,6 +3897,7 @@
           scopes (native-list-delivery analysis expressions scopes)
           expressions (lookup-abi/single-collection-inputs analysis expressions scopes)
           expressions (optional-native-inputs expressions scopes original-projections)
+          expressions (public-projection-reads analysis expressions)
           specializations (hof/checked-calls analysis scopes)
           analysis (assoc analysis ::hof/specializations specializations)
           closures (closure-plans analysis expressions scopes routes detached-closures?)

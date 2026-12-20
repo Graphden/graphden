@@ -218,9 +218,47 @@
                  rows))))
 
 
+(defn- category-literal?
+  [{:keys [value value-present] :as row}]
+  (and (true? value-present) (map? value) (= #{"fns" "theme" "keymap"} (set (keys value)))
+       (every? #(and (vector? %) (every? string? %)) (vals value))
+       (not-any? some? (map row [:ref-fn-id :resolver-fn-id :type-override-fn-id :deleted-at :org-id]))))
+
+
+(defn- restore-category-keys
+  "The category readers use keyword lookups. Preserve their original JSONB
+   view only for this package constant and its matching writer history."
+  [source plan]
+  (let [owner (market :listing-categories)
+        base (ids/fn-id "core.logic" :const)
+        field (ids/slot-id base :value)
+        id (ids/binding-id owner field)
+        find-rows (fn [rows key] (filterv #(= id (key %)) rows))
+        [writer & more] (find-rows (:binding source) :id)
+        [target & others] (find-rows (get-in plan [:additions :input-binding]) :id)
+        history (find-rows (:binding-version source) :binding-id)
+        versions (find-rows (get-in plan [:additions :input-binding-version]) :input-binding-id)
+        original? #(and (= owner (:fn-id %)) (= field (:slot-id %)) (category-literal? %))
+        migrated? #(and (= owner (:fn-id %)) (= [field] (:target-path %)) (= [] (:scope-path %))
+                        (= "value" (:expression-kind %)) (category-literal? %))
+        values #(into {} (map (juxt :id :value)) %)
+        convert (fn [rows key]
+                  (mapv #(cond-> % (= id (key %)) (update :value update-keys keyword)) rows))]
+    (if (and writer target (empty? more) (empty? others) (original? writer) (migrated? target)
+             (some #(and (= owner (:id %)) (= [base] (:parent-ids %)) (nil? (:org-id %))) (:fn source))
+             (= (:value writer) (:value target)) (seq history)
+             (= (count history) (count versions) (count (values history)))
+             (every? original? history) (every? migrated? versions) (= (values history) (values versions)))
+      (-> plan
+          (update-in [:additions :input-binding] convert :id)
+          (update-in [:additions :input-binding-version] convert :input-binding-id))
+      plan)))
+
+
 (defn replay-item
   [source plan]
-  (let [owners (set (map :fn-id (:binding source)))
+  (let [plan (restore-category-keys source plan)
+        owners (set (map :fn-id (:binding source)))
         cards (filter owners (keys item-sources))]
     (if (seq cards)
       (let [index (ordinary/index-target source plan)]

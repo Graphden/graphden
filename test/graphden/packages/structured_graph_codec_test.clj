@@ -586,6 +586,17 @@
                       (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))))
 
 
+(deftest replacement-occupancy-distinguishes-uses-of-the-same-field
+  (let [row {:id source-binding :fn-id source :scope-path [link] :target-path [field]
+             :expression-kind "value" :value-present true :value {:class "cta"}}
+        shape (fn [binding] (#'structured/literal-shape source [binding]))]
+    (is (= (shape row) (shape (assoc row :value {:class "secondary"}))))
+    (is (not= (shape row) (shape (assoc row :scope-path [(random-uuid)]))))
+    (is (not= (shape row) (shape (assoc row :scope-path []))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (shape (assoc (dissoc row :value) :expression-kind "ref" :value-present false :ref-fn-id consumer))))))
+
+
 (deftest pinned-installations-verify-the-complete-graph-before-skipping
   (let [data (-> (graph)
                  (assoc :ns [{:id module-id :name module-path}])
@@ -629,8 +640,14 @@
                 (is (= [destination [child]] (#'structured/reference-group ctx storage [destination [entry]])))
                 (is (thrown? clojure.lang.ExceptionInfo (export-alias (assoc row :name "changed"))))
                 (is (thrown? clojure.lang.ExceptionInfo (export-alias (assoc row :id (random-uuid)))))
-                (is (thrown? clojure.lang.ExceptionInfo
-                      (#'structured/reference-group ctx storage [destination [(assoc entry :bind {})]]))))
+                (doseq [changed [(assoc entry :bind {})
+                                 (assoc entry :name :different)
+                                 (assoc entry :bind {:value [:value "replacement"]})
+                                 (assoc entry :bind {:value [:ref :other]})
+                                 (assoc entry :bind {:value [:value "Ada"]} :args {})
+                                 (assoc-in entry [:installed-parent :installed :graph] "other")]]
+                  (is (thrown? clojure.lang.ExceptionInfo
+                        (#'structured/reference-group ctx storage [destination [changed]])))))
               (is (empty? (:bindings child)))
               (is (= [child] (plan (update-in selected [0 :installed :id] str))))
               (is (thrown? clojure.lang.ExceptionInfo (structured/registry-module selected)))

@@ -189,7 +189,8 @@
       {:path path :type expected-type :binding-id binding-id})))
 
 
-(defn- visible-occupied-fields
+(defn visible-occupied-fields
+  "List editable paths and their exact binding IDs in an authorized analysis."
   [ctx {:keys [fn-id hidden-input-addresses] :as graph}]
   (let [children (into {} (keep (fn [{:keys [from to]}]
                                   (let [child (second to)]

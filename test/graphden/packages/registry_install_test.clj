@@ -7,19 +7,21 @@
   (:require
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-fixture :as rf :refer [*bootstrap* publish-req storage]]
+    [graphden.packages.structured-bundle :as bundle]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]
     [graphden.versioning.storage.core :as vcore]))
 
 
 (use-fixtures :once
   ts/isolated-seams-fixture
-  (rf/bootstrap-fixture "registry-install-test"))
+  (rf/bootstrap-fixture "registry-install-test")
+  rf/with-routes)
 
 
 (deftest materialize-package-version-into-versioned-ns
@@ -28,12 +30,12 @@
           export-id (get all-name->id :export-namespace)
           publish-id (get all-name->id :publish-package)
           materialize-id (get all-name->id :materialize-package-version)
-          bundle (exec/execute-with-named-args ctx export-id {:root "app.contact-demo"})]
-      (exec/execute-with-named-args ctx publish-id
-                                    {:pkg-name "app.contact-demo" :pkg-version "2.0.0" :bundle bundle})
+          bundle (installed/execute-with-named-args ctx export-id {:root "app.contact-demo"})]
+      (rf/execute *bootstrap* publish-id
+                  {:pkg-name "app.contact-demo" :pkg-version "2.0.0" :bundle bundle})
       (testing "materialize succeeds under the version-qualified ns (resolves :extras/:label on external :submit-button)"
-        (let [r (exec/execute-with-named-args ctx materialize-id
-                                              {:pkg-name "app.contact-demo" :pkg-version "2.0.0"})]
+        (let [r (rf/execute *bootstrap* materialize-id
+                            {:pkg-name "app.contact-demo" :pkg-version "2.0.0"})]
           (is (true? (:ok r)))
           (is (= "app.contact-demo@2-0-0" (:namespace r)))
           (is (pos? (:materialized r)))))
@@ -43,12 +45,12 @@
           (is (seq (sp/query-entities st :fn {:namespace-id (:id vns)}))
               "bundle fns materialized under it")))
       (testing "materialize is idempotent (re-run stays ok)"
-        (let [r (exec/execute-with-named-args ctx materialize-id
-                                              {:pkg-name "app.contact-demo" :pkg-version "2.0.0"})]
+        (let [r (rf/execute *bootstrap* materialize-id
+                            {:pkg-name "app.contact-demo" :pkg-version "2.0.0"})]
           (is (true? (:ok r)))))
       (testing "an unknown version rejects"
-        (let [r (exec/execute-with-named-args ctx materialize-id
-                                              {:pkg-name "app.contact-demo" :pkg-version "9.9.9"})]
+        (let [r (rf/execute *bootstrap* materialize-id
+                            {:pkg-name "app.contact-demo" :pkg-version "9.9.9"})]
           (is (false? (:ok r)))
           (is (= "not-found" (:reason r))))))))
 
@@ -64,12 +66,12 @@
         export-id (get all-name->id :export-namespace)
         publish-id (get all-name->id :publish-package)
         materialize-id (get all-name->id :materialize-package-version)
-        bundle (exec/execute-with-named-args ctx export-id {:root "app.contact-demo"})]
-    (exec/execute-with-named-args ctx publish-id
-                                  {:pkg-name "revive-demo" :pkg-version "1.0.0"
-                                   :bundle bundle})
-    (exec/execute-with-named-args ctx materialize-id
-                                  {:pkg-name "revive-demo" :pkg-version "1.0.0"})
+        bundle (installed/execute-with-named-args ctx export-id {:root "app.contact-demo"})]
+    (rf/execute *bootstrap* publish-id
+                {:pkg-name "revive-demo" :pkg-version "1.0.0"
+                 :bundle bundle})
+    (rf/execute *bootstrap* materialize-id
+                {:pkg-name "revive-demo" :pkg-version "1.0.0"})
     (let [vns (first (sp/query-entities st :ns {:name "contact-demo@1-0-0"}))
           fns (sp/query-entities st :fn {:namespace-id (:id vns)})]
       (is (seq fns) "precondition: the copy is there")
@@ -82,8 +84,8 @@
       (is (empty? (sp/query-entities st :fn {:namespace-id (:id vns)}))
           "precondition: the copy is gone")
       (testing "re-materialising the same version succeeds instead of 404-ing"
-        (let [r (exec/execute-with-named-args ctx materialize-id
-                                              {:pkg-name "revive-demo" :pkg-version "1.0.0"})]
+        (let [r (rf/execute *bootstrap* materialize-id
+                            {:pkg-name "revive-demo" :pkg-version "1.0.0"})]
           (is (true? (:ok r)))
           (is (pos? (:materialized r)))))
       (testing "and the fns are visible again"
@@ -169,7 +171,7 @@
   (sp/create-entity (storage) :package-version
                     {:name package-name :version version :ns-root package-name
                      :fns [{:name :pin-fixture :namespace package-name}]
-                     :dependencies [:const] :content-hash (str package-name "-" version)}))
+                     :dependencies [:const] :package-dependencies [] :content-hash (str package-name "-" version)}))
 
 
 (deftest package-pin-lifecycle-through-executor
@@ -178,27 +180,27 @@
           set-id    (get all-name->id :set-package-pin)
           list-id   (get all-name->id :list-installed-packages)
           remove-id (get all-name->id :remove-package-pin)
-          installed #(->> (exec/execute-with-named-args ctx list-id {})
+          installed #(->> (installed/execute-with-named-args ctx list-id {})
                           (filter (fn [p] (= "acme.pinned" (:package-name p)))))]
       (register-pin-source! "acme.pinned" "1.0.0")
       (register-pin-source! "acme.pinned" "1.1.0")
       (testing "set creates a pin visible in the installed list"
-        (let [r (exec/execute-with-named-args ctx set-id
-                                              {:pkg-name "acme.pinned" :pkg-version "1.0.0"})]
+        (let [r (rf/execute *bootstrap* set-id
+                            {:pkg-name "acme.pinned" :pkg-version "1.0.0"})]
           (is (true? (:ok r)))
           (is (= "1.0.0" (:version r))))
         (is (= ["1.0.0"] (map :version (installed)))))
       (testing "set again UPDATES in place — one pin per (branch, package)"
-        (exec/execute-with-named-args ctx set-id
-                                      {:pkg-name "acme.pinned" :pkg-version "1.1.0"})
+        (rf/execute *bootstrap* set-id
+                    {:pkg-name "acme.pinned" :pkg-version "1.1.0"})
         (is (= ["1.1.0"] (map :version (installed)))
             "still a single pin, at the new version"))
       (testing "remove drops the pin (idempotent)"
-        (let [r (exec/execute-with-named-args ctx remove-id {:pkg-name "acme.pinned"})]
+        (let [r (installed/execute-with-named-args ctx remove-id {:pkg-name "acme.pinned"})]
           (is (true? (:ok r)))
           (is (true? (:removed r))))
         (is (empty? (installed)))
-        (let [r2 (exec/execute-with-named-args ctx remove-id {:pkg-name "acme.pinned"})]
+        (let [r2 (installed/execute-with-named-args ctx remove-id {:pkg-name "acme.pinned"})]
           (is (false? (:removed r2)) "second remove is a no-op"))))))
 
 
@@ -207,14 +209,14 @@
         name "acme.missing-source"
         set-id (get all-name->id :set-package-pin)
         remove-id (get all-name->id :remove-package-pin)]
-    (exec/execute-with-named-args ctx set-id
-                                  {:pkg-name name :pkg-version "1.0.0"})
+    (rf/execute *bootstrap* set-id
+                {:pkg-name name :pkg-version "1.0.0"})
     (let [pin (first (sp/query-entities (storage) :package-install
                                         {:package-name name}))]
       (try
         (is (= "package-source-unavailable"
-               (:reason (exec/execute-with-named-args ctx remove-id
-                                                      {:pkg-name name}))))
+               (:reason (installed/execute-with-named-args ctx remove-id
+                                                           {:pkg-name name}))))
         (is (some? (sp/read-entity (storage) :package-install (:id pin)))
             "an unverified uninstall keeps the pin")
         (finally
@@ -226,7 +228,7 @@
     (let [{:keys [ctx all-name->id]} *bootstrap*
           set-id (get all-name->id :set-package-pin)
           list-id (get all-name->id :list-installed-packages)
-          installed #(->> (exec/execute-with-named-args ctx list-id {})
+          installed #(->> (installed/execute-with-named-args ctx list-id {})
                           (filter (fn [p] (= "acme.uninstall" (:package-name p)))))]
       ;; Clean ALL pins first — this suite shares one `:once` DB, so sibling
       ;; tests (panel-install, install-package, …) leave pins that would keep the
@@ -235,13 +237,13 @@
       (doseq [p (sp/query-entities (storage) :package-install {})]
         (sp/delete-entity (storage) :package-install (:id p)))
       (register-pin-source! "acme.uninstall" "1.0.0")
-      (exec/execute-with-named-args ctx set-id
-                                    {:pkg-name "acme.uninstall" :pkg-version "1.0.0"})
+      (rf/execute *bootstrap* set-id
+                  {:pkg-name "acme.uninstall" :pkg-version "1.0.0"})
       (is (seq (installed)) "pin present before uninstall")
-      (let [resp (setup/via-graph *bootstrap* :_uninstall-handler
-                                  {:request-method :delete
-                                   :query-params {"name" "acme.uninstall"}
-                                   :headers {}})]
+      (let [resp (rf/request! :_uninstall-handler
+                              {:request-method :delete
+                               :query-params {"name" "acme.uninstall"}
+                               :headers {}})]
         (is (= 200 (:status resp)))
         (is (re-find #"data-packages-panel" (:body resp))
             "response is the panel root, ready for the HTMX outerHTML swap")
@@ -255,10 +257,10 @@
     (sp/create-entity (storage) :package-version
                       {:name "inst.demo" :version "1.0.0" :ns-root "installed.demo"
                        :fns [{:name :installed-greeting :namespace "installed.demo"
-                              :parent :const :args {:value "hello from install"}}]
-                       :dependencies [:const] :content-hash "ih"})
-    (let [resp (setup/via-graph *bootstrap* :install-package-handler
-                                (publish-req {:name "inst.demo" :version "1.0.0"}))
+                              :parent :core.logic/const :bind {:value [:value "hello from install"]}}]
+                       :dependencies [:const] :package-dependencies [] :content-hash "ih"})
+    (let [resp (rf/request! :install-package-handler
+                            (publish-req {:name "inst.demo" :version "1.0.0"}))
           body (json/parse-string (:body resp) true)]
       (is (= 200 (:status resp)))
       (is (true? (:ok body)))
@@ -271,16 +273,16 @@
   (testing "install rejects when a declared dependency is absent"
     (sp/create-entity (storage) :package-version
                       {:name "inst.bad" :version "1.0.0" :ns-root "installed.bad"
-                       :fns [] :dependencies [:no-such-fn-xyz] :content-hash "bh"})
-    (let [resp (setup/via-graph *bootstrap* :install-package-handler
-                                (publish-req {:name "inst.bad" :version "1.0.0"}))
+                       :fns [] :dependencies [:no-such-fn-xyz] :package-dependencies [] :content-hash "bh"})
+    (let [resp (rf/request! :install-package-handler
+                            (publish-req {:name "inst.bad" :version "1.0.0"}))
           body (json/parse-string (:body resp) true)]
       (is (false? (:ok body)))
       (is (= "missing-dependencies" (:reason body)))
       (is (= ["no-such-fn-xyz"] (:missing body)))))
   (testing "installing an unknown version is not-found"
-    (let [resp (setup/via-graph *bootstrap* :install-package-handler
-                                (publish-req {:name "inst.demo" :version "9.9.9"}))
+    (let [resp (rf/request! :install-package-handler
+                            (publish-req {:name "inst.demo" :version "9.9.9"}))
           body (json/parse-string (:body resp) true)]
       (is (false? (:ok body)))
       (is (= "not-found" (:reason body))))))
@@ -291,12 +293,12 @@
     (sp/create-entity (storage) :package-version
                       {:name "panel.inst" :version "2.0.0" :ns-root "panelinst.demo"
                        :fns [{:name :panelinst-greeting :namespace "panelinst.demo"
-                              :parent :const :args {:value "hi from panel install"}}]
-                       :dependencies [:const] :content-hash "pih"})
-    (let [resp (setup/via-graph *bootstrap* :_pkg-install-panel-handler
-                                {:request-method :post
-                                 :query-params {"name" "panel.inst" "version" "2.0.0"}
-                                 :headers {}})]
+                              :parent :core.logic/const :bind {:value [:value "hi from panel install"]}}]
+                       :dependencies [:const] :package-dependencies [] :content-hash "pih"})
+    (let [resp (rf/request! :_pkg-install-panel-handler
+                            {:request-method :post
+                             :query-params {"name" "panel.inst" "version" "2.0.0"}
+                             :headers {}})]
       (is (= 200 (:status resp)))
       (is (re-find #"data-packages-panel" (:body resp))
           "response is the panel root for the HTMX outerHTML swap")
@@ -316,12 +318,12 @@
     (sp/create-entity (storage) :package-version
                       {:name "pfork.demo" :version "1.0.0" :ns-root "pforkdemo.pkg"
                        :fns [{:name :pfork-greeting :namespace "pforkdemo.pkg"
-                              :parent :const :args {:value "forked!"}}]
-                       :dependencies [:const] :content-hash "pfh"})
-    (let [resp (setup/via-graph *bootstrap* :_pkg-fork-panel-handler
-                                {:request-method :post
-                                 :query-params {"name" "pfork.demo" "version" "1.0.0"}
-                                 :headers {}})]
+                              :parent :core.logic/const :bind {:value [:value "forked!"]}}]
+                       :dependencies [:const] :package-dependencies [] :content-hash "pfh"})
+    (let [resp (rf/request! :_pkg-fork-panel-handler
+                            {:request-method :post
+                             :query-params {"name" "pfork.demo" "version" "1.0.0"}
+                             :headers {}})]
       (is (= 200 (:status resp)))
       (is (re-find #"packages-fork-ok" (:body resp)) "the success notice is rendered")
       (is (re-find #"data-packages-panel" (:body resp)) "wrapped in the panel root for the swap")
@@ -330,10 +332,10 @@
       (is (empty? (sp/query-entities (storage) :package-install {:package-name "pfork.demo"}))
           "fork writes no pin — it is a copy, not a reference install")))
   (testing "forking an unknown version renders the error notice"
-    (let [resp (setup/via-graph *bootstrap* :_pkg-fork-panel-handler
-                                {:request-method :post
-                                 :query-params {"name" "pfork.demo" "version" "9.9.9"}
-                                 :headers {}})]
+    (let [resp (rf/request! :_pkg-fork-panel-handler
+                            {:request-method :post
+                             :query-params {"name" "pfork.demo" "version" "9.9.9"}
+                             :headers {}})]
       (is (= 200 (:status resp)))
       (is (re-find #"packages-fork-err" (:body resp)) "error notice class")
       (is (re-find #"not-found" (:body resp)) "surfaces the fork failure reason"))))
@@ -343,13 +345,14 @@
   ;; The whole Approach-A loop: publish records which PACKAGE a bundle's
   ;; cross-package refs come from, and install pulls those packages first.
   (let [{:keys [ctx all-name->id]} *bootstrap*
-        install-id (get all-name->id :install-package)
         remove-id  (get all-name->id :remove-package-pin)
         list-id    (get all-name->id :list-installed-packages)
-        install! (fn [n v] (exec/execute-with-named-args ctx install-id {:pkg-name n :pkg-version v}))
+        install! (fn [n v]
+                   (-> (rf/request! :install-package-handler (publish-req {:name n :version v}))
+                       :body (json/parse-string true)))
         pinned?  (fn [n]
                    (boolean (some #(= n (:package-name %))
-                                  (exec/execute-with-named-args ctx list-id {}))))]
+                                  (installed/execute-with-named-args ctx list-id {}))))]
     ;; --- B: publish + install → materialises `bdep-greeting` at bdeppkg@1-0-0
     (sp/create-entity (storage) :package-version
                       {:name "bdep.pkg" :version "1.0.0" :ns-root "bdeppkg"
@@ -363,9 +366,9 @@
     ;; --- A: a fn parented to B's MATERIALISED fn, then publish A's namespace
     (setup/sync-and-invalidate! ctx (storage)
                                 [{:name :adep-uses-b :namespace "adeppkg" :parent :bdep-greeting}])
-    (let [resp (setup/via-graph *bootstrap* :publish-package-handler
-                                (publish-req {:name "adep.pkg" :version "1.0.0"
-                                              :ns-root "adeppkg"}))
+    (let [resp (rf/request! :publish-package-handler
+                            (publish-req {:name "adep.pkg" :version "1.0.0"
+                                          :ns-root "adeppkg"}))
           body (json/parse-string (:body resp) true)]
       (is (true? (:ok body)) "A publishes")
       (testing "A's :package-dependencies were recorded at publish, pointing at B"
@@ -377,16 +380,16 @@
 
     ;; A's source graph currently references B, so the pin is protected.
     (is (= "package-in-use"
-           (:reason (exec/execute-with-named-args ctx remove-id
-                                                  {:pkg-name "bdep.pkg"}))))
+           (:reason (installed/execute-with-named-args ctx remove-id
+                                                       {:pkg-name "bdep.pkg"}))))
     ;; The published bundle retains that dependency after its source fn is
     ;; removed. With no external graph consumer, B can be unpinned and the
     ;; recursive install of A must restore B's pin.
     (let [source (first (sp/query-entities (storage) :fn {:name "adep-uses-b"}))]
       (is (some? source))
       (sp/delete-entity (storage) :fn (:id source)))
-    (is (true? (:ok (exec/execute-with-named-args ctx remove-id
-                                                  {:pkg-name "bdep.pkg"}))))
+    (is (true? (:ok (installed/execute-with-named-args ctx remove-id
+                                                       {:pkg-name "bdep.pkg"}))))
     (is (not (pinned? "bdep.pkg")) "B unpinned before installing A")
     (is (true? (:ok (install! "adep.pkg" "1.0.0"))) "A installs")
     (is (pinned? "adep.pkg") "A is pinned")
@@ -402,12 +405,12 @@
     (doseq [[v nm] [["1.0.0" :vg-a] ["1.2.0" :vg-b] ["2.0.0" :vg-c]]]
       (sp/create-entity (storage) :package-version
                         {:name "ver.demo" :version v :ns-root "verdemo"
-                         :fns [{:name nm :namespace "verdemo" :parent :const :args {:value v}}]
-                         :dependencies [:const] :content-hash (str "h-" v)}))
+                         :fns [{:name nm :namespace "verdemo" :parent :core.logic/const :bind {:value [:value v]}}]
+                         :dependencies [:const] :package-dependencies [] :content-hash (str "h-" v)}))
     (letfn [(install
               [spec]
-              (-> (setup/via-graph *bootstrap* :install-package-handler
-                                   (publish-req {:name "ver.demo" :version spec}))
+              (-> (rf/request! :install-package-handler
+                               (publish-req {:name "ver.demo" :version spec}))
                   :body (json/parse-string true)))]
       (testing ">= constraint resolves to the highest match"
         (is (= "2.0.0" (:version (install ">=1.0.0")))))
@@ -425,7 +428,7 @@
 
 (deftest update-package-version-rewrites-project-refs-not-package-internal
   (testing "update repoints the project's OWN refs old→new, leaving package-internal refs alone"
-    (let [{:keys [ctx all-name->id] st :storage} *bootstrap*
+    (let [{:keys [all-name->id] st :storage} *bootstrap*
           install-id (get all-name->id :install-package)
           update-id  (get all-name->id :update-package-version)
           fns [{:name :ubase :namespace "updemo" :parent :const :args {:value "b"}}
@@ -434,8 +437,8 @@
       (doseq [v ["1.0.0" "2.0.0"]]
         (sp/create-entity st :package-version
                           {:name "updemo" :version v :ns-root "updemo"
-                           :fns fns :dependencies [:const :map] :content-hash (str "uh-" v)}))
-      (exec/execute-with-named-args ctx install-id {:pkg-name "updemo" :pkg-version "1.0.0"})
+                           :fns fns :dependencies [:const :map] :package-dependencies [] :content-hash (str "uh-" v)}))
+      (rf/execute *bootstrap* install-id {:pkg-name "updemo" :pkg-version "1.0.0"})
       (let [old-ubase (ids/fn-id "updemo@1-0-0" :ubase)
             new-ubase (ids/fn-id "updemo@2-0-0" :ubase)
             ;; the package-INTERNAL ref uwrap@1 → ubase@1, created by materialize
@@ -448,7 +451,7 @@
                                             :ref-fn-id old-ubase})]
         (is (some? internal) "materialize created the package-internal uwrap→ubase ref")
         (testing "update to v2 rewrites exactly the one user ref"
-          (let [r (exec/execute-with-named-args ctx update-id {:pkg-name "updemo" :pkg-version "2.0.0"})]
+          (let [r (rf/execute *bootstrap* update-id {:pkg-name "updemo" :pkg-version "2.0.0"})]
             (is (true? (:ok r)))
             (is (= "1.0.0" (:from r)))
             (is (= "2.0.0" (:to r)))
@@ -467,10 +470,10 @@
     (sp/create-entity (storage) :package-version
                       {:name "fork.demo" :version "1.0.0" :ns-root "forked.demo"
                        :fns [{:name :forked-greeting :namespace "forked.demo"
-                              :parent :const :args {:value "hello from fork"}}]
-                       :dependencies [:const] :content-hash "fh"})
-    (let [resp (setup/via-graph *bootstrap* :fork-package-handler
-                                (publish-req {:name "fork.demo" :version "1.0.0"}))
+                              :parent :core.logic/const :bind {:value [:value "hello from fork"]}}]
+                       :dependencies [:const] :package-dependencies [] :content-hash "fh"})
+    (let [resp (rf/request! :fork-package-handler
+                            (publish-req {:name "fork.demo" :version "1.0.0"}))
           body (json/parse-string (:body resp) true)]
       (is (= 200 (:status resp)))
       (is (true? (:ok body)))
@@ -492,18 +495,18 @@
   ;; copies here). The graph guard refuses the whole fork with the owned
   ;; names — the same predicate the MCP upsert guard consults.
   (let [{:keys [ctx all-name->id]} *bootstrap*
-        bundle (exec/execute-with-named-args ctx (get all-name->id :export-namespace)
-                                             {:root "app.contact-demo"})
+        bundle (installed/execute-with-named-args ctx (get all-name->id :export-namespace)
+                                                  {:root "app.contact-demo"})
         owned-before (->> (:fns bundle)
                           (filter #(owned/owned-fn-id? (ids/fn-id (:namespace %) (:name %))))
                           (map #(name (:name %)))
                           set)]
-    (exec/execute-with-named-args ctx (get all-name->id :publish-package)
-                                  {:pkg-name "cd-owned" :pkg-version "1.0.0" :bundle bundle})
+    (rf/execute *bootstrap* (get all-name->id :publish-package)
+                {:pkg-name "cd-owned" :pkg-version "1.0.0" :bundle bundle})
     (is (seq owned-before) "precondition: the exported platform namespace IS package-owned")
     (testing "POST /api/packages/fork answers a package-owned envelope and writes nothing"
-      (let [resp (setup/via-graph *bootstrap* :fork-package-handler
-                                  (publish-req {:name "cd-owned" :version "1.0.0"}))
+      (let [resp (rf/request! :fork-package-handler
+                              (publish-req {:name "cd-owned" :version "1.0.0"}))
             body (json/parse-string (:body resp) true)]
         (is (= 200 (:status resp)))
         (is (false? (:ok body)))
@@ -513,9 +516,9 @@
             "every package-synced name in the bundle is reported, nothing else")
         (is (nil? (:forked body)) "no fns were synced")))
     (testing "the panel's fork notice names the owned fns and where the fix belongs"
-      (let [resp (setup/via-graph *bootstrap* :_pkg-fork-panel-handler
-                                  {:request-method :post
-                                   :query-params {"name" "cd-owned" "version" "1.0.0"}})]
+      (let [resp (rf/request! :_pkg-fork-panel-handler
+                              {:request-method :post
+                               :query-params {"name" "cd-owned" "version" "1.0.0"}})]
         (is (= 200 (:status resp)))
         (is (re-find #"packages-fork-err" (:body resp)) "error notice class")
         (is (re-find #"package-owned" (:body resp)) "the reason code")
@@ -526,27 +529,35 @@
 
 
 (deftest install-resolves-ref-based-free-arg-slot-on-external-fn
-  ;; Regression for the faithful-reconstruction fix (b32c0be8): a bundle that
-  ;; binds :extras — a ref-based free-arg slot owned by an anon fn referenced
-  ;; deep inside the EXTERNAL composed :submit-button — used to throw
-  ;; :packages/orphan-slot-binding on install, because the incremental sync's
-  ;; storage reconstruction dropped composed fns' :args. It now resolves via
-  ;; the exporter, the same fn-def path boot uses.
+  ;; The nested field belongs to an internal use of the shared button.
+  ;; It must remain distinct from the label on the outer function.
   (testing "install of a bundle binding :extras/:label on external :submit-button"
     (sp/create-entity (storage) :package-version
                       {:name "btn.demo" :version "1.0.0" :ns-root "btndemo"
                        :fns [{:name :my-submit :namespace "btndemo"
-                              :parent :submit-button
-                              :args {:label {:value "Send"}
-                                     :extras {:value {:class "cta"}}}}]
-                       :dependencies [:submit-button] :content-hash "bh"})
-    (let [resp (setup/via-graph *bootstrap* :install-package-handler
-                                (publish-req {:name "btn.demo" :version "1.0.0"}))
+                              :input-format 2
+                              :installed-parent {:namespace "web.components" :name :submit-button :input-format 2
+                                                 :installed {:id (ids/fn-id "web.components" :submit-button)
+                                                             :graph (get-in *bootstrap* [:ctx :stock-source :graph-fingerprint])}}
+                              :bind {:label [:value "Send"] :attrs {:extras [:value {:class "cta"}]}}}]
+                       :dependencies [:submit-button] :package-dependencies [] :content-hash "bh"})
+    (let [resp (rf/request! :install-package-handler
+                            (publish-req {:name "btn.demo" :version "1.0.0"}))
           body (json/parse-string (:body resp) true)]
       (is (= 200 (:status resp)))
       (is (true? (:ok body)))
-      (is (seq (sp/query-entities (storage) :fn {:name "my-submit"}))
-          "the fn binding the ref-based free-arg slot synced (would throw orphan pre-fix)"))))
+      (let [id (ids/fn-id "btndemo@1-0-0" :my-submit)
+            rows (sp/query-entities (storage) :input-binding {:fn-id id})
+            owner (sp/read-entity (storage) :fn id)
+            path "btndemo@1-0-0"
+            ctx (:ctx *bootstrap*)
+            entry (first (:fns (first (sp/query-entities (storage) :package-version {:name "btn.demo"}))))
+            claim (assoc-in (:installed-parent entry) [:installed :id] (ids/fn-id "web.components" :submit-button))
+            exported (#'bundle/exported-aliases ctx (:stock-source ctx) {(:namespace-id owner) path} [claim] [owner])]
+        (is (= "my-submit" (:name owner)))
+        (is (= (assoc entry :namespace path :installed-parent claim) (get exported [path "my-submit"])))
+        (is (= 2 (count rows)))
+        (is (= {0 "Send" 1 {:class "cta"}} (into {} (map (juxt (comp count :scope-path) :value)) rows)))))))
 
 
 (deftest install-package-with-inline-anonymous-fns-executes
@@ -572,10 +583,10 @@
                                 :args {:nums [{:parent :add :args {:nums {:as :values}}}
                                               {:parent :count :args {:coll {:as :values}}}]}}]
                          :dependencies [:if :non-blank? :str-upper :div :add :count]
-                         :content-hash "anon-h"})
-      (is (true? (:ok (exec/execute-with-named-args ctx install-id {:pkg-name "anon.demo" :pkg-version "1.0.0"}))))
+                         :package-dependencies [] :content-hash "anon-h"})
+      (is (true? (:ok (rf/execute *bootstrap* install-id {:pkg-name "anon.demo" :pkg-version "1.0.0"}))))
       (testing "the slot-bound anon's free arg surfaces and the fn runs"
-        (is (= "HI" (exec/execute-with-named-args ctx (ids/fn-id "anondemo@1-0-0" :shout) {:text "hi"})))
-        (is (= "nothing" (exec/execute-with-named-args ctx (ids/fn-id "anondemo@1-0-0" :shout) {:text " "}))))
+        (is (= "HI" (installed/execute-branch-local ctx (ids/fn-id "anondemo@1-0-0" :shout) {:text "hi"})))
+        (is (= "nothing" (installed/execute-branch-local ctx (ids/fn-id "anondemo@1-0-0" :shout) {:text " "}))))
       (testing "the sequence-item anons' free arg surfaces and the fn runs"
-        (is (== 5 (exec/execute-with-named-args ctx (ids/fn-id "anondemo@1-0-0" :avg) {:values [2 4 9]})))))))
+        (is (== 5 (installed/execute-branch-local ctx (ids/fn-id "anondemo@1-0-0" :avg) {:values [2 4 9]})))))))

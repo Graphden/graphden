@@ -1,8 +1,11 @@
 (ns graphden.test-infra.installed-stock-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.browser-source :as source]
     [graphden.input.stock-source :as stock]
-    [graphden.test-infra.installed-stock :as installed]))
+    [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.types.core :as types]))
 
 
 (deftest release-selection-follows-the-exact-resolved-package-set
@@ -44,3 +47,29 @@
     (is (= (assoc base :body nil :query-string nil :headers {} :async-channel nil)
            (installed/ring-request base)))
     (is (= request (installed/ring-request request)))))
+
+
+(deftest direct-requests-use-the-callers-source-policy
+  (let [storage (Object.)
+        ctx {:storage storage :stock-source :installed}
+        root (random-uuid)]
+    (with-redefs [stock/with-snapshot (fn [context _] [:boot context])
+                  source/with-context-snapshot (fn [context db _]
+                                                 [:request context db tenancy/*current-principal* tenancy/*current-org*])]
+      (doseq [[principal org] [[nil nil] [{} nil] [nil "tenant"] [{:user-id "alice"} "tenant"]]]
+        (binding [tenancy/*current-principal* principal tenancy/*current-org* org]
+          (is (= (if (or principal org) [:request ctx storage principal org] [:boot ctx])
+                 (installed/prepare ctx root)))))
+      (is (= {:storage storage} (installed/prepare {:storage storage} root))))))
+
+
+(deftest cloned-templates-replay-their-own-type-declarations
+  (let [catalog {:branch (random-uuid) :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}
+        template {:stock-catalog catalog ::installed/type-aliases {:sample-items [:list :text]
+                                                                   :sample/sample-items [:list :text]}}]
+    (dotimes [_ 2]
+      (binding [types/*type-aliases-override* (atom {})]
+        (is (not (types/alias-registered? :sample-items)))
+        (installed/bind-context {} (Object.) template)
+        (is (= [:list :text] (types/resolve-alias :sample-items)))
+        (is (= [:list :text] (types/resolve-alias :sample/sample-items)))))))

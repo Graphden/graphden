@@ -4,6 +4,7 @@
   (:require
     [clojure.java.io :as io]
     [clojure.set :as set]
+    [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
@@ -15,7 +16,10 @@
     [graphden.input.stock-source :as stock]
     [graphden.packages.loader :as loader]
     [graphden.packages.structured-layout :as layout]
+    [graphden.packages.sync :as sync]
     [graphden.system.init.packages]
+    [graphden.tenancy.context :as tenancy]
+    [graphden.types.core :as types]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig])
@@ -66,6 +70,15 @@
         (throw (ex-info "Test release differs from the package on the classpath" {:file file}))))))
 
 
+(defn- package-aliases
+  [definitions]
+  (let [names (for [{label :name path :namespace :as row} definitions
+                    :when (and label (sync/type-row-alias-body row))
+                    key [label (keyword (or path "") (name label))]]
+                key)]
+    (select-keys (types/aliases-snapshot) names)))
+
+
 (defn install!
   [db names {:keys [directory sha256 image-fingerprint installation-digest]}]
   (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))
@@ -79,12 +92,17 @@
         info (ig/init-key :exec/base-fns opts)
         rows (ig/init-key :exec/fn-entities (assoc opts :base-fns info))]
     (assoc info :fn-rows rows :ns-id-map (set/map-invert (ns-path/path-map (:ns image)))
+           ::type-aliases (package-aliases (:fn-defs packages))
            ::factory-programs (atom {})
            ::rich-types @(registry/active-rich-types-atom))))
 
 
 (defn bind-context
   [ctx storage bootstrap]
+  ;; Kaocha isolates aliases per namespace. The thread that created the
+  ;; golden database is the only one that ran native registration.
+  (when (and types/*type-aliases-override* (seq (::type-aliases bootstrap)))
+    (swap! types/*type-aliases-override* merge (::type-aliases bootstrap)))
   ;; Each clone authenticates its own snapshot. route-mounts/factory-program
   ;; checks both the exact frozen source and native implementation identity
   ;; before reusing code. Request handlers and storage remain clone-local.
@@ -110,7 +128,11 @@
   "Prepare the authorized root so input discovery and execution share a snapshot."
   [ctx root]
   (if (:stock-source ctx)
-    (stock/with-snapshot ctx (partial prepare-root ctx root))
+    ;; Registry requests can run under a tenant or a signed-in principal.
+    ;; Only server boot may use the sealed platform catalog policy.
+    (if (and (nil? tenancy/*current-principal*) (tenancy/current-platform-tier?))
+      (stock/with-snapshot ctx (partial prepare-root ctx root))
+      (source/with-context-snapshot ctx (:storage ctx) (partial prepare-root ctx root)))
     ctx))
 
 
@@ -155,3 +177,13 @@
 (defn execute-with-named-args
   [ctx root args]
   (exec/execute-with-named-args (prepare ctx root) root args))
+
+
+(defn execute-by-name
+  "Resolve against this branch before preparing a named installed function."
+  [ctx label args]
+  (if (:stock-source ctx)
+    (if-let [root (:id (lookup/query-fn-by-name (:storage ctx) label))]
+      (execute ctx root args)
+      (throw (ex-info "Missing installed function" {:type :execution-error/fn-not-found :fn-name label})))
+    (exec/execute-by-name ctx label args)))

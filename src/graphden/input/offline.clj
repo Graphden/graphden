@@ -176,15 +176,17 @@
 
 (defn- list-plan
   [plan list-result]
-  (if-let [{:keys [issue bindings versions additions]} list-result]
+  (if-let [{:keys [issue issues bindings versions additions]} list-result]
     (if issue
       (update plan :exceptions conj issue)
-      (let [origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
+      (let [accounted (into bindings (map :id) issues)
+            origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
                                      (when (bindings id) [[[fn-id scope-path] target-path] id])))
                           (:input-binding additions))]
         (-> plan
             (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                            (not (and (= :list-builder-required code) (bindings id)))) %))
+                                            (not (and (= :list-builder-required code) (accounted id)))) %))
+            (update :exceptions into issues)
             (update-in [:additions :input-binding] #(filterv (comp not bindings :id) %))
             (update-in [:additions :input-binding-version] #(filterv (comp not versions :id) %))
             (update :additions #(merge-with into % additions))

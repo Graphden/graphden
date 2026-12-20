@@ -148,20 +148,60 @@
       (reject! :list-constructor-history-required (:binding-id (peek chain))))))
 
 
+(defn- unstamped-batch
+  "Older installations inserted the append before its operands. Prove a
+   single immutable root append followed by one complete operand batch.
+   Use actual row times for both layouts. Never assume a shared transaction."
+  [root-branch [local & more] binding-versions item-versions]
+  (let [edges (binding-versions (:binding-id local))
+        edge (first edges)
+        items (mapv #(item-versions (:id %)) (:items local))
+        batch (mapv first items)
+        created (:created-at edge)]
+    (when (and (empty? more) (inst? created)
+               (every? #(= 1 (count %)) (cons edges items))
+               (every? #(and (= root-branch (:branch-id %)) (uuid? (:id %))
+                             (= (:binding-id local) (:binding-id %))
+                             (instance? (class created) (:created-at %))
+                             (= ((juxt :author-id :author-label) edge) ((juxt :author-id :author-label) %))
+                             (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
+                                          :merge-source-version-id :merge-selected-version-id]))
+                       (cons edge batch))
+               (or (empty? batch)
+                   (and (apply = (map :created-at batch))
+                        (neg? (compare created (:created-at (first batch)))))))
+      batch)))
+
+
+(defn- constructor-history
+  [chain field names rows edges batch]
+  (if (seq batch)
+    (let [initial [(assoc (first chain) :items [])]
+          prior (records/materialize-chain initial field names)
+          known (into {} (map (juxt (juxt :kind :id) identity)) prior)
+          changed (remove #(= % (known [(:kind %) (:id %)])) rows)]
+      ;; The input descriptor and seal survive the transition. Only the
+      ;; constructor signature, tail position and new memberships change.
+      (concat (records/replay-constructor-versions initial prior edges)
+              (records/replay-constructor-versions chain changed [(first batch)])))
+    (records/replay-constructor-versions chain rows edges)))
+
+
 (defn- lower-chain
   [{:keys [fields names fragments binding-versions item-versions root-branch]} ids]
   (let [chain (mapv fragments ids)
         field (fields (:target-id (first chain)))]
     (when-not (and field (every? some? chain))
       (reject! :list-source-origin-required (peek ids)))
-    (chain-history root-branch chain binding-versions item-versions)
-    (let [rows (records/materialize-chain chain field names)
+    (let [batch (unstamped-batch root-branch chain binding-versions item-versions)
+          _ (when-not batch (chain-history root-branch chain binding-versions item-versions))
+          rows (records/materialize-chain chain field names)
           old-edges (mapcat binding-versions ids)
           old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))
           edges (records/replay-binding-versions chain rows old-edges)
           items (records/replay-item-versions chain rows old-items)]
       (concat rows
-              (records/replay-constructor-versions chain rows old-edges)
+              (constructor-history chain field names rows old-edges batch)
               (map #(assoc % :kind :input-binding-version) (concat edges items))))))
 
 
@@ -175,6 +215,45 @@
         (sort-by key (group-by (juxt :kind :id) rows))))
 
 
+(defn- attempt
+  "Keep failures local to the source chain. The complete plan remains
+   blocked until every append has both a reader and a verified history."
+  [id f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo error
+         (let [{:keys [type code]} (ex-data error)]
+           (cond
+             (= :input/list-builder type) {:issue {:code code :entity :binding :id id}}
+             (#{:compile/invalid-lambda-params :compile/ambiguous-lambda-params} type)
+             {:issue {:code type :entity :binding :id id}}
+             :else (throw error))))))
+
+
+(defn- replay-chains
+  [appends ports items authored-context contracts]
+  (let [read-one (fn [{:keys [id fn-id] :as binding}]
+                   (attempt id
+                            #(let [resolved (ports fn-id)
+                                   raw (items id)
+                                   local (fragment resolved raw binding)]
+                               {:fragment (retain-reference-types authored-context local binding raw)
+                                :chains (keep (comp not-empty vec :list-binding-ids) resolved)})))
+        sources (into {} (map (juxt :id read-one)) appends)
+        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch])
+                       {:fragments (update-vals sources :fragment)})
+        chains (into (sorted-set) (mapcat :chains) (vals sources))
+        results (mapv (fn [ids] (attempt (peek ids) #(hash-map :ids ids :rows (vec (lower-chain context ids))))) chains)
+        proved (into #{} (mapcat :ids) results)
+        ids (sort (keys sources))
+        failures (into [] (comp (keep :issue) (distinct)) (concat (map sources ids) results))
+        covered (into proved (map :id) failures)
+        issues (into failures (comp (remove covered)
+                                    (map (fn [id] {:code :list-source-origin-required :entity :binding :id id}))) ids)]
+    {:bindings proved
+     :issues issues
+     :rows (unique-rows (mapcat :rows results))}))
+
+
 (defn- replay
   [source contracts appends]
   (let [branches (into #{} (map :id) (:branch source))
@@ -184,10 +263,12 @@
         binding-versions (group-by :binding-id (:binding-version source))
         item-versions (group-by :item-id (:binding-list-item-version source))
         items (group-by :binding-id (:binding-list-item source))
+        owners (into {} (map (juxt :id :binding-id)) (:binding-list-item source))
         old-versions (concat (:binding-version source) (:binding-list-item-version source))]
     (when-not (and (uuid? root-branch) (empty? other-roots) (empty? (:branch-merge source))
                    (every? #(contains? branches (:branch-id %)) old-versions)
-                   (every? #(contains? bindings (:binding-id %)) (:binding-list-item-version source))
+                   (every? #(and (contains? bindings (:binding-id %))
+                                 (= (:binding-id %) (owners (:item-id %)))) (:binding-list-item-version source))
                    (every? #(or (not (:list-append %)) (contains? bindings (:binding-id %)))
                            (:binding-version source)))
       (reject! :list-constructor-history-required nil))
@@ -204,14 +285,9 @@
                             :prepared prepared :graph graph :namespaces (ns-path/path-map (:ns source))
                             :item-versions item-versions :binding-versions binding-versions
                             :owner-versions (group-by :fn-id (:fn-version source)) :root-branch root-branch}
-          fragments (into {} (map (fn [{:keys [id fn-id] :as binding}]
-                                    (let [raw (items id)]
-                                      [id (retain-reference-types authored-context (fragment (ports fn-id) raw binding) binding raw)]))) appends)
-          chains (into #{} (comp (map (comp ports :fn-id)) cat (keep #(not-empty (:list-binding-ids %)))) appends)
-          context (assoc contracts :fragments fragments :binding-versions binding-versions
-                         :item-versions item-versions :root-branch root-branch)
-          rows (unique-rows (mapcat (partial lower-chain context) chains))]
+          {:keys [bindings issues rows]} (replay-chains appends ports items authored-context contracts)]
       {:bindings bindings
+       :issues issues
        :versions (into #{} (mapcat #(map :id (binding-versions %))) bindings)
        :additions (update-vals (group-by :kind rows) #(mapv (fn [row] (dissoc row :kind)) %))})))
 

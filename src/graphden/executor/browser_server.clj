@@ -463,6 +463,9 @@
         :server-timeout :server-timeout
         :server-capacity :server-capacity
         :server-epoch-changed :server-epoch-changed
+        (:server-execution-failed :server-not-read-only :server-descriptor-expired
+                                  :server-binding-changed :server-scope-changed :server-session-changed
+                                  :server-root-missing :server-target-missing :server-scope-unavailable) reason
         :unavailable)
       :unavailable)))
 

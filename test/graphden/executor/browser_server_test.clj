@@ -358,6 +358,10 @@
     (is (= :server-timeout (classify (ex-info "secret" {:type :browser-plan/unsupported :reason :server-timeout}))))
     (is (= :server-capacity (classify (ex-info "secret" {:type :browser-plan/unsupported :reason :server-capacity}))))
     (is (= :server-epoch-changed (classify (ex-info "secret" {:type :browser-plan/unsupported :reason :server-epoch-changed}))))
+    (doseq [reason [:server-execution-failed :server-not-read-only :server-descriptor-expired
+                    :server-binding-changed :server-scope-changed :server-session-changed
+                    :server-root-missing :server-target-missing :server-scope-unavailable]]
+      (is (= reason (classify (ex-info "secret" {:type :browser-plan/unsupported :reason reason :detail "secret"})))))
     (is (= :forbidden (classify (ex-info "secret" {:type :authz/forbidden :reason :private}))))
     (is (= :unavailable (classify (ex-info "secret" {:type :other :reason :server-timeout}))))
     (is (= :unavailable (classify (ex-info "secret" {:type :browser-plan/unsupported :reason :private}))))))

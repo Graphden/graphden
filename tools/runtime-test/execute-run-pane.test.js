@@ -294,6 +294,33 @@ function boot({ effects = false } = {}) {
     assert(t.posts.length === 0, 'disabled v2 cannot submit');
   }
 
+  console.log(' optional groups can supply required records without leaf values');
+  {
+    const t = boot();
+    const host = t.doc.createElement('div');
+    const record = (name, required, fields) => ({kind: 'input-field', name, required, 'required-now?': false, fields});
+    const group = t.ctx.structuredRunGroup([
+      record('profile', false, [record('settings', true, [record('options', true, [])])]),
+      record('address', false, [{kind: 'input-field', name: 'id', type: 'int', required: true, 'required-now?': false}]),
+    ], host);
+    const [toggle, number] = host.querySelectorAll('input');
+    const read = () => JSON.stringify(group.read(true).value);
+    const saved = {profile: {settings: {options: {}}}};
+    assert(read() === '{}', 'optional groups start absent');
+    assert(host.querySelectorAll('input').length === 2 && toggle.type === 'checkbox' && number.type === 'number',
+      'only a group that needs no leaf values offers an explicit presence control');
+    toggle.checked = true;
+    assert(read() === JSON.stringify(saved), 'explicit presence includes every required record');
+    group.fill(true, {})();
+    assert(!toggle.checked && read() === '{}', 'omission clears explicit presence');
+    group.fill(true, saved)();
+    assert(toggle.checked && read() === JSON.stringify(saved), 'Repeat preserves nested empty records');
+    assert(!group.fill(true, {profile: {}}) && read() === JSON.stringify(saved),
+      'missing required nested record cannot replace the draft');
+    assert(!group.fill(true, {address: {}}) && read() === JSON.stringify(saved),
+      'missing required leaf cannot replace the draft');
+  }
+
   console.log(' structured Repeat restores atomically against a fresh authorized snapshot');
   {
     const t = boot();

@@ -679,16 +679,14 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   });
 
   el.classList.add('visible');
-  // Auto-focus the first form input (textarea / text input) inside
-  // the pane so the user can start typing or hit Enter immediately
-  // without an extra click. Skip if no free-args exist (focus would
-  // land on the Run button, which is fine on its own). RAF wait gives
-  // the value-form's deferred renderers (Tier-2 widgets) a tick to
-  // mount.
+  // Wait for deferred form widgets. Structured forms can start with an
+  // optional group's presence checkbox, a type selector or a reference picker.
   requestAnimationFrame(() => {
-    const first = el.querySelector(
-      '.execute-popover-body textarea, .execute-popover-body input:not([type=checkbox])');
-    if (!autofocus || !isCurrent() || !canFocus() || !el.isConnected || !first) return;
+    if (!autofocus || !isCurrent() || !canFocus() || !el.isConnected) return;
+    const first = structured
+      ? focusableWithin(el.querySelector('.execute-popover-body'))[0] || confirmCb || runBtn
+      : el.querySelector('.execute-popover-body textarea, .execute-popover-body input:not([type=checkbox])');
+    if (!first) return;
     // A code field is CodeMirror-enhanced (editor-code.js) — the
     // textarea is hidden, focus its view instead.
     if (first.dataset?.cmEnhanced && window.gdCode) {

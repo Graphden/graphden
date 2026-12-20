@@ -344,36 +344,41 @@ function structuredRunGroup(fields, host, {path = [], allowEmpty = false, refere
     if (!entry) return null;
     entries.push({field, entry});
   }
+  // A required record can itself contain only optional or empty records.
+  // Its parent still needs a presence control when there is no leaf to fill.
+  const requiredNow = entries.some(({field, entry}) => field['required-now?'] === true || entry.requiredNow);
+  const canSupplyEmpty = entries.every(({field, entry}) =>
+    (!field.required && !field['required-now?']) || entry.canSupplyEmpty);
   let includeEmpty;
-  if (allowEmpty && fields.every(field => !field.required && !field['required-now?'])) {
+  if (allowEmpty && !requiredNow && canSupplyEmpty) {
     includeEmpty = document.createElement('input');
     includeEmpty.type = 'checkbox';
     const label = document.createElement('label');
     label.className = 'execute-option-label';
     label.appendChild(includeEmpty);
-    label.appendChild(document.createTextNode('Supply empty ' + path.at(-1)));
+    label.appendChild(document.createTextNode('Supply ' + path.at(-1) + ' even without values'));
     host.appendChild(label);
   }
-  const supplied = () => includeEmpty?.checked || entries.some(({entry}) => entry.supplied());
-  const requiredNow = entries.some(({field, entry}) => field['required-now?'] === true || entry.requiredNow);
+  const hasInput = () => entries.some(({entry}) => entry.supplied());
+  const supplied = () => includeEmpty?.checked || hasInput();
   return {
     supplied,
     requiredNow,
+    canSupplyEmpty,
     fill(present, value) {
       if (present && (!value || typeof value !== 'object' || Array.isArray(value)
           || Object.keys(value).some(name => !names.has(name)))) return null;
       const steps = [];
       for (const {field, entry} of entries) {
         const containsField = present && Object.hasOwn(value, field.name);
-        if (!containsField && !Object.hasOwn(field, 'fields')
-            && (field['required-now?'] || (present && field.required))) return null;
+        if (!containsField && (field['required-now?'] || (present && field.required))) return null;
         const step = entry.fill(containsField, containsField ? value[field.name] : undefined);
         if (!step) return null;
         steps.push(step);
       }
       return () => {
         for (const step of steps) step();
-        if (includeEmpty) includeEmpty.checked = present && Object.keys(value).length === 0;
+        if (includeEmpty) includeEmpty.checked = present && !hasInput();
       };
     },
     read(required) {

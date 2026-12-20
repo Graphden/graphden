@@ -422,22 +422,22 @@ Writes a bundle as namespace module files plus a manifest with deterministic out
 :PROPERTIES:
 :CUSTOM_ID: packages/lint
 :FILE: src/graphden/lint/core.clj
-:LINE: 931
+:LINE: 933
 :MINS: 1.8
 :END:
 
 Checks function definitions for duplicate implementations, unused private definitions, redundant inherited [[file:glossary.org::#term/binding][bindings]], siblings that could share a parent, and excessively deep [[file:glossary.org::#term/inheritance][inheritance]]. Both CI and the editor use this same linter over function-definition data. See [[file:../../../docs/GRAPH_LINT.md][graph lint]].
 
-- source :: [[file:../../../src/graphden/lint/core.clj::(defn lint][src/graphden/lint/core.clj:931]]
+- source :: [[file:../../../src/graphden/lint/core.clj::(defn lint][src/graphden/lint/core.clj:933]]
 
 * 33. lint-branch
 :PROPERTIES:
 :CUSTOM_ID: packages/lint-branch
 :FILE: src/graphden/lint/graph.clj
-:LINE: 387
-:MINS: 3.5
+:LINE: 416
+:MINS: 3.6
 :END:
 
 Converts the current organisation and branch's graph snapshot into function definitions and runs the graph linter. Results are cached while the snapshot object is unchanged. The lint filter and inspector section share this result; graph-stored suppressions remove acknowledged findings.
 
-- source :: [[file:../../../src/graphden/lint/graph.clj::(defn lint-branch][src/graphden/lint/graph.clj:387]]
+- source :: [[file:../../../src/graphden/lint/graph.clj::(defn lint-branch][src/graphden/lint/graph.clj:416]]

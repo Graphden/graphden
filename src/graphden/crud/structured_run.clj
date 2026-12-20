@@ -239,6 +239,21 @@
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 
+(defn- parameter-template?
+  "A pure selector can return one of its input type variables. Its open
+   signature describes a template, never a validator for a Run request."
+  [{:keys [args return effects]} {:keys [fields]}]
+  (let [members (fn [t] (if (types/union-type? t) (types/union-members t) [t]))
+        inputs (mapcat members (vals args))
+        variables (set (filter types/type-var? inputs))
+        outputs (members return)]
+    (and (= #{} effects) (seq variables)
+         (= args (into {} (map (juxt :name :type)) fields))
+         (every? #(or (= :null %) (types/type-var? %)) inputs)
+         (every? #(or (= :null %) (contains? variables %)) outputs)
+         (= variables (set (filter types/type-var? outputs))))))
+
+
 (defn authorable-package-root?
   "Check an open, pure package template before allowing a child to fill it.
    An unbound callable stays unavailable to the public execution transport."
@@ -254,8 +269,9 @@
             frozen
             (fn []
               (check-jvm-signature! signature)
-              (check-configured-fields! (constantly true) [root []] [] configured-contract)
-              (values/contract (:return signature))
+              (when-not (parameter-template? signature configured-contract)
+                (check-configured-fields! (constantly true) [root []] [] configured-contract)
+                (values/contract (:return signature)))
               true)))))
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 

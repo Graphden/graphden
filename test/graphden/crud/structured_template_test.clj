@@ -1,0 +1,49 @@
+(ns graphden.crud.structured-template-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.crud.structured-authoring :as authoring]
+    [graphden.crud.structured-run :as run]
+    [graphden.input.migration :as migration]
+    [graphden.packages.owned :as owned]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest open-selectors-require-pure-matching-input-and-result-variables
+  (let [template? (fn [args result effects]
+                    (#'run/parameter-template?
+                     {:args args :return result :effects effects}
+                     {:fields (mapv (fn [[k t]] {:name k :type t}) args)}))]
+    (is (template? '{:value a} 'a #{}))
+    (is (template? '{:value [:union :null a] :default b} '[:union a b] #{}))
+    (is (not (template? '{:value a} 'b #{})))
+    (is (not (template? '{:value a} 'a #{:env})))
+    (is (not (template? '{:value a :other :any} 'a #{})))
+    (is (not (template? '{:value a} '[:union a :any] #{})))
+    (is (not (template? '{:value a :other [:fn {} :text #{}]} 'a #{})))
+    (is (not (#'run/parameter-template? {:args '{:value a} :return 'a :effects #{}}
+                                        {:fields [{:name :value :type :any}]})))))
+
+
+(deftest extending-an-empty-child-checks-its-original-donor
+  (let [[parent child input t] (repeatedly 4 random-uuid)
+        field (ids/slot-id parent "value")
+        member (ids/fn-slot-id parent field)
+        projected (migration/derived-id :membership parent member)
+        graph {:fns {parent {:id parent :return-type-fn-id t :input-type-fn-id input}
+                     child {:id child :input-type-fn-id input :parent-ids [parent]}
+                     input {:id input}}
+               :members {parent [{:id member :slot-id field :position 0}]
+                         input [{:id projected :slot-id field :position 0}]}
+               :fields {field {:name "value" :type-fn-id t}}}
+        seen (atom [])
+        ctx {:base-fns (with-meta {} {::owned/primitive-input-types {parent input}})
+             :execute-guard (fn [_ id] (swap! seen conj id))}
+        allowed? #(#'authoring/extension-contract? ctx % child)]
+    (with-redefs [owned/owned-fn-id? (set [parent input t])]
+      (is (allowed? graph))
+      (is (= [parent] @seen))
+      (is (not (allowed? (assoc-in graph [:fns child :parent-ids] [child]))))
+      (is (not (allowed? (assoc-in graph [:fns child :input-type-fn-id] t))))
+      (is (not (allowed? (assoc-in graph [:fns child :return-type-fn-id] t))))
+      (is (not (allowed? (assoc graph :bindings {(random-uuid) {:fn-id child}}))))
+      (is (not (allowed? (update-in graph [:members input] empty)))))))

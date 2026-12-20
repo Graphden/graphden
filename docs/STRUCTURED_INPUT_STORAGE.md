@@ -415,7 +415,13 @@ and `timestamp`. The explanation omits the saved values.
 On a pinned installation, start with **Extend** on an eligible native
 function. The server checks its installed implementation, live input
 schema, effects and your branch permissions. Edit the new child. Installed
-package functions remain read-only.
+package functions remain read-only. You can also extend an unconfigured
+child that inherits the same input schema and has no bindings of its own.
+
+Some functions infer the result type from their inputs. For example, extend
+`const` and bind a string to `value` to get a text result. For `coalesce`,
+configure both `value` and `default`. The editor checks whether **Run** can
+accept the remaining inputs and return the result after each change.
 
 1. Choose **Rename** on an available field to change the label callers use.
    Renaming preserves the field UUID. Inside a record, use the displayed

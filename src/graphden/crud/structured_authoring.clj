@@ -50,6 +50,24 @@
          (same-fields? frozen base input))))
 
 
+(defn- extension-contract?
+  "An unconfigured child can pass on its package input unchanged.
+   Walk only the authorized snapshot and verify the original donor."
+  [ctx frozen parent]
+  (let [input (get-in frozen [:fns parent :input-type-fn-id])]
+    (loop [id parent seen #{}]
+      (when (and input (not (contains? seen id)))
+        (let [{:keys [parent-ids input-type-fn-id] :as row} (get-in frozen [:fns id])]
+          (when (= input input-type-fn-id)
+            (if (empty? parent-ids)
+              (package-contract? ctx frozen id)
+              (when (and (= 1 (count parent-ids)) (not (owned/owned-fn-id? id))
+                         (not-any? #(some? (get row %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params])
+                         (empty? (get-in frozen [:members id])) (empty? (:bindings frozen)))
+                (when-let [guard (:execute-guard ctx)] (guard ctx (first parent-ids)))
+                (recur (first parent-ids) (conj seen id))))))))))
+
+
 (defn- child-call
   [storage phase child f]
   (input-storage/authorized-call storage {:operation :extend :phase phase :child child} f))
@@ -60,7 +78,7 @@
    The actual Extend rechecks the selected namespace inside its writer."
   [ctx storage frozen parent runnable?]
   (when (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-             (package-contract? ctx frozen parent)
+             (extension-contract? ctx frozen parent)
              (or runnable? (run/authorable-package-root? ctx frozen parent)))
     (try
       (binding [vs/*enforce-require-merge?* true]
@@ -147,7 +165,7 @@
               child (assoc data :id id :input-type-fn-id input)]
           (when-not (and (if admin-secret?
                            (secret-leaf-contract? ctx frozen parent)
-                           (and (package-contract? ctx frozen parent) (run/authorable-package-root? ctx frozen parent)))
+                           (and (extension-contract? ctx frozen parent) (run/authorable-package-root? ctx frozen parent)))
                          (not (owned/owned-fn-id? id)) (nil? (sp/read-entity (vs/unwrap storage) :fn id)))
             (deny!))
           (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input}]

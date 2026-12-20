@@ -313,6 +313,51 @@
    :required :terminal :type-override-fn-id :list-append :list-closed])
 
 
+(def ^:private retired-readers
+  (delay
+    (-> "migrations/structured-input/retired-reader-graphs.edn" io/resource slurp edn/read-string :records)))
+
+
+(defn- absent-identities?
+  [source [kind rows]]
+  (let [ids (set (map :id rows))
+        {:keys [version-entity version-id-field]} (when-not (= :slot kind) (resolution/entity-config kind))]
+    (and (not-any? (comp ids :id) (kind source))
+         (or (nil? version-entity)
+             (not-any? (comp ids version-id-field) (version-entity source))))))
+
+
+(defn retired-reader-graphs
+  "Supply retired package definitions only to the original reader analysis.
+   Never shadow a persisted identity, including a tombstone. The second graph
+   contains only the effective root and cannot read any of the archived rows."
+  [source]
+  (when (and (next (:branch source)) (every? (partial absent-identities? source) @retired-readers))
+    (when-let [live (live-root source)]
+      (let [paths (ns-path/path-map (:ns source))
+            modules (set (vals paths))
+            build (fn [rows]
+                    (assoc (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                                   :bindings (:binding rows) :list-items (:binding-list-item rows)})
+                           :namespace-paths paths))]
+        (when (every? (comp modules :namespace-id) (:fn @retired-readers))
+          {:original (build (merge-with into source @retired-readers))
+           :live (build live)
+           :retired (set (map :id (:fn @retired-readers)))})))))
+
+
+(defn matching-retired-readers?
+  [{:keys [original live retired]} owner binding expected readers]
+  (let [address ((juxt :fn-id :slot-id) binding)
+        matches? (fn [graph retired-ids]
+                   (let [writer (get-in graph [:binding-by-fn-slot address])
+                         child (get-in graph [:fn-map owner])]
+                     (and child writer (not-any? :org-id [child writer])
+                          (migration/same-edn? (mapv binding literal-shape) (mapv writer literal-shape))
+                          (= expected (readers graph owner writer retired-ids)))))]
+    (and (seq retired) (matches? original retired) (matches? live nil))))
+
+
 (defn same-readers?
   "Check a literal writer and its reader addresses at every cutoff for the
    descendant. Start with the live graph before loading historical graphs."

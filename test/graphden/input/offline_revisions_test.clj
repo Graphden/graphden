@@ -144,3 +144,41 @@
                      (assoc-in source [:binding-version 0 :merge-edge-id] (random-uuid))
                      (assoc-in source [:binding-version 0 :ref-fn-id] (random-uuid))]]
       (is (not (verify changed))))))
+
+
+(deftest retired-reader-evidence-never-shadows-an-identity-or-tombstone
+  (let [records @@#'revisions/retired-readers
+        root (random-uuid)
+        names (distinct (map :namespace-id (:fn records)))
+        source {:branch [{:id root} {:id (random-uuid) :base-branch-id root}]
+                :ns (mapv #(hash-map :id (random-uuid) :name %) names)}
+        {:keys [live original retired]} (revisions/retired-reader-graphs source)
+        id (:id (first (:fn records)))]
+    (is (seq retired))
+    (is (= retired (set (keys (:fn-map original)))))
+    (is (empty? (:fn-map live)))
+    (doseq [[k rows] records :when (seq rows)]
+      (is (nil? (revisions/retired-reader-graphs (assoc source k [(first rows)])))))
+    (is (nil? (revisions/retired-reader-graphs (dissoc source :ns))))
+    (is (nil? (revisions/retired-reader-graphs
+                (assoc source :fn-version [{:id (random-uuid) :fn-id id :deleted-at #inst "2026-01-01"}]))))))
+
+
+(deftest historical-and-current-descendant-must-agree-on-the-same-literal
+  (let [[owner parent field old-id] (repeatedly 4 random-uuid)
+        row {:id (random-uuid) :fn-id parent :slot-id field :value-present true :value false}
+        graph {:fn-map {owner {:id owner}} :binding-by-fn-slot {[parent field] row}}
+        evidence {:retired #{old-id} :original (assoc graph :old true) :live graph}
+        check (fn [pair]
+                (revisions/matching-retired-readers?
+                  pair owner row #{field}
+                  (fn [g _ _ required]
+                    (when (if (:old g) (contains? required old-id) (nil? required)) #{field}))))]
+    (is (check evidence))
+    (doseq [changed [(assoc evidence :retired #{})
+                     (assoc-in evidence [:original :old] false)
+                     (assoc-in evidence [:live :old] true)
+                     (assoc-in evidence [:live :binding-by-fn-slot [parent field] :value] nil)
+                     (assoc-in evidence [:original :fn-map owner :org-id] (random-uuid))
+                     (assoc-in evidence [:live :fn-map] {})]]
+      (is (not (check changed))))))

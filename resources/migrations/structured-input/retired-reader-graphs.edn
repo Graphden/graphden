@@ -1,0 +1,166 @@
+{:source-blobs
+ ["218ce4306c581158e3f6e46105f2e4ddc524ae67"
+  "27634946208a83c5c87a20fcf09fe00040124321"
+  "3b2d8d72cb652cb4e1d1f5705805587549f0ed33"],
+ :records
+ {:fn
+  [{:id #uuid "a73014e8-f877-50f4-aece-666e9312c9ce",
+    :kind :fn,
+    :name "_anon-d4c6e3f9fcfc7d79",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "6fb608c5-a5ed-528e-ae10-aa8f3cac47e5"]}
+   {:id #uuid "b6e11b5e-017a-561b-b291-0e2ad5ef3b1a",
+    :kind :fn,
+    :name "_anon-d7f9866b48fe8130",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "90f0c62e-5bb0-56fb-823a-df7b06ee7b94"]}
+   {:id #uuid "cb8d6a05-8050-5d4b-a99c-e8b4324409e6",
+    :kind :fn,
+    :name "_build-hashes-raw",
+    :namespace-id "core.system",
+    :parent-ids [#uuid "d29d82c4-5f94-588f-bef4-cc5dffb3e42b"]}
+   {:id #uuid "d8748a24-bcfd-598c-bf06-f48f226ca749",
+    :kind :fn,
+    :name "_abase-path",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "6fb608c5-a5ed-528e-ae10-aa8f3cac47e5"]}
+   {:id #uuid "e12d53fd-4ecb-5b72-9dff-45c7a1a8cdd4",
+    :kind :fn,
+    :name "_anon-fc72612660873b6a",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "7652adda-13b3-5bdf-a291-2e5760ce3cda"]}
+   {:id #uuid "2259d96f-ac3d-5b13-a5b9-c8fb39b01330",
+    :kind :fn,
+    :name "_abase-known?",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "96be06cc-8a33-58ce-a572-f99e123495e6"]}
+   {:id #uuid "335e2c16-84ce-593e-bb84-11dc14491f16",
+    :kind :fn,
+    :name "_anon-85575311b824e4f4",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "48ade6df-b4fa-53d8-9306-87d0e3e2a43c"]}
+   {:id #uuid "471cb382-e851-5b54-85b8-9ad66006e3f2",
+    :kind :fn,
+    :name "_abase-text",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "8f7c5b6e-80a4-5e7f-8ca9-e8bb7a4be651"]}
+   {:id #uuid "686af9f6-a50c-5043-a615-8d2584f85692",
+    :kind :fn,
+    :name "_anon-d2756ee614bf5a40",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "d29d82c4-5f94-588f-bef4-cc5dffb3e42b"]}
+   {:id #uuid "7a15e256-0f06-5809-b0a1-2c1ae1be5abe",
+    :kind :fn,
+    :name "_anon-aca1be35cad92008",
+    :namespace-id "app.editor",
+    :parent-ids [#uuid "6fb608c5-a5ed-528e-ae10-aa8f3cac47e5"]}],
+  :binding
+  [{:fn-id #uuid "7a15e256-0f06-5809-b0a1-2c1ae1be5abe",
+    :id #uuid "b63b4a1d-11ff-5e62-939a-6de0fbba76f1",
+    :kind :binding,
+    :ref-fn-id #uuid "335e2c16-84ce-593e-bb84-11dc14491f16",
+    :slot-id #uuid "793fed6c-a725-5e6d-b784-09bcb7c0e9e9",
+    :value-present false}
+   {:fn-id #uuid "686af9f6-a50c-5043-a615-8d2584f85692",
+    :id #uuid "bb8f2b12-4158-5345-89ff-6aa57698c951",
+    :kind :binding,
+    :slot-id #uuid "c85ec0e2-c8e1-546b-abd2-d21499556852",
+    :value-present false}
+   {:fn-id #uuid "b6e11b5e-017a-561b-b291-0e2ad5ef3b1a",
+    :id #uuid "bc81eca7-6777-578c-9a71-8a3fd5ca2edd",
+    :kind :binding,
+    :slot-id #uuid "79fec100-3219-53da-a6b6-3642a4929f58",
+    :value "path",
+    :value-present true}
+   {:fn-id #uuid "e12d53fd-4ecb-5b72-9dff-45c7a1a8cdd4",
+    :id #uuid "bd8a8622-79a6-5198-bd69-33497d449e3d",
+    :kind :binding,
+    :ref-fn-id #uuid "d8748a24-bcfd-598c-bf06-f48f226ca749",
+    :slot-id #uuid "c85ec0e2-c8e1-546b-abd2-d21499556852",
+    :value-present false}
+   {:fn-id #uuid "7a15e256-0f06-5809-b0a1-2c1ae1be5abe",
+    :id #uuid "d3582567-5e0b-56c9-be6e-73d6e040fb31",
+    :kind :binding,
+    :slot-id #uuid "17c83c93-a95e-517a-80b8-6b7079f39b01",
+    :value "",
+    :value-present true}
+   {:fn-id #uuid "cb8d6a05-8050-5d4b-a99c-e8b4324409e6",
+    :id #uuid "e2bf7189-d1b6-5a71-b301-6f57f225c709",
+    :kind :binding,
+    :slot-id #uuid "c85ec0e2-c8e1-546b-abd2-d21499556852",
+    :value "graphden-build-hashes.json",
+    :value-present true}
+   {:fn-id #uuid "2259d96f-ac3d-5b13-a5b9-c8fb39b01330",
+    :id #uuid "eb5b7a21-d8df-5f92-9a74-ffe61af0ec93",
+    :kind :binding,
+    :ref-fn-id #uuid "a723b238-febc-519b-916d-c4053d387436",
+    :slot-id #uuid "e37b1a35-04a2-5f4f-8215-aef4342be992",
+    :value-present false}
+   {:fn-id #uuid "d8748a24-bcfd-598c-bf06-f48f226ca749",
+    :id #uuid "f532e8ab-fa8c-5e20-9647-d84da99644d9",
+    :kind :binding,
+    :ref-fn-id #uuid "b6e11b5e-017a-561b-b291-0e2ad5ef3b1a",
+    :slot-id #uuid "793fed6c-a725-5e6d-b784-09bcb7c0e9e9",
+    :value-present false}
+   {:fn-id #uuid "a73014e8-f877-50f4-aece-666e9312c9ce",
+    :id #uuid "0007877c-3ea1-50c8-8db8-2e3c0f7759de",
+    :kind :binding,
+    :slot-id #uuid "17c83c93-a95e-517a-80b8-6b7079f39b01",
+    :value "",
+    :value-present true}
+   {:fn-id #uuid "d8748a24-bcfd-598c-bf06-f48f226ca749",
+    :id #uuid "081b0604-4ecb-5874-b9d5-cb83b3935ee3",
+    :kind :binding,
+    :slot-id #uuid "17c83c93-a95e-517a-80b8-6b7079f39b01",
+    :value "",
+    :value-present true}
+   {:fn-id #uuid "471cb382-e851-5b54-85b8-9ad66006e3f2",
+    :id #uuid "2552baa4-1fa2-517a-8487-4de4c9254c1e",
+    :kind :binding,
+    :slot-id #uuid "caba8ff2-ca8f-5f32-b0da-ac847352be08",
+    :value "",
+    :value-present true}
+   {:fn-id #uuid "a73014e8-f877-50f4-aece-666e9312c9ce",
+    :id #uuid "2ea5fb78-1e3e-59ec-bfab-78a6bed7882d",
+    :kind :binding,
+    :ref-fn-id #uuid "e12d53fd-4ecb-5b72-9dff-45c7a1a8cdd4",
+    :slot-id #uuid "793fed6c-a725-5e6d-b784-09bcb7c0e9e9",
+    :value-present false}
+   {:fn-id #uuid "335e2c16-84ce-593e-bb84-11dc14491f16",
+    :id #uuid "581f2009-d025-5fae-be1d-4c2901920121",
+    :kind :binding,
+    :slot-id #uuid "e6acbd4a-4f91-5687-b339-7caa85e2b024",
+    :value "GRAPHDEN_DISABLE_ASSET_OVERRIDES",
+    :value-present true}
+   {:fn-id #uuid "2259d96f-ac3d-5b13-a5b9-c8fb39b01330",
+    :id #uuid "5af18611-de6a-545a-9c1e-8d4ca43610ef",
+    :kind :binding,
+    :ref-fn-id #uuid "d8748a24-bcfd-598c-bf06-f48f226ca749",
+    :slot-id #uuid "abde0ee3-097d-537d-89d1-a42fc1b60e9a",
+    :value-present false}
+   {:fn-id #uuid "471cb382-e851-5b54-85b8-9ad66006e3f2",
+    :id #uuid "61ef7de7-b595-5e2f-9507-a5e1267354db",
+    :kind :binding,
+    :ref-fn-id #uuid "a73014e8-f877-50f4-aece-666e9312c9ce",
+    :slot-id #uuid "ad5c5a3f-244d-5c4a-94e3-18c537fe6c17",
+    :value-present false}
+   {:fn-id #uuid "471cb382-e851-5b54-85b8-9ad66006e3f2",
+    :id #uuid "7fc7fb61-97e3-5262-9a53-961da81eafbe",
+    :kind :binding,
+    :ref-fn-id #uuid "2259d96f-ac3d-5b13-a5b9-c8fb39b01330",
+    :slot-id #uuid "59e5a4ce-8818-53fd-8dfe-4a35630eb12d",
+    :value-present false}],
+  :slot
+  [{:id #uuid "cbe9157c-242f-563a-888d-820e6dd94546",
+    :kind :slot,
+    :name "asset-path",
+    :required false,
+    :source-slot-id #uuid "c85ec0e2-c8e1-546b-abd2-d21499556852",
+    :type-fn-id #uuid "54424247-7701-560c-a44a-d1ba61d0788f"}],
+  :fn-slot
+  [{:fn-id #uuid "686af9f6-a50c-5043-a615-8d2584f85692",
+    :id #uuid "00e196d5-ecbb-5fcf-ab7a-195269028ad1",
+    :kind :fn-slot,
+    :position 0,
+    :slot-id #uuid "cbe9157c-242f-563a-888d-820e6dd94546"}],
+  :binding-list-item []}}

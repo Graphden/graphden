@@ -232,13 +232,16 @@
   (if-let [addresses (reader-addresses layout index binding)]
     (= expected addresses)
     (when (bindings/value-binding? binding)
-      (revisions/same-readers?
-        @(:reader-history layout) (:owner index) binding expected
-        (fn [graph owner writer]
-          (when-let [trace (routes/literal-reader-index graph owner writer)]
-            (reader-addresses (assoc layout :graph graph)
-                              (merge index trace {:graph graph :retry-literal-trace? false})
-                              writer)))))))
+      (let [readers (fn [graph owner writer retired]
+                      (when-let [trace (routes/literal-reader-index graph owner writer)]
+                        (when (or (nil? retired) (some retired (:frame-fn-ids trace)))
+                          (reader-addresses (assoc layout :graph graph)
+                                            (merge index trace {:graph graph :retry-literal-trace? false})
+                                            writer))))]
+        (if-let [history @(:reader-history layout)]
+          (revisions/same-readers? history (:owner index) binding expected #(readers %1 %2 %3 nil))
+          (when (and (:missing-owner? index) (contains? @(:reasserted layout) (:id binding)))
+            (revisions/matching-retired-readers? @(:retired-graphs layout) (:owner index) binding expected readers)))))))
 
 
 (declare replay-address)
@@ -800,6 +803,7 @@
                                (assoc (select-keys index [:complete? :readers-by-origin :graph :owner :callback-edges])
                                       :absent-readers (into #{} (keep (fn [{:keys [origin reader]}]
                                                                         (when (= :absent (:kind origin)) reader))) (:reads index))
+                                      :missing-owner? (= :owner (some-> index :answers ::routes/origins :error ex-data :reason))
                                       :retry-literal-trace? (#{:budget :sparse-callback-presence}
                                                              (some-> index :answers ::routes/origins :error ex-data :reason))
                                       :allow-lexical-callbacks? true
@@ -843,6 +847,8 @@
                                              (:by-id @registry/*rich-types-override*))
                                       reader-history))
                     :graph graph :parser-transport local-parser-transport :query-transport local-query-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
+                    :retired-graphs (delay (revisions/retired-reader-graphs source))
+                    :reasserted (delay (reasserted-writers source (:id root)))
                     :historical-writer? #(boolean (revisions/historical-event (:id root) (versions %)))
                     :forwarded-writers forwarded-writers
                     :occupied (into #{} (keep #(when (and (empty? (:scope-path %)) (= 1 (count (:target-path %))))

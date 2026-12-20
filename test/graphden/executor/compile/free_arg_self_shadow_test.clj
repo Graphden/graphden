@@ -7,10 +7,13 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
+    [graphden.executor.test-setup :as setup]
+    [graphden.test-infra.compiler-harness :as compiler]
     [graphden.test-infra.exec-harness :as harness]))
 
 
-(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
+(use-fixtures :once (setup/create-container-fixture)
+  (compiler/fixture ["core"] []))
 
 
 (deftest nested-free-bound-to-same-named-free-test

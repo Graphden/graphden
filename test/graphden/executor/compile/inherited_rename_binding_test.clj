@@ -24,11 +24,20 @@
     [graphden.crud.fn-execution.lookup :as lookup]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
+    [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.compiler-harness :as compiler]
     [graphden.test-infra.exec-harness :as harness]))
 
 
-(use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
+(use-fixtures :once (setup/create-container-fixture)
+  (compiler/fixture ["core" "web"]
+                    [{:name :wrap-element :parent :hiccup
+                      :args {:children [{:as :content}] :attrs {:value {}}}}
+                     {:name :wrap-script :parent :wrap-element
+                      :return-type :script-tag :args {:tag "script"}}
+                     {:name :wrap-custom-script :parent :wrap-script
+                      :args {:content {:as :body :type :js-source}}}]))
 
 
 (deftest inherited-rename-binding-test

@@ -3,7 +3,8 @@
    Only reference positions are rewritten; literals and external dependencies
    keep their identities. Parsing and authorization remain the importer's job."
   (:require
-    [graphden.packages.records.types :as types]))
+    [graphden.packages.records.types :as types]
+    [graphden.types.nominal :as nominal]))
 
 
 (defn- update-present
@@ -26,6 +27,7 @@
   [ref-fn type]
   (cond
     (keyword? type) (ref-fn type)
+    (or (nominal/nominal-id type) (nominal/variable-symbol type)) type
     (types/type-spec-map? type) (update type :type #(map-type-refs ref-fn %))
     (map? type) (update-vals type #(map-type-refs ref-fn %))
     (and (vector? type) (empty? type)) type

@@ -81,3 +81,12 @@
             [:ref {:parent :copy/leaf :bind {:x [:ref :copy/child]}}]
             [:project [:lib/data]]]
            (get-in moved [:bind :items 1 :items])))))
+
+
+(deftest persisted-type-leaves-keep-their-identities-when-qualifying-existing-definitions
+  (let [nominal [:graphden.input/nominal (str (random-uuid))]
+        variable [:graphden.input/value-variable "a"]
+        rewrite #(rebase/rewrite-references % (fn [label] (if (= label :item) :lib/item (throw (ex-info "Unexpected reference" {:label label})))))]
+    (is (= {:return-type [:fn {:x nominal :y variable} :lib/item]}
+           (rewrite {:return-type [:fn {:x nominal :y variable} :item]})))
+    (is (thrown? clojure.lang.ExceptionInfo (rewrite {:return-type [:graphden.input/nominal "invalid"]})))))

@@ -232,12 +232,14 @@
 
 (defn- canonical-bindings
   [idx mode memo fd]
-  (if (or (:input fd) (:bind fd) (:configure fd))
+  (cond
+    (::stored-input fd) [:stored-input (::stored-input fd)]
+    (or (:input fd) (:bind fd) (:configure fd))
     [:bind (update-vals (:bind fd) #(canon-input idx mode memo %))
      (input-contract fd)]
-    [:args (into (sorted-map)
-                 (map (fn [[s v]] [s (canon-value idx mode memo v)]))
-                 (:args fd))]))
+    :else [:args (into (sorted-map)
+                       (map (fn [[s v]] [s (canon-value idx mode memo v)]))
+                       (:args fd))]))
 
 
 (defn signature

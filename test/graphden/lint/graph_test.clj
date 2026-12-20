@@ -5,6 +5,7 @@
    around it (pinned by the crud graph test)."
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.input.read-view :as input-view]
     [graphden.lint.core :as lint]
     [graphden.lint.graph :as lg]
     [graphden.storage.protocol.core :as sp]))
@@ -174,3 +175,30 @@
     (is (= #{["app.editor" :c-attrs] ["app.editor" :d-attrs]} (paths)))
     (reset! nss (assoc-in ns-rows [1 :name] "pages"))
     (is (= #{["app.pages" :c-attrs] ["app.pages" :d-attrs]} (paths)))))
+
+
+(deftest branch-lint-distinguishes-live-input-values
+  (let [probe (fn [n nm]
+                (-> (composed n nm const-id)
+                    (assoc-in [:fn :input-type-fn-id] (uid 90))
+                    (dissoc :bindings)))
+        cache (atom (graph-with (probe 62 "one") (probe 63 "two")))
+        ctx (stub-ctx cache (atom ns-rows))
+        value (atom "distinct")
+        rows (fn [_ owners _]
+               (for [owner owners
+                     [field literal] [[slot-map {}] [slot-key "key"]
+                                      [slot-value (if (= owner (uid 62)) "private-literal" @value)]]]
+                 {:id (random-uuid) :fn-id owner :scope-path [] :target-path [field]
+                  :expression-kind "value" :value-present true :value literal}))
+        dups #(filterv (comp #{:duplicate-definition} :rule) (lg/lint-branch ctx #{}))]
+    (with-redefs [input-view/reference-bindings (constantly [])
+                  input-view/authorized-bindings rows]
+      (is (empty? (dups)))
+      (reset! value "private-literal")
+      (swap! cache assoc :revision 2)
+      (is (= [[(uid 62) (uid 63)]] (mapv :fn-ids (dups))))
+      (is (not (.contains (pr-str (dups)) "private-literal")))
+      (reset! value false)
+      (swap! cache assoc :revision 3)
+      (is (empty? (dups))))))

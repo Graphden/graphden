@@ -23,7 +23,9 @@
     [graphden.crud.request :as request]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.context :as context]
+    [graphden.input.migration :as migration]
     [graphden.input.read-view :as input-view]
+    [graphden.input.rows :as rows]
     [graphden.lint.core :as lint]
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
@@ -126,6 +128,29 @@
               {} (input-view/reference-bindings storage owners)))))
 
 
+(defn- read-input-shapes
+  "Keep semantic input differences in the branch memo without retaining
+   literals, version stamps or the identity of the writer row. Installed
+   definitions are linted from their package declarations."
+  [storage graph]
+  (let [owners (into #{} (comp (filter composed-row?) (filter :input-type-fn-id)
+                               (map :id) (remove owned/owned-fn-id?)) (:fns graph))]
+    (reduce
+      (fn [shapes batch]
+        (reduce
+          (fn [result raw]
+            (let [{:keys [fn-id scope-path target-path] :as row} (rows/normalize raw)
+                  payload (select-keys row [:expression-kind :value :value-present :ref-fn-id :resolver-fn-id
+                                            :projection-scope-path :projection-path :public-name :public-root
+                                            :type-override-fn-id :required :terminal])]
+              (when-not (contains? owners fn-id)
+                (throw (ex-info "Unexpected input owner" {:type :input/invalid-owner})))
+              (assoc-in result [fn-id [scope-path target-path]]
+                        [(if (rows/occupied? row) :value :metadata) (migration/canonical-sha256 payload)])))
+          shapes (input-view/authorized-bindings storage batch (* 8192 (count batch)))))
+      {} (partition-all 128 owners))))
+
+
 (defn- graph-indexes
   "The per-fn groupings `fn-def-of` reads — built once per snapshot."
   [{:keys [fns slots fn-slots bindings list-items] :as graph} ns-rows]
@@ -133,6 +158,7 @@
         ns-path (ns-paths ns-rows)]
     {:fn-by-id fn-by-id
      :input-targets (::input-targets graph)
+     :input-shapes (::input-shapes graph)
      :ns-path ns-path
      :ref (partial ref-kw fn-by-id ns-path)
      :slot-by-id (into {} (map (juxt :id identity)) slots)
@@ -146,7 +172,7 @@
    `:parents` / `:args` / `:return-type` / `:lambda-params` /
    `:expects-effects` / `:branch-local?`), every reference spelled as a
    namespace-qualified keyword."
-  [{:keys [ns-path ref slot-by-id items-by-binding bindings-by-fn fn-slots-by-fn input-targets fn-by-id]} row]
+  [{:keys [ns-path ref slot-by-id items-by-binding bindings-by-fn fn-slots-by-fn input-targets input-shapes fn-by-id]} row]
   (let [slot-name (fn [slot-id] (some-> (get slot-by-id slot-id) :name keyword))
         bound (into {}
                     (keep (fn [b]
@@ -169,6 +195,8 @@
              :namespace (or (ns-path (:namespace-id row)) "")
              :parents (into [] (keep ref) (:parent-ids row))
              :args args}
+      (get input-shapes (:id row))
+      (assoc ::lint/stored-input (get input-shapes (:id row)))
       (:input-type-fn-id row)
       (assoc ::lint/input-references
              (into #{} (comp (keep fn-by-id) (filter composed-row?)
@@ -375,8 +403,9 @@
    scratch."
   [prev graph suppress]
   (let [rows (rows-by-fn graph)
-        old-links (::input-targets (:graph prev))
-        new-links (::input-targets graph)
+        links #(merge-with vector (::input-targets %) (::input-shapes %))
+        old-links (links (:graph prev))
+        new-links (links graph)
         moved (into (changed-fn-ids (:rows prev) rows)
                     (filter #(not= (get old-links %) (get new-links %)))
                     (concat (keys old-links) (keys new-links)))]
@@ -422,7 +451,8 @@
         same-ns? (and prev (= (:ns-rows prev) nss))]
     (if (and same-ns? (identical? (:snapshot prev) graph) (= (:epoch prev) epoch) (= (:suppress prev) suppress))
       (lint/warnings (:findings prev))
-      (let [linked (assoc graph ::input-targets (read-input-targets storage graph))
+      (let [linked (assoc graph ::input-targets (read-input-targets storage graph)
+                          ::input-shapes (read-input-shapes storage graph))
             entry (or (when same-ns? (delta-state prev linked suppress))
                       (full-state linked nss suppress))]
         (when (= epoch (context/invalidation-epoch ctx))

@@ -60,11 +60,20 @@
     (when (or (nil? pending) healing?) handler)))
 
 
+(defn installation-state
+  "The first router takes the context's empty invalidation cell. A router
+   created from a copy of that context must own its own dispatcher, since
+   the copy may have different authentication or request policy."
+  [state]
+  (if (and state (nil? @state)) state (atom nil)))
+
+
 (defn install!
   "Install a lightweight dispatcher before preparation. The branch must be
    visible to invalidations by the time its first snapshot is opened."
   [state build]
-  (reset! state {:lock (ReentrantLock.) :build build :pending (Object.)})
+  (when-not (compare-and-set! state nil {:lock (ReentrantLock.) :build build :pending (Object.)})
+    (throw (ex-info "Ring dispatcher already installed" {:type :branch-router/already-installed})))
   (fn [request] (let [handler (current! state)] (handler request))))
 
 

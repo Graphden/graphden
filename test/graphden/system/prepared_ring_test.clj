@@ -238,3 +238,18 @@
       (is (= 1 @calls)))
     (is (= [tenancy/public-org nil] (held {})))
     (is (= 2 @calls))))
+
+
+(deftest copied-context-cannot-replace-an-installed-authentication-policy
+  (let [cell (atom nil)
+        first-state (prepared/installation-state cell)
+        protected (prepared/install! first-state (constantly (constantly {:status 401})))
+        second-state (prepared/installation-state cell)
+        open (prepared/install! second-state (constantly (constantly {:status 200})))]
+    (is (identical? cell first-state))
+    (is (not (identical? first-state second-state)))
+    (is (= 200 (:status (open {}))))
+    (is (= 401 (:status (protected {}))))
+    (is (thrown? clojure.lang.ExceptionInfo (prepared/install! cell (constantly open))))
+    (prepared/invalidate! {:prepared-ring cell} nil)
+    (is (= 401 (:status (protected {}))))))

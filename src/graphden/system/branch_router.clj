@@ -771,8 +771,7 @@
          ;; atom — boot's package sync populated it — while every OTHER
          ;; branch forks a private copy in `build-actual-entry!`.
          base-ctx (cond-> base-ctx
-                    (and prepare-ring (nil? (:prepared-ring base-ctx)))
-                    (assoc :prepared-ring (atom nil))
+                    prepare-ring (update :prepared-ring prepared/installation-state)
                     (nil? (:rich-types-atom base-ctx))
                     (assoc :rich-types-atom (registry-core/active-rich-types-atom))
                     (nil? (:per-org-rich-atom base-ctx))

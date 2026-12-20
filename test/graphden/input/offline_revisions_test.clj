@@ -168,6 +168,28 @@
                 (assoc source :fn-version [{:id (random-uuid) :fn-id id :deleted-at #inst "2026-01-01"}]))))))
 
 
+(deftest retired-reader-archives-are-independent-and-indivisible
+  (let [base @@#'revisions/retired-readers
+        feedback @@#'revisions/retired-feedback-readers
+        root (random-uuid)
+        names (distinct (map :namespace-id (concat (:fn base) (:fn feedback))))
+        source {:branch [{:id root} {:id (random-uuid) :base-branch-id root}]
+                :ns (mapv #(hash-map :id (random-uuid) :name %) names)}
+        ids #(set (map :id (:fn %)))
+        retired #(-> % revisions/retired-reader-graphs :retired)
+        graphs (revisions/retired-reader-graphs source)]
+    (is (= (into (ids base) (ids feedback)) (:retired graphs)))
+    (is (empty? (get-in graphs [:live :fn-map])))
+    (doseq [[archive remaining] [[base feedback] [feedback base]]
+            [k rows] archive :when (seq rows)]
+      (is (= (ids remaining) (retired (assoc source k [(first rows)])))))
+    (is (= (ids base) (retired (update source :ns #(remove (comp #{"app.feedback"} :name) %)))))
+    (is (= (ids base)
+           (retired (assoc source :fn-version [{:id (random-uuid) :fn-id (first (ids feedback))
+                                                :branch-id root :created-at #inst "2026-01-01"
+                                                :deleted-at #inst "2026-01-01"}]))))))
+
+
 (deftest historical-and-current-descendant-must-agree-on-the-same-literal
   (let [[owner parent field old-id] (repeatedly 4 random-uuid)
         row {:id (random-uuid) :fn-id parent :slot-id field :value-present true :value false}

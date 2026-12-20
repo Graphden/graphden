@@ -385,23 +385,39 @@
              (not-any? (comp ids version-id-field) (version-entity source))))))
 
 
+(def ^:private retired-feedback-readers
+  (delay
+    (-> "migrations/structured-input/retired-feedback-readers.edn" io/resource slurp edn/read-string :records)))
+
+
+(defn- add-reader-archive
+  [modules source rows]
+  (if (and (every? (comp modules :namespace-id) (:fn rows))
+           (every? (partial absent-identities? source) rows))
+    (merge-with into source rows)
+    source))
+
+
 (defn retired-reader-graphs
   "Supply retired package definitions only to the original reader analysis.
    Never shadow a persisted identity, including a tombstone. The second graph
    contains only the effective root and cannot read any of the archived rows."
   [source]
-  (when (and (next (:branch source)) (every? (partial absent-identities? source) @retired-readers))
+  (when (next (:branch source))
     (when-let [live (live-root source)]
       (let [paths (ns-path/path-map (:ns source))
             modules (set (vals paths))
+            combined (reduce (partial add-reader-archive modules) source [@retired-readers @retired-feedback-readers])
+            persisted (set (map :id (:fn source)))
+            retired (into #{} (comp (map :id) (remove persisted)) (:fn combined))
             build (fn [rows]
                     (assoc (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
                                                    :bindings (:binding rows) :list-items (:binding-list-item rows)})
                            :namespace-paths paths))]
-        (when (every? (comp modules :namespace-id) (:fn @retired-readers))
-          {:original (build (merge-with into source @retired-readers))
+        (when (seq retired)
+          {:original (build combined)
            :live (build live)
-           :retired (set (map :id (:fn @retired-readers)))})))))
+           :retired retired})))))
 
 
 (defn matching-retired-readers?

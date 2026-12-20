@@ -50,6 +50,25 @@
              :versions-by-field (group-by (juxt :fn-id :slot-id) history)}
         check #(#'scoped/unrevisioned-path? % literal [edge] #{})]
     (is (check ctx))
+    (let [item (random-uuid)
+          append (assoc (dissoc reference :ref-fn-id) :list-append true)
+          birth (stamp append before)
+          operand {:id (random-uuid) :branch-id root :binding-id edge :item-id item
+                   :ref-fn-id (random-uuid) :created-at cutoff}
+          listed (-> ctx
+                     (assoc :migrated-lists #{edge} :list-uses {item {:event operand :path [edge item]}})
+                     (assoc-in [:bindings-by-id edge] append)
+                     (assoc-in [:versions edge] [birth])
+                     (assoc-in [:versions-by-field [owner slot]] [birth]))
+          valid? #(#'scoped/unrevisioned-path? % literal [item] #{})]
+      (is (valid? listed))
+      (doseq [changed [(assoc-in listed [:list-uses item :event :created-at] after)
+                       (assoc-in listed [:list-uses item :event :branch-id] (random-uuid))
+                       (assoc-in listed [:list-uses item :event :change-revision] 4)
+                       (assoc-in listed [:list-uses item :path] [item])
+                       (assoc-in listed [:versions edge 0 :created-at] after)
+                       (assoc listed :migrated-lists #{})]]
+        (is (not (valid? changed)))))
     (is (check (assoc-in ctx [:versions edge 0 :created-at] cutoff)))
     (doseq [changed [(assoc-in ctx [:versions edge 0 :created-at] after)
                      (assoc-in ctx [:function-versions owner 0 :created-at] after)

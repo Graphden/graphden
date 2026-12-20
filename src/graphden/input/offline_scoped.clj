@@ -574,27 +574,31 @@
 (defn- unrevisioned-path?
   "Every edge on this original reader path must already be visible when
    the sole writer appears. Never compare a timestamp to a revision."
-  [{:keys [bindings-by-id versions versions-by-field root-branch function-versions]} binding uses dependencies]
+  [{:keys [bindings-by-id versions versions-by-field root-branch function-versions migrated-lists] list-readers :list-uses} binding uses dependencies]
   (let [[writer] (versions (:id binding))
         created (:created-at writer)
         shape [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
                :required :terminal :list-append :list-closed]
-        live? (fn [[row & more]]
-                (and (empty? more) (uuid? (:id row)) (= root-branch (:branch-id row))
-                     (not-any? row [:change-id :change-revision :deleted-at :merge-edge-id
-                                    :merge-source-version-id :merge-selected-version-id])
-                     (instance? (class created) (:created-at row))
-                     (not (pos? (compare (:created-at row) created)))))]
-    (and (inst? created) (seq uses)
-         (every? (fn [id]
+        live? (fn [history]
+                (when-let [event (revisions/historical-event root-branch history)]
+                  (and (instance? (class created) (:created-at event))
+                       (not (pos? (compare (:created-at event) created))))))
+        visible? (fn [id append?]
                    (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
                          history (versions id)
                          event (first history)]
-                     (and edge (value-expression? edge) (live? history)
-                          (live? (function-versions fn-id))
+                     (and edge (if append? (and (:list-append edge) (contains? migrated-lists id)) (value-expression? edge))
+                          (live? history) (live? (function-versions fn-id))
                           (= (mapv edge shape) (mapv event shape))
-                          (= [id] (mapv :binding-id (versions-by-field [fn-id slot-id]))))))
-                 (conj (into dependencies uses) (:id binding))))))
+                          (= [id] (mapv :binding-id (versions-by-field [fn-id slot-id]))))))]
+    (and (inst? created) (seq uses)
+         (every? #(visible? % false) (conj dependencies (:id binding)))
+         (every? (fn [id]
+                   (if-let [{:keys [path event]} (get list-readers id)]
+                     (and (= [(:binding-id event) id] path) (= id (:item-id event))
+                          (live? [event]) (visible? (first path) true))
+                     (visible? id false)))
+                 uses))))
 
 
 (defn- stable-path?
@@ -613,7 +617,8 @@
          (if-not birth
            (unrevisioned-path? context binding uses dependencies)
            (and (some #(and (= root-branch (:branch-id %)) (= birth (:change-revision %))) writer-versions)
-                (every? #(<= (get-in list-readers [% :revision] 0) birth) uses)
+                (every? #(let [item (list-readers %)]
+                           (or (nil? item) (and (:revision item) (<= (:revision item) birth)))) uses)
                 (every? (fn [id]
                           (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
                                 history (versions id)
@@ -687,7 +692,9 @@
                (every? #(contains? branch-ids (:branch-id %)) (:binding-version source)))
       (let [scoped-rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) scoped-rows)
-            list-readers (list-uses source emitted migrated-lists (:id root))
+            list-readers (cond-> (list-uses source emitted migrated-lists (:id root))
+                           (some #(nil? (:change-revision %)) (:binding-list-item-version source))
+                           (merge (historical-list-uses source emitted migrated-lists (:id root))))
             forwarded? (forwarded-readers list-readers forwards)
             forwarded-writers (into #{} (keep (fn [{:keys [receiver steps]}]
                                                 (when receiver (:id (first steps))))) forwards)

@@ -150,16 +150,21 @@
 
 (defn- standalone-readers
   "A unary entry can use its required parameter several times and also
-   interpolate it into an optional untyped field. Only join an uncalled
-   entry when the archived argument reaches exactly these occurrences."
+   interpolate it into an optional untyped field. A registry renderer can
+   also expose one sequence through several required and optional readers.
+   Only join a standalone entry with exact archived reader coverage."
   [owner ports analysis {:keys [original uses called]}]
   (let [[slot label] (first ports)
         routes (sort-by :path (fields analysis))
         primary? #(= [slot] (second (:address %)))
         typed (filter primary? routes)
-        [leader & others] typed]
+        [leader & others] typed
+        params (get-in original [:fn-map owner :lambda-params])
+        sequence? (and (= :value label) (nil? params) (= :sequence (:type leader))
+                       (= owner (ids/fn-id "app.reprs" :_repr-asset-tag))
+                       (every? #(= :sequence (:type %)) routes))]
     (when (and (= 1 (count ports)) (= :checked (:status analysis))
-               (= [(name label)] (get-in original [:fn-map owner :lambda-params]))
+               (or sequence? (= [(name label)] params))
                (not (contains? called owner)) (seq others) (some (complement primary?) routes)
                (:required leader) (not= :any (:type leader)))
       (let [sites (:readers (env/supplied-reader-ownership original owner label))
@@ -173,9 +178,10 @@
                (every? (fn [{[[root via] _] :address :as route}]
                          (and (= root owner) (seq via) (:whole-bindable? route)
                               (= label (peek (:path route))) (= (inc (count via)) (count (:path route)))
-                              (if (primary? route)
-                                (= (dissoc leader :address :path) (dissoc route :address :path))
-                                (and (= :any (:type route)) (false? (:required route))))))
+                              (or sequence?
+                                  (if (primary? route)
+                                    (= (dissoc leader :address :path) (dissoc route :address :path))
+                                    (and (= :any (:type route)) (false? (:required route)))))))
                        routes)))
         {:ports ports
          :readers (mapv (fn [{[[_ via] target] :address}]

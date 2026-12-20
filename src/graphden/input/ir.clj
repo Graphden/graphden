@@ -1046,7 +1046,12 @@
            (and (= '[:list a] declared)
                 (native-argument? analysis address "core.collections" :vec :coll)
                 (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :vec)
-                                     '{:coll [:list a]} '[:list a] #{})))
+                                     '{:coll [:list a]} '[:list a] #{}))
+           (and (= '[:union :null [:list a]] declared)
+                (native-argument? analysis address "core.hof" :filter :coll)
+                (list-domain/native? analysis scopes scope (ids/fn-id "core.hof" :filter)
+                                     '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                     '[:list a] #{})))
        (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
                             {:items [:list :any]} [:list :any] #{})
        (= expected (types/resolve-alias result))))
@@ -1076,7 +1081,7 @@
                        (= target-id (:ref-fn-id row))
                        (types/list-type? result) (= result (:actual-type reference))
                        (or (= expected (:type declared))
-                           (inferred-list-operand? analysis scopes address producer (:type declared) expected result)))
+                           (inferred-list-operand? analysis scopes address producer (:type declared) domain result)))
               (let [element (types/list-elem domain)
                     concat-id (ids/fn-id "core.collections" :concat)]
                 ;; The native concat treats nil operands as empty, including
@@ -3189,6 +3194,26 @@
             targets (sort-by (comp - count second) records))))
 
 
+(defn- exported-capture?
+  "A public-root export flattens the caller's route, but the callback still
+   addresses the leaf through its own residual input. Check both identities."
+  [analysis expressions address scope parameters [target-scope path :as target] value-path leaf-path]
+  (when (and (= 1 (count leaf-path)) (seq value-path)
+             (not (parameters (first leaf-path)))
+             (= scope (get-in expressions [address :scope]))
+             (= :graph-callable (get-in analysis [:scopes (second (first address)) :bindings address :reference :mode]))
+             (ancestor-scope? scope target-scope))
+    (let [field (descriptor/find-node (get-in analysis [:scopes (second target-scope) :remaining-contract]) path)
+          local (surface/input-at-scope analysis (second scope))
+          route (reduce (fn [node k] (some #(when (= k (:name %)) %) (:fields node)))
+                        local (into [(:name (first (:fields local)))] value-path))]
+      (and (true? (:public-root field))
+           (= [(or (some-> (:public-name field) keyword) (:name field))] leaf-path)
+           (= 1 (count (:fields local)))
+           (not (parameters (:name (first (:fields local)))))
+           (= [:input-field target true] ((juxt :kind :address :whole-bindable?) route))))))
+
+
 (defn- external-addresses!
   [analysis by-address address scope expressions parameters captures]
   (let [targets (into #{} (map :target) captures)
@@ -3201,13 +3226,15 @@
             field (descriptor/find-node (get-in analysis [:scopes (second target-scope) :configured-contract]) path)
             [[leaf-path route] & siblings] (get by-address target)
             depth (count group-path)]
-        (when-not (and (= :reference-inputs (:kind group)) (= :graph-callable (:reference-mode group))
-                       (= scope (:input-scope group)) (empty? other-groups)
-                       (= (:reference-binding-id group) (get-in expressions [address :binding-id]))
-                       (= (:target-fn-id group) (get-in expressions [address :target-id]))
-                       (> (count leaf-path) depth) (= group-path (subvec leaf-path 0 depth))
-                       (= value-path (subvec leaf-path (inc depth))) (not (parameters (nth leaf-path depth)))
-                       (= target-scope (external-reader-scope analysis routes expressions group-path leaf-path scope target))
+        (when-not (and (or (and (nil? group) (empty? other-groups)
+                                (exported-capture? analysis expressions address scope parameters target value-path leaf-path))
+                           (and (= :reference-inputs (:kind group)) (= :graph-callable (:reference-mode group))
+                                (= scope (:input-scope group)) (empty? other-groups)
+                                (= (:reference-binding-id group) (get-in expressions [address :binding-id]))
+                                (= (:target-fn-id group) (get-in expressions [address :target-id]))
+                                (> (count leaf-path) depth) (= group-path (subvec leaf-path 0 depth))
+                                (= value-path (subvec leaf-path (inc depth))) (not (parameters (nth leaf-path depth)))
+                                (= target-scope (external-reader-scope analysis routes expressions group-path leaf-path scope target))))
                        (seq path) field (not (:fields field)) (= (:id field) (:origin-field-id route))
                        (= (:name field) (:name route) (peek leaf-path)) (empty? siblings)
                        (= :supplied (get-in expressions [target :op]))
@@ -3236,8 +3263,11 @@
             (if (and (= :read op) (contains? public source) (= owner (first scope))
                      (= :supplied (get-in expressions [source :op]))
                      (not (ancestor-scope? scope reader))
-                     (enclosing-callback callbacks reader)
-                     (not (enclosing-callback callbacks scope))
+                     (or (and (enclosing-callback callbacks reader)
+                              (not (enclosing-callback callbacks scope)))
+                         (and (enclosing-callback callbacks scope)
+                              (true? (:public-root (descriptor/find-node
+                                                     (get-in analysis [:scopes (second scope) :remaining-contract]) field)))))
                      (= {:kind :projection :scope scope :path field}
                         (get-in analysis [:scopes path :bindings address :expression])))
               (assoc result address (assoc expr :public-projection? true))

@@ -15,6 +15,7 @@
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.migration :as migration]
     [graphden.input.runtime :as input]
+    [graphden.input.surface :as surface]
     [graphden.input.text-record :as text-record]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
@@ -2917,7 +2918,39 @@
                                                 'b [:list :text] [:list :text]))]
       (is (branch :else))
       (is (not (branch :test))))
+    (let [filter-entry (native "core.hof" :filter
+                               '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                               '[:list a])
+          filtered (fn [port]
+                     (#'ir/inferred-list-operand? (assoc-in analysis [:scopes [] :signature-source] filter-entry)
+                                                  (assoc scopes scope filter-entry)
+                                                  [scope (get-in filter-entry [:argument-paths port])] producer
+                                                  '[:union :null [:list a]] [:list :text] [:list :text]))]
+      (is (filtered :coll))
+      (is (not (filtered :pred))))
     (is (prove scopes [:list :text]))
     (is (not (prove scopes [:list :int])))
     (is (not (prove (assoc-in scopes [producer :root-entry :effects] #{:db}) [:list :text])))
     (is (not (prove (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]) [:list :text])))))
+
+
+(deftest exported-capture-checks-public-name-local-path-and-target
+  (let [id (random-uuid)
+        creator [[id []] [(random-uuid)]]
+        scope [id [(random-uuid)]]
+        path (conj (second scope) (random-uuid))
+        field (random-uuid)
+        target [[id path] [field]]
+        leaf {:id field :public-root true :name :body}
+        analysis {:scopes {[] {:bindings {creator {:reference {:mode :graph-callable}}}}
+                           path {:remaining-contract {:fields [leaf]}}}}
+        route {:kind :input-field :address target :whole-bindable? true :name :body}
+        prove (fn [a r params]
+                (with-redefs [surface/input-at-scope (fn [_ _] {:fields [{:name :items :fields [r]}]})]
+                  (#'ir/exported-capture? a {creator {:scope scope}} creator scope params target [:body] [:body])))]
+    (is (prove analysis route #{}))
+    (is (not (prove analysis route #{:items})))
+    (is (not (prove analysis (assoc route :address creator) #{})))
+    (is (not (prove analysis (assoc route :name :other) #{})))
+    (is (not (prove (assoc-in analysis [:scopes path :remaining-contract :fields 0 :public-root] false) route #{})))
+    (is (not (prove (assoc-in analysis [:scopes path :remaining-contract :fields 0 :public-name] "other") route #{})))))

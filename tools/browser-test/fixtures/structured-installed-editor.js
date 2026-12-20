@@ -6,10 +6,35 @@ const assert = require('node:assert/strict');
 // with profile.id, profile.name and profile.email bound individually.
 // Pass the loopback origin and imported function UUID as positional arguments.
 const {chromium} = require('playwright');
+const {observeRootServerCalls, recoveredStaleCalls, rootServerDiagnostic} = require('../root-server-call-test-helpers');
 const [origin, owner] = process.argv.slice(2);
 const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
 const expected = {id: '1', name: 'Second browser edit', email: 'second@example.org'};
 const alias = {'display-name': 'Ada', 'contact-email': 'a@example.org', id: '1'};
+
+// A save can invalidate an in-flight call. A new page with no edits must
+// obtain a usable descriptor, run the account query and render the menu.
+async function checkSettledMenu(page, rootId) {
+  const calls = await observeRootServerCalls(page);
+  await page.reload({waitUntil: 'domcontentloaded'});
+  try {
+    await calls.settle();
+    recoveredStaleCalls(calls.events);
+    assert(calls.events.some(event => event.kind === 'response' && event.owned && event.ok && event.status === 200));
+  } catch (error) {
+    console.error(JSON.stringify(rootServerDiagnostic(error, calls.events)));
+    throw error;
+  }
+  assert.equal(await page.evaluate(() => window.gdEditorRoot.rootId()), rootId);
+  const chip = page.locator('#auth-lock-btn');
+  await chip.click();
+  const menu = page.locator('#auth-popover [role="menu"]');
+  const settings = menu.getByRole('menuitem', {name: 'Settings', exact: true});
+  await settings.waitFor({state: 'visible'});
+  await settings.press('Escape');
+  await menu.waitFor({state: 'hidden'});
+  assert(await chip.evaluate(element => element === document.activeElement));
+}
 
 async function change(page, dialog, button) {
   const postTo = path => item => new URL(item.url()).pathname === path && item.request().method() === 'POST';
@@ -169,7 +194,10 @@ async function main() {
     ]);
     assert.equal(popover.status(), 200, await popover.text());
     const run = page.getByRole('form', {name: 'Run function'});
-    const inlineResponse = page.waitForResponse(item => new URL(item.url()).pathname === '/partials/execute-result-inline');
+    // A failed execution has no inline partial. Keep page teardown from
+    // masking the execution status with an unhandled waiter rejection.
+    const inlineResponse = page.waitForResponse(item => new URL(item.url()).pathname === '/partials/execute-result-inline')
+      .catch(error => error);
     const [response] = await Promise.all([
       page.waitForResponse(item => new URL(item.url()).pathname === '/api/execute' && item.request().method() === 'POST'),
       run.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
@@ -180,6 +208,7 @@ async function main() {
     assert.deepEqual(response.request().postDataJSON().args, {});
     assert.equal(response.request().postDataJSON()['persist?'], false);
     const partial = await inlineResponse;
+    if (partial instanceof Error) throw partial;
     assert.equal(partial.status(), 200, await partial.text());
     await page.waitForFunction(value => document.querySelector('.execute-result-host .execute-result-pane')
       ?.textContent.includes(value), expected.name);
@@ -211,12 +240,13 @@ async function main() {
     console.log(JSON.stringify({historyPanelExecution: persisted['execution-id']}));
     console.log(JSON.stringify({persistedExecution: persisted['execution-id'], binding: after['binding-id'], version: after['version-id']}));
     for (const route of [
-      '/assets/editor.js', '/api/types', '/api/ui/root/plan', '/api/ui/configuration/plan',
+      '/assets/editor.js', '/assets/editor.css', '/api/lint', '/api/secrets', '/api/types', '/api/ui/root/plan', '/api/ui/configuration/plan',
       '/api/graph/entities/subtree', '/partials/execute-popover', '/api/execute',
       '/partials/execute-result-inline', '/partials/execute-result',
     ]) {
       assert(successful.has(route), JSON.stringify({route, problems}));
     }
+    await checkSettledMenu(page, rootId);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(problems.filter(([,status]) => status >= 500), []);
     console.log(JSON.stringify({verifiedOwner: owner, reloadedValue: expected, executedValue: result.result, unexpectedResponses: problems}));

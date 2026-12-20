@@ -15,6 +15,7 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.runtime :as rt]
+    [graphden.input.route-mounts :as mounts]
     [graphden.packages.loader :as loader]
     [graphden.packages.records :as records]
     [graphden.packages.records.ids :as ids]
@@ -22,6 +23,7 @@
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
+    [graphden.system.branch-router :as br]
     [graphden.system.branch-router.epoch :as br-epoch]
     [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.schemas :as schemas]
@@ -88,7 +90,7 @@
 (declare full-schema)
 
 
-(defn create-test-storage
+(defn- pristine-test-storage
   []
   (pth/clean-database-fast! *container*)
   (let [storage (sc/register-storage!
@@ -99,6 +101,12 @@
         ;; (`:branch` / `:service` / `:package-install`), not just `:fn`/`:ns`.
         schema (full-schema)]
     (sp/initialize storage schema)
+    storage))
+
+
+(defn create-test-storage
+  []
+  (let [storage (pristine-test-storage)]
     ;; Pre-seed the 14 primitive fn-rows so slot.type-fn-id refs resolve.
     ;; `boot-primitive-records` returns tagged records (`:kind :fn`); strip
     ;; the tag before storage upsert.
@@ -441,6 +449,20 @@
      (assoc bootstrap :storage storage :ctx ctx))))
 
 
+(defn install-test-graph!
+  "If pinned, install a fresh database and load the native generation.
+   Use inside with-isolated-rich-types, without any pre-seeded primitives."
+  [package-names]
+  (let [names (loader/resolve-dependencies package-names)]
+    (when-let [release (installed/release names)]
+      (assert registry-core/*rich-types-override* "Use with-isolated-rich-types")
+      (let [db (pristine-test-storage)
+            bootstrap (installed/install! db names release)
+            storage (vs/wrap-with-versioning db "main")
+            ctx (exec/create-context {:storage storage :base-fns (:base-fns bootstrap)})]
+        (assoc bootstrap :storage storage :ctx (installed/bind-context ctx storage bootstrap))))))
+
+
 (defn bootstrap-crud-graph-from-golden!*
   "Implementation of `bootstrap-crud-graph-from-golden!` — call the macro
    instead unless you have a namespace identity to pass explicitly.
@@ -496,6 +518,15 @@
   (let [packages ["core" "web" "app"]]
     (reset! registry-core/*rich-types-override* (sb/ensure-swept-rich-types! packages))
     (bootstrap-crud-graph-from-golden!* ns-ident packages options)))
+
+
+(defn application-router
+  "Match :exec/branch-router dispatch without starting the listener lifecycle."
+  ([ctx] (application-router ctx {}))
+  ([ctx options]
+   (br/create-router ctx "_app-ring-response"
+                     (cond-> options
+                       (:stock-source ctx) (assoc :prepare-ring mounts/prepare-stock-application)))))
 
 
 (defn ensure-build-hashes-fixture

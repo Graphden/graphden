@@ -46,7 +46,7 @@
              (setup/bootstrap-application! "graphden.integration.smoke-pass-test"
                                            {:pool-size 6
                                             :auth-provider (auth/single-token-provider test-auth-token)})
-             router (br/create-router ctx "_app-ring-response")]
+             router (setup/application-router ctx)]
          (br/set-active-router! router)
          (try
            (binding [*router* router
@@ -121,6 +121,30 @@
           (:fn-slots d))))
 
 
+(defn- installed?
+  []
+  (some? (get-in *router* [:base-ctx :stock-source])))
+
+
+(defn- configure!
+  [branch command]
+  (let [preview (json-body (ring-call :post "/api/structured-input/preview" command branch))
+        payload (merge command (select-keys preview [:expected-state :expected-version]))]
+    (is (true? (:ok preview)) (pr-str preview))
+    (is (string? (:expected-state preview)))
+    (when (= "edit" (:action command)) (is (some? (:expected-version preview))))
+    (let [applied (json-body (ring-call :post "/api/structured-input/apply" payload branch))]
+      (is (true? (:committed applied)) (pr-str applied))
+      (:binding-id applied))))
+
+
+(defn- bound-numbers
+  [owner]
+  (let [rows (sp/query-entities *storage* :input-binding {:fn-id (parse-uuid owner)})]
+    (is (= 1 (count rows)))
+    (first rows)))
+
+
 (deftest smoke-pass-test
   ;; The complete smoke pass through one deftest so the steps run
   ;; in source order without racing kaocha's parallel runner.
@@ -150,20 +174,26 @@
                  [[:name "add-42"]
                   [:namespace-id smoke-ns]
                   [:parent-ids add-id]])
-      (let [nums-slot (slot-by-fn-and-name (entities) "add" "nums")
-            add-42 (fn-named "add-42")]
-        (form-call :post "/api/entities/binding"
-                   [[:fn-id (:id add-42)]
-                    [:slot-id (:id nums-slot)]
-                    [:list-append "true"]])
-        (let [binding-id (some #(when (and (= (:id add-42) (:fn-id %))
-                                           (= (:id nums-slot) (:slot-id %)))
-                                  (:id %))
-                               (:bindings (entities)))]
-          (form-call :post "/api/entities/binding-list-item"
-                     [[:binding-id binding-id]
-                      [:position 0]
-                      [:value "42"]])))
+      (if (installed?)
+        (let [owner (:id (fn-named "add-42"))
+              binding-id (configure! nil {:action "bind" :fn-id owner :path ["nums"] :value [42]})
+              row (bound-numbers owner)]
+          (is (= binding-id (str (:id row))))
+          (is (= [42] (:value row))))
+        (let [nums-slot (slot-by-fn-and-name (entities) "add" "nums")
+              add-42 (fn-named "add-42")]
+          (form-call :post "/api/entities/binding"
+                     [[:fn-id (:id add-42)]
+                      [:slot-id (:id nums-slot)]
+                      [:list-append "true"]])
+          (let [binding-id (some #(when (and (= (:id add-42) (:fn-id %))
+                                             (= (:id nums-slot) (:slot-id %)))
+                                    (:id %))
+                                 (:bindings (entities)))]
+            (form-call :post "/api/entities/binding-list-item"
+                       [[:binding-id binding-id]
+                        [:position 0]
+                        [:value "42"]]))))
       (let [resp (ring-call :post "/api/execute"
                             {:fn-name "add-42" :args {}})
             body (json-body resp)]
@@ -202,19 +232,22 @@
 
   (testing "[5] Branch lifecycle — create, diverge, merge with cache invalidate"
     (let [add-42 (fn-named "add-42")
-          binding (some #(when (= (:id add-42) (:fn-id %)) %)
-                        (:bindings (entities)))
-          item-id (some #(when (= (:id binding) (:binding-id %)) (:id %))
-                        (:list-items (entities)))]
+          item-id (if (installed?)
+                    (:id (bound-numbers (:id add-42)))
+                    (let [data (entities)
+                          binding (some #(when (= (:id add-42) (:fn-id %)) %) (:bindings data))]
+                      (some #(when (= (:id binding) (:binding-id %)) (:id %)) (:list-items data))))]
       (is (some? item-id))
       ;; Create feature branch
       (let [resp (ring-call :post "/api/branches"
                             {:name "smoke-feature"})]
         (is (true? (:ok (json-body resp)))))
-      ;; Update list-item value on feature
-      (form-call :put (str "/api/entities/binding-list-item/" item-id)
-                 [[:value "999"]]
-                 "smoke-feature")
+      (if (installed?)
+        (is (= (str item-id)
+               (configure! "smoke-feature" {:action "edit" :fn-id (:id add-42)
+                                            :binding-id item-id :value [999]})))
+        (form-call :put (str "/api/entities/binding-list-item/" item-id)
+                   [[:value "999"]] "smoke-feature"))
       ;; Verify divergence
       (let [main-resp (ring-call :post "/api/execute"
                                  {:fn-name "add-42" :args {}})
@@ -234,59 +267,68 @@
         (is (= 999 (:result body))
             "main must see feature's overlay after merge"))))
 
-  (testing "[6] List-closed enforcement on descendant append"
-    (let [add-42 (fn-named "add-42")
-          smoke-ns (->> (entities) :namespaces
-                        (some #(when (= "smoke" (:name %)) (:id %))))
-          binding (some #(when (= (:id add-42) (:fn-id %)) %)
-                        (:bindings (entities)))
-          nums-slot (slot-by-fn-and-name (entities) "add" "nums")]
-      ;; Close the ancestor's list
-      (form-call :put (str "/api/entities/binding/" (:id binding))
-                 [[:list-closed "true"]])
-      ;; Create child fn parented from add-42
-      (form-call :post "/api/entities/fn"
-                 [[:name "add-42-child"]
-                  [:namespace-id smoke-ns]
-                  [:parent-ids (:id add-42)]])
-      ;; Child cannot append to closed list
-      (let [child (fn-named "add-42-child")
-            resp (form-call :post "/api/entities/binding"
-                            [[:fn-id (:id child)]
-                             [:slot-id (:id nums-slot)]
-                             [:list-append "true"]])]
-        (is (= 400 (:status resp))
-            "list-closed must reject descendant append")
-        (is (str/includes? (str (:body resp)) "list-closed")))
-      ;; Re-open releases the seal
-      (form-call :put (str "/api/entities/binding/" (:id binding))
-                 [[:list-closed "false"]])
-      ;; Ancestor can extend re-opened list
-      (let [resp (form-call :post "/api/entities/binding-list-item"
-                            [[:binding-id (:id binding)]
-                             [:position 1]
-                             [:value "8"]])]
-        (is (= 200 (:status resp))))
-      ;; Execution reflects appended item: 999 + 8 = 1007
-      (let [resp (ring-call :post "/api/execute"
-                            {:fn-name "add-42" :args {}})
-            body (json-body resp)]
-        (is (= 1007 (:result body))))))
+  (if (installed?)
+    (testing "[6] A whole list has one writer, updated with its current version"
+      (let [owner (:id (fn-named "add-42"))
+            row (bound-numbers owner)
+            duplicate {:action "bind" :fn-id owner :path ["nums"] :value [8]}
+            refusal (ring-call :post "/api/structured-input/preview" duplicate)]
+        (is (= [999] (:value row)))
+        (is (<= 400 (:status refusal) 499))
+        (is (false? (:ok (json-body refusal))))
+        (is (= row (bound-numbers owner)))
+        (is (= (str (:id row))
+               (configure! nil {:action "edit" :fn-id owner :binding-id (:id row) :value [999 8]})))
+        (is (= 1007 (:result (json-body (ring-call :post "/api/execute" {:fn-name "add-42" :args {}})))))))
+    (testing "[6] List-closed enforcement on descendant append"
+      (let [add-42 (fn-named "add-42")
+            smoke-ns (->> (entities) :namespaces
+                          (some #(when (= "smoke" (:name %)) (:id %))))
+            binding (some #(when (= (:id add-42) (:fn-id %)) %)
+                          (:bindings (entities)))
+            nums-slot (slot-by-fn-and-name (entities) "add" "nums")]
+        ;; Close the ancestor's list
+        (form-call :put (str "/api/entities/binding/" (:id binding))
+                   [[:list-closed "true"]])
+        ;; Create child fn parented from add-42
+        (form-call :post "/api/entities/fn"
+                   [[:name "add-42-child"]
+                    [:namespace-id smoke-ns]
+                    [:parent-ids (:id add-42)]])
+        ;; Child cannot append to closed list
+        (let [child (fn-named "add-42-child")
+              resp (form-call :post "/api/entities/binding"
+                              [[:fn-id (:id child)]
+                               [:slot-id (:id nums-slot)]
+                               [:list-append "true"]])]
+          (is (= 400 (:status resp))
+              "list-closed must reject descendant append")
+          (is (str/includes? (str (:body resp)) "list-closed")))
+        ;; Re-open releases the seal
+        (form-call :put (str "/api/entities/binding/" (:id binding))
+                   [[:list-closed "false"]])
+        ;; Ancestor can extend re-opened list
+        (let [resp (form-call :post "/api/entities/binding-list-item"
+                              [[:binding-id (:id binding)]
+                               [:position 1]
+                               [:value "8"]])]
+          (is (= 200 (:status resp))))
+        ;; Execution reflects appended item: 999 + 8 = 1007
+        (let [resp (ring-call :post "/api/execute"
+                              {:fn-name "add-42" :args {}})
+              body (json-body resp)]
+          (is (= 1007 (:result body)))))))
 
   (testing "[7] Branch-local fn never propagates across merges"
-    ;; The seeded :http-server base-fn is marked :branch-local? true in
-    ;; resources/packages/web/http/fns.edn — any descendant inherits
-    ;; the flag via the monotonic-OR walker in
-    ;; graphden.versioning.branch-local. We exercise the END-TO-END
-    ;; path: create a feat-branch fn whose ancestor is :http-server,
-    ;; merge feat → main, and assert the fn is NOT visible on main
-    ;; afterwards (no own version + branch-local filter drops the
-    ;; merge candidate). Compare against [5] above which proves that
-    ;; non-branch-local edits DO propagate on the same merge.
+    ;; Keep the listener seed assertion. V2 authoring admits a pure
+    ;; deployment setting as the branch-local parent. The listener itself
+    ;; requires a callback and cannot be extended through this form.
     (let [smoke-ns (->> (entities) :namespaces
                         (some #(when (= "smoke" (:name %)) (:id %))))
           http-fn (fn-named "http-server")
-          http-server-id (:id http-fn)]
+          http-server-id (:id http-fn)
+          local-parent (if (installed?) (fn-named "deploy-config") http-fn)]
+      (is (true? (:branch-local? local-parent)))
       (is (some? http-server-id)
           "the :http-server base-fn must be loaded for the seed flag to take effect")
       (is (true? (:branch-local? http-fn))
@@ -299,7 +341,7 @@
       (let [resp (form-call :post "/api/entities/fn"
                             [[:name "smoke-local-server"]
                              [:namespace-id smoke-ns]
-                             [:parent-ids http-server-id]]
+                             [:parent-ids (:id local-parent)]]
                             "smoke-local-feat")]
         (is (= 200 (:status resp))
             (str "branch-local fn create: " (pr-str resp))))

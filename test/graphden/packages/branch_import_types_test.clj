@@ -4,6 +4,7 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.composition.interface :as composition]
     [graphden.executor.registry.core :as registry]
+    [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
     [graphden.storage.postgres.graph-epoch :as epoch]
     [graphden.storage.protocol.core :as sp]
@@ -63,7 +64,7 @@
           storage (:storage ctx)
           branch (vs/create-branch! storage "import-types-routed")
           branch-id (:id branch)
-          router (br/create-router ctx "_app-ring-response")
+          router (setup/application-router ctx)
           target-ctx (br/ctx-for router branch-id)
           before @(:rich-types-atom ctx)
           ns-path "import.routed"]

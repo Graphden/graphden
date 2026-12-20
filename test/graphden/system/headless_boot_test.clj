@@ -5,29 +5,29 @@
    Proves the primitives load + sync and the executor evaluates a fn with
    `:package-names [\"core\" \"storage\" \"web\"]`.
 
-   The one place a FULL `bootstrap-crud-graph!` is right rather than the
-   golden clone: the golden template is baked from `[core web app]`, and
-   what this test asserts is precisely that a DIFFERENT package set loads
-   and syncs on its own. Cloning a pre-built graph would skip the thing
-   under test."
+   Start from an empty schema so a prebuilt application template cannot
+   hide a dependency on the editor."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.interface :as exec]
-    [graphden.executor.test-setup :as setup]))
+    [graphden.executor.test-setup :as setup]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
-(use-fixtures :once (setup/create-container-fixture))
+(use-fixtures :once (setup/create-container-fixture) exec/with-isolated-rich-types)
 
 
 (deftest boots-headless-without-app-package
-  (let [storage (setup/create-test-storage)
-        {:keys [ctx all-name->id]} (setup/bootstrap-crud-graph! storage ["core" "storage" "web"])]
+  (let [names ["core" "storage" "web"]
+        {:keys [ctx all-name->id]} (or (setup/install-test-graph! names)
+                                       (setup/bootstrap-crud-graph! (setup/create-test-storage) names))
+        add (:add all-name->id)]
     (testing "the app / editor package is NOT loaded"
       (is (nil? (get all-name->id :web-server))
           "the app package's :web-server (editor/default HTTP listener) is absent"))
     (testing "core + web primitives loaded; the executor evaluates a fn headless"
       (is (some? (get all-name->id :add)) "core :add is present")
-      (is (= 6 (exec/execute-with-named-args ctx (get all-name->id :add) {:nums [1 2 3]}))
+      (is (= 6 (exec/execute-with-named-args (installed/prepare ctx add) add {:nums [1 2 3]}))
           "the executor runs with no app package"))
     (testing "a web primitive is present (web loaded, its transitive deps resolved)"
       (is (some? (get all-name->id :router))

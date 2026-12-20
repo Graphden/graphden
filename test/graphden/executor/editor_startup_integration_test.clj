@@ -23,13 +23,9 @@
 (def ^:dynamic *context* nil)
 
 
-(defn- frozen-runtime-fixture
-  [f]
-  (let [packages ["core" "web" "app"]
-        ;; Preserve the full-suite precondition: an earlier sweep exists.
-        ;; Its callback objects must NOT become this frozen runtime's seed.
-        _ (bootstrap/ensure-swept-rich-types! packages)
-        {:keys [db-config]} (bootstrap/ensure-ns-database-from-golden!
+(defn- reload-clone!
+  [packages]
+  (let [{:keys [db-config]} (bootstrap/ensure-ns-database-from-golden!
                               "graphden.executor.editor-startup-integration-test" packages)
         storage (versioned/wrap-with-versioning (pg/create-storage db-config) "main")]
     (try
@@ -39,8 +35,21 @@
       (sync/bootstrap-from-packages! storage packages {:skip-type-check? false})
       (let [ctx (exec/create-context {:storage storage})]
         (runtime/rebuild! ctx)
-        (binding [*context* ctx] (f)))
-      (finally (setup/close-graph! {:storage storage})))))
+        {:storage storage :ctx ctx})
+      (catch Exception e
+        (setup/close-graph! {:storage storage})
+        (throw e)))))
+
+
+(defn- frozen-runtime-fixture
+  [f]
+  (let [packages ["core" "web" "app"]
+        ;; Warm the shared snapshot before loading a fresh native generation.
+        _ (bootstrap/ensure-swept-rich-types! packages)
+        graph (or (setup/install-test-graph! packages) (reload-clone! packages))]
+    (try
+      (binding [*context* (:ctx graph)] (f))
+      (finally (setup/close-graph! graph)))))
 
 
 (use-fixtures :once

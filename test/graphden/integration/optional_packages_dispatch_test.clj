@@ -21,7 +21,6 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
@@ -58,19 +57,14 @@
           ;; Sweep BEFORE bootstrap — its rebuild then compiles under
           ;; the same swept types as every sibling NS and shares one
           ;; compile-all cache entry (see golden-app/fixture).
-          {:keys [storage]} (setup/bootstrap-crud-graph-from-golden!*
-                              "graphden.integration.optional-packages-dispatch-test"
-                              pkgs)
-          ctx (exec/create-context
-                {:storage storage
-                 :auth-provider (auth/single-token-provider test-auth-token)})
-          _ (cr/rebuild! ctx)
+          {:keys [ctx storage]}
+          (setup/bootstrap-crud-graph-from-golden!* "graphden.integration.optional-packages-dispatch-test" pkgs
+                                                    {:auth-provider (auth/single-token-provider test-auth-token)})
           ;; The production wiring: the branch-router serves the optional
           ;; packages' per-branch handlers alongside the main handler.
-          router (br/create-router
-                   ctx "_app-ring-response"
-                   {:optional-handler-fn-names ["_registry-ring-response"
-                                                "_mcp-ring-response"]})]
+          router (setup/application-router ctx
+                                           {:optional-handler-fn-names ["_registry-ring-response"
+                                                                        "_mcp-ring-response"]})]
       (try
         (binding [*router* router *ctx* ctx] (t))
         (finally (sp/close storage))))))

@@ -16,7 +16,6 @@
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
@@ -47,16 +46,11 @@
     (let [pkgs ["core" "web" "app" "registry" "mcp"]
           _ (reset! registry-core/*rich-types-override*
                     (sb/ensure-swept-rich-types! pkgs))
-          {:keys [storage]} (setup/bootstrap-crud-graph-from-golden!*
-                              "graphden.integration.graph-rows-route-test"
-                              pkgs)
-          ctx (exec/create-context
-                {:storage storage
-                 :auth-provider (auth/single-token-provider test-auth-token)})
-          _ (cr/rebuild! ctx)
-          router (br/create-router
-                   ctx "_app-ring-response"
-                   {:optional-handler-fn-names ["_registry-ring-response"]})]
+          {:keys [ctx storage]}
+          (setup/bootstrap-crud-graph-from-golden!* "graphden.integration.graph-rows-route-test" pkgs
+                                                    {:auth-provider (auth/single-token-provider test-auth-token)})
+          router (setup/application-router ctx
+                                           {:optional-handler-fn-names ["_registry-ring-response"]})]
       (try
         (binding [*router* router
                   *storage* storage]

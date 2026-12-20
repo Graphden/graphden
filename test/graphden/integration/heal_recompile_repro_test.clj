@@ -13,7 +13,6 @@
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
@@ -38,14 +37,11 @@
     (let [pkgs ["core" "web" "app" "registry" "mcp"]
           _ (reset! registry-core/*rich-types-override*
                     (sb/ensure-swept-rich-types! pkgs))
-          {:keys [storage]} (setup/bootstrap-crud-graph-from-golden!*
-                              "graphden.integration.heal-recompile-repro-test"
-                              pkgs)
-          ctx (exec/create-context {:storage storage
-                                    :auth-provider (auth/single-token-provider tok)})
-          _ (cr/rebuild! ctx)
-          router (br/create-router ctx "_app-ring-response"
-                                   {:optional-handler-fn-names ["_registry-ring-response"]})]
+          {:keys [ctx storage]}
+          (setup/bootstrap-crud-graph-from-golden!* "graphden.integration.heal-recompile-repro-test" pkgs
+                                                    {:auth-provider (auth/single-token-provider tok)})
+          router (setup/application-router ctx
+                                           {:optional-handler-fn-names ["_registry-ring-response"]})]
       (try (binding [*router* router *storage* storage] (t))
            (finally (sp/close storage))))))
 

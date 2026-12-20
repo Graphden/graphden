@@ -37,7 +37,7 @@
 (deftest router-answers-off-an-unswept-registry
   (let [state (get-in *graph* [:ctx :type-recheck-state])
         initial-state @state
-        router (br/create-router (:ctx *graph*) "_app-ring-response")
+        router (setup/application-router (:ctx *graph*))
         ;; A DB-backed route (`/version` wants the build-hashes resource an
         ;; uberjar carries; the test classpath has none).
         resp (br/dispatch router {:request-method :get :uri "/api/branches" :headers {}})]

@@ -61,7 +61,7 @@
              (setup/bootstrap-application! "graphden.integration.branches-lifecycle-test"
                                            {:pool-size 6
                                             :auth-provider (auth/single-token-provider test-auth-token)})
-             router (br/create-router ctx "_app-ring-response")]
+             router (setup/application-router ctx)]
          ;; Register the router as the process-active one — same as prod's
          ;; `:exec/branch-router` init-key. The merge post-commit reaches
          ;; for `br/current-router` to invalidate a cross-branch merge's
@@ -788,13 +788,22 @@
                                                :parent-ids (:id coalesce)})}) "/api/entities/fn")
         (let [eff-id (:id (some #(when (= eff-name (:name %)) %) (:fns (graph nil))))]
           (is (some? eff-id))
-          ;; Wire the :value slot to :current-time-ms ON THE BRANCH only.
-          (ok-200 (dispatch {:method :post :path "/api/entities/binding"
-                             :branch feat
-                             :content-type "application/x-www-form-urlencoded"
-                             :body (form-encode {:fn-id eff-id
-                                                 :slot-id (:id value-slot)
-                                                 :ref-fn-id (:id time-fn)})}) "/api/entities/binding")
+          ;; Only the fork reads the clock. Use the same preview and apply
+          ;; commands as the editor on an installed structured graph.
+          (if (get-in *router* [:base-ctx :stock-source])
+            (let [command {:action "bind" :fn-id eff-id :path ["value"] :ref-fn-id (:id time-fn)}
+                  send! (fn [action body]
+                          (let [path (str "/api/structured-input/" action)]
+                            (parse-json (ok-200 (dispatch {:method :post :path path :branch feat :body body}) path))))
+                  preview (send! "preview" command)]
+              (is (true? (:ok preview)))
+              (is (true? (:committed (send! "apply" (assoc command :expected-state (:expected-state preview)))))))
+            (ok-200 (dispatch {:method :post :path "/api/entities/binding"
+                               :branch feat
+                               :content-type "application/x-www-form-urlencoded"
+                               :body (form-encode {:fn-id eff-id
+                                                   :slot-id (:id value-slot)
+                                                   :ref-fn-id (:id time-fn)})}) "/api/entities/binding"))
           (let [feat-effects (set (:effects (get (types feat) (keyword eff-name))))
                 main-effects (set (:effects (get (types nil) (keyword eff-name))))]
             (is (contains? feat-effects "time")

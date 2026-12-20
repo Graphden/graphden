@@ -81,10 +81,9 @@
     (meta handler)))
 
 
-(defn prepare-listener
-  "Return a service starter that follows stored Ring handler refs to the
-   separately prepared application router. prepare-application receives the
-   same authorized branch snapshot and returns a builder for the Ring callable."
+(defn prepare-chain
+  "Prepare the listener and Ring handler factory in one authorized snapshot.
+   The handler can be exercised independently before opening a socket."
   [ctx listener application prepare-application]
   (let [rich-types (or (:rich-types-atom ctx) (registry/active-rich-types-atom))
         per-org-rich (or (:per-org-rich-atom ctx) (registry/active-per-org-rich-atom))
@@ -103,14 +102,24 @@
                     (recur (:ref-fn-id edge) (conj seen owner) (conj segments prepared))))))))
         [{start :run request? :request?} & wrappers] segments]
     (when-not (and start (not request?) (fn? build-ring)) (reject! listener))
-    (fn [inputs]
-      (let [ring (build-ring)
-            _ (when-not (fn? ring) (reject! application))
-            handler (reduce (fn [next-handler {:keys [owner request? run]}]
-                              (let [callable (if request?
-                                               (fn [request] (run next-handler {:request request}))
-                                               (run next-handler {}))]
-                                (when-not (fn? callable) (reject! owner))
-                                (vary-meta callable assoc :graphden.executor/fn-id owner)))
-                            ring (rseq (vec wrappers)))]
-        (start (ring-with-type-registry handler rich-types per-org-rich) inputs)))))
+    {:start start
+     :handler (fn []
+                (let [ring (build-ring)
+                      _ (when-not (fn? ring) (reject! application))
+                      handler (reduce (fn [next-handler {:keys [owner request? run]}]
+                                        (let [callable (if request?
+                                                         (fn [request] (run next-handler {:request request}))
+                                                         (run next-handler {}))]
+                                          (when-not (fn? callable) (reject! owner))
+                                          (vary-meta callable assoc :graphden.executor/fn-id owner)))
+                                      ring (rseq (vec wrappers)))]
+                  (ring-with-type-registry handler rich-types per-org-rich)))}))
+
+
+(defn prepare-listener
+  "Return a service starter that follows stored Ring handler refs to the
+   separately prepared application router. prepare-application receives the
+   same authorized branch snapshot and returns a builder for the Ring callable."
+  [ctx listener application prepare-application]
+  (let [{:keys [start handler]} (prepare-chain ctx listener application prepare-application)]
+    (fn [inputs] (start (handler) inputs))))

@@ -25,7 +25,6 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
@@ -56,17 +55,10 @@
           ;; Sweep BEFORE bootstrap — its rebuild then compiles under
           ;; the same swept types as every sibling NS and shares one
           ;; compile-all cache entry (see golden-app/fixture).
-          {:keys [storage]} (setup/bootstrap-crud-graph-from-golden!*
-                              "graphden.integration.auth-middleware-test"
-                              ["core" "web" "app"])
-          ;; Auth seam (§3.0): inject a single-token provider with the
-          ;; test token instead of the old `:env`-override trick — auth
-          ;; now reads `(:auth-provider ctx)`, captured at construction.
-          ctx (exec/create-context
-                {:storage storage
-                 :auth-provider (auth/single-token-provider test-auth-token)})
-          _ (cr/rebuild! ctx)
-          router (br/create-router ctx "_app-ring-response")]
+          {:keys [ctx storage]}
+          (setup/bootstrap-crud-graph-from-golden!* "graphden.integration.auth-middleware-test" ["core" "web" "app"]
+                                                    {:auth-provider (auth/single-token-provider test-auth-token)})
+          router (setup/application-router ctx)]
       (try
         (binding [*router* router
                   *ctx* ctx]
@@ -191,13 +183,15 @@
   ;; this is what lets a self-hosted instance run with no login at all. Same
   ;; route, same no-token request as `auth-missing-token-rejected-test` (which
   ;; gets 401 WITH a provider) — the ONLY difference is the provider's absence.
-  (let [open-router (br/create-router (dissoc *ctx* :auth-provider) "_app-ring-response")
+  (let [open-router (setup/application-router (dissoc *ctx* :auth-provider))
         resp (br/dispatch open-router {:request-method :get
                                        :uri "/partials/branch-popover"
                                        :headers {} :query-string nil :body nil})]
     (is (= 200 (:status resp))
         (str "no provider ⇒ auth off ⇒ auth-required route open without a token; "
-             "got status=" (:status resp)))))
+             "got status=" (:status resp)))
+    (is (= 401 (:status (get-with-headers "/partials/branch-popover" {})))
+        "the original router still requires its own provider")))
 
 
 (deftest graph-view-gated-when-auth-active-test

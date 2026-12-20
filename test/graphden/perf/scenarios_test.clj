@@ -188,7 +188,7 @@
           ;; handler in production — its per-request scopes (the
           ;; merge-record memo among them) and its own bookkeeping are part
           ;; of what this costs. Built once, outside the measurement.
-          router (br/create-router (:ctx *graph*) "_app-ring-response")
+          router (setup/application-router (:ctx *graph*))
           {:keys [queries result]}
           (record! :sql/execute-popover-app-root
                    #(br/dispatch router

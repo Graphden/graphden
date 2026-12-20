@@ -40,7 +40,7 @@
              (setup/bootstrap-application! "graphden.integration.branch-review-guards-test"
                                            {:pool-size 6
                                             :auth-provider (auth/single-token-provider test-auth-token)})
-             router (br/create-router ctx "_app-ring-response")]
+             router (setup/application-router ctx)]
          (br/set-active-router! router)
          (try
            (binding [*router* router]

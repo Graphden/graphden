@@ -14,8 +14,11 @@
      sees this NS's router
    singleton that `:_branch-routed-handler` reads."
   (:require
+    [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.http-boot :as boot]
+    [graphden.packages.records.ids :as ids]
     [graphden.system.branch-router :as br]))
 
 
@@ -25,7 +28,7 @@
 (use-fixtures :once
   (fn [t]
     (let [bootstrap (setup/bootstrap-crud-graph-from-golden!)
-          router (br/create-router (:ctx bootstrap) "_app-ring-response")]
+          router (setup/application-router (:ctx bootstrap))]
       (br/set-active-router! router)
       (binding [*bootstrap* bootstrap]
         (try
@@ -34,26 +37,44 @@
             (br/clear-active-router!)))))))
 
 
+(defn- secured-response
+  [request]
+  (let [ctx (:ctx *bootstrap*)]
+    (if (:stock-source ctx)
+      (let [router (br/current-router)
+            {:keys [handler]} (boot/prepare-chain ctx (ids/fn-id "app.server" :web-server)
+                                                  (:handler-fn-id router)
+                                                  (fn [_ _] (constantly #(br/dispatch router %))))]
+        ((handler) request))
+      (setup/via-graph *bootstrap* :_app-secured request))))
+
+
 (deftest secure-headers-wrap-stamps-dispatch-layer-responses
   (testing "an unknown branch ref → dispatch 400 that bypasses :router-ring-response"
-    (let [resp (setup/via-graph *bootstrap* :_app-secured
-                                {:request-method :get
-                                 :uri "/"
-                                 :headers {"x-graphden-branch" "no-such-branch"}
-                                 :query-string nil})]
+    (let [resp (secured-response
+                 {:request-method :get
+                  :uri "/"
+                  :headers {"x-graphden-branch" "no-such-branch"}
+                  :body nil
+                  :async-channel nil
+                  :query-string nil})
+          ;; The outer listener serializes header names after :_app-secured.
+          header-key (if (get-in *bootstrap* [:ctx :stock-source]) name identity)
+          header #(get-in resp [:headers (header-key %)])]
       (is (= 400 (:status resp))
           "unknown branch surfaces a 400 from the dispatch layer")
+      (is (= "Unknown branch: no-such-branch" (:error (json/parse-string (:body resp) true))))
       (testing ":_app-secured still stamps the security headers onto it"
-        (is (= "DENY" (get-in resp [:headers :X-Frame-Options])))
-        (is (= "nosniff" (get-in resp [:headers :X-Content-Type-Options])))
+        (is (= "DENY" (header :X-Frame-Options)))
+        (is (= "nosniff" (header :X-Content-Type-Options)))
         (is (= "strict-origin-when-cross-origin"
-               (get-in resp [:headers :Referrer-Policy])))
+               (header :Referrer-Policy)))
         ;; CSP + HSTS added (pre-release hardening). CSP is
         ;; script-source-agnostic on purpose (inline editor scripts) —
         ;; assert the clickjacking/embedding directives are present.
         (is (= "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
-               (get-in resp [:headers :Content-Security-Policy])))
+               (header :Content-Security-Policy)))
         (is (= "max-age=31536000; includeSubDomains"
-               (get-in resp [:headers :Strict-Transport-Security])))
-        (is (= "0" (get-in resp [:headers :X-XSS-Protection]))
+               (header :Strict-Transport-Security)))
+        (is (= "0" (header :X-XSS-Protection))
             "legacy XSS auditor disabled (modern-browser recommendation)")))))

@@ -23,7 +23,6 @@
     [graphden.auth.provider :as auth]
     [graphden.clients.vault :as vault]
     [graphden.crud.entities :as crud-entities]
-    [graphden.executor.compile-runtime :as cr]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
@@ -56,15 +55,12 @@
     ;; `execute-http-test`).
     (reset! registry/*rich-types-override*
             (sb/ensure-swept-rich-types! ["core" "web" "app"]))
-    (let [{:keys [storage]} (setup/bootstrap-crud-graph-from-golden!*
-                              (str (ns-name *ns*)) ["core" "web" "app"])
-          ctx (-> (exec/create-context
-                    {:storage storage
-                     :auth-provider (auth/single-token-provider token)})
-                  (assoc :vault {:address "http://fake-vault" :token "fake"}))
-          _ (cr/rebuild! ctx)]
+    (let [{:keys [storage ctx]} (setup/bootstrap-crud-graph-from-golden!*
+                                  (str (ns-name *ns*)) ["core" "web" "app"]
+                                  {:auth-provider (auth/single-token-provider token)})
+          ctx (assoc ctx :vault {:address "http://fake-vault" :token "fake"})]
       (try
-        (binding [*router* (br/create-router ctx "_app-ring-response")
+        (binding [*router* (setup/application-router ctx)
                   *storage* storage
                   *ctx* ctx]
           (t))

@@ -8,6 +8,7 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.test-setup :as setup]
     [graphden.system.deploy-config :as deploy-config]
+    [graphden.test-infra.graph-harness :as graph]
     [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]
     [graphden.test-infra.wait :as wait]
@@ -24,7 +25,7 @@
     ;; Same package set as registry-{publish,install}-test — shares their golden template.
     (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!
                             "hub-sync-test" ["core" "web" "app" "registry" "mcp"])]
-      (t))))
+      (try (t) (finally (setup/close-graph! *bootstrap*))))))
 
 
 (defn- fn-id
@@ -128,12 +129,12 @@
     (with-stub-hub
       (fn [_] {:status 409 :body "{\"ok\":false,\"reason\":\"branch-protected\"}"})
       (fn [base _]
-        (let [r (run-fn :hub-push-bundle! {:hub-url base :target "push/main" :bundle {:fns []}})]
+        (let [r (run-fn :hub-push-bundle! {:hub-url base :target "push/main" :bundle {:fns [] :namespaces [] :secrets [] :secret-paths-included? false}})]
           (is (= "hub-import-failed" (:error r)))
           (is (= 409 (:status r)))
           (is (re-find #"branch-protected" (str (:detail r))))))))
   (testing "unreachable hub → hub-unreachable as data"
-    (let [r (run-fn :hub-push-bundle! {:hub-url "http://127.0.0.1:9" :target "t" :bundle {:fns []}})]
+    (let [r (run-fn :hub-push-bundle! {:hub-url "http://127.0.0.1:9" :target "t" :bundle {:fns [] :namespaces [] :secrets [] :secret-paths-included? false}})]
       (is (= "hub-unreachable" (:error r))))))
 
 
@@ -152,10 +153,12 @@
       (is (nil? (:hub-url body)))
       (is (= #{:configured :hub-url} (set (keys body))))))
   (testing "push answers the 409 hub-not-configured envelope"
-    (let [resp (run-fn :_sync-push-result {:request {}})]
+    (let [resp (binding [graph/*graph* *bootstrap*]
+                 (graph/via-route :api-sync-push :_sync-push-handler {:request-method :post :uri "/sync/push"}))]
       (is (= 409 (:status resp)))
       (is (= "hub-not-configured" (get (json/parse-string (str (:body resp))) "reason")))))
   (testing "pull answers the 409 hub-not-configured envelope"
-    (let [resp (run-fn :_sync-pull-result {:request {}})]
+    (let [resp (binding [graph/*graph* *bootstrap*]
+                 (graph/via-route :api-sync-pull :_sync-pull-handler {:request-method :post :uri "/sync/pull"}))]
       (is (= 409 (:status resp)))
       (is (= "hub-not-configured" (get (json/parse-string (str (:body resp))) "reason"))))))

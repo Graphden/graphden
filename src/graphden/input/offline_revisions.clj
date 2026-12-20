@@ -149,6 +149,28 @@
     :else b))
 
 
+(defn- dependency-walk
+  "Check every owner reachable through inheritance, references and resolvers."
+  [source visible?]
+  (let [functions (into {} (map (juxt :id identity)) (:fn source))
+        edges (group-by :fn-id (:binding source))
+        items (group-by :binding-id (:binding-list-item source))]
+    (fn [owner cutoff]
+      (loop [pending [owner] seen #{}]
+        (if-let [id (peek pending)]
+          (let [row (functions id)]
+            (cond
+              (seen id) (recur (pop pending) seen)
+              (or (nil? row) (not (visible? id cutoff))) false
+              :else
+              (let [bindings (edges id)
+                    operands (mapcat #(items (:id %)) bindings)
+                    refs (keep :ref-fn-id (concat bindings operands))]
+                (recur (into (pop pending) (concat (:parent-ids row) refs (keep :resolver-fn-id bindings)))
+                       (conj seen id)))))
+          true)))))
+
+
 (defn- fixed-dependencies
   "Prove the entire original dependency graph was already fixed at a writer's
    birth. A changed or moved row invalidates every owner it ever belonged to."
@@ -160,26 +182,12 @@
                                          (migration/same-edn? (mapv row fields) (mapv event fields)))
                                   (:created-at event)
                                   :unstable)))
-                            later-event)
-        functions (into {} (map (juxt :id identity)) (:fn source))
-        edges (group-by :fn-id (:binding source))
-        items (group-by :binding-id (:binding-list-item source))]
-    (fn [owner cutoff]
-      (loop [pending [owner] seen #{}]
-        (if-let [id (peek pending)]
-          (let [born (frames id)
-                row (functions id)]
-            (cond
-              (seen id) (recur (pop pending) seen)
-              (or (nil? row) (not (inst? born)) (not= (class born) (class cutoff))
-                  (pos? (compare born cutoff))) false
-              :else
-              (let [bindings (edges id)
-                    operands (mapcat #(items (:id %)) bindings)
-                    refs (keep :ref-fn-id (concat bindings operands))]
-                (recur (into (pop pending) (concat (:parent-ids row) refs (keep :resolver-fn-id bindings)))
-                       (conj seen id)))))
-          true)))))
+                            later-event)]
+    (dependency-walk source
+                     (fn [id cutoff]
+                       (let [born (frames id)]
+                         (and (inst? born) (= (class born) (class cutoff))
+                              (not (pos? (compare born cutoff)))))))))
 
 
 (defn- historical-birth
@@ -224,15 +232,6 @@
       event)))
 
 
-(defn fixed-reader-family
-  "Check one installation of references into an older declaration. All rows
-   in that same change are visible together even across physical batches."
-  [source root stamp]
-  (fixed-dependencies source root
-                      (fn [kind branch versions]
-                        (at-installation stamp (installed-event kind branch versions)))))
-
-
 (defn fixed-frames
   "Index unchanged frame rows for local reads only. Callers must separately
    rule out reads through other references, list items and callbacks."
@@ -252,6 +251,13 @@
                        (let [at (:created-at (at-installation stamp row))]
                          (and (= (class cut) (class at)) (not (pos? (compare at cut))))))
                      rows))))))
+
+
+(defn fixed-reader-family
+  "Index original rows once for all installations. Each traversal checks
+   visibility at its writer's stamp, including later batches in that change."
+  [source root]
+  (dependency-walk source (fixed-frames source root)))
 
 
 (defn live-root

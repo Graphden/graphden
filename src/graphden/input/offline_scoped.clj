@@ -780,6 +780,19 @@
       [id field])))
 
 
+(defn- installed-input?
+  "On a branched archive only a new root declaration and its own writer
+   can introduce an implicit field together. Every dependency must already
+   be fixed at that installation, including the writer's initializer."
+  [root functions versions fixed {:keys [fn-id id]}]
+  (let [owner (revisions/single-root-event root (functions fn-id))
+        writer (revisions/single-root-event root (versions id))
+        fields [:change-id :change-revision :author-id :author-label]]
+    (and owner writer (uuid? (:change-id owner))
+         (= (mapv owner fields) (mapv writer fields))
+         (@fixed fn-id writer))))
+
+
 (defn- value-addresses
   [source writers migrated-lists cross-references plan history domains reader-history forwards prepared]
   (let [[root & other-roots] (filter #(nil? (:base-branch-id %)) (:branch source))
@@ -828,8 +841,14 @@
             members (update-vals (group-by :fn-id (get-in plan [:additions :fn-slot]))
                                  #(into #{} (map :slot-id) %))
             fields (:slot-map graph)
+            functions (group-by :fn-id (:fn-version source))
+            single? (= 1 (count branch-ids))
+            fixed (delay (revisions/fixed-reader-family source (:id root)))
+            isolated? (fn [id]
+                        (and (= [id] (descendant-ids id))
+                             (:change-id (revisions/single-root-event (:id root) (functions id)))))
             implicit (memoize (fn [id]
-                                (when (and (= 1 (count branch-ids)) domains)
+                                (when (and domains (or single? (isolated? id)))
                                   (let [input-id (:id (migration/input-type-record {:id id}))
                                         owned (members input-id #{})
                                         entries (surface/surface-entries id graph)
@@ -847,7 +866,7 @@
                                         (assoc implicit :request (:field local-parser-transport))
                                         :else implicit)
                                       implicit)))))
-            function-birth (update-vals (group-by :fn-id (:fn-version source))
+            function-birth (update-vals functions
                                         #(when (every? (comp pos-int? :change-revision) %)
                                            (apply min (map :change-revision %))))
             layout {:parsed-proof (when prepared
@@ -877,7 +896,7 @@
                                                                                (not implicit?) (assoc :implicit (constantly nil))) id))]
                                         (with-edges id (routes/origin-cell-index graph id (into {} args))))))
             context {:graph graph :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
-                     :versions versions :function-versions (group-by :fn-id (:fn-version source))
+                     :versions versions :function-versions functions
                      :versions-by-field (group-by (juxt :fn-id :slot-id) (:binding-version source))
                      :root-branch (:id root) :migrated-lists migrated-lists :list-uses list-readers}]
         (complete-public-claims
@@ -911,7 +930,9 @@
                                                                     (and (or (:physical proof) (some (comp empty? first) addresses))
                                                                          (<= (:birth proof) birth))
                                                                     true)) implicit)
-                                                        (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames))))
+                                                        (if single?
+                                                          (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames)
+                                                          (installed-input? (:id root) functions versions fixed binding)))))
                                              (every? #(stable-path? checked binding % dependencies) addresses)
                                              (every? (fn [{:keys [address wrapper]}]
                                                        (and (stable-path? context binding address #{})

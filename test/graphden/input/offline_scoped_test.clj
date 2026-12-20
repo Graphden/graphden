@@ -116,3 +116,25 @@
     (is (= {[other] (:created-at start) [append item] (:created-at birth)} stamps))
     (is (= [(:created-at start)] (mapv :created-at (:fn-slot-version emitted))))
     (is (= #{writer} (#'scoped/delayed-conflicts {writer row} {writer claim} #{[owner [[append item] [target]]]})))))
+
+
+(deftest branched-implicit-input-needs-one-root-installation
+  (let [[root owner edge change] (repeatedly 4 random-uuid)
+        birth {:id (random-uuid) :branch-id root :change-id change :change-revision 7
+               :created-at #inst "2026-01-01" :fn-id owner :author-label "installer"}
+        event (assoc birth :id (random-uuid) :binding-id edge :created-at #inst "2026-01-02")
+        source {:fn-id owner :id edge}
+        check (fn [owners events fixed?]
+                (#'scoped/installed-input?
+                 root {owner owners} {edge events}
+                 (delay (fn [id stamp] (and (= owner id) (= event stamp) fixed?)))
+                 source))]
+    (is (check [birth] [event] true))
+    (is (not (check [birth] [event] false)))
+    (is (not (check [birth birth] [event] true)))
+    (is (not (check [birth] [event event] true)))
+    (doseq [delta [{:branch-id (random-uuid)} {:change-id (random-uuid)}
+                   {:change-revision 8} {:author-label "another"}
+                   {:deleted-at (:created-at event)} {:merge-edge-id (random-uuid)}]]
+      (is (not (check [(merge birth delta)] [event] true)))
+      (is (not (check [birth] [(merge event delta)] true))))))

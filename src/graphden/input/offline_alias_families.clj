@@ -153,8 +153,8 @@
 
 
 (defn- install
-  [{:keys [index root source]} plan {:keys [owner stamp family rows members]}]
-  (if ((revisions/fixed-reader-family source root stamp) owner (:created-at stamp))
+  [{:keys [index fixed]} plan {:keys [owner stamp family rows members]}]
+  (if (@fixed owner stamp)
     (let [candidate (reduce #(ordinary/append-archived-projection %1 index stamp %2) plan rows)]
       (if (= (count rows) (- (count (get-in candidate [:additions :input-binding]))
                              (count (get-in plan [:additions :input-binding]))))
@@ -184,6 +184,7 @@
             emitted (:by-id index)
             lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding live))
             ctx {:graph graph :root root :source source :pending pending :index index :trusted trusted
+                 :fixed (delay (revisions/fixed-reader-family source root))
                  :origins (get-in plan [:mapping :binding-origins])
                  :original-ports (group-by :fn-id (:binding source))
                  :versions (group-by :binding-id (:binding-version source))

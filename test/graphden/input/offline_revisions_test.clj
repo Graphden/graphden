@@ -133,8 +133,12 @@
         source {:fn [{:id owner} {:id child}]
                 :fn-version [birth (assoc stamp :id (random-uuid) :fn-id child :created-at #inst "2026-01-02")]
                 :binding [binding] :binding-version [(assoc (merge binding stamp) :binding-id edge)]}
-        verify #((revisions/fixed-reader-family % root stamp) owner (:created-at stamp))]
+        verify #((revisions/fixed-reader-family % root) owner stamp)]
     (is (verify source))
+    (let [index (revisions/fixed-reader-family source root)]
+      (is (index owner stamp))
+      (is (not (index owner (assoc stamp :change-id (random-uuid)))))
+      (is (index owner stamp)))
     (is (verify (assoc-in source [:fn-version 1 :created-at] #inst "2026-01-04")))
     (doseq [changed [(assoc-in source [:fn-version 1 :change-id] (random-uuid))
                      (assoc-in source [:fn-version 1 :author-id] (random-uuid))

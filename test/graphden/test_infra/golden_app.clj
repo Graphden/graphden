@@ -15,6 +15,7 @@
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.shared-bootstrap :as sb]))
 
 
@@ -65,4 +66,4 @@
   [handler-name request]
   (let [{:keys [ctx storage]} *bootstrap*]
     (setup/exec-with-storage ctx storage (fn-id handler-name)
-                             {:request request})))
+                             {:request (installed/ring-request request)})))

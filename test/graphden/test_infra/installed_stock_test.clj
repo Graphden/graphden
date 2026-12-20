@@ -33,3 +33,12 @@
     (is (identical? (::installed/factory-programs original) (cache left)))
     (is (identical? (cache left) (cache right)))
     (is (not (identical? (cache left) (cache (bind-source a (template))))))))
+
+
+(deftest direct-ring-requests-preserve-explicit-fields-and-host-extensions
+  (let [base {:request-method :get :uri "/api/ui/root/plan"}
+        request (assoc base :headers {"host" "localhost"} :async-channel (Object.)
+                       :query-string "x=1" :body "payload" :cookies {"session" {:value "local"}})]
+    (is (= (assoc base :body nil :query-string nil :headers {} :async-channel nil)
+           (installed/ring-request base)))
+    (is (= request (installed/ring-request request)))))

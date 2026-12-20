@@ -12,13 +12,13 @@
 
 
 (defn export-current
-  ([ctx] (export-current ctx {}))
+  ([ctx] (export-current ctx {:request-method :get :uri "/api/ui/root/plan"}))
   ([ctx request]
    (installed/execute-with-named-args ctx (ids/fn-id "app.ui-components" :_editor-root-plan)
-                                      {:request request})))
+                                      {:request (installed/ring-request request)})))
 
 
 (defn invoke-current
   [ctx request input]
   (installed/execute-with-named-args ctx (ids/fn-id "app.ui-components" :_editor-server-call)
-                                     {:request request :input input}))
+                                     {:request (installed/ring-request request) :input input}))

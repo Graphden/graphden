@@ -704,7 +704,7 @@
           storage-query-id (get all-name->id :pg-query)
           args (cond-> {}
                  (contains? valid-args :request)
-                 (assoc :request request)
+                 (assoc :request (installed/ring-request request))
 
                  (and storage-query-id (contains? valid-args :storage-query))
                  (assoc :storage-query (exec/make-single-arg-callable (installed/prepare ctx storage-query-id) storage-query-id)))]

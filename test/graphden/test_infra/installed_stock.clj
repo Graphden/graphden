@@ -92,6 +92,13 @@
     (assoc ctx :stock-source (vary-meta source assoc ::stock/factories (::factory-programs bootstrap)))))
 
 
+(defn ring-request
+  "Supply the nullable Ring fields normally provided by the HTTP listener
+   when a test invokes a handler directly. Keep request data and extensions."
+  [request]
+  (merge {:headers {} :query-string nil :body nil :async-channel nil} request))
+
+
 (defn- prepare-root
   [ctx root storage authorize!]
   (let [frozen (view/collect storage root authorize!)

@@ -45,10 +45,29 @@ async function installRunSurface(page) {
     };
   `});
   for (const file of ['web/runtime/graphden-popover.js', 'web/runtime/graphden-forms.js', editor + 'editor-literal-types.js',
-    editor + 'editor-value-form.js', editor + 'editor-execute-result.js', editor + 'editor-execute-inputs.js',
+    editor + 'editor-edit-structured-input.js', editor + 'editor-value-form.js', editor + 'editor-execute-result.js', editor + 'editor-execute-inputs.js',
     editor + 'editor-execute-history.js', editor + 'editor-execute.js']) {
     await page.addScriptTag({path: path.join(resources, file)});
   }
+}
+
+async function verifyTextRestore(page) {
+  const values = await page.evaluate(() => {
+    const saved = 'one\r\ntwo\nthree';
+    return [null, ['text', 'keyword', 'null']].map(modes => {
+      const field = {name: 'note', type: modes ? ['union', ...modes] : 'text',
+        'scalar-input-modes': modes, 'required-now?': true};
+      const host = document.createElement('div');
+      const entry = structuredRunLeaf(field, host, ['note']);
+      entry.fill(true, saved)();
+      const restored = entry.read(true).value;
+      const control = host.querySelector('textarea');
+      control.value += '\nfour';
+      return [restored, entry.read(true).value];
+    });
+  });
+  const expected = ['one\r\ntwo\nthree', 'one\ntwo\nthree\nfour'];
+  assert.deepEqual(values, [expected, expected]);
 }
 
 async function verifyRun(page, form, args, output) {
@@ -78,6 +97,7 @@ async function exercise() {
     });
     await page.goto(origin);
     await installRunSurface(page);
+    await verifyTextRestore(page);
 
     await page.evaluate(id => window.openRun(id), structuredId);
     const form = page.getByRole('form', {name: 'Run function'});

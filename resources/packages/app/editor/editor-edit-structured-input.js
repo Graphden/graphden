@@ -93,7 +93,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         host.appendChild(prompt);
         return null;
       }
-      const multiline = !rename && !ref && (compound || valueKind === 'text');
+      const multiline = !rename && !ref && (compound || valueKind === 'text' || scalarModes?.includes('text'));
       const typed = !ref && !scalarModes?.length && ['int', 'number', 'bool', 'uuid'].includes(valueKind);
       const control = document.createElement(typed && valueKind === 'bool' ? 'select' : multiline ? 'textarea' : 'input');
       if (multiline) {
@@ -115,7 +115,8 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         return control;
       }
       control.setAttribute('aria-label', (ref ? 'Function for ' : action === 'edit' ? 'New value for ' : 'Value for ') + label);
-      control.value = ref ? ref.name || ref.id : text;
+      if (ref) control.value = ref.name || ref.id;
+      else fillStructuredText(control, text);
       control.readOnly = !!ref || ((nullableText || nullableUuid) && nullValue);
       host.appendChild(control);
       if (scalarModes?.length && !ref) {
@@ -158,7 +159,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         };
         addButton(ref ? 'Change function' : 'Choose function', () => {
           if (!isCurrent()) return;
-          const literal = ref ? text : control.value;
+          const literal = ref ? text : structuredTextValue(control);
           const previousNull = nullOption?.checked ?? nullValue;
           const previousScalar = scalar?.draft() ?? scalarDraft;
           const previousFormat = formatControl?.value ?? format;
@@ -271,7 +272,11 @@ function structuredScalarControl(host, input, modes, caption, allowMissing = fal
   selector.addEventListener('change', sync);
   sync();
 
+  // :a/b can mean a namespaced keyword or a literal name containing a slash.
+  // Keep the wire components while the displayed spelling stays unchanged.
+  let savedKeyword;
   const encodeKeyword = raw => {
+    if (savedKeyword?.text === raw) return savedKeyword.value;
     const text = raw.startsWith(':') ? raw.slice(1) : raw;
     const slash = text.indexOf('/');
     const namespace = slash > 0 ? text.slice(0, slash) : null;
@@ -281,10 +286,11 @@ function structuredScalarControl(host, input, modes, caption, allowMissing = fal
   return {
     selector,
     supplied: () => selector.value !== '',
-    draft: () => ({mode: selector.value, text: input.value}),
-    restoreDraft({mode, text}) {
+    draft: () => ({mode: selector.value, text: structuredTextValue(input), savedKeyword}),
+    restoreDraft({mode, text, savedKeyword: original}) {
+      savedKeyword = original;
       selector.value = mode;
-      input.value = text;
+      fillStructuredText(input, text);
       sync();
     },
     fill(present, value) {
@@ -294,17 +300,19 @@ function structuredScalarControl(host, input, modes, caption, allowMissing = fal
       if (present && (!modes.includes(mode) || (mode === 'text' && typeof value !== 'string'))) return null;
       return () => {
         selector.value = mode || (allowMissing ? '' : modes[0]);
-        input.value = keyword ? ':' + (value[1] === null ? '' : value[1] + '/') + value[2]
+        const text = keyword ? ':' + (value[1] === null ? '' : value[1] + '/') + value[2]
           : mode === 'text' ? value : '';
+        savedKeyword = keyword ? {text, value} : undefined;
+        fillStructuredText(input, text);
         sync();
       };
     },
     read() {
       switch (selector.value) {
-        case 'text': return {value: input.value};
+        case 'text': return {value: structuredTextValue(input)};
         case 'null': return {value: null};
         case 'keyword': {
-          const value = encodeKeyword(input.value);
+          const value = encodeKeyword(structuredTextValue(input));
           return value ? {value} : {error: 'Enter a keyword.'};
         }
         default: return {};

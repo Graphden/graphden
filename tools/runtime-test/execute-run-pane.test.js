@@ -177,7 +177,8 @@ function boot({ effects = false } = {}) {
     const t = boot();
     const host = t.doc.createElement('div');
     const entry = t.ctx.structuredRunLeaf({name: 'label', type: ['union', 'text', 'null']}, host, ['label']);
-    const [include, input, useNull] = host.querySelectorAll('input');
+    const [include, useNull] = host.querySelectorAll('input');
+    const input = host.querySelector('textarea');
     assert(!entry.supplied(), 'starts omitted');
     include.checked = true;
     include.dispatch('change');
@@ -220,9 +221,9 @@ function boot({ effects = false } = {}) {
     await pending;
     const run = t.doc.querySelector('.execute-run-btn');
     const status = t.doc.querySelector('[role="status"]');
-    const [id, includeName, name] = t.doc.querySelectorAll('fieldset input');
+    const [id, includeName] = t.doc.querySelectorAll('fieldset input');
+    const [extra, name] = t.doc.querySelectorAll('fieldset textarea');
     const active = t.doc.querySelector('fieldset select');
-    const extra = t.doc.querySelector('fieldset textarea');
     assert(!t.doc.querySelector('[data-slot-id]'), 'v2 replaces flat slot hosts');
     run.click();
     await t.flush();

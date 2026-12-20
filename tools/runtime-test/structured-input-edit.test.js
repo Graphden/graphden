@@ -119,6 +119,32 @@ async function run() {
   assert.deepEqual(requests, [['/preview', bind], ['/apply', {...bind, 'expected-state': 'preview'}]]);
   requests.length = 0;
   const dialog = {isConnected: true};
+  const {createDocument} = require('./mini-dom');
+  const doc = createDocument();
+  const original = ctx.document;
+  ctx.document = doc;
+  const scalar = (editValue) => {
+    const row = doc.createElement('div');
+    ctx.openStructuredInputPopover({isConnected: true}, target, 'edit', {...field, editValue, editRef: null,
+      type: ['union', 'keyword', 'text', 'null'], scalarModes: ['text', 'keyword', 'null']});
+    return popover.makeControl(row);
+  };
+  const literal = ['keyword', null, 'a/b'];
+  const keyword = scalar(literal);
+  assert.equal(keyword.value, ':a/b');
+  keyword.parentNode.querySelector('button').click();
+  picker.onCancel();
+  const restored = popover.makeControl(doc.createElement('div'));
+  await popover.doSave(restored, dialog);
+  assert.deepEqual(requests.splice(0).map(([, body]) => body.value), [literal, literal]);
+  restored.value = ':a/changed';
+  await popover.doSave(restored, dialog);
+  assert.deepEqual(requests.splice(0)[1][1].value, ['keyword', 'a', 'changed']);
+  const multiline = scalar('first\nsecond');
+  assert.equal(multiline.tagName, 'TEXTAREA');
+  await popover.doSave(multiline, dialog);
+  assert.equal(requests.splice(0)[1][1].value, 'first\nsecond');
+  ctx.document = original;
   const editValue = (type, editValue) => {
     ctx.openStructuredInputPopover({}, target, 'edit', {...field, type, editValue, editRef: null});
     return popover.makeControl(host);

@@ -77,6 +77,11 @@ async function exerciseOptional(page, reach, sampleCard, sample) {
   assert.equal(await runWithArgs(page, form, sample.id, {}), 'text: automatic');
   await reach('Supply nil for one run');
   await supply.check();
+  const label = form.getByRole('textbox', {name: 'label (optional)', exact: true});
+  await label.fill('first');
+  await label.press('Shift+Enter');
+  await label.pressSequentially('second');
+  assert.equal(await runWithArgs(page, form, sample.id, {label: 'first\nsecond'}), 'text: first\nsecond');
   await form.getByRole('checkbox', {name: 'Use null for label'}).check();
   assert.equal(await runWithArgs(page, form, sample.id, {label: null}), 'explicit nil');
 

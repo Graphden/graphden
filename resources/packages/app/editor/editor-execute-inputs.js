@@ -29,6 +29,21 @@ function configureStructuredValue(control, kind) {
   }
 }
 
+// Textareas normalize CRLF and CR to LF. Keep the exact saved value for
+// Repeat and unchanged edits, including a trip through the function picker.
+const structuredTextDrafts = new WeakMap();
+
+function fillStructuredText(control, text) {
+  control.value = text;
+  if (control.value !== text) structuredTextDrafts.set(control, {text, displayed: control.value});
+  else structuredTextDrafts.delete(control);
+}
+
+function structuredTextValue(control) {
+  const draft = structuredTextDrafts.get(control);
+  return draft && draft.displayed === control.value ? draft.text : control.value;
+}
+
 // Bind, Edit and Run must agree before the value is serialized for Preview.
 // In particular JSON.stringify would silently turn an infinite number into null.
 function readStructuredValue(control, kind) {
@@ -42,7 +57,7 @@ function readStructuredValue(control, kind) {
     return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
       ? {value: ['uuid', id.toLowerCase()]} : {error: 'Enter a UUID.'};
   }
-  if (kind === 'text') return {value: control.value};
+  if (kind === 'text') return {value: structuredTextValue(control)};
   if (kind === 'json' && !control.value.trim()) return {error: 'Enter a JSON value.'};
   const result = readFieldValue(control, kind === 'int' ? 'number' : kind);
   if (result.error) return result;
@@ -109,7 +124,13 @@ function structuredRunLeaf(field, host, path) {
   const tagged = field['tagged-input-kind'];
   const nullableUuid = tagged === 'uuid' && Array.isArray(type) && type[0] === 'union' && type.includes('null');
   const kind = modes?.length ? 'scalar' : nullableText ? 'text' : tagged === 'uuid' ? 'uuid' : structuredRunValueKind(field.type);
-  const control = document.createElement(kind === 'bool' ? 'select' : kind === 'json' ? 'textarea' : 'input');
+  const text = kind === 'text' || modes?.includes('text');
+  const control = document.createElement(kind === 'bool' ? 'select' : text || kind === 'json' ? 'textarea' : 'input');
+  if (text) {
+    control.rows = 2;
+    control.setAttribute('data-run-text', '');
+    control.placeholder = 'Shift+Enter for a new line';
+  }
   const label = document.createElement('label');
   label.className = 'value-form-field';
   const name = document.createElement('span');
@@ -191,7 +212,8 @@ function structuredRunLeaf(field, host, path) {
         }
       }
       return () => {
-        control.value = raw;
+        if (kind === 'text') fillStructuredText(control, raw);
+        else control.value = raw;
         if (nullOption) {
           nullOption.checked = useNull;
           control.readOnly = useNull;

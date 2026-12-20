@@ -463,10 +463,14 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   // Other controls keep their native keyboard activation. The pane is rebuilt per
   // mount, so binding here cannot stack stale listeners.
   el.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    if (e.target?.tagName !== 'INPUT') return;
-    const type = e.target.type || e.target.getAttribute('type') || 'text';
-    if (!['text', 'number', 'password', 'email', 'search', 'tel', 'url'].includes(type)) return;
+    if (e.key !== 'Enter' || e.isComposing) return;
+    if (e.target?.tagName === 'TEXTAREA') {
+      if (e.shiftKey || e.target.getAttribute('data-run-text') === null) return;
+    } else {
+      if (e.target?.tagName !== 'INPUT') return;
+      const type = e.target.type || e.target.getAttribute('type') || 'text';
+      if (!['text', 'number', 'password', 'email', 'search', 'tel', 'url'].includes(type)) return;
+    }
     const runBtn = el.querySelector('.execute-run-btn');
     if (!runBtn || runBtn.disabled) return;
     e.preventDefault();

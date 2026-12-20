@@ -122,3 +122,25 @@
       (is (nil? (original changed))))
     (let [middle (assoc birth :id (random-uuid) :created-at #inst "2026-01-01T12:00:00" :constraint [:list :text])]
       (is (nil? (revisions/historical-function root [birth middle edit]))))))
+
+
+(deftest one-installation-can-span-several-physical-batches
+  (let [[root owner child edge] (repeatedly 4 random-uuid)
+        birth {:branch-id root :id (random-uuid) :fn-id owner :created-at #inst "2026-01-01"}
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7
+               :created-at #inst "2026-01-03" :author-id (random-uuid)}
+        binding {:id edge :fn-id owner :ref-fn-id child :slot-id (random-uuid)}
+        source {:fn [{:id owner} {:id child}]
+                :fn-version [birth (assoc stamp :id (random-uuid) :fn-id child :created-at #inst "2026-01-02")]
+                :binding [binding] :binding-version [(assoc (merge binding stamp) :binding-id edge)]}
+        verify #((revisions/fixed-reader-family % root stamp) owner (:created-at stamp))]
+    (is (verify source))
+    (is (verify (assoc-in source [:fn-version 1 :created-at] #inst "2026-01-04")))
+    (doseq [changed [(assoc-in source [:fn-version 1 :change-id] (random-uuid))
+                     (assoc-in source [:fn-version 1 :author-id] (random-uuid))
+                     (assoc-in source [:fn-version 1 :change-revision] 8)
+                     (assoc-in source [:fn-version 0 :created-at] #inst "2026-01-04")
+                     (assoc-in source [:binding-version 0 :branch-id] (random-uuid))
+                     (assoc-in source [:binding-version 0 :merge-edge-id] (random-uuid))
+                     (assoc-in source [:binding-version 0 :ref-fn-id] (random-uuid))]]
+      (is (not (verify changed))))))

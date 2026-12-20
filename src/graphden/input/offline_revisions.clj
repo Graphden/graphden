@@ -127,13 +127,13 @@
     :else b))
 
 
-(defn immutable-readers
+(defn- fixed-dependencies
   "Prove the entire original dependency graph was already fixed at a writer's
    birth. A changed or moved row invalidates every owner it ever belonged to."
-  [source root]
+  [source root event-of]
   (let [frames (frame-index source
                             (fn [kind row fields vs]
-                              (let [event ((if (= :fn kind) historical-function historical-event) root vs)]
+                              (let [event (event-of kind root vs)]
                                 (if (and row event (nil? (:org-id row))
                                          (migration/same-edn? (mapv row fields) (mapv event fields)))
                                   (:created-at event)
@@ -158,6 +158,48 @@
                 (recur (into (pop pending) (concat (:parent-ids row) refs (keep :resolver-fn-id bindings)))
                        (conj seen id)))))
           true)))))
+
+
+(defn- historical-birth
+  [kind root events]
+  ((if (= :fn kind) historical-function historical-event) root events))
+
+
+(defn immutable-readers
+  "Check dependency births in a graph predating change IDs."
+  [source root]
+  (fixed-dependencies source root historical-birth))
+
+
+(defn single-root-event
+  "Require a single live version with an intact stamp on the root branch."
+  [root [event & more]]
+  (when (and event (empty? more) (uuid? (:id event)) (= root (:branch-id event))
+             (inst? (:created-at event))
+             (not-any? event [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id])
+             (or (and (uuid? (:change-id event)) (pos-int? (:change-revision event)))
+                 (and (nil? (:change-id event)) (nil? (:change-revision event)))))
+    event))
+
+
+(defn fixed-reader-family
+  "Check one installation of references into an older declaration. All rows
+   in that same change are visible together even across physical batches."
+  [source root stamp]
+  (fixed-dependencies
+    source root
+    (fn [kind branch versions]
+      (when-let [event (or (single-root-event branch versions)
+                           (when (= :fn kind) (historical-function branch versions)))]
+        (cond
+          (and (:change-id stamp)
+               (= (mapv stamp [:change-id :change-revision :author-id :author-label])
+                  (mapv event [:change-id :change-revision :author-id :author-label])))
+          (assoc event :created-at (:created-at stamp))
+
+          (or (nil? (:change-revision event))
+              (and (:change-revision stamp) (< (:change-revision event) (:change-revision stamp))))
+          event)))))
 
 
 (defn live-root

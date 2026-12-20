@@ -160,9 +160,24 @@
               (vals fields)))))
 
 
+(defn- published-record-field
+  [{:keys [fields fns versions]} {:keys [id kind type-fn-id] :as row}]
+  (let [stored (fields id)
+        {:keys [before after published-id]} (when (and stored (= :slot kind)) (history/revision stored))
+        named (fns published-id)
+        lineage (versions published-id)]
+    (if (and published-id (= type-fn-id published-id) (seq lineage)
+             (= after (:constraint named)) (empty? (:parent-ids named)) (nil? (:org-id named))
+             (every? #(and (nil? (:deleted-at %)) (= after (:constraint %))) lineage)
+             (= (ids/primitive-fn-id before) (:type-fn-id stored)))
+      (with-meta (assoc row :type-fn-id (:type-fn-id stored)) {::history/logical-type after})
+      row)))
+
+
 (defn- record-receipts
-  [{:keys [aliases fields fns members member-versions names birth]} definition original]
+  [{:keys [aliases fields fns members member-versions names birth historical] :as proof} definition original]
   (let [owner (first original)
+        original (mapv (partial published-record-field proof) original)
         staged (precise/record-declaration definition original names (:id owner))
         row (first (:declaration-records staged))
         slot-shape [:id :name :type-fn-id :required :source-slot-id :org-id]
@@ -176,7 +191,11 @@
                     versions (member-versions member)
                     {:keys [type original-row original-membership]} (get-in staged [:precise-fields field])]
                 (when (and (migration/same-edn? (mapv original-row slot-shape) (mapv (fields field) slot-shape))
-                           (some #(= birth (select-keys % [:branch-id :change-id :change-revision])) versions)
+                           (if historical
+                             (when-let [event (revisions/historical-event (:branch-id historical) versions)]
+                               (and (not (pos? (compare (:created-at historical) (:created-at event))))
+                                    (not-any? #(or (:author-id %) (:author-label %)) [historical event])))
+                             (some #(= birth (select-keys % [:branch-id :change-id :change-revision])) versions))
                            (every? #(and (nil? (:deleted-at %))
                                          (migration/same-edn? (mapv original-membership member-shape)
                                                               (mapv % member-shape))) versions))
@@ -219,7 +238,9 @@
         versions (group-by :fn-id (:fn-version source))
         member-versions (group-by :fn-slot-id (:fn-slot-version source))
         paths (ns-path/path-map (:ns source))
-        proof {:fields fields :fns fns :member-versions member-versions :names names
+        [root & more] (remove :base-branch-id (:branch source))
+        branch (when (and (empty? more) (empty? (:branch-merge source))) (:id root))
+        proof {:fields fields :fns fns :versions versions :member-versions member-versions :names names
                :aliases (nominal-names (:fn source) paths)}
         shape [:name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
         member-shape [:id :fn-id :slot-id :position :input-default]
@@ -227,20 +248,22 @@
         (keep (fn [[definition original]]
                 (let [fn-id (:id (first original))
                       row (fns fn-id)
-                      lineage (versions fn-id)]
+                      lineage (versions fn-id)
+                      historical (when (and row (nil? (:org-id row)))
+                                   (revisions/historical-event branch lineage))]
                   (when (and row (nil? (:constraint row)) (empty? (:parent-ids row)) (seq lineage)
                              (or (:name row) (not-any? row [:namespace-id :org-id]))
                              (every? #(and (nil? (:deleted-at %))
-                                           (pos-int? (:change-revision %))
+                                           (or historical (pos-int? (:change-revision %)))
                                            (migration/same-edn? (mapv row shape) (mapv % shape))) lineage))
                     (try
                       (let [own-members (filter #(and (= :fn-slot (:kind %)) (= fn-id (:fn-id %))) original)
                             stored-members (members fn-id)
-                            birth (select-keys (apply min-key :change-revision lineage) [:branch-id :change-id :change-revision])]
+                            birth (select-keys (or historical (apply min-key :change-revision lineage)) [:branch-id :change-id :change-revision])]
                         (when (and (migration/same-edn? (mapv row shape) (mapv (first original) shape))
                                    (= (set (map #(mapv % member-shape) own-members))
                                       (set (map #(mapv % member-shape) stored-members))))
-                          (when-let [entries (seq (record-receipts (assoc proof :members stored-members :birth birth)
+                          (when-let [entries (seq (record-receipts (assoc proof :members stored-members :birth birth :historical historical)
                                                                    definition original))]
                             (let [constraint [receipt/tag (vec entries)]]
                               [(assoc row :constraint constraint)

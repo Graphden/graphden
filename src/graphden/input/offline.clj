@@ -6,6 +6,7 @@
     [graphden.input.access :as access]
     [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-alias-families :as alias-families]
     [graphden.input.offline-annotations :as annotations]
     [graphden.input.offline-approval-report :as approval-report]
     [graphden.input.offline-borrowed-types :as borrowed]
@@ -391,9 +392,10 @@
                                                           {:lists list-result :domains field-domains})))
       (if packages
         (with-schema
-          #(ordinary-captures/replay-immutable source inherited
-                                               (conj (into inline-secret/guarded-writers reserved-writers) theme-create/parent-writer)
-                                               (native-links/stored-native-roots packages)))
+          #(let [trusted (native-links/stored-native-roots packages)
+                 reserved (conj (into inline-secret/guarded-writers reserved-writers) theme-create/parent-writer)
+                 writers (ordinary-captures/replay-immutable source inherited reserved trusted)]
+             (alias-families/replay source writers trusted)))
         inherited))))
 
 

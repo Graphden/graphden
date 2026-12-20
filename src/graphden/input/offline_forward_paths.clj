@@ -267,7 +267,8 @@
                                  :terminal :list-append :list-closed :projection-path :projection-scope-path :public-name]))))
 
 
-(defn- receiver-type-metadata
+(defn receiver-type-metadata
+  "Identify type-only receiver metadata that does not occupy a projected port."
   [graph target source]
   (let [domain (get-in graph [:slot-map source :type-fn-id])]
     (into {}

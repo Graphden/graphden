@@ -147,6 +147,9 @@
    {:before [:union :null [:list [:union :keyword :null]]] :after [:union :null [:set [:union :keyword :null]]]}
    present-names
    {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}
+   (field "web.ring-adapter" :ring-request-shape :query-string)
+   {:before :text :before-required true :after [:union :null :text]
+    :published-id (ids/fn-id "core.refinements" :nullable-text)}
    ring-response-headers
    {:before :text-map :before-id text-map :after response-headers}
    response-builder-headers

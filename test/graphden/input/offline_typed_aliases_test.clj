@@ -62,3 +62,29 @@
       (is (not (check changed))))
     (doseq [key [:move :drop :callers]]
       (is (not (#'aliases/fixed-local? ctx (assoc proof key [row])))))))
+
+
+(deftest type-edits-preserve-each-constraint-and-stamp
+  (let [[owner root id slot field a b] (repeatedly 7 random-uuid)
+        row {:id id :fn-id owner :scope-path [] :target-path [slot] :type-override-fn-id a}
+        first-event {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-02"
+                     :binding-id id :slot-id slot :type-override-fn-id a}
+        edit (assoc first-event :id (random-uuid) :created-at #inst "2026-01-03" :type-override-fn-id b)
+        project #(-> % (dissoc :slot-id :binding-id) (assoc :scope-path [] :target-path [slot] :input-binding-id id))
+        versions (mapv project [edit first-event])
+        ctx {:root root :versions {id [first-event edit]} :projected {id versions}}
+        check #(#'aliases/declaration-events % row)
+        plan {:additions {:input-binding [row] :input-binding-version versions}}
+        installed (#'aliases/install plan {:row row :field field :type-edit (mapv :id (check ctx))})]
+    (is (= [first-event edit] (check ctx)))
+    (is (= (mapv #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [field]) versions)
+           (get-in installed [:additions :input-binding-version])))
+    (doseq [[key value] [[:slot-id (random-uuid)] [:fn-id (random-uuid)] [:ref-fn-id (random-uuid)]
+                         [:resolver-fn-id (random-uuid)] [:value-present true] [:list-append true]
+                         [:branch-id (random-uuid)] [:id (:id first-event)] [:created-at (:created-at first-event)]
+                         [:required true] [:deleted-at #inst "2026-01-04"]]]
+      (is (nil? (check (assoc-in ctx [:versions id 1 key] value)))))
+    (doseq [[key value] [[:type-override-fn-id a] [:id (random-uuid)] [:input-binding-id (random-uuid)]
+                         [:expression-kind "value"] [:author-id (random-uuid)] [:scope-path [(random-uuid)]]]]
+      (is (nil? (check (assoc-in ctx [:projected id 0 key] value)))))
+    (is (nil? (check (update-in ctx [:projected id] pop))))))

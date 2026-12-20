@@ -86,7 +86,11 @@
   (let [project (partial project-local proof)]
     (-> (reduce public/relocate (shared/prune plan removals) move)
         (update-in [:additions :input-binding] changes/revise :id (:id row) project)
-        (update-in [:additions :input-binding-version] changes/revise :input-binding-id (:id row) project))))
+        (update-in [:additions :input-binding-version]
+                   (fn [versions]
+                     (if-let [edit (:type-edit proof)]
+                       (reduce #(changes/revise %1 :id %2 project) versions edit)
+                       (changes/revise versions :input-binding-id (:id row) project)))))))
 
 
 (defn- check!
@@ -171,8 +175,93 @@
          (@fixed fn-id stamp))))
 
 
+(defn- declaration-events
+  "Match each physical declaration to its own projected stamp. A later
+   type edit may change the constraint but never the source of the value."
+  [{:keys [root versions projected]} {:keys [id fn-id target-path] :as row}]
+  (let [before (sort-by :created-at (versions id))
+        after (sort-by :created-at (projected id))
+        provenance (juxt :id :branch-id :created-at :change-id :change-revision :author-id :author-label)
+        payload #(dissoc % :id :created-at :type-override-fn-id :author-id :author-label)]
+    (when (and (<= 1 (count before) 2) (= (count before) (count after))
+               (= (count before) (count (set (map :id before))) (count (set (map :created-at before))))
+               (or (= 1 (count before))
+                   (and (every? #(revisions/historical-event root [%]) before)
+                        (apply = (map payload before))))
+               (every? true?
+                       (map (fn [old new]
+                              (and (revisions/single-root-event root [old])
+                                   (revisions/single-root-event root [new])
+                                   (= (provenance old) (provenance new))
+                                   (= fn-id (:fn-id old) (:fn-id new))
+                                   (= id (:binding-id old) (:input-binding-id new))
+                                   (= target-path [(:slot-id old)] (:target-path new))
+                                   (= [] (:scope-path new))
+                                   (= (:type-override-fn-id old) (:type-override-fn-id new))
+                                   (not-any? #(or (:ref-fn-id %) (:value-present %) (:resolver-fn-id %)
+                                                  (:list-append %) (:expression-kind %)) [old new])))
+                            before after))
+               (= (dissoc row :id :org-id) (select-keys (first after) (keys (dissoc row :id :org-id)))))
+      before)))
+
+
+(defn- fixed-declaration?
+  [{:keys [source root fixed]} [first-event edit]]
+  (let [{:keys [fn-id created-at]} first-event]
+    (if edit
+      ;; Only this type edit is omitted from the routing proof. Both
+      ;; constraints and both version identities remain in the output.
+      (let [initial (update source :binding-version #(remove (fn [event] (= edit event)) %))]
+        ((revisions/immutable-readers initial root) fn-id created-at))
+      (@fixed fn-id first-event))))
+
+
+(defn- direct-member
+  [idx graph owner {:keys [fn-id slot-id]}]
+  (let [{:keys [source-slot-id name type-fn-id]} (get-in idx [:fields slot-id])
+        label (keyword name)
+        row (paths/local-row idx owner source-slot-id)
+        old (get-in graph [:binding-by-fn-slot [owner source-slot-id]])
+        site (one (:readers (routes/supplied-reader-ownership graph owner label)))]
+    (prove! (and (= owner fn-id (:fn-id site) (:fn-id row)) (= slot-id (:slot-id site))
+                 (empty? (:uses site)) (empty? (:callbacks site)) (nil? (:item-id site))
+                 (uuid? type-fn-id) (= source-slot-id (get-in graph [:slot-map slot-id :source-slot-id]))
+                 (= (:id old) (:id row)) (nil? (:org-id row)) (nil? (:public-name row))
+                 (= [] (:scope-path row)) (= [source-slot-id] (:target-path row))))
+    (if (= "projection" (:expression-kind row))
+      (do (prove! (and (= [] (:projection-scope-path row)) (= [slot-id] (:projection-path row))))
+          {:label label})
+      (do (prove! (and (nil? (:expression-kind row))
+                       (= type-fn-id (or (:type-override-fn-id old) (get-in idx [:fields source-slot-id :type-fn-id])))))
+          {:label label :field slot-id :row row}))))
+
+
+(defn- direct-proposal
+  "Complete exactly one missing projection. Other public inputs must
+   already route to their own native ports in this same frame."
+  [{:keys [graph trusted mounted parents] :as ctx} idx owner]
+  (when-not (or (mounted owner) (parents owner))
+    (attempt
+      (fn []
+        (let [members (mapv (partial direct-member idx graph owner) (aliases/aliases graph owner))
+              {:keys [row] :as proof} (one (filter :row members))
+              {:keys [names accepted]} (surface/surface-names owner graph)
+              events (declaration-events ctx row)]
+          (prove! (and events (= (count members) (count names))
+                       (= accepted (set names) (set (map :label members)))
+                       (fixed-declaration? ctx events)))
+          (doseq [event events]
+            (let [project (project-local proof (assoc row :type-override-fn-id (:type-override-fn-id event)))
+                  trial (-> idx (assoc-in [:by-id (:id row)] project)
+                            (update-in [:bindings owner] changes/revise :id (:id row) (constantly project)))
+                  a (:analysis (compile/compile-stored (view/collect-frozen owner trial) owner trusted))]
+              (prove! (and (= :checked (:status a)) (= names (mapv :name (get-in a [:public-input :root :fields])))))))
+          (cond-> proof
+            (next events) (assoc :type-edit (mapv :id events))))))))
+
+
 (defn replay-installed
-  "On unmerged branches use only local, unchanged type declarations.
+  "On unmerged branches preserve local alias routing, including type edits.
    No historical caller projection or specialization may need relocation."
   [{:keys [source graph trusted] :as ctx} plan]
   (let [pending (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan))]
@@ -185,7 +274,10 @@
                           :parents (set (mapcat :parent-ids (:fn source)))
                           :mounted (into #{} (keep #(when (scopes (:input-binding-id %)) (:ref-fn-id %))) rows)
                           :projected (group-by :input-binding-id rows))
-            accepted (into {} (filter (comp (partial fixed-local? proofs) val)) proposals)]
+            fixed (into {} (filter (comp (partial fixed-local? proofs) val)) proposals)
+            accepted (into fixed (keep (fn [id]
+                                         (when-let [proof (direct-proposal proofs idx id)]
+                                           [id proof]))) (remove fixed pending))]
         (if (seq accepted)
           (-> (reduce install plan (vals accepted))
               (update :exceptions #(filterv (fn [{:keys [code id]}]

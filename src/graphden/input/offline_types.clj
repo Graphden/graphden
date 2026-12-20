@@ -434,11 +434,24 @@
                               [:fn-id :slot-id :position :input-default]))))
 
 
+(defn- installed-validator-type?
+  "Accept an immutable boot type that predates a single versioned literal
+   on the same root. Never assign a revision to the earlier definition."
+  [branch row versions history shape]
+  (let [birth (revisions/historical-event branch versions)
+        writer (revisions/single-root-event branch history)]
+    (and birth (pos-int? (:change-revision writer))
+         (nil? (:org-id row)) (= (:id row) (:fn-id birth))
+         (migration/same-edn? (mapv row shape) (mapv birth shape))
+         (= (class (:created-at birth)) (class (:created-at writer)))
+         (neg? (compare (:created-at birth) (:created-at writer))))))
+
+
 (defn attach-type-values
   "Lower a literal named type to an exact dependency of the native validator.
    The original binding IDs and snapshots remain available for rollback."
   [plan {:keys [native-ids fields] :as domains} source]
-  (let [[root & other-branches] (:branch source)
+  (let [[root & other-branches] (remove :base-branch-id (:branch source))
         branch (:id root)]
     (if (and (uuid? branch) (empty? other-branches) (nil? (:base-branch-id root)) (empty? (:branch-merge source))
              (contains? native-ids type-values/validator-id)
@@ -465,7 +478,8 @@
                               (when (and (empty? ambiguous) (published type-id) birth (empty? (:parent-ids type-row))
                                          (= value (:value original)) (= type-values/validator-field (:slot-id original))
                                          (immutable-born-row? original history branch birth binding-shape)
-                                         (immutable-born-row? type-row (fn-versions type-id) branch birth shape)
+                                         (or (immutable-born-row? type-row (fn-versions type-id) branch birth shape)
+                                             (installed-validator-type? branch type-row (fn-versions type-id) history shape))
                                          (migration/same-edn? (mapv type-row shape) (mapv (published type-id) shape))
                                          (binding [types/*type-aliases-override* (atom {})]
                                            (try (validator/checked-type (:constraint type-row)) true

@@ -287,3 +287,22 @@
                      (update source :binding-version into (:binding-version source))
                      (update source :fn-slot-version pop)]]
       (is (nil? (proof changed))))))
+
+
+(deftest validator-literal-must-postdate-the-immutable-boot-type
+  (let [[root id] (repeatedly 2 random-uuid)
+        row {:id id :name "attributes" :constraint [:map :keyword :any]}
+        boot (assoc row :id (random-uuid) :branch-id root :fn-id id :created-at #inst "2026-01-01")
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid)
+               :change-revision 7 :created-at #inst "2026-01-02"}
+        proof #(#'offline-types/installed-validator-type? root row %1 %2 [:name :constraint])]
+    (is (proof [boot] [stamp]))
+    (doseq [changed [[boot boot] [(assoc boot :branch-id (random-uuid))]
+                     [(assoc boot :deleted-at (:created-at boot))]
+                     [(assoc boot :fn-id (random-uuid))]
+                     [(assoc boot :constraint [:map :text :any])]
+                     [(assoc boot :created-at (:created-at stamp))]]]
+      (is (not (proof changed [stamp]))))
+    (doseq [changed [[stamp stamp] [(assoc stamp :branch-id (random-uuid))]
+                     [(dissoc stamp :change-revision :change-id)]]]
+      (is (not (proof [boot] changed))))))

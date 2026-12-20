@@ -437,13 +437,13 @@ Uses the shared inline popover to bind, edit, remove or rename an input confirme
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredScalarControl
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 255
-:MINS: 3.6
+:LINE: 256
+:MINS: 4.0
 :END:
 
 The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:255]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:256]]
 - see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 
@@ -550,13 +550,13 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 381
+:LINE: 392
 :MINS: 3.8
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. In a text field Enter runs the function and Shift+Enter inserts a line break. Repeat preserves the original line endings until the text changes. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:381]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:392]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
 - same file :: [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
 - referenced from :: [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
@@ -565,13 +565,13 @@ The Run pane builds named record inputs from the authorized residual descriptor 
 :PROPERTIES:
 :CUSTOM_ID: editor/makeStructuredRepeat
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 453
+:LINE: 464
 :MINS: 2.0
 :END:
 
 Fetches a saved execution and a fresh subtree in parallel. Before restoring the inputs, compare the branch, graph hash and field IDs. A newer Repeat request, a change of selection or typing into the form can supersede the pending response.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:453]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:464]]
 - see also :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]]
 - same file :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 

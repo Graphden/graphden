@@ -172,6 +172,28 @@ function boot({ effects = false } = {}) {
     area.value = '["set", []]';
     assert(tags.read(true).value[0] === 'set', 'empty set supplied');
   }
+  console.log(' nullable booleans and numbers preserve omission, null and a typed draft');
+  for (const [type, value] of [['bool', false], ['int', 0], ['numeric', 1.5]]) {
+    const t = boot();
+    const host = t.doc.createElement('div');
+    const entry = t.ctx.structuredRunLeaf({name: 'amount', type: ['union', 'null', type]}, host, ['amount']);
+    const control = host.querySelector(type === 'bool' ? 'select' : 'input');
+    const toggle = host.querySelectorAll('input').at(-1);
+    assert(!entry.supplied(), type + ' starts omitted');
+    entry.fill(true, value)();
+    assert(entry.read(true).value === value, type + ' restores a typed value');
+    toggle.checked = true;
+    toggle.dispatch('change');
+    assert((type === 'bool' ? control.disabled : control.readOnly) && entry.read(true).value === null,
+      type + ' uses explicit null');
+    toggle.checked = false;
+    toggle.dispatch('change');
+    assert(entry.read(true).value === value, type + ' restores draft after null');
+    entry.fill(true, null)();
+    assert(entry.read(false).value === null, type + ' restores null');
+    entry.fill(false)();
+    assert(!entry.supplied() && !toggle.checked && !control.disabled, type + ' clears explicit null');
+  }
   console.log(' nullable text keeps omission, null, empty text and literal null distinct');
   {
     const t = boot();
@@ -207,7 +229,7 @@ function boot({ effects = false } = {}) {
       ({kind: 'input-field', name, type, required, 'required-now?': required});
     let descriptor = {kind: 'input-record', status: 'available', 'run-available': true, fields: [
       {kind: 'input-field', name: 'profile', required: true, 'required-now?': true, fields: [
-        leaf('id', 'int', true), leaf('active', 'bool'), leaf('extra', ['union', 'null', 'int']), leaf('name', 'text'),
+        leaf('id', 'int', true), leaf('active', 'bool'), leaf('extra', ['union', 'null', 'int', 'text']), leaf('name', 'text'),
       ]},
       {kind: 'input-field', name: 'config', required: true, 'required-now?': true, fields: []},
     ]};

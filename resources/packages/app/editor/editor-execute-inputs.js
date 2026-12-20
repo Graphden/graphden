@@ -95,9 +95,18 @@ function isTaggedRunMap(value) {
   return Array.isArray(value) && (value[0] === 'map' || value[0] === 'nil');
 }
 
-function isNullableText(type) {
-  return Array.isArray(type) && type.length === 3 && type[0] === 'union'
-    && type.includes('text') && type.includes('null');
+// Only replace JSON when a single non-null alternative has a typed control.
+function nullableStructuredKind(type) {
+  if (!Array.isArray(type) || type.length !== 3 || type[0] !== 'union') return null;
+  const members = type.slice(1).map(dereferenceType);
+  if (!members.includes('null')) return null;
+  const kind = structuredRunValueKind(members.find(member => member !== 'null'));
+  return kind === 'json' ? null : kind;
+}
+
+function setStructuredNull(control, checked) {
+  if (control.tagName === 'SELECT') control.disabled = checked;
+  else control.readOnly = checked;
 }
 
 function structuredNullOption(host, control, checked, path) {
@@ -107,8 +116,9 @@ function structuredNullOption(host, control, checked, path) {
   option.type = 'checkbox';
   option.checked = checked;
   if (path) option.setAttribute('aria-label', 'Use null for ' + path.join('.'));
+  setStructuredNull(control, checked);
   option.addEventListener('change', () => {
-    control.readOnly = option.checked;
+    setStructuredNull(control, option.checked);
     control.removeAttribute('aria-invalid');
   });
   toggle.appendChild(option);
@@ -120,10 +130,11 @@ function structuredNullOption(host, control, checked, path) {
 function structuredRunLeaf(field, host, path) {
   const modes = field['scalar-input-modes'];
   const type = dereferenceType(field.type);
-  const nullableText = !modes?.length && isNullableText(type);
+  const nullableKind = modes?.length ? null : nullableStructuredKind(type);
   const tagged = field['tagged-input-kind'];
   const nullableUuid = tagged === 'uuid' && Array.isArray(type) && type[0] === 'union' && type.includes('null');
-  const kind = modes?.length ? 'scalar' : nullableText ? 'text' : tagged === 'uuid' ? 'uuid' : structuredRunValueKind(field.type);
+  const kind = modes?.length ? 'scalar' : tagged === 'uuid' ? 'uuid'
+    : nullableKind || structuredRunValueKind(field.type);
   const text = kind === 'text' || modes?.includes('text');
   const control = document.createElement(kind === 'bool' ? 'select' : text || kind === 'json' ? 'textarea' : 'input');
   if (text) {
@@ -184,7 +195,7 @@ function structuredRunLeaf(field, host, path) {
       include.removeAttribute('aria-invalid');
     });
   }
-  const nullOption = nullableText || nullableUuid ? structuredNullOption(optionalInput || host, control, false, path) : null;
+  const nullOption = nullableKind || nullableUuid ? structuredNullOption(optionalInput || host, control, false, path) : null;
   control.addEventListener('input', () => {
     edited = true;
     control.removeAttribute('aria-invalid');
@@ -216,7 +227,7 @@ function structuredRunLeaf(field, host, path) {
         else control.value = raw;
         if (nullOption) {
           nullOption.checked = useNull;
-          control.readOnly = useNull;
+          setStructuredNull(control, useNull);
         }
         if (format) format.value = isTaggedRunMap(value) ? 'tagged' : 'json';
         control.removeAttribute('aria-invalid');

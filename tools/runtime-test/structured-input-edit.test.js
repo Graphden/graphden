@@ -144,6 +144,26 @@ async function run() {
   assert.equal(multiline.tagName, 'TEXTAREA');
   await popover.doSave(multiline, dialog);
   assert.equal(requests.splice(0)[1][1].value, 'first\nsecond');
+  for (const [type, value] of [['bool', false], ['int', 0], ['numeric', 1.5]]) {
+    const row = doc.createElement('div');
+    ctx.openStructuredInputPopover({}, target, 'edit', {...field, type: ['union', type, 'null'],
+      editValue: null, editRef: null});
+    const editor = popover.makeControl(row);
+    const toggle = row.querySelectorAll('input').at(-1);
+    assert.equal(toggle.checked, true);
+    assert.equal(type === 'bool' ? editor.disabled : editor.readOnly, true);
+    previewError = true;
+    await assert.rejects(() => popover.doSave(editor, dialog), /incompatible/);
+    previewError = false;
+    assert.equal(requests.splice(0)[0][1].value, null);
+    assert.equal(type === 'bool' ? editor.disabled : editor.readOnly, true);
+    toggle.checked = false;
+    toggle.dispatch('change');
+    assert.equal(type === 'bool' ? editor.disabled : editor.readOnly, false);
+    editor.value = String(value);
+    await popover.doSave(editor, dialog);
+    assert.deepEqual(requests.splice(0).map(([, body]) => body.value), [value, value]);
+  }
   ctx.document = original;
   const editValue = (type, editValue) => {
     ctx.openStructuredInputPopover({}, target, 'edit', {...field, type, editValue, editRef: null});

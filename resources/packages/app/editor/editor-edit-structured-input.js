@@ -39,7 +39,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const rename = action === 'rename';
   const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove', rename: 'Rename'}[action];
   const expectedType = rename ? null : dereferenceType(type);
-  const nullableText = isNullableText(expectedType);
+  const nullableKind = nullableStructuredKind(expectedType);
   const nonNullTypes = (Array.isArray(expectedType) && expectedType[0] === 'union'
     ? expectedType.slice(1) : [expectedType]).filter(member => member !== 'null');
   const uuid = nonNullTypes.length > 0 && nonNullTypes.every(member => member === 'uuid');
@@ -50,12 +50,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const simple = encoded && ['map', 'vector'].includes(field.editValue?.[0])
     ? structuredJsonDraft(field.editValue) : undefined;
   const tagged = encoded && simple === undefined;
-  const kind = rename || nullableText ? 'text' : uuid ? 'uuid' : structuredRunValueKind(type);
+  const kind = rename ? 'text' : uuid ? 'uuid' : nullableKind || structuredRunValueKind(type);
   const valueKind = kind === 'json' ? 'any' : kind;
-  const compound = !rename && !scalarModes?.length && !nullableText
+  const compound = !rename && !scalarModes?.length
     && valueKind === 'any' && (encoded || taggedOnly || expectedType === 'any' || (expectedType && typeof expectedType === 'object'));
   const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
-  const initialText = uuid ? field.editValue?.[1] : valueKind === 'text' ? field.editValue
+  const initialText = storedNull && nullableKind ? '' : uuid ? field.editValue?.[1] : valueKind === 'text' ? field.editValue
     : JSON.stringify(simple ?? field.editValue, null, compound ? 2 : 0);
   const {text = initialText ?? '',
     nullValue = storedNull, format = tagged || (taggedOnly && !storedNull) ? 'tagged' : ''} = draft;
@@ -117,14 +117,14 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       control.setAttribute('aria-label', (ref ? 'Function for ' : action === 'edit' ? 'New value for ' : 'Value for ') + label);
       if (ref) control.value = ref.name || ref.id;
       else fillStructuredText(control, text);
-      control.readOnly = !!ref || ((nullableText || nullableUuid) && nullValue);
+      control.readOnly = !!ref;
       host.appendChild(control);
       if (scalarModes?.length && !ref) {
         scalar = structuredScalarControl(host, control, scalarModes, label);
         if (scalarDraft) scalar.restoreDraft(scalarDraft);
         else if (Object.hasOwn(field, 'editValue')) scalar.fill(true, field.editValue)?.();
         modeButtons.push(scalar.selector);
-      } else if ((nullableText || nullableUuid) && !ref) {
+      } else if ((nullableKind || nullableUuid) && !ref) {
         nullOption = structuredNullOption(host, control, nullValue);
         modeButtons.push(nullOption);
       } else if (compound && !ref) {
@@ -231,8 +231,9 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           pendingInputWrites--;
         }
       } finally {
-        if (control) control.readOnly = !!ref || nullOption?.checked === true;
         for (const button of modeButtons) button.disabled = false;
+        if (nullOption) setStructuredNull(control, nullOption.checked);
+        else if (control) control.readOnly = !!ref;
       }
     },
     async onSaved() {

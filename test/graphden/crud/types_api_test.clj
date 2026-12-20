@@ -242,7 +242,6 @@
     (try
       (testing "record / union / variant / list / fn type-rows all surface"
         (let [int-id  (get setup/primitive-fn-ids :int)
-              text-id (get setup/primitive-fn-ids :text)
               ;; record type-row — a fn with own slots, no parent/impl
               rec   (sp/create-entity storage :fn
                                       {:name "rttr-rec" :parent-ids []
@@ -259,7 +258,7 @@
                                        :element-fn-id int-id})
               _     (sp/create-entity storage :fn
                                       {:name "rttr-fn" :parent-ids []
-                                       :constraint [:fn text-id int-id]})
+                                       :constraint [:fn {:value :text} :int]})
               snap  (ta/rich-types-with-type-rows c)]
           ;; every storage-only type-row is flagged and carries its name
           (is (every? #(some? (get snap %))

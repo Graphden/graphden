@@ -7,9 +7,10 @@
    instance of the same mechanism (SECRETS.md § generalization)."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.records :as records]))
+    [graphden.packages.records :as records]
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.test-infra.resolver-fixture :as fixture]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
@@ -23,13 +24,14 @@
   (let [{:keys [ctx storage]} (setup/bootstrap-crud-graph-from-golden!
                                 "graphden.executor.resolver-binding-test"
                                 ["core"])
-        defs [{:name :rb-user :namespace "rbtest" :parent :str-upper
-               ;; stored "abc" → resolver :str-upper → "ABC" flows into
-               ;; the :string slot; the parent uppercases (idempotent
-               ;; here) — result proves the resolver RAN.
+        defs [{:name :rb-user :namespace "rbtest" :parent :str-trim
+               ;; Trimming alone preserves case. Only the resolver can uppercase the value.
                :args {:string {:resolver :str-upper :value "abc"}}}]]
-    (setup/sync-and-invalidate! ctx storage defs)
+    (if (:stock-source ctx)
+      (fixture/create! storage :rbtest/rb-user (records/fn-id "core.strings" :str-trim)
+                       :string (records/fn-id "core.strings" :str-upper) "abc")
+      (setup/sync-and-invalidate! ctx storage defs))
     (testing "the stored value is transformed by the resolver before use"
       (is (= "ABC"
-             (exec/execute-with-named-args
+             (installed/execute-branch-local
                ctx (records/fn-id "rbtest" :rb-user) {}))))))

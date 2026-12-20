@@ -10,10 +10,11 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.clients.vault :as vault]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
-    [graphden.tenancy.context :as tctx]))
+    [graphden.tenancy.context :as tctx]
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.test-infra.resolver-fixture :as fixture]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
@@ -48,7 +49,7 @@
   (binding [vault/*impl-override* {:get-secret (fn [_client path] (str "value@" path))}]
     (try
       (tctx/with-org (or org tctx/public-org)
-                     (exec/execute-with-named-args
+                     (installed/execute-branch-local
                        (cond-> (assoc ctx :vault {:address "http://stub" :token "t"})
                          allowed (assoc :allowed-effects allowed))
                        (records/fn-id "vtrtest" fn-name) {}))
@@ -58,7 +59,12 @@
 (deftest tenant-reads-its-own-bound-secret-in-a-restricted-execution
   (let [{:keys [ctx storage]} (setup/bootstrap-crud-graph-from-golden!
                                 "graphden.packages.web.vault-tenant-read-test")]
-    (setup/sync-and-invalidate! ctx storage fn-defs)
+    (if (:stock-source ctx)
+      (doseq [{:keys [name args]} fn-defs]
+        (fixture/create! storage (keyword "vtrtest" (clojure.core/name name))
+                         (records/fn-id "web.vault" :secret-leaf) :in
+                         (records/fn-id "web.vault" :vault-get) (get-in args [:in :value])))
+      (setup/sync-and-invalidate! ctx storage fn-defs))
     (testing "a binding under the tenant's own prefix resolves"
       (is (= "value@org/acme/db/password" (run ctx "acme" paid-tier-effects :vtr-own))))
     (testing "a binding under another org's prefix is refused by the client (403)"

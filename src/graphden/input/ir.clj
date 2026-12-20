@@ -1274,20 +1274,26 @@
         expected))))
 
 
-(defn- projected-row-list
-  "Keep row validation lazy when a coalesce consumes a projected table."
+(defn- projected-coalesce-list
+  "Keep element validation lazy when coalesce consumes a projected list."
   [analysis expressions scopes [scope path :as address] expected]
   (let [row [:map :keyword :any]
         coalesce (ids/fn-id "core.logic" :coalesce)
         actual (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])]
-    (when (and (= [:list row] (nullable-list-domain expected))
+    (when (and (contains? #{[:list row] [:list :jsonb]} (nullable-list-domain expected))
                (= [(ids/slot-id coalesce :value)] path)
                (list-domain/native? analysis scopes scope coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
                (= [:read expected] ((juxt :op :type) (expressions address))))
       (when-let [source (checked-projection-source analysis expressions address expected #{})]
         (when-let [producer (list-domain/value-scope analysis expressions source)]
           (when (and (= actual (get-in analysis [:scopes (second producer) :signature :return]))
-                     (or (and (= expected actual)
+                     (= (nullable-list-domain expected) (or (nullable-list-domain actual) actual))
+                     (or (and (= [:list :jsonb] actual)
+                              (= actual (get-in analysis [:scopes (second (first source)) :bindings source :reference :actual-type]))
+                              (= [:list :any] (nullable-list-domain (:type (expressions source))))
+                              (= :list (get-in analysis [:scopes (second producer) :signature :primary-parent])))
+                         (and (= [:list row] (nullable-list-domain expected))
+                              (= expected actual)
                               (= (ids/fn-id "app.execution" :_usage-csv-text)
                                  (get-in scopes [(first source) :target-id]))
                               (= (ids/fn-id "app.execution" :_usage-csv-rows)
@@ -1298,7 +1304,7 @@
                               (= expected (:type (expressions source)))
                               (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :take)
                                                    '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{}))))
-            (assoc (mapped-records/->ComputedElements row) :nullable? true)))))))
+            (assoc (mapped-records/->ComputedElements (types/list-elem (nullable-list-domain expected))) :nullable? true)))))))
 
 
 (def ^:private rotation-events
@@ -1766,7 +1772,7 @@
                             (projected-vector-read analysis expressions scopes address expected-type)
                             (projected-call-list analysis expressions scopes closures address expected-type)))
                       (when (empty? additional-types)
-                        (projected-row-list analysis expressions scopes address expected-type))
+                        (projected-coalesce-list analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-registry-read analysis expressions scopes address expected-type))
                       (when (and (= :read op) (empty? additional-types))

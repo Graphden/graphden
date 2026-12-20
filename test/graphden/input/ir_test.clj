@@ -818,7 +818,7 @@
     (is (nil? (read-type expressions (assoc-in scopes [serializer :root-entry :return] :any) sink)))))
 
 
-(deftest projected-take-keeps-the-table-row-check
+(deftest coalesce-keeps-projected-list-element-checks
   (let [[owner binding-id] (repeatedly 2 random-uuid)
         scope [owner []]
         child [owner [binding-id]]
@@ -843,8 +843,29 @@
         analysis {:scopes {[] {:signature-source consumer :bindings bindings}
                            [binding-id] {:fn-id target :signature-source prefix :signature {:return rows}}}}
         scopes {scope consumer child prefix}
-        check #(#'ir/projected-row-list %1 %2 %3 reader expected)
+        check #(#'ir/projected-coalesce-list %1 %2 %3 reader expected)
         result (check analysis cells scopes)]
+    (let [domain [:list :jsonb]
+          optional [:union :null domain]
+          producer (random-uuid)
+          graph (-> analysis
+                    (assoc-in [:scopes [binding-id]] {:fn-id producer :signature {:return domain :primary-parent :list}})
+                    (assoc-in [:scopes [] :bindings source :expression :fn-id] producer)
+                    (assoc-in [:scopes [] :bindings source :reference :actual-type] domain)
+                    (assoc-in [:scopes [] :bindings reader :reference :actual-type] domain))
+          expressions (-> cells
+                          (assoc-in [source :target-id] producer)
+                          (assoc-in [source :type] [:union :null [:list :any]])
+                          (assoc-in [reader :type] optional))
+          receipt #(#'ir/projected-coalesce-list % expressions {scope consumer} reader optional)
+          validate (mapped/build-check (receipt graph))]
+      (is (= optional (mapped/computed-list-type (receipt graph))))
+      (is (nil? (validate nil)))
+      (is (= [{:a false} {}] (validate [{:a false} {}])))
+      (is (thrown? clojure.lang.ExceptionInfo (validate [identity])))
+      (is (nil? (receipt (assoc-in graph [:scopes [binding-id] :signature :return] [:list :any]))))
+      (is (nil? (receipt (assoc-in graph [:scopes [] :bindings source :reference :actual-type] rows))))
+      (is (nil? (receipt (assoc-in graph [:scopes [binding-id] :signature :primary-parent] :take)))))
     (is (:nullable? result))
     (is (= row (:type result)))
     (is (nil? (check (assoc-in analysis [:scopes [] :bindings source :reference :actual-type] [:list :any]) cells scopes)))

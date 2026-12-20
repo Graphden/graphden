@@ -213,16 +213,34 @@
     (is (= [(:id writer) root bound-at nil nil]
            ((juxt :id :branch-id :created-at :change-id :change-revision) projection)))
     (is (= field (get-in additions [:fn-slot-version 0 :created-at])))
+    (let [change (random-uuid)
+          stamped (reduce #(assoc-in %1 [%2 0 :change-id] change)
+                          source [:fn-version :fn-slot-version :binding-version])
+          plan (migration/plan stamped)]
+      (is (empty? (:exceptions plan)))
+      (is (= (assoc projection :change-id change) (get-in plan [:additions :input-binding-version 0])))
+      (is (some #(= :rename-atomic-origin-required (:code %))
+                (:exceptions (migration/plan (assoc-in stamped [:fn-version 0 :change-id] (random-uuid)))))))
     (let [base (random-uuid)
           fork (assoc source :branch [{:id root :base-branch-id base} {:id base}])
           edit (assoc (first (:fn-version source)) :description "updated" :id (random-uuid)
                       :created-at #inst "2026-08-01T00:00:03")
           changed #(update fork :fn-version conj %)]
+      (let [output (assoc edit :return-type-fn-id (record-types/resolve-type-ref :text {}))
+            snapshot (changed output)
+            plan (migration/plan snapshot)
+            versions (:fn-version (migration/target-snapshot snapshot plan))
+            stored (first (filter #(= (:id output) (:id %)) versions))]
+        (is (empty? (:exceptions plan)))
+        (is (= [projection] (get-in plan [:additions :input-binding-version])))
+        (is (= output (select-keys stored (keys output)))))
       (doseq [snapshot [fork (changed edit)]]
         (let [plan (migration/plan snapshot)]
           (is (empty? (:exceptions plan)))
           (is (= [projection] (get-in plan [:additions :input-binding-version])))))
       (doseq [snapshot [(changed (assoc edit :parent-ids [(random-uuid)]))
+                        (changed (assoc edit :input-type-fn-id (random-uuid)))
+                        (changed (assoc edit :lambda-params ["body"]))
                         (changed (assoc edit :created-at field))
                         (changed (assoc edit :branch-id base))
                         (assoc-in fork [:branch 1 :base-branch-id] root)

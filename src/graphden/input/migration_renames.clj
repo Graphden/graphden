@@ -58,14 +58,16 @@
 
 (defn- unrevisioned-rename?
   "An alias can precede its binding on the root or on a direct fork.
-   A branch-local definition needs no root copy. Later metadata edits
-   cannot move the alias or change the function's parents."
+   A branch-local definition needs no root copy. An output annotation
+   added after the projection cannot move its input. Preserve that edit
+   separately and require the input and implementation to stay fixed."
   [{:keys [branches merge-branches fn-versions]} [member & more-members] [writer & more-writers]]
   (let [versions (fn-versions (:fn-id writer))
         branch (:branch-id writer)
         parent (branches branch)
         created (:created-at writer)
-        shape (juxt :parent-ids :base-fn-id :return-type-fn-id :lambda-params :constraint :expects-effects)
+        shape (juxt :parent-ids :base-fn-id :input-type-fn-id :element-fn-id
+                    :lambda-params :constraint :expects-effects)
         valid? #(and (uuid? (:id %)) (= branch (:branch-id %))
                      (instance? (class created) (:created-at %))
                      (not-any? % [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id]))]
@@ -77,12 +79,16 @@
          (= (count versions) (count (set (map :created-at versions))))
          (let [[owner & later] (sort-by :created-at versions)
                births [owner member writer]]
-           (and (not-any? #(or (:change-id %) (:change-revision %)) births)
+           (and (not-any? :change-revision births)
+                (apply = (map :change-id births))
+                (or (nil? (:change-id owner)) (uuid? (:change-id owner)))
                 (apply = (map (juxt :author-id :author-label) births))
                 (neg? (compare (:created-at owner) (:created-at member)))
                 (neg? (compare (:created-at member) created))
                 (every? #(and (pos? (compare (:created-at %) created))
-                              (= (shape owner) (shape %))) later))))))
+                              (= (shape owner) (shape %))
+                              (or (= (:return-type-fn-id owner) (:return-type-fn-id %))
+                                  (uuid? (:return-type-fn-id %)))) later))))))
 
 
 (defn- history-issue

@@ -43,3 +43,29 @@
         (is (false? (check (update source :binding-version conj cleared restored) stable)))))
     (testing "unknown branch topology cannot prove a history"
       (is (nil? (check (update source :branch conj {:id (random-uuid) :base-branch-id root}) stable))))))
+
+
+(deftest live-root-keeps-current-payload-without-inventing-cutoffs
+  (let [[root fork owner foreign gone primitive] (repeatedly 6 random-uuid)
+        event (fn [id branch name created]
+                {:id (random-uuid) :branch-id branch :fn-id id :name name :created-at created})
+        start #inst "2026-01-01"
+        end #inst "2026-01-02"
+        latest (event owner root "current" end)
+        source {:branch [{:id fork :base-branch-id root} {:id root}]
+                :fn [{:id owner :name "raw" :parent-ids [primitive]} {:id foreign} {:id gone} {:id primitive}]
+                :fn-version [latest (event owner root "before" start) (event owner fork "fork" end)
+                             (event foreign fork "local" start) (assoc (event gone root "deleted" end) :deleted-at end)]}]
+    (is (= [{:id owner :name "current" :parent-ids [primitive]} {:id primitive}]
+           (:fn (revisions/live-root source))))
+    (is (nil? (revisions/reader-history source #{})))
+    (doseq [changed [(update source :fn-version conj (event owner root "conflict" end))
+                     (assoc-in source [:fn-version 0 :created-at] nil)
+                     (assoc-in source [:fn-version 0 :created-at] "unknown")
+                     (assoc-in source [:branch 0 :base-branch-id] fork)
+                     (update source :branch conj {:id nil :base-branch-id root})
+                     (assoc-in source [:fn-version 0 :branch-id] (random-uuid))
+                     (assoc-in source [:fn-version 0 :merge-edge-id] (random-uuid))
+                     (assoc source :branch-merge [{:source-branch-id fork :target-branch-id root}])
+                     (update source :branch conj {:id (random-uuid)})]]
+      (is (nil? (revisions/live-root changed))))))

@@ -29,17 +29,52 @@
         entities))
 
 
-(defn- rows-at
-  [source kind histories revision]
+(defn- visible-rows
+  [source kind histories visible?]
   (let [id-key (:version-id-field (resolution/entity-config kind))]
     (into []
           (keep (fn [{:keys [id] :as row}]
                   (if-let [history (histories id)]
-                    (when-let [event (last (filter #(<= (:change-revision %) revision) history))]
+                    (when-let [event (last (filter visible? history))]
                       (when-not (resolution/tombstone? event)
                         (merge row (resolution/extract-version-data event id-key))))
                     row)))
           (source kind))))
+
+
+(defn- rows-at
+  [source kind histories revision]
+  (visible-rows source kind histories #(<= (:change-revision %) revision)))
+
+
+(defn live-root
+  "Resolve the current root for reader comparisons on an unmerged graph.
+   Keep the raw snapshot for writes. Versions owned only by another branch
+   never make their identity visible on the root. Ties cannot prove a winner."
+  [source]
+  (let [[root & more] (filter #(nil? (:base-branch-id %)) (:branch source))
+        branch (:id root)
+        branches (set (map :id (:branch source)))
+        histories (delay (version-index source kinds))
+        eligible? (fn [versions]
+                    (and (every? #(and (contains? branches (:branch-id %))
+                                       (inst? (:created-at %))
+                                       (not-any? % [:merge-edge-id :merge-source-version-id :merge-selected-version-id]))
+                                 versions)
+                         (= (count versions) (count (set (map (juxt :branch-id :created-at) versions))))))]
+    (when (and (uuid? branch) (empty? more) (empty? (:branch-merge source))
+               (every? uuid? branches)
+               (every? #(or (= branch (:id %)) (= branch (:base-branch-id %))) (:branch source))
+               (every? (fn [kind]
+                         (let [events (source (:version-entity (resolution/entity-config kind)))]
+                           (and (every? (comp inst? :created-at) events)
+                                (<= (count (set (map (comp class :created-at) events))) 1)))) kinds)
+               (= (count branches) (count (:branch source)))
+               (every? eligible? (mapcat vals (vals @histories))))
+      (into {:slot (:slot source)}
+            (map (fn [kind]
+                   [kind (visible-rows source kind (@histories kind) #(= branch (:branch-id %)))]))
+            kinds))))
 
 
 (defn structured-target-at

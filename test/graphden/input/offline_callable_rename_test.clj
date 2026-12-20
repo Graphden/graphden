@@ -249,3 +249,41 @@
                      (update-in source [:fn 0 :constraint] pop)
                      (update-in source [:fn-version 0 :constraint] pop)]]
       (is (empty? (:fn (rewrite changed current)))))))
+
+
+(deftest historical-rename-requires-the-physical-parent-and-annotation
+  (let [module "core.system"
+        root (random-uuid)
+        ns-id (random-uuid)
+        parent (ids/fn-id "core.collections" :assoc)
+        port (ids/slot-id parent :value)
+        owner (ids/fn-id module :_ring-response--w-headers)
+        field (ids/slot-id owner :headers)
+        policy (history/revision {:id field :source-slot-id port})
+        physical (:before-id policy)
+        row {:id field :name "headers" :type-fn-id physical :source-slot-id port :required false}
+        member {:id (ids/fn-slot-id owner field) :fn-id owner :slot-id field :position 0}
+        native {:id (ids/fn-slot-id parent port) :fn-id parent :slot-id port :position 2}
+        f {:id owner :name "_ring-response--w-headers" :namespace-id ns-id :parent-ids [parent]}
+        annotation {:id (ids/binding-id owner port) :fn-id owner :slot-id port :type-override-fn-id physical}
+        version (fn [r k t] (assoc r k (:id r) :id (random-uuid) :branch-id root :created-at (java.util.Date. t)))
+        domains {:names {} :native-ids #{parent}
+                 :fields {field {:row row :membership member :module module :type (:after policy) :type-id physical}}}
+        source {:branch [{:id root} {:id (random-uuid) :base-branch-id root}] :ns [{:id ns-id :name module}]
+                :fn [f] :slot [row] :fn-slot [member native] :binding [annotation]
+                :fn-version [(version f :fn-id 1)]
+                :fn-slot-version [(version member :fn-slot-id 2) (version native :fn-slot-id 2)]
+                :binding-version [(version annotation :binding-id 3)]}
+        proof #(get (offline-types/structural-aliases domains %) field)]
+    (is (= physical (:physical (proof source))))
+    (is (= (:id annotation) (:binding-id (proof source))))
+    (is (= (:after policy) (:after (history/resolve-token (:type (proof source))))))
+    (doseq [changed [(assoc-in source [:fn 0 :parent-ids] [])
+                     (assoc-in source [:fn-slot-version 1 :slot-id] (random-uuid))
+                     (assoc-in source [:fn-version 0 :name] "other")
+                     (assoc-in source [:binding 0 :type-override-fn-id] (random-uuid))
+                     (assoc-in source [:binding-version 0 :ref-fn-id] (random-uuid))
+                     (assoc-in source [:binding-version 0 :created-at] (java.util.Date. 1))
+                     (update source :binding-version into (:binding-version source))
+                     (update source :fn-slot-version pop)]]
+      (is (nil? (proof changed))))))

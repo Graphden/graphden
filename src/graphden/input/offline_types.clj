@@ -590,6 +590,42 @@
          (migration/same-edn? (mapv owner shape) (mapv born shape)))))
 
 
+(defn- historical-rename?
+  "An original typed rename has three separate births. Require the exact
+   published parent port and the unmodified annotation on that port."
+  [{:keys [historical-root fn-versions versions fns bindings binding-versions native-ids]}
+   {:keys [row membership module]} revision]
+  (let [{:keys [fn-id slot-id id]} membership
+        owner (fns fn-id)
+        port (:source-slot-id row)
+        [parent & others] (:parent-ids owner)
+        binding-id (ids/binding-id fn-id port)
+        annotation (bindings binding-id)
+        event #(revisions/historical-event historical-root %)
+        born (event (fn-versions fn-id))
+        joined (event (versions id))
+        native (when parent (event (versions (ids/fn-slot-id parent port))))
+        bound (event (binding-versions binding-id))
+        flags [:value-present :value :ref-fn-id :resolver-fn-id :list-append :list-closed :terminal]]
+    (and born joined bound annotation (nil? (:migration-stage revision))
+         (= slot-id (:id row) (:id revision) (ids/slot-id fn-id (keyword (:name row))))
+         (= id (ids/fn-slot-id fn-id slot-id))
+         (= fn-id (ids/fn-id module (keyword (:name owner))) (:fn-id born))
+         (= port (:source revision)) (empty? others) (contains? native-ids parent)
+         (= [parent port] ((juxt :fn-id :slot-id) native))
+         (not (pos? (compare (:created-at native) (:created-at bound))))
+         (migration/same-edn? (mapv owner [:name :base-fn-id :return-type-fn-id :lambda-params :constraint])
+                              (mapv born [:name :base-fn-id :return-type-fn-id :lambda-params :constraint]))
+         (not-any? :org-id [owner row membership annotation])
+         (not-any? #(or (:author-id %) (:author-label %)) [born joined bound])
+         (not (pos? (compare (:created-at born) (:created-at joined))))
+         (not (pos? (compare (:created-at joined) (:created-at bound))))
+         (= binding-id (:binding-id bound))
+         (every? #(and (= fn-id (:fn-id %)) (= port (:slot-id %))
+                       (= (:before-id revision) (:type-override-fn-id %))
+                       (not-any? % flags)) [annotation bound]))))
+
+
 (defn- published-field-revision
   [{:keys [fn-versions fns names paths root versions migration-stage] :as context}
    {:keys [type type-id module row membership] :as field}]
@@ -617,7 +653,9 @@
                         (= (select-keys birth stamps)
                            (select-keys (apply min-key :change-revision lineage) stamps)))
                    (and (contains? (:native-ids context) owner)
-                        (historical-native-field? context field revision))))
+                        (historical-native-field? context field revision))
+                   (and (:source-slot-id row) (:before-id revision)
+                        (historical-rename? context field revision))))
       {:type token :physical type-id :revision revision})))
 
 
@@ -643,6 +681,8 @@
         topology (when (and (empty? other-branches) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
                    (:id branch))]
     {:historical-root (when (and (empty? others) (empty? (:branch-merge source))) (:id base))
+     :bindings (into {} (map (juxt :id identity)) (:binding source))
+     :binding-versions (group-by :binding-id (:binding-version source))
      :root topology :names names :versions (group-by :fn-slot-id (:fn-slot-version source))
      :fn-versions (group-by :fn-id (:fn-version source))
      :fns (into {} (map (juxt :id identity)) (:fn source))

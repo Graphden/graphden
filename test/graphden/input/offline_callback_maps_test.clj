@@ -121,3 +121,30 @@
                      (assoc abi :captured {(random-uuid) :environment})
                      (dissoc abi :parameters)]]
       (is (not (prove changed))))))
+
+
+(deftest new-capture-must-be-absent-from-every-enclosing-frame
+  (let [[owner target item binding parent caller old extra] (repeatedly 8 random-uuid)
+        source {:fn [{:id caller :parent-ids [parent]}]
+                :binding-version [{:binding-id binding :fn-id parent}]
+                :binding-list-item-version [{:item-id item :binding-id binding :ref-fn-id owner}]}
+        graph (#'callbacks/route-callers source)
+        fields {owner #{:path} parent #{} caller #{:request}}
+        original {:target target :scope [item] :abi {:parameters [:request] :captured {old :path}}}
+        latest (assoc-in original [:abi :captured extra] :unbound)
+        check (fn [m proof]
+                (#'callbacks/same-route? {:caller-index (delay {:callers graph :fields m})}
+                                         owner original proof))]
+    (is (check fields latest))
+    (is (check {} original))
+    (doseq [id [owner parent caller]]
+      (is (not (check (update fields id conj :unbound) latest)))
+      (is (not (check (dissoc fields id) latest))))
+    (doseq [bad [(assoc latest :scope [])
+                 (assoc latest :target (random-uuid))
+                 (assoc-in latest [:abi :parameters] [:other])
+                 (assoc-in latest [:abi :positional] {extra :request})
+                 (assoc-in latest [:abi :captured old] :renamed)
+                 (update-in latest [:abi :captured] dissoc old)]]
+      (is (not (check fields bad))))
+    (is (not (#'callbacks/same-route? {} owner original latest)))))

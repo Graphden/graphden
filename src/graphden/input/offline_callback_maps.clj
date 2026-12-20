@@ -6,6 +6,7 @@
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
     [graphden.input.list-builder :as lists]
@@ -1828,13 +1829,91 @@
           graph changes))
 
 
+(defn- route-callers
+  "Include every referencing owner, including superseded list operands
+   and specializations. A missing owner must block the absence proof."
+  [source]
+  (let [owners (reduce (fn [m {:keys [binding-id id fn-id]}]
+                         (update m (or binding-id id) (fnil conj #{}) fn-id))
+                       {} (concat (:binding source) (:binding-version source)))
+        edges (concat
+                (for [{:keys [id parent-ids]} (:fn source) parent parent-ids] [parent id])
+                (for [{:keys [fn-id ref-fn-id resolver-fn-id]} (concat (:binding source) (:binding-version source))
+                      target [ref-fn-id resolver-fn-id] :when target]
+                  [target fn-id])
+                (for [{:keys [binding-id ref-fn-id]} (concat (:binding-list-item source) (:binding-list-item-version source))
+                      :when ref-fn-id
+                      owner (get owners binding-id [nil])]
+                  [ref-fn-id owner]))]
+    (reduce (fn [m [target owner]] (update m target (fnil conj #{}) owner)) {} edges)))
+
+
+(defn- caller-fields
+  [graph id]
+  (when (get-in graph [:fn-map id])
+    (let [surface (surface/surface-names id graph)
+          env (bindings/collect-env-bindings id graph)]
+      (when (set? (:accepted surface))
+        (into (:accepted surface) (keep :env-name) env)))))
+
+
+(defn- index-callers
+  [source original live]
+  (let [slots (:slot-map original)
+        ports (group-by :fn-id (concat (:binding source) (:binding-version source)
+                                       (:fn-slot source) (:fn-slot-version source)))
+        declarations (group-by :fn-id (:fn-version source))
+        fields (fn [id]
+                 (let [chain (lookups/inheritance-chain* id original)
+                       labels (map #(some-> (slots (:slot-id %)) :name keyword) (mapcat ports chain))
+                       params (filter :lambda-params (mapcat declarations chain))]
+                   (when (and (seq chain) (every? (:fn-map original) chain)
+                              (every? keyword? labels) (every? published-parameters params))
+                     (when-let [early (caller-fields original id)]
+                       (when-let [late (caller-fields live id)]
+                         (into (set/union early late) (concat labels (mapcat published-parameters params))))))))]
+    {:callers (route-callers source) :fields (memoize fields)}))
+
+
+(defn- uncaptured?
+  [callers fields owner names]
+  (loop [todo [owner] seen #{}]
+    (if (empty? todo)
+      true
+      (let [id (peek todo)]
+        (if (seen id)
+          (recur (pop todo) seen)
+          (when-let [visible (and (uuid? id) (fields id))]
+            (when (not-any? visible names)
+              (recur (into (pop todo) (callers id)) (conj seen id)))))))))
+
+
+(defn- same-route?
+  "A newly exposed free name cannot affect the wrapper if no original
+   caller can supply it. The positional ABI and existing captures are fixed."
+  [{:keys [caller-index]} owner original latest]
+  (or (= original latest)
+      (let [before (get-in original [:abi :captured])
+            after (get-in latest [:abi :captured])]
+        (when (and caller-index (map? before) (map? after)
+                   (not (:inferred-nullary? original))
+                   (= 1 (count (get-in original [:abi :parameters])))
+                   (= original (assoc-in latest [:abi :captured] before))
+                   (= before (select-keys after (keys before))))
+          (let [{:keys [callers fields]} @caller-index
+                added (remove #(contains? before (key %)) after)]
+            (and (seq added) (every? (comp uuid? key) added) (every? (comp keyword? val) added)
+                 (uncaptured? callers fields owner (map val added))))))))
+
+
 (defn- checked-route-scope
   [context row]
   (try
     (when-let [scope (positional-route-scope context row)]
       (if-let [current (:current-index context)]
         (let [latest (get-in @current [:source-rows (:id row)])]
-          (when (and latest (= scope (positional-route-scope (merge context @current) latest)))
+          (when (and latest (same-route? context (:fn-id row) scope
+                                         (positional-route-scope (merge context @current) latest)))
             scope))
         scope))
     (catch clojure.lang.ExceptionInfo error
@@ -1879,8 +1958,11 @@
                                                                      (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                                                      branch))
                       (assoc base :reader-history reader-history))
+            checked (cond-> context
+                      live (assoc :caller-index (delay (index-callers source (:graph context)
+                                                                      (:graph @(:current-index context))))))
             proved (with-schema #(into {} (keep (fn [row]
-                                                  (when-let [proof (checked-route-scope context row)]
+                                                  (when-let [proof (checked-route-scope checked row)]
                                                     [(:id row) proof]))) possible))
             nullaries (exclusive-nullary-targets source proved)
             targets (if live

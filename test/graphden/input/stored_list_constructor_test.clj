@@ -7,6 +7,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.list-constructor :as constructor]
     [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
@@ -235,3 +236,18 @@
       (is (= [] (unused {:items false} {}))))
     (doseq [value [nil false]]
       (is (thrown? clojure.lang.ExceptionInfo (invoke {:items value} {}))))))
+
+
+(deftest native-list-inference-respects-receiver-and-tail
+  (let [base (ids/fn-id "core.collections" :list)
+        field (ids/slot-id base :items)
+        owner {:parent-ids [base]}
+        infer? #'constructor/infer-items?]
+    (is (infer? owner field true :any))
+    (is (not (infer? owner field false :any)))
+    (is (not (infer? owner (random-uuid) true :any)))
+    (is (not (infer? owner field true :numeric)))
+    (is (not (infer? {:parent-ids [(random-uuid)]} field true :any)))
+    (is (= [:list :text]
+           (#'constructor/result-type {:item-0 {:type :text} :item-1 {:type :text}
+                                       :tail {:value-present true :value []}} [:list :any])))))

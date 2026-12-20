@@ -21,6 +21,17 @@
     [:list (types/make-union (conj (mapv :type (vals (dissoc facts :tail))) element))]))
 
 
+(defn- infer-items?
+  "The native list accepts heterogeneous values. Its append-only builder
+   still knows the type of every item. Other receivers keep their own ABI."
+  [owner target append-only? element]
+  (let [base (ids/fn-id "core.collections" :list)]
+    (or (types/type-var? element)
+        (and append-only? (= :any element)
+             (= [base] (:parent-ids owner))
+             (= target (ids/slot-id base :items))))))
+
+
 (defn implementation
   [ctx base]
   (when-let [{:keys [builder-id owner-id target-id element-id return-id required list-type nominal-element? append-only?]}
@@ -54,15 +65,15 @@
         (context/reject! :invalid-list-constructor {:fn-id base}))
       (let [return-type (types/resolve-alias list-type)
             element (types/list-elem return-type)
-            polymorphic? (types/type-var? element)
+            infer? (infer-items? (get-in ctx [:fns owner-id]) target-id append-only? element)
             args (into {:tail return-type}
                        (map-indexed (fn [position name] [name (builder/operand-type target-id return-type position)]))
                        operands)]
         {:base-fn-id base
          :root-entry (cond-> {:fn-id base :args args :return return-type :effects #{}
                               :execution #{:jvm-server} :taint-propagate? true}
-                       polymorphic? (assoc :return-type-rule result-type))
-         :generated-list (cond-> {:owner-id owner-id :operands operands :infer-return? polymorphic?}
+                       infer? (assoc :return-type-rule result-type))
+         :generated-list (cond-> {:owner-id owner-id :operands operands :infer-return? infer?}
                            append-only? (assoc :append-only? true))
          :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)
          :argument-declarations (into {} (map (fn [field] [(:name field) (assoc field :type (get args (:name field)))])) fields)

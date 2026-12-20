@@ -14,7 +14,6 @@
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as compiled]
-    [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
@@ -27,8 +26,8 @@
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.editor-inputs :as editor-inputs]
     [graphden.test-infra.golden-app :as ga]
-    [graphden.test-infra.ui-operation-api :as ui-api]
-    [graphden.versioning.storage.core :as versioned]))
+    [graphden.test-infra.installed-stock :as installed]
+    [graphden.test-infra.ui-operation-api :as ui-api]))
 
 
 (use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
@@ -45,8 +44,8 @@
       (fn []
         (let [policy (snapshot/capture-context-policy ctx)
               authorizations (atom [])
-              proof (source/with-snapshot
-                      (:storage ctx)
+              proof (source/with-context-snapshot
+                      ctx (:storage ctx)
                       (fn [storage _]
                         (server-source/capture
                           ctx storage
@@ -58,8 +57,8 @@
                           policy target)))]
           (is (= [[target {:execute? true :server-target? true}]] @authorizations))
           (is (= :server-not-read-only
-                 (source/with-snapshot
-                   (:storage ctx)
+                 (source/with-context-snapshot
+                   ctx (:storage ctx)
                    (fn [storage _]
                      (try
                        (server-source/capture
@@ -78,17 +77,17 @@
                    {(find-var 'graphden.packages.storage.branches.impls/current-branch-name)
                     (fn [_ _] "reloaded")}
                    (fn []
-                     (source/with-snapshot
-                       (:storage ctx)
+                     (source/with-context-snapshot
+                       ctx (:storage ctx)
                        (fn [storage _]
                          (:fingerprint
                            (server-source/capture ctx storage (fn [_ _] nil)
                                                   policy target)))))))
               "A context keeps its trusted implementation after the package Var changes")
           (is (= {:label "Branch" :branch-name "main"}
-                 (exec/execute ctx target {:input {:query ""}})))
+                 (installed/execute ctx target {:input {:query ""}})))
           (is (= {:label "Branch" :branch-name ""}
-                 (exec/execute ctx target {:input {:query "never-a-branch"}}))))))))
+                 (installed/execute ctx target {:input {:query "never-a-branch"}}))))))))
 
 
 (deftest actual-descriptor-invocation-does-not-write-execution-audit-in-read-only-snapshot
@@ -104,8 +103,8 @@
               descriptors (with-redefs [snapshot/export-snapshot
                                         (fn [captured _ _ _]
                                           (get-in captured [:server-plan-options :server-descriptors]))]
-                            (source/with-snapshot
-                              (:storage ctx)
+                            (source/with-context-snapshot
+                              ctx (:storage ctx)
                               (fn [storage authorize!]
                                 (server/export-client-plan ctx storage authorize! policy {:query query} request
                                                            {:handler-root resolution/default-root-id
@@ -191,9 +190,7 @@
       (sp/create-entity storage :ns {:name home-name})
       (tenancy/install-personal-namespace-fn!
         (constantly {:namespace-path home-name :source :fixture :isolated? false}))
-      ((get (:base-fns ctx) :sync-fn-defs-branch!)
-       {:branch-id (versioned/current-branch-id storage)
-        :fn-defs [{:name :editor-root :namespace home-name :parent :app.ui-config/editor-root}]} ctx)
+      (editor-inputs/install! ctx [{:name :editor-root :namespace home-name :parent :app.ui-config/editor-root}])
       (epoch/seed-watermark! storage)
       (let [result (ui-api/export-current ctx request)
             descriptor (some (fn [value]

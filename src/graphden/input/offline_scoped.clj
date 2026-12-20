@@ -588,7 +588,7 @@
                          history (versions id)
                          event (first history)]
                      (and edge (if append? (and (:list-append edge) (contains? migrated-lists id)) (value-expression? edge))
-                          (live? history) (live? (function-versions fn-id))
+                          (live? history) (live? [(revisions/historical-function root-branch (function-versions fn-id))])
                           (= (mapv edge shape) (mapv event shape))
                           (= [id] (mapv :binding-id (versions-by-field [fn-id slot-id]))))))]
     (and (inst? created) (seq uses)

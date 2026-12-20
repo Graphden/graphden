@@ -1717,7 +1717,7 @@
                         (not (pos? (compare (:created-at event) cut)))))
         fixed? #(visible? (historical-edge context (source-rows %)))]
     (and (seq (:uses reader))
-         (every? #(visible? (revisions/historical-event branch (function-versions %)))
+         (every? #(visible? (revisions/historical-function branch (function-versions %)))
                  [target (:fn-id reader) (:fn-id origin)])
          (every? (fn [id]
                    (if-let [event (get-in list-uses [id :event])]

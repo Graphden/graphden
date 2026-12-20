@@ -100,3 +100,25 @@
                      (update source :binding-version conj (event :binding-id (assoc binding :id (random-uuid))))
                      (assoc-in source [:fn 2 :org-id] (random-uuid))]]
       (is (not (stable? changed))))))
+
+
+(deftest reader-birth-survives-description-edits-only
+  (let [root (random-uuid)
+        birth {:id (random-uuid) :branch-id root :fn-id (random-uuid) :name "example"
+               :return-type-fn-id (random-uuid) :created-at #inst "2026-01-01"}
+        edit (assoc birth :id (random-uuid) :description "Edited" :author-id (random-uuid)
+                    :created-at #inst "2026-01-02" :change-revision 8 :change-id (random-uuid))
+        original #(revisions/historical-function root [% birth])]
+    (is (= birth (original edit)))
+    (doseq [changed [(assoc edit :created-at (:created-at birth))
+                     (assoc edit :id (:id birth))
+                     (assoc edit :fn-id (random-uuid))
+                     (assoc edit :branch-id (random-uuid))
+                     (assoc edit :deleted-at (:created-at edit))
+                     (assoc edit :return-type-fn-id (random-uuid))
+                     (assoc edit :lambda-params [:x])
+                     (assoc edit :name "other")
+                     (dissoc edit :change-id)]]
+      (is (nil? (original changed))))
+    (let [middle (assoc birth :id (random-uuid) :created-at #inst "2026-01-01T12:00:00" :constraint [:list :text])]
+      (is (nil? (revisions/historical-function root [birth middle edit]))))))

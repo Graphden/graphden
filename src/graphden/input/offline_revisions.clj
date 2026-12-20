@@ -57,6 +57,27 @@
     event))
 
 
+(defn historical-function
+  "Return the original root event when later versions edit only metadata.
+   Parent edges are stored on the identity. Compare every versioned payload
+   field except the description and author attribution."
+  [root events]
+  (or (historical-event root events)
+      (when (and (next events)
+                 (every? #(and (= root (:branch-id %)) (uuid? (:id %)) (inst? (:created-at %))
+                               (not-any? % [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id])
+                               (or (and (nil? (:change-id %)) (nil? (:change-revision %)))
+                                   (and (uuid? (:change-id %)) (pos-int? (:change-revision %))))) events)
+                 (apply = (map (comp class :created-at) events))
+                 (= (count events) (count (set (map :created-at events))) (count (set (map :id events)))))
+        (let [[first-event & later] (sort-by :created-at events)
+              payload #(dissoc (resolution/extract-version-data % :fn-id) :description :author-id :author-label)]
+          (when (and (uuid? (:fn-id first-event))
+                     (every? #(and (= (:fn-id first-event) (:fn-id %))
+                                   (migration/same-edn? (payload first-event) (payload %))) later))
+            (historical-event root [first-event]))))))
+
+
 (def ^:private version-fields
   {:fn [:return-type-fn-id :base-fn-id :element-fn-id :lambda-params :constraint :name]
    :fn-slot [:fn-id :slot-id :position :input-default]
@@ -76,7 +97,7 @@
               owner-of (case kind :fn (constantly nil) :binding-list-item (comp binding-owners :binding-id) :fn-id)]
           (reduce (fn [result id]
                     (let [row (current id) vs (versions id)
-                          born (birth row fields vs)
+                          born (birth kind row fields vs)
                           owners (if (= :fn kind) [id] (set (keep owner-of (cons row vs))))]
                       (reduce #(update %1 %2 combine born) result owners)))
                   frames (into (set (keys current)) (keys versions)))))
@@ -87,7 +108,7 @@
   "Latest required revision per unchanged frame, or an unreachable cutoff."
   [source root]
   (frame-index source
-               (fn [row fields vs]
+               (fn [_ row fields vs]
                  (if (and row (seq vs)
                           (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
                                         (uuid? (:change-id %)) (pos-int? (:change-revision %))
@@ -111,8 +132,8 @@
    birth. A changed or moved row invalidates every owner it ever belonged to."
   [source root]
   (let [frames (frame-index source
-                            (fn [row fields vs]
-                              (let [event (historical-event root vs)]
+                            (fn [kind row fields vs]
+                              (let [event ((if (= :fn kind) historical-function historical-event) root vs)]
                                 (if (and row event (nil? (:org-id row))
                                          (migration/same-edn? (mapv row fields) (mapv event fields)))
                                   (:created-at event)

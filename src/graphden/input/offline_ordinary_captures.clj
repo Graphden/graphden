@@ -87,7 +87,7 @@
 (defn- fixed-writer-stamp
   [{:keys [branch writers functions fixed?]} {:keys [id fn-id slot-id]}]
   (let [event (revisions/historical-event branch (writers id))
-        owner (revisions/historical-event branch (functions fn-id))]
+        owner (revisions/historical-function branch (functions fn-id))]
     (when (and event owner (= id (ids/binding-id fn-id slot-id))
                (not-any? #(or (:author-id %) (:author-label %)) [event owner])
                (fixed? fn-id (:created-at event)))

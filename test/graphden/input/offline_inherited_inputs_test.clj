@@ -73,3 +73,32 @@
                      (update-in index [:functions owner] conj install)
                      (update-in index [:members owner] conj event)]]
       (is (nil? (claim changed))))))
+
+
+(deftest direct-native-reads-require-stable-consumers
+  (let [[root owner base slot field] (repeatedly 5 random-uuid)
+        row {:id (random-uuid) :fn-id owner :slot-id slot :ref-fn-id (random-uuid)}
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01" :binding-id (:id row)}
+        graph {:fn-map {owner {:parent-ids [base]} base {}}
+               :binding-by-fn-slot {[owner slot] row} :bindings-by-fn {owner [row]}}
+        proof {:root root :versions {(:id row) [event]} :current graph :fixed? (constantly true)}
+        check (fn [g ctx]
+                (with-redefs-fn {#'links/direct-native-reader (constantly field)}
+                  #(#'links/fixed-native-reader? g ctx row field)))]
+    (is (check graph proof))
+    (is (not (check graph (assoc proof :current {}))))
+    (is (not (check graph (assoc proof :fixed? (constantly false)))))
+    (is (not (check (assoc-in graph [:bindings-by-fn base] [row]) proof)))
+    (let [sibling (random-uuid)
+          with-sibling (-> graph
+                           (assoc-in [:fn-map sibling] {})
+                           (update-in [:bindings-by-fn owner] conj {:ref-fn-id sibling}))]
+      (is (check with-sibling proof))
+      (is (not (check with-sibling (assoc proof :fixed? (fn [i _] (not= sibling i))))))
+      (is (not (check (assoc-in with-sibling [:bindings-by-fn sibling] [{:ref-fn-id owner}]) proof))))
+    (let [edge (random-uuid)]
+      (is (not (check (-> graph
+                          (update-in [:bindings-by-fn owner] conj {:id edge :list-append true})
+                          (assoc-in [:items-by-binding edge] [{:ref-fn-id (random-uuid)}])) proof))))
+    (doseq [other [{:ref-fn-id (random-uuid)} {:resolver-fn-id (random-uuid)}]]
+      (is (not (check (update-in graph [:bindings-by-fn owner] conj other) proof))))))

@@ -266,13 +266,60 @@
       field)))
 
 
+(defn- local-reader-history
+  [source]
+  (let [[root & more] (remove :base-branch-id (:branch source))]
+    (when (and (uuid? (:id root)) (empty? more) (empty? (:branch-merge source)))
+      (when-let [live (revisions/live-root source)]
+        {:root (:id root) :current (source-graph (assoc live :ns (:ns source)))
+         :versions (group-by :binding-id (:binding-version source))
+         :fixed? (revisions/fixed-frames source (:id root))}))))
+
+
+(defn- fixed-consumers?
+  "The selected initializer has its own environment. Follow every other
+   reference, including list items and resolvers, to rule out earlier reads
+   of this writer. Reject cycles back to its allocation frame."
+  [{:keys [fn-map bindings-by-fn items-by-binding]} fixed? birth owner writer]
+  (loop [pending [owner] seen #{}]
+    (if-let [id (peek pending)]
+      (cond
+        (and (= owner id) (seen id)) false
+        (seen id) (recur (pop pending) seen)
+        (not (and (fn-map id) (fixed? id birth))) false
+        :else
+        (let [edges (remove #(= writer (:id %)) (bindings-by-fn id))
+              operands (mapcat #(get items-by-binding (:id %)) edges)
+              refs (mapcat (juxt :ref-fn-id :resolver-fn-id) (concat edges operands))]
+          (recur (into (pop pending) (concat (:parent-ids (fn-map id)) (remove nil? refs)))
+                 (conj seen id))))
+      true)))
+
+
+(defn- fixed-native-reader?
+  "Preserve the writer and check the same physical port on the original
+   and live graphs once every possible consumer has a fixed history."
+  [graph {:keys [root versions current fixed?]} {:keys [id fn-id slot-id] :as binding} field]
+  (when-let [birth (revisions/single-root-event root (get versions id))]
+    (let [[base] (get-in graph [:fn-map fn-id :parent-ids])
+          effective (get-in current [:binding-by-fn-slot [fn-id slot-id]])]
+      (and (= id (:id effective))
+           (empty? (get-in graph [:fn-map base :parent-ids]))
+           (empty? (get-in graph [:bindings-by-fn base]))
+           (fixed-consumers? graph fixed? birth fn-id id)
+           (= field (direct-native-reader graph fn-id binding)
+              (direct-native-reader current fn-id effective))))))
+
+
 (defn- direct-writer-target
   [context emitted original-history {:keys [id fn-id slot-id ref-fn-id] :as binding}]
   (let [row (emitted id)]
     (when (and row (uuid? ref-fn-id) (= [fn-id [] [slot-id] "ref" ref-fn-id]
                                         (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
       (when-let [field (stale-port context binding)]
-        (when (revisions/same-readers? @original-history fn-id binding field direct-native-reader)
+        (when (if-let [history @original-history]
+                (revisions/same-readers? history fn-id binding field direct-native-reader)
+                (fixed-native-reader? (:graph context) @(:local-history context) binding field))
           [id [field]])))))
 
 
@@ -296,7 +343,7 @@
                                                         (when (= slot-id (ids/slot-id native (keyword name))) slot-id)))
                                                     (get-in graph [:fn-slots-by-fn native])))) native-ids)
             context {:graph graph :native-ids native-ids :native-fields native-fields
-                     :children children :occupied occupied}
+                     :children children :occupied occupied :local-history (delay (local-reader-history source))}
             history (delay (revisions/reader-history source (into #{} (map :namespace) declarations)))
             writer-claims (with-schema #(into {} (keep (partial direct-writer-target context emitted history)) writers))
             groups (group-by (fn [[id path]] [(:fn-id (emitted id)) path]) writer-claims)

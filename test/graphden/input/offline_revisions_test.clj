@@ -182,3 +182,25 @@
                      (assoc-in evidence [:original :fn-map owner :org-id] (random-uuid))
                      (assoc-in evidence [:live :fn-map] {})]]
       (is (not (check changed))))))
+
+
+(deftest local-frames-require-the-original-shape-at-the-writer-cutoff
+  (let [[root owner slot member] (repeatedly 4 random-uuid)
+        birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"}
+        stamp (assoc birth :change-id (random-uuid) :change-revision 3 :created-at #inst "2026-01-03")
+        row {:id member :fn-id owner :slot-id slot :position 0}
+        installed (assoc (merge row stamp) :id (random-uuid) :fn-slot-id member :created-at #inst "2026-01-04")
+        check (fn [versions]
+                ((revisions/fixed-frames {:fn [{:id owner}] :fn-version [birth]
+                                          :fn-slot [row] :fn-slot-version versions} root) owner stamp))]
+    (is (check [installed]))
+    (is (check [(dissoc (assoc installed :created-at #inst "2026-01-02") :change-id :change-revision)]))
+    (doseq [changed [[] [installed installed]
+                     [(assoc installed :position 1)]
+                     [(assoc installed :change-id (random-uuid))]
+                     [(assoc installed :author-label "other")]
+                     [(assoc installed :branch-id (random-uuid))]
+                     [(assoc installed :fn-id (random-uuid))]
+                     [(assoc installed :deleted-at (:created-at installed))]
+                     [(dissoc installed :change-id :change-revision)]]]
+      (is (not (check changed))))))

@@ -204,24 +204,54 @@
     event))
 
 
+(defn- installed-event
+  [kind branch versions]
+  (or (single-root-event branch versions)
+      (when (= :fn kind) (historical-function branch versions))))
+
+
+(defn- at-installation
+  [stamp event]
+  (when event
+    (cond
+      (and (:change-id stamp)
+           (= (mapv stamp [:change-id :change-revision :author-id :author-label])
+              (mapv event [:change-id :change-revision :author-id :author-label])))
+      (assoc event :created-at (:created-at stamp))
+
+      (or (nil? (:change-revision event))
+          (and (:change-revision stamp) (< (:change-revision event) (:change-revision stamp))))
+      event)))
+
+
 (defn fixed-reader-family
   "Check one installation of references into an older declaration. All rows
    in that same change are visible together even across physical batches."
   [source root stamp]
-  (fixed-dependencies
-    source root
-    (fn [kind branch versions]
-      (when-let [event (or (single-root-event branch versions)
-                           (when (= :fn kind) (historical-function branch versions)))]
-        (cond
-          (and (:change-id stamp)
-               (= (mapv stamp [:change-id :change-revision :author-id :author-label])
-                  (mapv event [:change-id :change-revision :author-id :author-label])))
-          (assoc event :created-at (:created-at stamp))
+  (fixed-dependencies source root
+                      (fn [kind branch versions]
+                        (at-installation stamp (installed-event kind branch versions)))))
 
-          (or (nil? (:change-revision event))
-              (and (:change-revision stamp) (< (:change-revision event) (:change-revision stamp))))
-          event)))))
+
+(defn fixed-frames
+  "Index unchanged frame rows for local reads only. Callers must separately
+   rule out reads through other references, list items and callbacks."
+  [source root]
+  (let [events (frame-index source
+                            (fn [kind row fields versions]
+                              (when-let [event (installed-event kind root versions)]
+                                (when (and row (nil? (:org-id row))
+                                           (migration/same-edn? (mapv row fields) (mapv event fields)))
+                                  event)))
+                            (fnil conj []))]
+    (fn [id stamp]
+      (let [cut (:created-at stamp)
+            rows (events id)]
+        (and (inst? cut) (seq rows)
+             (every? (fn [row]
+                       (let [at (:created-at (at-installation stamp row))]
+                         (and (= (class cut) (class at)) (not (pos? (compare at cut))))))
+                     rows))))))
 
 
 (defn live-root

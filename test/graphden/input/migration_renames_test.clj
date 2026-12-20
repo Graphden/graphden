@@ -2,8 +2,10 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
+    [graphden.input.migration-renames :as renames]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as record-types]))
 
 
 (defn- fixture
@@ -241,3 +243,30 @@
       (let [plan (migration/plan changed)]
         (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions plan)))
         (is (nil? (get-in plan [:additions :input-binding-version 0 :projection-path])))))))
+
+
+(deftest historical-callable-pins-preserve-independent-binders
+  (let [[branch owner slot edge] (repeatedly 4 random-uuid)
+        type-row (fn [t] {:id (record-types/resolve-type-ref t {}) :constraint t})
+        old (type-row '[:fn {:arg a} b])
+        current (type-row '[:fn {:arg b} c])
+        pin {:id edge :fn-id owner :slot-id slot :type-override-fn-id (:id old)}
+        birth {:id (random-uuid) :branch-id branch :created-at #inst "2026-01-01"}
+        start (assoc (merge birth pin) :id (random-uuid) :binding-id edge)
+        end (assoc start :id (random-uuid) :created-at #inst "2026-01-02" :type-override-fn-id (:id current))
+        proof (fn [row events]
+                (#'renames/historical-callable-pin?
+                 {:branches {branch nil} :fns {(:id old) old (:id row) row}}
+                 pin birth events (:id row) (constantly true)))]
+    (is (proof current [end start]))
+    (doseq [changed [(assoc end :branch-id (random-uuid))
+                     (assoc end :created-at (:created-at birth))
+                     (assoc end :ref-fn-id (random-uuid))
+                     (assoc end :deleted-at (:created-at end))
+                     (assoc end :slot-id (random-uuid))
+                     (assoc end :change-revision 1)
+                     (assoc end :id (:id start))]]
+      (is (not (proof current [start changed]))))
+    (doseq [t '[[:fn {:arg b} b] [:fn {:other b} c] [:fn {:arg :text} c] [:fn {:arg b} c #{}]]]
+      (let [row (type-row t)]
+        (is (not (proof row [start (assoc end :type-override-fn-id (:id row))])))))))

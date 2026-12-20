@@ -162,9 +162,45 @@
           candidates)))
 
 
+(defn- unary-binder
+  "Only independent, unconstrained input and result variables may change names."
+  [{:keys [id constraint]}]
+  (when (and (types/fn-type? constraint) (= 3 (count constraint)))
+    (let [[[name arg] & more] (seq (types/fn-args constraint))
+          ret (types/fn-ret constraint)]
+      (when (and (empty? more) (simple-keyword? name) (simple-symbol? arg) (simple-symbol? ret)
+                 (not= arg ret) (= id (record-types/resolve-type-ref constraint {})))
+        name))))
+
+
+(defn- historical-callable-pin?
+  "The initial anonymous type and its replacement differ only in binder
+   names. Require the exact original batch, then one later pin on the root."
+  [{:keys [fns branches merge-branches]} pin birth history type-id stable-fn?]
+  (let [root (:branch-id birth)
+        at (:created-at birth)
+        old (:type-override-fn-id pin)
+        fields (juxt :fn-id :slot-id :type-override-fn-id)
+        valid? #(and (uuid? (:id %)) (= root (:branch-id %))
+                     (instance? (class at) (:created-at %))
+                     (not-any? % [:deleted-at :change-id :change-revision :merge-edge-id
+                                  :merge-source-version-id :merge-selected-version-id]))]
+    (when (and (= 2 (count history)) (inst? at) (uuid? root) (contains? branches root)
+               (nil? (branches root)) (empty? merge-branches) (every? valid? (cons birth history))
+               (uuid? old) (not= old type-id) (stable-fn? old) (stable-fn? type-id))
+      (let [[start end] (sort-by :created-at history)
+            binder (unary-binder (fns old))]
+        (and binder (= binder (unary-binder (fns type-id)))
+             (= at (:created-at start)) (neg? (compare at (:created-at end)))
+             (= 3 (count (set (map :id [birth start end]))))
+             (= (fields pin) (fields start)) (= (fields (assoc pin :type-override-fn-id type-id)) (fields end))
+             (= (:id pin) (:binding-id start) (:binding-id end))
+             (rename-binding? old pin) (rename-binding? old start) (rename-binding? type-id end))))))
+
+
 (defn- inherited-native-source
   "Classify an unshadowed native field reached through composed parents."
-  [{:keys [fns by-owner bindings binding-versions versions-by-slot fn-versions fields]} owner destination type-id origin]
+  [{:keys [fns by-owner bindings binding-versions versions-by-slot fn-versions fields] :as lineage} owner destination type-id origin]
   (let [ancestor-ids (rest (lookups/inheritance-chain owner fns))
         [root & other-roots] (filter #(empty? (:parent-ids (fns %))) ancestor-ids)
         [pin & other-pins] (mapcat #(bindings [% destination]) ancestor-ids)
@@ -187,16 +223,18 @@
         (let [[birth & other-births] (binding-versions (:id origin))
               [version & later] (binding-versions (:id pin))
               pin-keys [:fn-id :slot-id :type-override-fn-id]]
-          (when (and (empty? other-pins) (= [version] (vec history)) (= type-id (:type-override-fn-id pin))
-                     (= (:id pin) (ids/binding-id (:fn-id pin) destination)) (rename-binding? type-id pin)
+          (when (and (empty? other-pins) (= (:id pin) (ids/binding-id (:fn-id pin) destination))
                      (= (ids/primitive-fn-id :any) (:type-fn-id (fields destination)))
                      (nil? (:type-override-fn-id origin))
-                     birth (empty? other-births) (pos-int? (:change-revision birth))
-                     version (empty? later) (nil? (:deleted-at version))
-                     (= (:branch-id birth) (:branch-id version))
-                     (pos-int? (:change-revision version)) (<= (:change-revision version) (:change-revision birth))
-                     (rename-binding? type-id version) (= (mapv pin pin-keys) (mapv version pin-keys))
-                     (stable-fn? type-id) (types/fn-type? (:constraint (fns type-id))))
+                     birth (empty? other-births)
+                     (or (and (= [version] (vec history)) (= type-id (:type-override-fn-id pin))
+                              (rename-binding? type-id pin) (pos-int? (:change-revision birth))
+                              version (empty? later) (nil? (:deleted-at version))
+                              (= (:branch-id birth) (:branch-id version))
+                              (pos-int? (:change-revision version)) (<= (:change-revision version) (:change-revision birth))
+                              (rename-binding? type-id version) (= (mapv pin pin-keys) (mapv version pin-keys))
+                              (stable-fn? type-id) (types/fn-type? (:constraint (fns type-id))))
+                         (historical-callable-pin? lineage pin birth history type-id stable-fn?)))
             :callable-pin))))))
 
 
@@ -254,7 +292,8 @@
         topology {:fn-versions (group-by :fn-id fn-version)
                   :branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
-        lineage {:fns fns :by-owner by-owner :bindings bindings :fields fields
+        lineage {:branches (:branches topology) :merge-branches (:merge-branches topology)
+                 :fns fns :by-owner by-owner :bindings bindings :fields fields
                  :versions-by-slot (group-by (juxt :fn-id :slot-id) binding-version)
                  :binding-versions binding-versions :fn-versions (:fn-versions topology)}
         any-id (ids/primitive-fn-id :any)

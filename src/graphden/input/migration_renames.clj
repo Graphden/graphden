@@ -57,25 +57,32 @@
 
 
 (defn- unrevisioned-rename?
-  "Before change stamps existed, a root alias could be installed before
-   its binding. A single live version of each row proves the alias exists
-   at every cutoff where the projection is visible. Keep the three original
-   timestamps separate. No transaction identity is inferred."
+  "An alias can precede its binding on the root or on a direct fork.
+   A branch-local definition needs no root copy. Later metadata edits
+   cannot move the alias or change the function's parents."
   [{:keys [branches merge-branches fn-versions]} [member & more-members] [writer & more-writers]]
-  (let [[owner & more-owners] (fn-versions (:fn-id writer))
-        root (:branch-id writer)
-        rows [owner member writer]
-        created (:created-at owner)]
-    (and (empty? more-owners) (empty? more-members) (empty? more-writers)
-         (uuid? root) (contains? branches root) (nil? (branches root)) (empty? merge-branches)
+  (let [versions (fn-versions (:fn-id writer))
+        branch (:branch-id writer)
+        parent (branches branch)
+        created (:created-at writer)
+        shape (juxt :parent-ids :base-fn-id :return-type-fn-id :lambda-params :constraint :expects-effects)
+        valid? #(and (uuid? (:id %)) (= branch (:branch-id %))
+                     (instance? (class created) (:created-at %))
+                     (not-any? % [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id]))]
+    (and (seq versions) (empty? more-members) (empty? more-writers)
+         (uuid? branch) (contains? branches branch) (empty? merge-branches)
+         (or (nil? parent) (and (uuid? parent) (contains? branches parent) (nil? (branches parent))))
          (nat-int? (:position member)) (inst? created)
-         (every? #(and (uuid? (:id %)) (= root (:branch-id %))
-                       (instance? (class created) (:created-at %))
-                       (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
-                                    :merge-source-version-id :merge-selected-version-id])) rows)
-         (apply = (map (juxt :author-id :author-label) rows))
-         (neg? (compare created (:created-at member)))
-         (neg? (compare (:created-at member) (:created-at writer))))))
+         (every? valid? (conj versions member writer))
+         (= (count versions) (count (set (map :created-at versions))))
+         (let [[owner & later] (sort-by :created-at versions)
+               births [owner member writer]]
+           (and (not-any? #(or (:change-id %) (:change-revision %)) births)
+                (apply = (map (juxt :author-id :author-label) births))
+                (neg? (compare (:created-at owner) (:created-at member)))
+                (neg? (compare (:created-at member) created))
+                (every? #(and (pos? (compare (:created-at %) created))
+                              (= (shape owner) (shape %))) later))))))
 
 
 (defn- history-issue

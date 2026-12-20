@@ -211,6 +211,21 @@
     (is (= [(:id writer) root bound-at nil nil]
            ((juxt :id :branch-id :created-at :change-id :change-revision) projection)))
     (is (= field (get-in additions [:fn-slot-version 0 :created-at])))
+    (let [base (random-uuid)
+          fork (assoc source :branch [{:id root :base-branch-id base} {:id base}])
+          edit (assoc (first (:fn-version source)) :description "updated" :id (random-uuid)
+                      :created-at #inst "2026-08-01T00:00:03")
+          changed #(update fork :fn-version conj %)]
+      (doseq [snapshot [fork (changed edit)]]
+        (let [plan (migration/plan snapshot)]
+          (is (empty? (:exceptions plan)))
+          (is (= [projection] (get-in plan [:additions :input-binding-version])))))
+      (doseq [snapshot [(changed (assoc edit :parent-ids [(random-uuid)]))
+                        (changed (assoc edit :created-at field))
+                        (changed (assoc edit :branch-id base))
+                        (assoc-in fork [:branch 1 :base-branch-id] root)
+                        (assoc-in fork [:binding-version 0 :branch-id] base)]]
+        (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions (migration/plan snapshot))))))
     (doseq [changed [(assoc-in source [:fn-slot-version 0 :created-at] birth)
                      (assoc-in source [:binding-version 0 :created-at] birth)
                      (assoc-in source [:binding-version 0 :change-id] (random-uuid))

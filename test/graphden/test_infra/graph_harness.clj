@@ -84,18 +84,45 @@
     (setup/exec-with-storage ctx storage fn-id args)))
 
 
+(defn- storage-query
+  [{:keys [ctx all-name->id]}]
+  (let [backend (:pg-query all-name->id)]
+    (exec/make-single-arg-callable (installed/prepare ctx backend) backend)))
+
+
+(defn- route-entry
+  [{:keys [ctx storage all-name->id] :as graph} route]
+  (cond
+    (= :api-branches-root route)
+    (installed/execute-repeated ctx (all-name->id route) {:storage-query 2} {:storage-query (storage-query graph)})
+
+    (not (identical? storage (get-in ctx [:stock-source :storage])))
+    (installed/execute-branch-local ctx (all-name->id route) {})
+
+    :else (exec-name route {})))
+
+
+(defn route-handler
+  "Prepare a declared handler at boot. Its calls still see the request's
+   principal and tenant, even when they cannot inspect the source graph."
+  [route-name handler-name method uri]
+  (let [graph *graph*]
+    (if (:stock-source (:ctx graph))
+      (let [[path verbs] (route-entry graph route-name)
+            handler (get-in verbs [(name method) "handler"])]
+        (when-not (and (= path uri) (ifn? handler))
+          (throw (ex-info "Unexpected route contract" {:route route-name :path path :method method})))
+        (case (:graphden.executor/lambda-params (meta handler))
+          [:storage-query :request]
+          (let [query (storage-query graph)]
+            #(handler {:request (installed/ring-request %) :storage-query query}))
+          [:request :default]
+          #(handler {:request (installed/ring-request %) :default nil})
+          #(handler (installed/ring-request %))))
+      #(setup/via-graph graph handler-name %))))
+
+
 (defn via-route
   "Use the declared route callback for nested request bindings in stock graphs."
   [route-name handler-name {:keys [request-method uri] :as request}]
-  (if (:stock-source (:ctx *graph*))
-    (let [[path verbs] (exec-name route-name {})
-          handler (get-in verbs [(name request-method) "handler"])]
-      (when-not (and (= path uri) (ifn? handler))
-        (throw (ex-info "Unexpected route contract" {:route route-name :path path :method request-method})))
-      (let [request (installed/ring-request request)]
-        (if (= [:storage-query :request] (:graphden.executor/lambda-params (meta handler)))
-          (let [backend (get-in *graph* [:all-name->id :pg-query])
-                ctx (installed/prepare (:ctx *graph*) backend)]
-            (handler {:request request :storage-query (exec/make-single-arg-callable ctx backend)}))
-          (handler request))))
-    (via handler-name request)))
+  ((route-handler route-name handler-name request-method uri) request))

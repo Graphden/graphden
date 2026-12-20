@@ -8,8 +8,7 @@
     [cheshire.core :as json]
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.test-setup :as setup]
+    [graphden.input.authority :as authority]
     [graphden.packages.compat :as compat]
     [graphden.packages.records.wire :as wire]
     [graphden.packages.registry-fixture :as rf :refer [*bootstrap* publish-req storage run-named]]
@@ -17,15 +16,55 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.system.deploy-config :as deploy-config]
     [graphden.tenancy.context :as tc]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]
     [graphden.test-infra.wait :as wait]
+    [graphden.versioning.storage.core :as vs]
     [org.httpkit.client :as http-client]
     [org.httpkit.server :as http-kit]))
 
 
+(defn- install-publication-policy!
+  "These simulated tenants may read the shared platform functions. The
+   capability under test still determines whether publishing is allowed."
+  [capability]
+  (tc/install-org-cap-fn! capability)
+  (tc/install-browser-source-policy!
+    (when capability
+      (fn [_]
+        (fn [row]
+          (when-not (tc/platform-tier? (:org-id row))
+            (throw (ex-info "Private source" {:type :authz/forbidden}))))))))
+
+
+(defn- with-catalog-reader
+  "Supply the read-only storage operation required by the simulated
+   tenancy addon. Keep the current branch and the authorized owner set."
+  [t]
+  (if-let [catalog (get-in *bootstrap* [:ctx :stock-source])]
+    (let [deny (fn [& _] (throw (ex-info "Not a catalog read" {:type :authz/forbidden})))
+          read-source (fn [base branch owners limit]
+                        (when-not (and (= {:operation :source :branch branch :owners owners} (authority/current base))
+                                       (= branch (:branch catalog))
+                                       (every? #(contains? (:fns catalog) %) owners))
+                          (deny))
+                        (sp/query-bounded-entities (vs/->VersionedStorage base branch)
+                                                   :input-binding {:fn-id (vec owners)} limit))
+          operations {:source-bindings read-source :version-ids deny :validate-candidates! deny}
+          view (assoc-in (storage) [:base-storage ::authority/operations] operations)]
+      (binding [*bootstrap* (-> *bootstrap*
+                                (assoc :storage view)
+                                (assoc-in [:ctx :storage] view)
+                                (assoc-in [:ctx :stock-source :storage] view))]
+        (t)))
+    (t)))
+
+
 (use-fixtures :once
   ts/isolated-seams-fixture
-  (rf/bootstrap-fixture "registry-publish-test"))
+  (rf/bootstrap-fixture "registry-publish-test")
+  with-catalog-reader
+  rf/with-routes)
 
 
 (deftest package-version-entity-roundtrips
@@ -63,7 +102,7 @@
   (testing ":export-namespace runs through the executor against the live graph"
     (let [{:keys [ctx all-name->id]} *bootstrap*
           fn-id (get all-name->id :export-namespace)
-          bundle (exec/execute-with-named-args ctx fn-id {:root "app.contact-demo"})]
+          bundle (installed/execute-with-named-args ctx fn-id {:root "app.contact-demo"})]
       (is (= "app.contact-demo" (:namespace bundle)))
       (is (seq (:fns bundle)))
       (is (every? #(= "app.contact-demo" (:namespace %)) (:fns bundle)))
@@ -74,7 +113,7 @@
 (deftest export-graph-base-fn-and-handler
   (testing ":export-graph runs through the executor against the whole live graph"
     (let [{:keys [ctx all-name->id]} *bootstrap*
-          bundle (exec/execute-with-named-args ctx (get all-name->id :export-graph) {})]
+          bundle (installed/execute-with-named-args ctx (get all-name->id :export-graph) {})]
       (is (= #{:fns :namespaces :secrets :secret-paths-included?}
              (set (keys bundle))))
       (is (> (count (:fns bundle)) 2000) "whole graph = thousands of fn-defs")
@@ -82,8 +121,8 @@
       (is (false? (:secret-paths-included? bundle))
           "no query param bound → default strip mode")))
   (testing "GET /api/export/graph returns the bundle as an application/edn body"
-    (let [resp (setup/via-graph *bootstrap* :_export-graph-handler
-                                {:request-method :get})
+    (let [resp (rf/request! :_export-graph-handler
+                            {:request-method :get})
           ;; Bundle consumers read with `wire/wire-readers` — the live
           ;; corpus HAS duplicated names in unspellable namespaces, so
           ;; the body legitimately carries `#graphden/ref` literals.
@@ -109,7 +148,7 @@
   ;; (:parent :secret-leaf, no :in binding) materializes fine — its :in
   ;; slot is simply a free [:secret :text] arg until the installer binds
   ;; a vault path of their own.
-  (let [{:keys [ctx all-name->id]} *bootstrap*
+  (let [{:keys [all-name->id]} *bootstrap*
         bundle {:namespace "sectest"
                 :namespaces ["sectest"]
                 :fns [{:name :sec-pass :namespace "sectest" :parent :secret-leaf}]
@@ -120,9 +159,8 @@
         ;; :publish-package (not the -apply core): the core returns the
         ;; row-or-nil since the envelope moved into the graph — the
         ;; envelope contract is asserted at the graph fn-def.
-        pub (exec/execute-with-named-args
-              ctx (get all-name->id :publish-package)
-              {:pkg-name "sec.pkg" :pkg-version "1.0.0" :bundle bundle})]
+        pub (rf/execute *bootstrap* (get all-name->id :publish-package)
+                        {:pkg-name "sec.pkg" :pkg-version "1.0.0" :bundle bundle})]
     (testing "publish returns + persists the secrets manifest"
       (is (true? (:ok pub)))
       (is (= [{:fn :sec-pass :arg :in}] (:secrets pub))
@@ -131,9 +169,8 @@
                                           {:name "sec.pkg"}))]
         (is (= [{:fn :sec-pass :arg :in}] (:secrets row)))))
     (testing "install surfaces :needs-definition from the stored manifest"
-      (let [res (exec/execute-with-named-args
-                  ctx (get all-name->id :install-package)
-                  {:pkg-name "sec.pkg" :pkg-version "1.0.0"})]
+      (let [res (rf/execute *bootstrap* (get all-name->id :install-package)
+                            {:pkg-name "sec.pkg" :pkg-version "1.0.0"})]
         (is (true? (:ok res)))
         (is (= [{:fn :sec-pass :arg :in}] (:needs-definition res))
             "the installer is told which secrets to define")))))
@@ -144,15 +181,14 @@
   ;; version below the candidate (`graphden.packages.compat`), and a
   ;; consumer-visible break is refused unless the version leaves that
   ;; version's caret range.
-  (let [{:keys [ctx all-name->id]} *bootstrap*
+  (let [{:keys [all-name->id]} *bootstrap*
         bundle (fn [fns]
                  {:namespace "compat" :namespaces ["compat"] :fns fns
                   :dependencies [] :package-dependencies []
                   :secrets [] :secret-paths-included? false})
         publish (fn [version fns]
-                  (exec/execute-with-named-args
-                    ctx (get all-name->id :publish-package)
-                    {:pkg-name "compat.pkg" :pkg-version version :bundle (bundle fns)}))
+                  (rf/execute *bootstrap* (get all-name->id :publish-package)
+                              {:pkg-name "compat.pkg" :pkg-version version :bundle (bundle fns)}))
         v1 [{:name :greet :namespace "compat" :parent :str :args {:parts {:value ["hi"]}}}
             {:name :shape :namespace "compat" :type {:id :uuid :nick :text}}]]
     (testing "the first version has nothing to break"
@@ -184,7 +220,7 @@
   ;; publish (single-tenant / operator) is always platform-visible; a
   ;; tenant publish is private unless the explicit opt-in is set. Readers
   ;; (browse badge, RLS select arm) key on the flag alone, never on org-id.
-  (let [{:keys [ctx all-name->id]} *bootstrap*
+  (let [{:keys [all-name->id]} *bootstrap*
         ;; :publish-package (not the -apply core) — the :ok/:public
         ;; envelope is graph composition now; the row-level :public?
         ;; assertions below still pin the write-time normalisation.
@@ -198,9 +234,7 @@
                 :secrets []
                 :secret-paths-included? false}]
     (testing "platform-tier publish normalises :public? true without the opt-in"
-      (let [res (exec/execute-with-named-args
-                  ctx apply-id
-                  {:pkg-name "pubflag.plat" :pkg-version "1.0.0" :bundle bundle})]
+      (let [res (rf/execute *bootstrap* apply-id {:pkg-name "pubflag.plat" :pkg-version "1.0.0" :bundle bundle})]
         (is (true? (:ok res)))
         (is (true? (:public res)))
         (is (true? (:public? (first (sp/query-entities (storage) :package-version
@@ -209,15 +243,11 @@
       ;; Simulate a tenant: bind a real org + grant the publish capability
       ;; through the org-cap seam (default-deny would 403 first).
       (try
-        (tc/install-org-cap-fn! (fn [cap] (= cap :publish-packages)))
+        (install-publication-policy! (fn [cap] (= cap :publish-packages)))
         (binding [tc/*current-org* "org-priv-test"]
-          (let [private-res (exec/execute-with-named-args
-                              ctx apply-id
-                              {:pkg-name "pubflag.priv" :pkg-version "1.0.0" :bundle bundle})
-                public-res (exec/execute-with-named-args
-                             ctx apply-id
-                             {:pkg-name "pubflag.pub" :pkg-version "1.0.0" :bundle bundle
-                              :pkg-public true})]
+          (let [private-res (rf/execute *bootstrap* apply-id {:pkg-name "pubflag.priv" :pkg-version "1.0.0" :bundle bundle})
+                public-res (rf/execute *bootstrap* apply-id {:pkg-name "pubflag.pub" :pkg-version "1.0.0" :bundle bundle
+                                                             :pkg-public true})]
             (is (true? (:ok private-res)))
             (is (false? (:public private-res)))
             (is (false? (:public? (first (sp/query-entities (storage) :package-version
@@ -227,7 +257,7 @@
             (is (true? (:public? (first (sp/query-entities (storage) :package-version
                                                            {:name "pubflag.pub"})))))))
         (finally
-          (tc/install-org-cap-fn! nil))))))
+          (install-publication-policy! nil))))))
 
 
 (deftest withdraw-requires-publish-capability
@@ -244,33 +274,33 @@
                                       :org-id "org-wd-test"})))]
     (testing "a tenant WITHOUT :publish-packages is refused (:authz/forbidden), row survives"
       (try
-        (tc/install-org-cap-fn! (constantly false))
+        (install-publication-policy! (constantly false))
         (binding [tc/*current-org* "org-wd-test"]
           (let [pid (mk! "wd.denied")
-                ex (try (exec/execute-with-named-args ctx apply-id {:id pid})
+                ex (try (installed/execute-with-named-args ctx apply-id {:id pid})
                         nil
                         (catch clojure.lang.ExceptionInfo e e))]
             (is (some? ex) "withdraw threw")
             (is (= :authz/forbidden (:type (ex-data ex))))
             (is (seq (sp/query-entities (storage) :package-version {:name "wd.denied"}))
                 "the version survives the refused withdraw")))
-        (finally (tc/install-org-cap-fn! nil))))
+        (finally (install-publication-policy! nil))))
     (testing "with :publish-packages the withdraw succeeds"
       (try
-        (tc/install-org-cap-fn! (fn [cap] (= cap :publish-packages)))
+        (install-publication-policy! (fn [cap] (= cap :publish-packages)))
         (binding [tc/*current-org* "org-wd-test"]
           (let [pid (mk! "wd.allowed")]
-            (exec/execute-with-named-args ctx apply-id {:id pid})
+            (installed/execute-with-named-args ctx apply-id {:id pid})
             (is (empty? (sp/query-entities (storage) :package-version {:name "wd.allowed"}))
                 "the version is gone after an authorized withdraw")))
-        (finally (tc/install-org-cap-fn! nil))))))
+        (finally (install-publication-policy! nil))))))
 
 
 (deftest publish-handler-creates-and-rejects-duplicate
   (testing "POST /api/packages/publish exports + stores a package version"
-    (let [resp (setup/via-graph *bootstrap* :publish-package-handler
-                                (publish-req {:name "demo.pkg" :version "1.0.0"
-                                              :ns-root "app.contact-demo"}))
+    (let [resp (rf/request! :publish-package-handler
+                            (publish-req {:name "demo.pkg" :version "1.0.0"
+                                          :ns-root "app.contact-demo"}))
           body (json/parse-string (:body resp) true)]
       (is (= 200 (:status resp)))
       (is (true? (:ok body)))
@@ -290,31 +320,31 @@
           (is (= "app.contact-demo" (:ns-root (first rows))))
           (is (seq (:fns (first rows))))))))
   (testing "another org cannot publish under a name this org lists publicly — names are first come, first served"
-    (tc/install-org-cap-fn! (fn [cap] (= cap :publish-packages)))
+    (install-publication-policy! (fn [cap] (= cap :publish-packages)))
     (try
       (let [resp (binding [tc/*current-org* "rival-org"]
-                   (setup/via-graph *bootstrap* :publish-package-handler
-                                    (publish-req {:name "demo.pkg" :version "2.0.0"
-                                                  :ns-root "app.contact-demo"})))
+                   (rf/request! :publish-package-handler
+                                (publish-req {:name "demo.pkg" :version "2.0.0"
+                                              :ns-root "app.contact-demo"})))
             body (json/parse-string (:body resp) true)]
         (is (false? (:ok body)))
         (is (= "name-taken" (:reason body)))
         (is (= "public" (:holder body)) "the holder is named")
         (is (= 1 (count (sp/query-entities (storage) :package-version {:name "demo.pkg"}))) "nothing written"))
-      (finally (tc/install-org-cap-fn! nil))))
+      (finally (install-publication-policy! nil))))
   (testing "re-publishing the same (name, version) is rejected — immutability"
-    (let [resp (setup/via-graph *bootstrap* :publish-package-handler
-                                (publish-req {:name "demo.pkg" :version "1.0.0"
-                                              :ns-root "app.contact-demo"}))
+    (let [resp (rf/request! :publish-package-handler
+                            (publish-req {:name "demo.pkg" :version "1.0.0"
+                                          :ns-root "app.contact-demo"}))
           body (json/parse-string (:body resp) true)]
       (is (false? (:ok body)))
       (is (= "version-exists" (:reason body)))
       (is (= 1 (count (sp/query-entities (storage) :package-version {:name "demo.pkg"})))
           "no duplicate row written")))
   (testing "publishing a non-existent namespace exports 0 fns → rejected, no garbage row"
-    (let [resp (setup/via-graph *bootstrap* :publish-package-handler
-                                (publish-req {:name "empty.pkg" :version "1.0.0"
-                                              :ns-root "no.such.namespace.xyz"}))
+    (let [resp (rf/request! :publish-package-handler
+                            (publish-req {:name "empty.pkg" :version "1.0.0"
+                                          :ns-root "no.such.namespace.xyz"}))
           body (json/parse-string (:body resp) true)]
       (is (false? (:ok body)))
       (is (= "empty-bundle" (:reason body)))
@@ -327,8 +357,8 @@
                     {:name "lf.pkg" :version "2.0.0" :ns-root "lf.pkg"
                      :fns [{:name :x}] :dependencies [:dep-a] :content-hash "hh"})
   (testing "GET /api/packages returns the index (metadata, no :fns blob)"
-    (let [resp (setup/via-graph *bootstrap* :list-packages-handler
-                                {:request-method :get :headers {}})
+    (let [resp (rf/request! :list-packages-handler
+                            {:request-method :get :headers {}})
           body (json/parse-string (:body resp) true)
           entry (first (filter #(= "lf.pkg" (:name %)) body))]
       (is (= 200 (:status resp)))
@@ -337,19 +367,19 @@
       (is (= 1 (:fn-count entry)))
       (is (not (contains? entry :fns)) "index omits the bundle")))
   (testing "GET /api/packages/:name/:version returns the full bundle"
-    (let [resp (setup/via-graph *bootstrap* :fetch-package-handler
-                                {:request-method :get
-                                 :path-params {:name "lf.pkg" :version "2.0.0"}
-                                 :headers {}})
+    (let [resp (rf/request! :fetch-package-handler
+                            {:request-method :get
+                             :path-params {:name "lf.pkg" :version "2.0.0"}
+                             :headers {}})
           body (json/parse-string (:body resp) true)]
       (is (= 200 (:status resp)))
       (is (= "lf.pkg" (:name body)))
       (is (= [{:name "x"}] (:fns body)) "the full :fns bundle is present")))
   (testing "fetching an unknown version returns null"
-    (let [resp (setup/via-graph *bootstrap* :fetch-package-handler
-                                {:request-method :get
-                                 :path-params {:name "lf.pkg" :version "9.9.9"}
-                                 :headers {}})]
+    (let [resp (rf/request! :fetch-package-handler
+                            {:request-method :get
+                             :path-params {:name "lf.pkg" :version "9.9.9"}
+                             :headers {}})]
       (is (= "null" (:body resp))))))
 
 
@@ -385,12 +415,12 @@
         port (:local-port (meta stop))
         base (java.net.URLEncoder/encode (str "http://127.0.0.1:" port) "UTF-8")]
     (try
-      (let [resp (setup/via-graph *bootstrap* :_pkg-install-panel-handler
-                                  {:request-method :post
-                                   :query-params {}
-                                   :headers {"content-type" "application/x-www-form-urlencoded"}
-                                   :body (str "source=" base
-                                              "&name=remote.pkg&version=1.0.0")})]
+      (let [resp (rf/request! :_pkg-install-panel-handler
+                              {:request-method :post
+                               :query-params {}
+                               :headers {"content-type" "application/x-www-form-urlencoded"}
+                               :body (str "source=" base
+                                          "&name=remote.pkg&version=1.0.0")})]
         (is (= 200 (:status resp)))
         (is (re-find #"remote\.pkg" (:body resp))
             "the refreshed panel lists the mirrored package")
@@ -530,23 +560,23 @@
                                 :namespace "panelupd.demo" :parent :const :args {:value v}}]
                          :dependencies [:const] :content-hash (str "puh-" v)}))
     ;; install 1.0.0 first — update rejects a package that isn't installed
-    (exec/execute-with-named-args (:ctx *bootstrap*)
-                                  (get (:all-name->id *bootstrap*) :set-package-pin)
-                                  {:pkg-name "panel.upd" :pkg-version "1.0.0"})
+    (rf/execute *bootstrap*
+                (get (:all-name->id *bootstrap*) :set-package-pin)
+                {:pkg-name "panel.upd" :pkg-version "1.0.0"})
     ;; Other tests leave their own pins on the branch; assert on THIS
     ;; package's row.
     (let [row-of (fn [body] (re-find #"(?s)<tr>(?:(?!</tr>).)*panel\.upd(?:(?!</tr>).)*</tr>" body))]
       (testing "a pin behind the registry's highest version carries the update badge, prefilled into the ↑ input"
-        (let [row (row-of (:body (setup/via-graph *bootstrap* :_partial-packages-panel-handler
-                                                  {:request-method :get})))]
+        (let [row (row-of (:body (rf/request! :_partial-packages-panel-handler
+                                              {:request-method :get})))]
           (is (re-find #"packages-update-available" row))
           (is (re-find #"2\.0\.0 available" row))
           (is (re-find #"name=\"version\"[^>]*value=\"2\.0\.0\"" row)
               "the version input is prefilled with the update target")))
-      (let [resp (setup/via-graph *bootstrap* :_pkg-update-panel-handler
-                                  {:request-method :post
-                                   :body "name=panel.upd&version=2.0.0"
-                                   :headers {"content-type" "application/x-www-form-urlencoded"}})]
+      (let [resp (rf/request! :_pkg-update-panel-handler
+                              {:request-method :post
+                               :body "name=panel.upd&version=2.0.0"
+                               :headers {"content-type" "application/x-www-form-urlencoded"}})]
         (is (= 200 (:status resp)))
         (is (re-find #"data-packages-panel" (:body resp)))
         (is (re-find #"panel\.upd" (:body resp)) "installed table still lists the package")
@@ -557,10 +587,10 @@
         (is (not (re-find #"packages-update-available" (row-of (:body resp))))
             "at the highest version there is nothing to update to"))))
   (testing "rollback — the same handler accepts an OLDER version symmetrically"
-    (let [resp (setup/via-graph *bootstrap* :_pkg-update-panel-handler
-                                {:request-method :post
-                                 :body "name=panel.upd&version=1.0.0"
-                                 :headers {"content-type" "application/x-www-form-urlencoded"}})]
+    (let [resp (rf/request! :_pkg-update-panel-handler
+                            {:request-method :post
+                             :body "name=panel.upd&version=1.0.0"
+                             :headers {"content-type" "application/x-www-form-urlencoded"}})]
       (is (= 200 (:status resp)))
       (is (= "1.0.0" (:version (first (sp/query-entities (storage) :package-install
                                                          {:package-name "panel.upd"}))))
@@ -578,13 +608,13 @@
                        :fns [{:name :wd-gate-fn :namespace "wdgate.demo"
                               :parent :const :args {:value v}}]
                        :dependencies [:const] :content-hash (str "wdg-" v)}))
-  (exec/execute-with-named-args (:ctx *bootstrap*)
-                                (get (:all-name->id *bootstrap*) :set-package-pin)
-                                {:pkg-name "wd.gate" :pkg-version "1.0.1"})
+  (rf/execute *bootstrap*
+              (get (:all-name->id *bootstrap*) :set-package-pin)
+              {:pkg-name "wd.gate" :pkg-version "1.0.1"})
   (let [withdraw! (fn [v]
-                    (let [resp (setup/via-graph *bootstrap* :withdraw-package-handler
-                                                {:request-method :delete
-                                                 :query-params {"name" "wd.gate" "version" v}})]
+                    (let [resp (rf/request! :withdraw-package-handler
+                                            {:request-method :delete
+                                             :query-params {"name" "wd.gate" "version" v}})]
                       [(:status resp) (json/parse-string (:body resp) true)]))]
     (testing "the version nobody pins any more withdraws"
       (let [[status body] (withdraw! "1.0.0")]
@@ -602,10 +632,10 @@
 
 (deftest panel-publish-handler-exports-and-publishes
   (testing "POST /api/packages/panel-publish form {name, version, ns-root} publishes + refreshes the panel"
-    (let [resp (setup/via-graph *bootstrap* :_pkg-publish-panel-handler
-                                {:request-method :post
-                                 :body "name=paneltest.pub&version=1.0.0&ns-root=app.contact-demo"
-                                 :headers {"content-type" "application/x-www-form-urlencoded"}})]
+    (let [resp (rf/request! :_pkg-publish-panel-handler
+                            {:request-method :post
+                             :body "name=paneltest.pub&version=1.0.0&ns-root=app.contact-demo"
+                             :headers {"content-type" "application/x-www-form-urlencoded"}})]
       (is (= 200 (:status resp)))
       (is (re-find #"data-packages-panel" (:body resp)) "wrapped in the panel root for the swap")
       (is (re-find #"packages-fork-ok" (:body resp)))
@@ -619,10 +649,10 @@
         (is (seq (:fns (first rows)))
             "the published bundle carries the exported fns (export ran in the :do step, not empty)"))))
   (testing "a refusal is shown as one — the same version again"
-    (let [resp (setup/via-graph *bootstrap* :_pkg-publish-panel-handler
-                                {:request-method :post
-                                 :body "name=paneltest.pub&version=1.0.0&ns-root=app.contact-demo"
-                                 :headers {"content-type" "application/x-www-form-urlencoded"}})]
+    (let [resp (rf/request! :_pkg-publish-panel-handler
+                            {:request-method :post
+                             :body "name=paneltest.pub&version=1.0.0&ns-root=app.contact-demo"
+                             :headers {"content-type" "application/x-www-form-urlencoded"}})]
       (is (= 200 (:status resp)))
       (is (re-find #"packages-fork-err" (:body resp)))
       (is (re-find #"paneltest\.pub@1\.0\.0 already exists" (:body resp)))
@@ -635,10 +665,10 @@
                       {:name "paneltest.brk" :version "1.0.0" :ns-root "brk"
                        :fns [{:name :brk-greeting :namespace "brk" :parent :const :args {:value "hi"}}]
                        :dependencies [] :package-dependencies [] :content-hash "brk1"})
-    (let [resp (setup/via-graph *bootstrap* :_pkg-publish-panel-handler
-                                {:request-method :post
-                                 :body "name=paneltest.brk&version=1.1.0&ns-root=app.contact-demo"
-                                 :headers {"content-type" "application/x-www-form-urlencoded"}})]
+    (let [resp (rf/request! :_pkg-publish-panel-handler
+                            {:request-method :post
+                             :body "name=paneltest.brk&version=1.1.0&ns-root=app.contact-demo"
+                             :headers {"content-type" "application/x-www-form-urlencoded"}})]
       (is (re-find #"packages-fork-err" (:body resp)))
       (is (re-find #"paneltest\.brk@1\.1\.0 breaks 1\.0\.0: fn-removed brk-greeting" (:body resp)))
       (is (empty? (sp/query-entities (storage) :package-version {:name "paneltest.brk" :version "1.1.0"}))))))

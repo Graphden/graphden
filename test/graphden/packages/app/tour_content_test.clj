@@ -57,7 +57,10 @@
   (let [content (-> (io/resource "packages/app/tour/fns.edn") slurp edn/read-string)
         defs (if (vector? content) content (:fns content))
         tour (some #(when (= :_tour-lessons (:name %)) %) defs)]
-    (get-in tour [:args :value])))
+    (if-let [bindings (:bind tour)]
+      (let [[op lessons] (:value bindings)]
+        (when (= :value op) lessons))
+      (get-in tour [:args :value]))))
 
 
 (defn- entries

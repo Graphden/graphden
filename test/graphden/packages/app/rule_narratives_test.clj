@@ -66,12 +66,20 @@
     :pairs->map})
 
 
+(defn- literal
+  [definition field]
+  (if-let [bindings (:bind definition)]
+    (let [[op value] (get bindings field)]
+      (when (= :value op) value))
+    (get-in definition [:args field])))
+
+
 (defn- narratives
   []
   (-> (read-fns-edn "packages/app/editor-provenance/fns.edn")
       fn-defs
       (fn-def-by-name :_rtr-narratives)
-      (get-in [:args :value])))
+      (literal :value)))
 
 
 (deftest narrative-map-covers-known-rule-roster
@@ -131,11 +139,14 @@
   (let [routes (fn-defs (read-fns-edn "packages/app/routes/fns.edn"))
         route  (fn-def-by-name routes :partial-return-type-rule)
         groups (fn-defs (read-fns-edn "packages/app/route-groups/fns.edn"))
-        items  (some #(when (some #{:partial-return-type-rule}
-                                  (get-in % [:args :items]))
-                        (get-in % [:args :items]))
-                     groups)]
+        registered? (some (fn [group]
+                            (if-let [bindings (:bind group)]
+                              (let [[op builder] (:items bindings)]
+                                (and (= :list-builder op)
+                                     (some #{[:ref :app.routes/partial-return-type-rule]} (:items builder))))
+                              (some #{:partial-return-type-rule} (get-in group [:args :items]))))
+                          groups)]
     (is (some? route) "route fn-def exists")
     (is (= :get-auth-required (:parent route)) "route is auth-gated (:get-auth-required)")
-    (is (= "/partials/return-type-rule" (get-in route [:args :path])))
-    (is (some? items) "route is registered in the route group")))
+    (is (= "/partials/return-type-rule" (literal route :path)))
+    (is registered? "route is registered in the route group")))

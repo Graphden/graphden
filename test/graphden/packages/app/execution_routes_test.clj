@@ -80,11 +80,24 @@
                  "would expose this endpoint without bearer-token check."))))))
 
 
+(defn- route-arguments
+  [{:keys [bind args]}]
+  (if bind
+    (let [[tag path] (:path bind)
+          [op source :as handler] (get bind [:items :item-1 :map :value :handler])
+          [kind target] (if (and (= :project op) (= 1 (count source)))
+                          (get bind (first source))
+                          handler)]
+      {:path (when (= :value tag) path)
+       :handler (when (= :ref kind) target)})
+    args))
+
+
 (deftest api-execute-routes-carry-path-and-handler
   (testing "each route binds :path and :handler as the route templates require"
     (doseq [route-name guarded-routes]
       (let [route (fn-by-name routes-defs route-name)
-            args (:args route)]
+            args (route-arguments route)]
         (is (string? (:path args))
             (str route-name " has a string :path"))
         (is (keyword? (:handler args))

@@ -1,12 +1,15 @@
-(ns graphden.system.config-test
+(ns ^:serial graphden.system.config-test
   "The addon-manifest merge (docs/TENANCY_SEAM.md § Addon config
    manifest) — an addon config fragment splices into the system config
    without a core edit."
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.packages.loader :as loader]
+    [graphden.packages.manifest :as manifest]
     [graphden.packages.primitive-input :as primitive]
     [graphden.system.config :as config]
     [graphden.system.core]
+    [graphden.test-infra.installed-stock :as installed]
     [integrant.core :as ig]))
 
 
@@ -48,18 +51,31 @@
                "decorator BENEATH versioning (vs/unwrap then preserves the tenant filter)")))))
 
 
+(defn- init-packages
+  "Isolate the addon channel from operator-installed external packages.
+   Lesson modules are admitted separately on top of the pinned stock set."
+  [{:keys [package-names extra-package-names primitive-inputs] :as config}]
+  (let [lessons (into #{} (map (comp first :module)) primitive-inputs)
+        names (loader/resolve-dependencies (concat package-names (remove lessons extra-package-names)))
+        {:keys [directory sha256]} (installed/release names)]
+    (with-redefs [manifest/read-manifest (constantly nil)]
+      (ig/init-key :app/packages
+                   (cond-> config
+                     directory (assoc :structured-directory (str directory "/modules") :structured-sha256 sha256))))))
+
+
 (deftest app-packages-extra-seam-concatenates
   ;; The addon fns-channel seam (§2.1 / §3.0): :extra-package-names appends
   ;; to the core list — the tenancy addon adds its org-admin fns-package via
   ;; the manifest without restating :package-names.
   (testing "extra packages load alongside the core list"
-    (let [with-extra (ig/init-key :app/packages
-                                  {:package-names ["core"] :extra-package-names ["web"]})
-          core-only (ig/init-key :app/packages {:package-names ["core"]})]
+    (let [with-extra (init-packages
+                       {:package-names ["core"] :extra-package-names ["web"]})
+          core-only (init-packages {:package-names ["core"]})]
       (is (< (count (:packages core-only)) (count (:packages with-extra)))
           "the extra package adds to what core alone loads")))
   (testing "no extra → just the core list (unchanged)"
-    (is (pos? (count (:packages (ig/init-key :app/packages {:package-names ["core"]})))))))
+    (is (pos? (count (:packages (init-packages {:package-names ["core"]})))))))
 
 
 (deftest missing-addon-fragment-fails-fast
@@ -74,7 +90,7 @@
         configured (:app/packages (config/read-config :dev ["system-structured-lessons.edn"]))
         fixture (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
         minimal (assoc fixture :package-names ["core"])
-        packages (ig/init-key :app/packages minimal)
+        packages (init-packages minimal)
         admitted (primitive/declarations (:base-fn-defs packages))]
     (is (= (:package-names base) (:package-names configured)))
     (is (nil? (:primitive-inputs base)))
@@ -83,4 +99,4 @@
              :lesson-computed-greeting :build-greeting-profile :decorate-greeting-input}
            (set (keys admitted))))
     (is (thrown? clojure.lang.ExceptionInfo
-          (ig/init-key :app/packages (assoc-in minimal [:primitive-inputs 0 :sha256] "changed"))))))
+          (init-packages (assoc-in minimal [:primitive-inputs 0 :sha256] "changed"))))))

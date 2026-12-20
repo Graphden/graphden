@@ -236,10 +236,12 @@
                  (not (:value-present row)) (not-any? some? (map row [:value :resolver-fn-id :list-append :list-closed :terminal])))
         [{:id edge :target-path [(:slot-id row)] :ref-fn-id (:ref-fn-id row)}])
       (when (and (empty? refs) (= 1 (count lists)))
-        (when-let [{:keys [path revision]} (list-uses edge)]
+        (when-let [{:keys [path revision event]} (list-uses edge)]
           (let [[append item] path]
-            (when (and (= 2 (count path)) (= edge item) (= [append] (:list-binding-ids (first lists))) (<= revision birth))
-              (mapv #(select-keys (list-rows %) [:id :target-path :ref-fn-id]) path))))))))
+            (when (and (= 2 (count path)) (= edge item) (= [append] (:list-binding-ids (first lists)))
+                       (if birth (and revision (<= revision birth)) event))
+              (cond-> (mapv #(select-keys (list-rows %) [:id :target-path :ref-fn-id]) path)
+                event (assoc-in [1 :item-event] event)))))))))
 
 
 (defn trail
@@ -307,9 +309,8 @@
   "Compare the live readers of every descendant. These are candidate paths
    only. The caller must prove visibility of each step in the raw history."
   [ctx owner input-alias source field]
-  (let [direct (assoc ctx :list-uses {})]
-    (checked-trails direct owner source nil
-                    #(first (reader-observations direct %1 input-alias source field %2)))))
+  (checked-trails ctx owner source nil
+                  #(first (reader-observations ctx %1 input-alias source field %2))))
 
 
 (defn- visible-pin?

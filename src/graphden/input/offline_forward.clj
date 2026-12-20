@@ -365,14 +365,6 @@
                                  owner input-alias src (keyword (:name field)) birth))))))))
 
 
-(defn- root-event
-  [root [event & more]]
-  (when (and event (empty? more) (uuid? (:id event)) (= root (:branch-id event))
-             (inst? (:created-at event))
-             (not-any? event [:change-id :change-revision :deleted-at]))
-    event))
-
-
 (defn- trail-origin
   "The projection exists only after the alias, every reference and the
    receiver membership exist. Require one root event per step and reject
@@ -380,14 +372,25 @@
   [{:keys [graph root binding-versions member-versions]} birth source {:keys [steps lineages]}]
   (let [target (peek lineages)
         [member & more] (filter #(= source (:slot-id %)) (mapcat (:fn-slots-by-fn graph) target))
-        destination (root-event root (member-versions (:id member)))
-        events (mapv (fn [owners {:keys [id target-path ref-fn-id]}]
+        destination (revisions/historical-event root (member-versions (:id member)))
+        events (mapv (fn [owners {:keys [id target-path ref-fn-id item-event]} following]
                        (let [at (first target-path)
                              rows (mapcat #(binding-versions [% at]) owners)
-                             event (root-event root rows)]
-                         (when (and event (= id (:binding-id event)) (= ref-fn-id (:ref-fn-id event)))
+                             event (revisions/historical-event root rows)]
+                         (cond
+                           item-event
+                           (when (and (empty? rows) (= id (:item-id item-event))
+                                      (= ref-fn-id (:ref-fn-id item-event)))
+                             item-event)
+
+                           (:item-event following)
+                           (when (and event (:list-append event)
+                                      (= id (:binding-id event) (get-in following [:item-event :binding-id])))
+                             event)
+
+                           (and event (= id (:binding-id event)) (= ref-fn-id (:ref-fn-id event)))
                            event)))
-                     lineages steps)
+                     lineages steps (concat (rest steps) [nil]))
         origins (into [birth destination] events)]
     (when (and member (empty? more) (seq steps) (every? some? origins)
                (not-any? #(binding-versions [% source]) target)
@@ -417,10 +420,25 @@
          (:ref-fn-id (first events)))))
 
 
+(defn- list-pin-target
+  "A list becomes a reference to its constructor. Recheck the exact version
+   emitted by the list migration, including the original branch and author."
+  [root raw versions expected {:keys [id fn-id field target owners]}]
+  (let [event (revisions/historical-event root (mapcat #(raw [% field]) owners))
+        [row & more] (expected id)]
+    (when (and event (:list-append event) (= [id fn-id field] (mapv event [:binding-id :fn-id :slot-id]))
+               row (empty? more) (= [row] (versions id))
+               (= [(:id event) id fn-id [] [field] "ref" target]
+                  (mapv row [:id :input-binding-id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+      target)))
+
+
 (defn- original-pins
-  [versions {:keys [pins pin-root pin-events] :as claim}]
+  [versions {:keys [pins pin-root pin-events list-versions] :as claim}]
   (if pin-root
-    (assoc claim :pins (mapv #(assoc % :target (original-pin-target pin-root pin-events versions %)) pins))
+    (assoc claim :pins (mapv #(assoc % :target (if (contains? list-versions (:id %))
+                                                 (list-pin-target pin-root pin-events versions list-versions %)
+                                                 (original-pin-target pin-root pin-events versions %))) pins))
     claim))
 
 
@@ -429,7 +447,7 @@
    {:keys [fn-id slot-id id] :as member}]
   (let [field (get-in graph [:slot-map slot-id])
         {:keys [source] :as receiver} (nested-fields slot-id)
-        birth (root-event root (member-versions id))
+        birth (revisions/historical-event root (member-versions id))
         family (child-ids fn-id)]
     (when (and birth receiver (some #{fn-id} family)
                (= [fn-id slot-id] [(:fn-id birth) (:slot-id birth)])
@@ -444,6 +462,7 @@
           (mapv (fn [{:keys [scope lineages] :as trail} event]
                   (merge (projection member slot-id [scope [source]] scope source [event]) trail
                          {:pin-root root :pin-events binding-versions
+                          :list-versions (select-keys (:list-versions ctx) (map :id (:pins trail)))
                           :receiver (assoc receiver :owners (peek lineages))}))
                 trails stamps))))))
 
@@ -483,11 +502,13 @@
             list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
             ctx {:graph graph :root (:id root) :descendants descendant-ids :list-fields list-fields :list-rows list-rows :scalars scalars
                  :nested-fields nested-fields
+                 :list-versions (when live (group-by :input-binding-id (get-in lists [:additions :input-binding-version])))
                  :reader-history (delay
                                    (let [namespaces (into #{} (map :namespace) (:declarations domains))]
                                      (revisions/reader-history source namespaces)))
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding rows))
-                 :list-uses (if (seq list-rows) (scoped/list-uses source list-rows (:bindings lists) (:id root)) {})
+                 :list-uses (if (seq list-rows) ((if live scoped/historical-list-uses scoped/list-uses)
+                                                 source list-rows (:bindings lists) (:id root)) {})
                  :last-birth (history source (:id root))
                  :fn-birth (update-vals (group-by :fn-id (:fn-version source)) #(when (every? (comp pos-int? :change-revision) %)
                                                                                   (apply min (map :change-revision %))))

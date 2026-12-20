@@ -496,9 +496,8 @@
       (apply min stamps))))
 
 
-(defn list-uses
-  "Map each immutable original list item to its emitted constructor path and birth revision."
-  [source emitted migrated-lists root]
+(defn- list-evidence
+  [source emitted migrated-lists root historical?]
   (let [versions (group-by :item-id (:binding-list-item-version source))
         shape [:binding-id :position :ref-fn-id :value :literal :projection-slot-id]]
     (into {}
@@ -511,10 +510,25 @@
                                (= "ref" (:expression-kind operand)) (empty? (:scope-path operand))
                                (= (:ref-fn-id edge) (:fn-id operand))
                                birth (empty? other) (= root (:branch-id birth)) (nil? (:deleted-at birth))
-                               (pos-int? (:change-revision birth)) (= (mapv item shape) (mapv birth shape)))
-                      [id {:path (conj (:scope-path edge) binding-id id)
-                           :revision (:change-revision birth)}]))))
+                               (= (mapv item shape) (mapv birth shape))
+                               (if historical?
+                                 (revisions/historical-event root [birth])
+                                 (pos-int? (:change-revision birth))))
+                      [id (assoc (if historical? {:event birth} {:revision (:change-revision birth)})
+                                 :path (conj (:scope-path edge) binding-id id))]))))
           (:binding-list-item source))))
+
+
+(defn list-uses
+  "Map each immutable original list item to its emitted constructor path and birth revision."
+  [source emitted migrated-lists root]
+  (list-evidence source emitted migrated-lists root false))
+
+
+(defn historical-list-uses
+  "Keep the original event for proofs by timestamp. Never mix these with revision cutoffs."
+  [source emitted migrated-lists root]
+  (list-evidence source emitted migrated-lists root true))
 
 
 (defn replay-address

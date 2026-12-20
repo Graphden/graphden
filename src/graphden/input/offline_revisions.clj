@@ -47,6 +47,16 @@
   (visible-rows source kind histories #(<= (:change-revision %) revision)))
 
 
+(defn historical-event
+  "Accept a single original, unstamped event on the specified branch."
+  [branch [event & more]]
+  (when (and event (empty? more) (uuid? (:id event)) (= branch (:branch-id event))
+             (inst? (:created-at event))
+             (not-any? event [:change-id :change-revision :deleted-at :merge-edge-id
+                              :merge-source-version-id :merge-selected-version-id]))
+    event))
+
+
 (defn live-root
   "Resolve the current root for reader comparisons on an unmerged graph.
    Keep the raw snapshot for writes. Versions owned only by another branch

@@ -2,7 +2,8 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-forward :as forward]))
+    [graphden.input.offline-forward :as forward]
+    [graphden.input.offline-scoped :as scoped]))
 
 
 (deftest historical-forward-starts-at-the-last-visible-reference
@@ -54,3 +55,33 @@
                      (assoc latest :author-label "other")
                      (assoc latest :binding-id (random-uuid))]]
       (is (not (check [event changed] (mapv #(migration/path-binding {} % true) [event changed])))))))
+
+
+(deftest historical-list-paths-preserve-item-events
+  (let [[root edge builder child item] (repeatedly 5 random-uuid)
+        row {:id item :binding-id edge :position 1 :ref-fn-id child}
+        event (assoc row :id (random-uuid) :branch-id root :item-id item :created-at #inst "2026-01-02")
+        source {:binding-list-item [row] :binding-list-item-version [event]}
+        emitted {edge {:scope-path [] :ref-fn-id builder}
+                 item {:fn-id builder :expression-kind "ref" :scope-path [] :ref-fn-id child}}
+        trace #(scoped/historical-list-uses % emitted #{edge} root)]
+    (is (= {item {:event event :path [edge item]}} (trace source)))
+    (is (empty? (scoped/list-uses source emitted #{edge} root)))
+    (doseq [changed [{:branch-id (random-uuid)} {:change-revision 1} {:change-id (random-uuid)}
+                     {:position 2} {:ref-fn-id (random-uuid)} {:deleted-at #inst "2026-01-03"}]]
+      (is (empty? (trace (update-in source [:binding-list-item-version 0] merge changed)))))
+    (is (empty? (trace (update source :binding-list-item-version conj event))))))
+
+
+(deftest historical-list-pin-keeps-the-verified-constructor
+  (let [[branch owner slot edge target] (repeatedly 5 random-uuid)
+        event {:id (random-uuid) :branch-id branch :fn-id owner :slot-id slot :binding-id edge
+               :created-at #inst "2026-01-01" :list-append true}
+        emitted {:id (:id event) :input-binding-id edge :fn-id owner :scope-path [] :target-path [slot]
+                 :expression-kind "ref" :ref-fn-id target :created-at (:created-at event) :branch-id branch}
+        pin {:id edge :fn-id owner :field slot :target target :owners #{owner}}
+        match #(#'forward/list-pin-target branch {[owner slot] [event]} {edge %} {edge [emitted]} pin)]
+    (is (= target (match [emitted])))
+    (doseq [changed [[] [emitted emitted] [(assoc emitted :ref-fn-id (random-uuid))]
+                     [(assoc emitted :branch-id (random-uuid))] [(assoc emitted :author-label "other")]]]
+      (is (nil? (match changed))))))

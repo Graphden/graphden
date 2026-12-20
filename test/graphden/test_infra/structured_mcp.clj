@@ -2,18 +2,20 @@
   "Exercise named-branch preview and apply through the live MCP router."
   (:require
     [cheshire.core :as json]
+    [clojure.java.io :as io]
     [clojure.test :refer [is]]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.lesson-profile :as lesson]
     [graphden.versioning.storage.core :as vs]))
 
 
-(defn- mcp-input!
-  [request origin token args]
+(defn- mcp-tool!
+  [request origin token tool args]
   (let [response (request origin token :post "/mcp"
                           {:content-type "application/json"
                            :body (json/generate-string {:jsonrpc "2.0" :id 71 :method "tools/call"
-                                                        :params {:name "configure-input" :arguments args}})})]
+                                                        :params {:name tool :arguments args}})})]
     (when (is (= 200 (:status response)) "POST /mcp serves the optional MCP router")
       (let [rpc (json/parse-string (:body response) true)]
         (is (= 71 (:id rpc)))
@@ -33,13 +35,21 @@
         owner (:id (first (sp/query-entities target :fn {:name name})))
         bind-args {:branch branch-name :phase "preview" :action "bind"
                    :fn-id owner :path ["profile" "name"] :value "Ada"}
-        propose #(mcp-input! request origin token %)
+        propose #(mcp-tool! request origin token "configure-input" %)
         apply! (fn [params]
                  (let [receipt (propose params)]
                    (is (true? (:ok receipt)) (pr-str receipt))
                    (when (:ok receipt)
                      (propose (merge (assoc params :phase "apply")
                                      (select-keys receipt [:expected-state :expected-version]))))))]
+    (let [guide (slurp (io/resource "packages/mcp/mcp/ai-context.md"))
+          example (second (re-find #"(?s)```clojure\n(.*?)\n```" guide))
+          id (ids/fn-id "demo.labels" :greeting)
+          result (mcp-tool! request origin token "upsert-fn-defs" {:branch branch-name :fn-defs example})]
+      (is (true? (:ok result)) (pr-str result))
+      (is (some #{(str id)} (:fn-ids result)))
+      (is (nil? (sp/read-entity storage :fn id)))
+      (is (= ["hello"] (mapv :value (sp/query-entities target :input-binding {:fn-id id})))))
     (is (<= 200 (:status created) 299) (pr-str created))
     (is (= -32602 (:code (propose (assoc bind-args :branch "main")))))
     (is (nil? (sp/read-entity storage :fn owner)))

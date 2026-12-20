@@ -57,6 +57,28 @@
     event))
 
 
+(defn sealed-append-birth
+  "An appended operand keeps its reader when a later seal changes only
+   the tail. Require both stored references to the very same constructor."
+  [root rows emitted target item]
+  (when (and (= 2 (count rows) (count emitted)) (uuid? target) item
+             (every? #(historical-event root [%]) (conj (vec rows) item)))
+    (let [[start close] (sort-by :created-at rows)
+          stamp [:id :branch-id :created-at :author-id :author-label :change-id :change-revision]
+          id (:binding-id start)]
+      (when (and (not= (:id start) (:id close))
+                 (true? (:list-append start)) (not (:list-closed start)) (true? (:list-closed close))
+                 (= id (:binding-id item) (:binding-id close))
+                 (= (mapv start [:fn-id :slot-id]) (mapv close [:fn-id :slot-id]))
+                 (not (pos? (compare (:created-at start) (:created-at item))))
+                 (neg? (compare (:created-at item) (:created-at close)))
+                 (= (set (map #(mapv % stamp) rows)) (set (map #(mapv % stamp) emitted)))
+                 (every? #(and (= [id (:fn-id start) [] [(:slot-id start)] "ref" target]
+                                  (mapv % [:input-binding-id :fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                               (nil? (:deleted-at %))) emitted))
+        start))))
+
+
 (defn historical-function
   "Return the original root event when later versions edit only metadata.
    Parent edges are stored on the identity. Compare every versioned payload

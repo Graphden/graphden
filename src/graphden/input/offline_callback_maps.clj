@@ -1709,6 +1709,16 @@
       event)))
 
 
+(defn- historical-append
+  [{:keys [branch versions source-rows rows list-versions] :as context} event]
+  (let [id (:binding-id event)
+        row (source-rows id)]
+    (or (historical-edge context row)
+        (when (and (:list-append row) (nil? (:org-id row)))
+          (revisions/sealed-append-birth branch (versions id) (get list-versions id)
+                                         (get-in rows [id :ref-fn-id]) event)))))
+
+
 (defn- historical-route?
   [{:keys [branch function-versions list-uses source-rows] :as context} stamp target reader origin]
   (let [cut (:created-at stamp)
@@ -1721,7 +1731,8 @@
                  [target (:fn-id reader) (:fn-id origin)])
          (every? (fn [id]
                    (if-let [event (get-in list-uses [id :event])]
-                     (and (visible? event) (fixed? (:binding-id event)))
+                     (and (or (= id (:pending-item reader)) (visible? event))
+                          (visible? (historical-append context event)))
                      (fixed? id)))
                  (concat (:uses reader) (:uses origin))))))
 
@@ -1731,7 +1742,7 @@
    selecting that callable arrived later in the same historical import."
   [{:keys [branch list-uses source-rows versions members stored-fields] :as context}
    stamp target reader origin scope]
-  (let [[item & rest-path] (:uses reader)
+  (let [[item] (:uses reader)
         event (get-in list-uses [item :event])
         writer (source-rows (:binding-id stamp))
         input (:id (migration/input-type-record {:id (:fn-id writer)}))
@@ -1744,7 +1755,7 @@
                (= (class (:created-at stamp)) (class (:created-at event)))
                (pos? (compare (:created-at event) (:created-at stamp)))
                (historical-route? context stamp target
-                                  (assoc reader :uses (cons (:binding-id event) rest-path)) origin))
+                                  (assoc reader :pending-item item) origin))
       (scoped/shared-writer {} (constantly nil) writer
                             {:paths [[scope [handler]]] :projection-births {scope event}}
                             type-id position (versions (:id writer))))))
@@ -1836,6 +1847,7 @@
       (let [base (route-context source plan branch)
             context (if live
                       (assoc base :historical? true
+                             :list-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
                              :graph (with-callable-bodies (:graph base) (get-in plan [:changes :fn]))
                              :current-index (delay (update (source-index (assoc live :ns (:ns source)))
                                                            :graph with-callable-bodies (get-in plan [:changes :fn])))

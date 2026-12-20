@@ -69,6 +69,20 @@
     (is (= [type-id] (mapv :type-fn-id (:slot additions))))
     (is (= [(:created-at stamp)] (mapv :created-at (:fn-slot-version additions))))
     (is (= [(:created-at operand)] (mapv :created-at (:input-binding-version additions))))
+    (let [builder (random-uuid)
+          start (get-in context [:versions edge 0])
+          close (assoc start :id (random-uuid) :list-closed true :created-at #inst "2026-01-04")
+          receipt (fn [version]
+                    (assoc (select-keys version [:id :branch-id :created-at :fn-id])
+                           :input-binding-id edge :scope-path [] :target-path [(:slot-id append)]
+                           :expression-kind "ref" :ref-fn-id builder))
+          sealed (-> context
+                     (assoc-in [:versions edge] [close start])
+                     (assoc-in [:rows edge :ref-fn-id] builder)
+                     (assoc-in [:list-versions edge] (mapv receipt [start close])))]
+      (is (= (delay-read context) (delay-read sealed)))
+      (is (nil? (delay-read (dissoc sealed :list-versions))))
+      (is (nil? (delay-read (assoc-in sealed [:list-versions edge 1 :ref-fn-id] (random-uuid))))))
     (doseq [changed [(assoc-in context [:list-uses item :event :author-id] (random-uuid))
                      (assoc-in context [:list-uses item :event :created-at] (:created-at stamp))
                      (assoc-in context [:list-uses item :event :change-revision] 4)

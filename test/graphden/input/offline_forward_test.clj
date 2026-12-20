@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward :as forward]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]))
 
 
@@ -96,7 +97,7 @@
         rows (mapv #(assoc (select-keys % [:id :branch-id :created-at :fn-id])
                            :input-binding-id edge :scope-path [] :target-path [field]
                            :expression-kind "ref" :ref-fn-id target) [open close])
-        proof #(#'forward/sealed-append-birth root [close open] %1 target %2)]
+        proof #(revisions/sealed-append-birth root [close open] %1 target %2)]
     (is (= open (proof rows item)))
     (is (nil? (proof rows (assoc item :created-at "invalid"))))
     (is (nil? (proof (pop rows) item)))

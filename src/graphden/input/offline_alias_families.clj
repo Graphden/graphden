@@ -7,6 +7,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as trails]
+    [graphden.input.offline-native-links :as native]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -17,26 +18,59 @@
     [graphden.util.ns-path :as ns-path]))
 
 
+(defn- list-batch
+  "An empty constructor has no reader. All operands must arrive together
+   after the append, under the same change and author as the append."
+  [{:keys [root graph item-versions]} rows append]
+  (let [groups (mapv #(get-in graph [:items-by-binding (:id %)]) rows)
+        events (mapv #(revisions/single-root-event root (item-versions (:id %))) (mapcat identity groups))
+        stamp (juxt :change-id :change-revision :author-id :author-label)
+        at (:created-at (first events))]
+    (when (and (every? seq groups) (every? some? events)
+               (= (class at) (class (:created-at append)))
+               (not (neg? (compare at (:created-at append))))
+               (every? #(and (= at (:created-at %)) (= (stamp append) (stamp %))) events))
+      (first (sort-by :id events)))))
+
+
 (defn- installation
-  [{:keys [root versions functions graph]} owner]
+  [{:keys [root versions functions graph] :as ctx} owner]
   (let [birth (revisions/historical-function root (functions owner))
         rows (get-in graph [:bindings-by-fn owner])
         events (mapv #(revisions/single-root-event root (versions (:id %))) rows)
         stamp (first events)]
-    (when (and birth (seq rows) (every? :ref-fn-id rows) (every? some? events)
-               (uuid? (:change-id stamp))
-               (apply = (map #(select-keys % [:change-id :change-revision :created-at :author-id :author-label]) events))
+    (when (and birth (seq rows) (every? some? events)
+               (apply = (map (juxt :change-id :change-revision :created-at :author-id :author-label) events))
                (neg? (compare (:created-at birth) (:created-at stamp))))
-      stamp)))
+      (cond
+        (and (every? :ref-fn-id rows) (uuid? (:change-id stamp))) stamp
+        (every? :list-append rows) (list-batch ctx rows stamp)))))
+
+
+(defn- installed-step
+  "A reference already moved to its native port keeps its binding ID.
+   Recheck that exact port before following the new address."
+  [{:keys [graph bindings-by-id list-rows origins]} {:keys [id target-path ref-fn-id] :as step}]
+  (let [row (list-rows id)
+        path (:target-path row)]
+    (prove! (and ref-fn-id (= ref-fn-id (:ref-fn-id row))))
+    (if (= target-path path)
+      step
+      (let [{:keys [fn-id slot-id] :as source} (bindings-by-id id)]
+        (prove! (and source (= [slot-id] target-path) (= ref-fn-id (:ref-fn-id source))
+                     (= [fn-id [] "ref"] (mapv row [:fn-id :scope-path :expression-kind]))
+                     (= id (get origins [[fn-id []] path]))
+                     (uuid? (first path)) (= path [(native/direct-native-reader graph fn-id source)])))
+        (assoc step :target-path path)))))
 
 
 (defn- reader-path
-  [{:keys [graph list-rows] :as ctx} owner source stamp {:keys [fn-id slot-id callbacks] :as reader}]
-  (let [steps (or (trails/trail ctx owner reader (:change-revision stamp))
-                  (trails/trail ctx owner reader nil))
+  [{:keys [graph] :as ctx} owner source stamp {:keys [fn-id slot-id callbacks] :as reader}]
+  (let [steps (mapv (partial installed-step ctx)
+                    (or (trails/trail ctx owner reader (:change-revision stamp))
+                        (trails/trail ctx owner reader nil)))
         scope (mapv :id steps)]
-    (prove! (and (seq steps) (empty? callbacks)
-                 (every? #(= (:ref-fn-id %) (:ref-fn-id (list-rows (:id %)))) steps)))
+    (prove! (and (seq steps) (empty? callbacks)))
     {:row (paths/project owner source [scope [slot-id]])
      :steps steps
      :lineages (mapv #(set (lookups/inheritance-chain* % graph)) (cons owner (map :ref-fn-id steps)))
@@ -150,11 +184,14 @@
             emitted (:by-id index)
             lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding live))
             ctx {:graph graph :root root :source source :pending pending :index index :trusted trusted
+                 :origins (get-in plan [:mapping :binding-origins])
                  :original-ports (group-by :fn-id (:binding source))
                  :versions (group-by :binding-id (:binding-version source))
                  :functions (group-by :fn-id (:fn-version source))
+                 :item-versions (group-by :item-id (:binding-list-item-version source))
                  :by-path (group-by (juxt :scope-path :target-path) (vals emitted))
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding live))
-                 :list-rows emitted :list-uses (scoped/list-uses source emitted lists root)}]
+                 :list-rows emitted :list-uses (merge (scoped/list-uses source emitted lists root)
+                                                      (scoped/historical-list-uses source emitted lists root))}]
         (reduce (partial install ctx) plan (keep (fn [[owner family]] (family-claim ctx owner family)) families)))
       plan)))

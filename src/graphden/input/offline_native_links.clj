@@ -216,7 +216,8 @@
                    (keys (:fn-map graph)))))))))
 
 
-(defn- direct-native-reader
+(defn direct-native-reader
+  "Identify the sole local native port that read this original reference."
   [graph owner binding]
   (let [trace (routes/reference-reader-index graph owner binding {})
         [reader & others] (filter #(= (:id binding) (get-in % [:origin :binding-id])) (:reads trace))]

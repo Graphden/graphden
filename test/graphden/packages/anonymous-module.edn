@@ -1,0 +1,96 @@
+[{:name :_trim,
+  :parent :core.strings/str-trim,
+  :input
+  {:text {:type :text, :description nil, :required false},
+   :string
+   {:type :text, :description "String to trim.", :required true}},
+  :bind [[:string [:project [:text]]]],
+  :namespace "anondemo",
+  :input-format 2}
+ {:name :_upper,
+  :parent :core.strings/str-upper,
+  :input
+  {:string
+   {:type :text, :description "String to upper-case.", :required true},
+   :text {:type :text, :description nil, :required false}},
+  :bind [[:string [:project [:text]]]],
+  :namespace "anondemo",
+  :input-format 2}
+ {:name :_test,
+  :parent :core.strings/non-blank?,
+  :input
+  {:string {:type :text, :description nil, :required true},
+   :value
+   {:type :any,
+    :description "Any value; truthy → false, falsy → true.",
+    :required true}},
+  :bind [[:string [:ref :anondemo/_trim]]],
+  :namespace "anondemo",
+  :input-format 2}
+ {:name :shout,
+  :parent :core.logic/if,
+  :input
+  {:test
+   {:type :any,
+    :description "Truthy/falsy expression.",
+    :required true},
+   :then
+   {:type :any,
+    :description "Returned when test is truthy.",
+    :required true},
+   :else
+   {:type :any,
+    :description "Returned when test is falsy. Defaults to nil.",
+    :required false},
+   :text {:type :text, :description nil, :required true}},
+  :bind
+  [[:test [:ref :anondemo/_test]]
+   [:then [:ref :anondemo/_upper]]
+   [:else [:value "nothing"]]
+   [[:then :text] [:project [:text]]]
+   [[:test :string :text] [:project [:text]]]],
+  :alias-sources {:text {:path [:then :text], :type :text}},
+  :namespace "anondemo",
+  :input-format 2}
+ {:name :_sum,
+  :parent :core.arithmetic/add,
+  :input
+  {:values {:type :sequence, :description nil, :required false},
+   :nums
+   {:type :sequence,
+    :description "Vector of numbers to add.",
+    :required true}},
+  :bind [[:nums [:project [:values]]]],
+  :namespace "anondemo",
+  :input-format 2}
+ {:name :_amount,
+  :parent :core.collections/count,
+  :input
+  {:values {:type :any, :description nil, :required false},
+   :coll
+   {:type :any,
+    :description
+    "Collection to size — map, list, string, or nil. Strings count by code point.",
+    :required true}},
+  :bind [[:coll [:project [:values]]]],
+  :namespace "anondemo",
+  :input-format 2}
+ {:name :avg,
+  :parent :core.arithmetic/div,
+  :input
+  {:nums
+   {:type :sequence,
+    :description "Vector of numbers; first is the dividend.",
+    :required true},
+   :values {:type :sequence, :description nil, :required false}},
+  :bind
+  [[:nums
+    [:list-builder
+     {:tail :append-only,
+      :items [[:ref :anondemo/_sum] [:ref :anondemo/_amount]]}]]
+   [[:nums :item-0 :values] [:project [:values]]]
+   [[:nums :item-1 :values] [:project [:values]]]],
+  :alias-sources
+  {:values {:path [:nums :item-0 :values], :shared true}},
+  :namespace "anondemo",
+  :input-format 2}]

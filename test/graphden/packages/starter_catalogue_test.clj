@@ -9,12 +9,14 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.registry-fixture :as rf]
     [graphden.packages.starter-catalogue :as starter]
     [graphden.storage.protocol.core :as sp]
-    [graphden.tenancy.context :as tc]))
+    [graphden.tenancy.context :as tc]
+    [graphden.test-infra.graph-harness :as graph]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *bootstrap* nil)
@@ -24,7 +26,10 @@
   (fn [t]
     (binding [*bootstrap* (setup/bootstrap-crud-graph-from-golden!
                             "starter-catalogue-test" ["core" "web" "app" "registry" "mcp"])]
-      (t))))
+      (try
+        (binding [graph/*graph* *bootstrap*]
+          (rf/with-export-access (:ctx *bootstrap*) t))
+        (finally (setup/close-graph! *bootstrap*))))))
 
 
 (defn- storage
@@ -35,7 +40,7 @@
 (defn- run-named
   [fn-name args]
   (let [{:keys [ctx all-name->id]} *bootstrap*]
-    (exec/execute-with-named-args ctx (get all-name->id fn-name) args)))
+    (installed/execute-with-named-args ctx (get all-name->id fn-name) args)))
 
 
 (defn- editor-file
@@ -112,6 +117,7 @@
       (doseq [{:keys [name ns-root fns dependencies]} (filter #(= "fns" (:kind %)) catalogue)]
         (is (= ns-root name) (str name ": the package is rooted at its own name"))
         (is (seq fns) (str name ": has fn-defs"))
+        (is (every? #(and (= 2 (:input-format %)) (map? (:input %)) (vector? (:bind %))) fns))
         (is (every? keyword? dependencies) (str name ": dependencies are fn names"))))))
 
 
@@ -142,8 +148,8 @@
           (is (= 1 (count (sp/query-entities (storage) :package-version {:name name :version version})))))))
     (testing "the marketplace cards list them, per kind"
       (doseq [kind ["theme" "keymap" "fns"]]
-        (let [resp (setup/via-graph *bootstrap* :_mk-index-handler
-                                    {:request-method :get :query-params {"kind" kind} :headers {}})
+        (let [resp (graph/via-route :api-marketplace-index :_mk-index-handler
+                                    {:request-method :get :uri "/marketplace" :query-params {"kind" kind} :headers {}})
               cards (json/parse-string (:body resp) true)
               expected (set (map :name (filter #(= kind (:kind %)) catalogue)))]
           (is (= 200 (:status resp)))
@@ -171,7 +177,12 @@
      :check #(= {"hello" "graphden"} (into {} (map (fn [[k v]] [(name k) v])) %))}
     {:fn :_hello-body :args {:request {:query-params {}}}
      :check #(= {"hello" "world"} (into {} (map (fn [[k v]] [(name k) v])) %))}
-    {:fn :hello-route :args {} :check #(= "/hello" (first %))}]})
+    {:fn :hello-route :args {}
+     :check (fn [[path verbs]]
+              (let [handler (get-in verbs ["get" "handler"])
+                    response (handler (installed/ring-request {:uri path :request-method :get :query-params {"name" "reader"}}))]
+                (and (= "/hello" path) (= 200 (:status response))
+                     (= {:hello "reader"} (json/parse-string (:body response) true)))))}]})
 
 
 (deftest catalogue-fns-packages-install-and-run
@@ -180,14 +191,16 @@
         install-id (get all-name->id :install-package)]
     (doseq [{:keys [name version]} (filter #(= "fns" (:kind %)) (starter/read-catalogue))]
       (testing (str name " installs by reference")
-        (let [r (exec/execute-with-named-args ctx install-id {:pkg-name name :pkg-version version})]
+        (let [r (rf/execute *bootstrap* install-id {:pkg-name name :pkg-version version})]
           (is (true? (:ok r)) (pr-str r))))
       (testing (str name " runs")
         (let [checks (get smoke name)
               vns (str name "@" (str/replace version "." "-"))]
           (is (seq checks) (str "no smoke checks for " name " — add them to `smoke`"))
           (doseq [{fn-name :fn :keys [args check]} checks]
-            (let [result (exec/execute-with-named-args ctx (ids/fn-id vns fn-name) args)]
+            (let [supplied (cond-> args
+                             (:request args) (update :request #(installed/ring-request (merge {:uri "/hello" :request-method :get} %))))
+                  result (installed/execute-branch-local ctx (ids/fn-id vns fn-name) supplied)]
               (is (check result) (str name "/" (clojure.core/name fn-name) " " (pr-str args) " → " (pr-str result))))))))))
 
 

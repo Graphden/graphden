@@ -29,6 +29,7 @@
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.registry-module :as registry-module]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -124,6 +125,7 @@
    (cond
      (some #(and (map? %) (contains? % :installed)) fns) (relocated-namespace fns relocate)
      (some #(and (map? %) (contains? % :installed-parent)) fns) (installed-children fns relocate)
+     (some #(and (map? %) (= 2 (:input-format %)) (contains? % :input)) fns) (registry-module/registry-source fns relocate)
      (some structured-definition? fns)
      (let [path (:namespace (first fns))]
        (when-not (and (vector? fns) (string? path)
@@ -374,12 +376,14 @@
   (browser-source/with-read-snapshot
     (:storage ctx)
     (fn [storage]
-      (let [ctx (assoc ctx :storage storage)
-            definitions (registry-definitions ctx storage source)
-            owners (sp/read-entities storage :fn (mapv :fn-id definitions))
-            all? (= (count definitions) (count owners))]
-        {:expected (count definitions) :present (count owners) :body-required true
-         :body-present (boolean (and all? (complete? ctx storage definitions owners (:namespace source))))}))))
+      (let [ctx (assoc ctx :storage storage)]
+        (if (registry-module/module? source)
+          (registry-module/facts ctx storage source)
+          (let [definitions (registry-definitions ctx storage source)
+                owners (sp/read-entities storage :fn (mapv :fn-id definitions))
+                all? (= (count definitions) (count owners))]
+            {:expected (count definitions) :present (count owners) :body-required true
+             :body-present (boolean (and all? (complete? ctx storage definitions owners (:namespace source))))}))))))
 
 
 (defn- install-definition!
@@ -432,16 +436,17 @@
   (bind/with-input-write storage
                          (fn [snapshot]
                            (let [ctx (assoc ctx :storage snapshot)
-                                 definitions (registry-definitions ctx snapshot source)
-                                 _ (when (legacy-body? snapshot (map :fn-id definitions))
+                                 definitions (when-not (registry-module/module? source) (registry-definitions ctx snapshot source))
+                                 _ (when (and definitions (legacy-body? snapshot (map :fn-id definitions)))
                                      (reject! :legacy-body))
                                  path (:namespace source)
                                  namespaces (loader/sync-namespaces! snapshot #{path})
                                  namespace-id (get namespaces path)]
                              (when-not (uuid? namespace-id) (reject! :namespace-refused))
-                             (with-meta (if (instance? InstalledNamespace source)
-                                          (install-references! ctx snapshot path namespace-id definitions)
-                                          (mapv (partial install-definition! ctx snapshot namespace-id) definitions))
+                             (with-meta (cond
+                                          (registry-module/module? source) (registry-module/install! ctx snapshot source namespace-id)
+                                          (instance? InstalledNamespace source) (install-references! ctx snapshot path namespace-id definitions)
+                                          :else (mapv (partial install-definition! ctx snapshot namespace-id) definitions))
                                (select-keys (meta namespaces) [:created-namespaces]))))))
 
 

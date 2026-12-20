@@ -6,6 +6,8 @@
    fixture in `registry-fixture`."
   (:require
     [cheshire.core :as json]
+    [clojure.edn :as edn]
+    [clojure.java.io :as io]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.owned :as owned]
@@ -561,28 +563,15 @@
 
 
 (deftest install-package-with-inline-anonymous-fns-executes
-  ;; Regression: the sync writes an inline anonymous fn-def (`{:parent …}` bound
-  ;; to a slot or listed in a sequence) as its own synthetic `_anon-*` row, but
-  ;; `sync-bundle!` used to report only the DECLARED defs' ids, so install's
-  ;; delta invalidation never told the registry about the anonymous rows — the
-  ;; parent could not compile (`fn-not-found` on execute) and its free args did
-  ;; not surface until an unrelated full rebuild. Caught by the starter
-  ;; catalogue's `word-count` / `mean` (docs/MARKETPLACE.md § 11).
-  (testing "a bundle whose defs bind inline anon fns installs into a working registry"
+  ;; Anonymous expressions are explicit local helpers in the derived module.
+  ;; The installer must also publish the generated list constructor.
+  (testing "a package with nested helpers runs on the first install"
     (let [{:keys [ctx all-name->id] st :storage} *bootstrap*
           install-id (get all-name->id :install-package)]
       (sp/create-entity st :package-version
                         {:name "anon.demo" :version "1.0.0" :ns-root "anondemo"
-                         :fns [{:name :shout :namespace "anondemo"
-                                :parent :if
-                                :args {:test {:parent :non-blank? :args {:string {:as :text}}}
-                                       :then {:parent :str-upper :args {:string {:as :text}}}
-                                       :else "nothing"}}
-                               {:name :avg :namespace "anondemo"
-                                :parent :div
-                                :args {:nums [{:parent :add :args {:nums {:as :values}}}
-                                              {:parent :count :args {:coll {:as :values}}}]}}]
-                         :dependencies [:if :non-blank? :str-upper :div :add :count]
+                         :fns (edn/read-string (slurp (io/resource "graphden/packages/anonymous-module.edn")))
+                         :dependencies [:if :non-blank? :str-trim :str-upper :div :add :count]
                          :package-dependencies [] :content-hash "anon-h"})
       (is (true? (:ok (rf/execute *bootstrap* install-id {:pkg-name "anon.demo" :pkg-version "1.0.0"}))))
       (testing "the slot-bound anon's free arg surfaces and the fn runs"

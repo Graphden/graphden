@@ -410,7 +410,7 @@ install by reference like any package.
 - **The data** is `resources/packages/registry/marketplace/starter-catalogue.edn`
   — one entry per listing, in the publish route's own fields (`kind`,
   `name`, `version`, `description`, `category`, `tags`, `payload`; a fns
-  entry carries `ns-root`, `fns` in fns.edn syntax and the `dependencies`
+  entry carries `ns-root`, V2 declarations in `fns` and the `dependencies`
   `:export-namespace` would have computed). The file's header spells out
   the three shapes.
 - **The seed** is `graphden.packages.starter-catalogue/seed!`, run by the
@@ -435,16 +435,19 @@ install by reference like any package.
   package the seed is skipped: there is no marketplace to list the rows
   on.
 
-Two things the catalogue's fns entries taught, both now guarded by
-tests: name a package's free args apart from the base-fn slots they feed
-(a free that shares its name with the slot it flows into resolves to the
-ref's slot instead of the parent's — `resolve-slot-owner`'s type pass —
-and is swallowed on the way out, so a chain of `:string` refs surfaces
-nothing; the catalogue uses `:text`, `:values`), and `sync-bundle!` must
-report the synthetic `_anon-*` rows an inline anonymous fn-def becomes,
-or install's delta invalidation leaves the parent uncompilable until an
-unrelated full rebuild (`registry_test`
-`install-package-with-inline-anonymous-fns-executes`).
+Version 2 of the three function packages uses one structured input per
+function. A registry declaration contains `:input-format 2`, a qualified
+parent, an input descriptor and a vector of `[path expression]` pairs in
+`:bind`. The pairs preserve nested paths in JSONB. Duplicate paths are
+rejected before parsing. On install, only local `:ref` expressions follow
+the versioned namespace. Literal data retains its original values.
+
+The standalone installer derives the helper functions, input descriptors
+and list constructors together. It checks every parent against the
+installed source, writes all bindings in one transaction and compiles the
+stored roots before commit. The returned IDs include the generated rows
+so the functions can run immediately. A decorated store needs explicit
+authorization for this batch operation.
 
 ## 12. What is deliberately not here
 

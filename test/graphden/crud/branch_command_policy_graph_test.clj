@@ -3,10 +3,10 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -15,7 +15,9 @@
 
 (defn- call
   [name args]
-  (exec/execute-by-name harness/*context* name args))
+  (if (and (:stock-source harness/*context*) tenancy/*current-principal*)
+    (installed/execute-branch-local harness/*context* (harness/fn-id name) args)
+    (harness/execute-stock name args)))
 
 
 (defn- failure-kind
@@ -68,8 +70,11 @@
     (let [uuid-name (str (random-uuid))
           row (vs/create-branch! storage uuid-name {:base-branch-id base-id})]
       (is (= (:id row) (:id (call "resolve-branch-ref" {:ref uuid-name})))))
-    (doseq [value [nil "" "   " 42]]
-      (is (nil? (call "resolve-branch-ref" {:ref value}))))))
+    (doseq [value [nil "" "   "]]
+      (is (nil? (call "resolve-branch-ref" {:ref value}))))
+    (if (:stock-source harness/*context*)
+      (is (= :execution-error/type-mismatch (failure-kind "resolve-branch-ref" {:ref 42})))
+      (is (nil? (call "resolve-branch-ref" {:ref 42}))))))
 
 
 (deftest public-branch-commands-forward-owned-inputs

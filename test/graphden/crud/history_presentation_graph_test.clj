@@ -5,7 +5,6 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.inheritance :as inheritance]
     [graphden.crud.views :as views]
-    [graphden.executor.interface :as exec]
     [graphden.test-infra.exec-harness :as harness]
     [graphden.versioning.storage.history :as history]
     [graphden.versioning.storage.restore :as restore]))
@@ -16,7 +15,7 @@
 
 (defn- call
   [name args]
-  (exec/execute-by-name harness/*context* name args))
+  (harness/execute-stock name args))
 
 
 (deftest metadata-page-projection-retains-lookahead-and-safe-fields
@@ -60,7 +59,7 @@
       (is (nil? (call "commit-fn-history-restore" (assoc args :expected-current "short"))))
       (is (zero? @calls))
       (is (= {:status :ready} (call "_preview-fn-history-restore" args)) "raw operation")
-      (is (= {:status :ready} (call "_history-restore-preview-try" args)) "exception policy")
+      (is (= {:status :ready} (call "_history-restore-preview-try" (if (:stock-source harness/*context*) {:body args} args))) "exception policy")
       (is (= {:status :ready} (call "preview-fn-history-restore" args)))
       (is (= {:committed true}
              (call "commit-fn-history-restore" (assoc args :expected-current token)))))
@@ -76,14 +75,14 @@
 (deftest save-error-and-preview-only-command-policy-are-graph-visible
   (with-redefs [views/save-operation! (fn [& _]
                                         (throw (ex-info "Invalid view name" {:type :validation-error/name})))]
-    (let [result (call "save-explorer-view" {:command {} :request {}})]
+    (let [result (call "save-explorer-view" {:command {} :request {:request-method :post :uri "/api/test"}})]
       (is (false? (:committed result)))
       (is (= 400 (:http-status result)))
       (is (= "Invalid view name" (:message result)))))
   (with-redefs [views/save-operation! (fn [& _] (throw (RuntimeException. "unexpected")))]
     (is (thrown-with-msg? RuntimeException #"unexpected"
-          (call "save-explorer-view" {:command {} :request {}}))))
+          (call "save-explorer-view" {:command {} :request {:request-method :post :uri "/api/test"}}))))
   (with-redefs [inheritance/apply-operation! (fn [& _] (throw (AssertionError. "must not mutate")))]
     (is (= {:ok false :committed false :type :validation-error/inheritance-command
             :error "Candidates is a preview-only action" :http-status 400}
-           (call "apply-inheritance" {:command {:action "candidates"} :request {}})))))
+           (call "apply-inheritance" {:command {:action "candidates"} :request {:request-method :post :uri "/api/test"}})))))

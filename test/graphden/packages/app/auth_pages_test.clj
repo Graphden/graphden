@@ -22,8 +22,8 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.accounts.email :as email]
     [graphden.accounts.pages :as pages]
-    [graphden.executor.interface :as exec]
-    [graphden.test-infra.exec-harness :as harness]))
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
@@ -31,7 +31,7 @@
 
 (defn- render
   [fn-name args]
-  (exec/execute-with-named-args
+  (installed/execute-with-named-args
     harness/*context* (harness/fn-id fn-name) args))
 
 

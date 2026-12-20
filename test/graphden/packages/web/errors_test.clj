@@ -6,8 +6,8 @@
    stripped from) the response, 429 carries Retry-After: 1."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
-    [graphden.test-infra.exec-harness :as harness]))
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 ;; The DEFAULT golden set — web/errors ships in `web`, and the budget
@@ -18,7 +18,7 @@
 
 (defn- respond
   [envelope]
-  (exec/execute-with-named-args
+  (installed/execute-with-named-args
     harness/*context* (harness/fn-id "json-envelope-response")
     {:envelope envelope}))
 

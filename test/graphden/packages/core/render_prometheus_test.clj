@@ -6,7 +6,6 @@
    over verbatim from the pre-decomposition impl unit test."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.test-infra.exec-harness :as harness]))
 
 
@@ -15,8 +14,12 @@
 
 (defn- render
   [m]
-  (exec/execute-with-named-args
-    harness/*context* (harness/fn-id "render-prometheus") {:m m}))
+  (let [source {:m m}
+        item {:vals {:item-1 {:map source} :item-2 source}}]
+    (harness/execute-stock "render-prometheus"
+                           (if (:stock-source harness/*context*)
+                             {:coll {:input {:vals {:item-0 {:items {:item-0 item}}}}}}
+                             source))))
 
 
 (deftest render-prometheus-formats-numeric-leaves
@@ -35,4 +38,5 @@
            (render {:registry_rebuild 3}))))
   (testing "empty / nil map → empty exposition"
     (is (= "" (render {})))
+    (is (= "" (render {"nested" {}})))
     (is (= "" (render nil)))))

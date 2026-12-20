@@ -1595,7 +1595,8 @@
                       (when (empty? additional-types)
                         (native-prepend-tail-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (when-let [domain (stack-frames/read-type analysis expressions scopes closures address expected-type)]
+                        (when-let [domain (or (get (::stack-frames/seed-reads analysis) [address expected-type])
+                                              (stack-frames/read-type analysis expressions scopes closures address expected-type))]
                           (when (validatable-type? domain) domain)))
                       (when (empty? additional-types)
                         (when-let [type (materialized-choice/fold-seed-type analysis expressions scopes address expected-type)]
@@ -2380,7 +2381,11 @@
                               (::prepared-request-carrier analysis) (conj (::prepared-request-carrier analysis)))
         dictionary-selections (into #{} (filter #(raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers %))
                                     (keys expressions))
-        analysis (assoc analysis ::raw-ring/dictionary-selections dictionary-selections)
+        seeds (into {} (mapcat (fn [{:keys [address expected-type additional-types kind trigger]}]
+                                 (when (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types))
+                                   (stack-frames/seed-reads analysis expressions scopes address expected-type))))
+                    obligations)
+        analysis (assoc analysis ::raw-ring/dictionary-selections dictionary-selections ::stack-frames/seed-reads seeds)
         raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes dictionary-carriers)
         callback-records (into #{} (mapcat :record-addresses) (vals closures))
         native-records (into {} (keep (fn [{:keys [kind address] :as obligation}]

@@ -2,11 +2,10 @@
   "The execute-popover result body's HTML-response branch — a
    Ring-shaped `{:status <int> :body \"<html…\"}` result renders as a
    sandboxed iframe preview instead of a JSON record dump; near-miss
-   shapes keep their old panes. Runs `:_er-succeeded-body` over the
+   shapes keep their old panes. Runs `:_er-body` over the
    real synced app.execution graph (golden clone)."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.test-infra.exec-harness :as harness]))
 
 
@@ -20,8 +19,8 @@
 
 (defn- succeeded-body
   [result]
-  (exec/execute-by-name harness/*context* "_er-succeeded-body"
-                        {:exec {:status "succeeded" :result result}}))
+  (harness/execute-stock "_er-body"
+                         {:exec {:status "succeeded" :result result}}))
 
 
 (deftest html-response-preview-test

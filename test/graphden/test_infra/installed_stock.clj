@@ -102,8 +102,8 @@
 (defn- prepare-root
   [ctx root storage authorize!]
   (let [frozen (view/collect storage root authorize!)
-        {:keys [invoke]} (compiled/compile-boot-stored (:base-fns ctx) frozen root)]
-    (assoc ctx ::runtime/named-root [root invoke])))
+        {:keys [invoke analysis]} (compiled/compile-boot-stored (:base-fns ctx) frozen root)]
+    (assoc ctx ::runtime/named-root [root invoke] ::routes (get-in analysis [:public-input :routes]))))
 
 
 (defn prepare
@@ -112,6 +112,30 @@
   (if (:stock-source ctx)
     (stock/with-snapshot ctx (partial prepare-root ctx root))
     ctx))
+
+
+(defn- repeated-input
+  "Supply the same test value at each explicitly counted occurrence of
+   a field. Reject a changed interface or partially bound destination."
+  [prepared counts args]
+  (let [paths (for [[path route] (::routes prepared)
+                    :when (and (= :input-field (:kind route)) (:whole-bindable? route)
+                               (contains? counts (peek path)))]
+                path)]
+    (when-not (and (= counts (frequencies (map peek paths)))
+                   (every? #(contains? args %) (keys counts)))
+      (throw (ex-info "Unexpected repeated fixture inputs" {:expected counts :paths paths})))
+    (reduce #(assoc-in %1 %2 (get args (peek %2))) (apply dissoc args (keys counts)) paths)))
+
+
+(defn execute-repeated
+  "Run an isolated composition under the caller's policy with a fixed set
+   of repeated test inputs. Each distinct route is still checked at runtime."
+  [ctx root counts args]
+  (let [prepared (if (:stock-source ctx)
+                   (source/with-context-snapshot ctx (:storage ctx) (partial prepare-root ctx root))
+                   ctx)]
+    (exec/execute prepared root (if (:stock-source ctx) (repeated-input prepared counts args) args))))
 
 
 (defn execute-branch-local

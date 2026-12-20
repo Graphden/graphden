@@ -2,11 +2,11 @@
   "Registry selection policy executes as graph composition over canonical boundaries."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.packages.semver :as semver]
     [graphden.storage.postgres.util :as pg-util]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]
     [next.jdbc :as jdbc]))
 
 
@@ -16,7 +16,7 @@
 
 (defn- run-graph
   [name args]
-  (exec/execute-with-named-args harness/*context* (harness/fn-id name) args))
+  (installed/execute-with-named-args harness/*context* (harness/fn-id name) args))
 
 
 (deftest version-selection-preserves-canonical-order-and-constraints
@@ -64,18 +64,18 @@
       (is (= 1 (count (filter #{missing-a} (rest (first @calls)))))
           "duplicate and qualified spellings normalize before the read"))
     (testing "the graph skips acquisition entirely for empty input"
-      (let [reads (atom 0)]
+      (let [reads (atom 0)
+            run (harness/prepare-stock "missing-package-dependencies")]
         ;; Compilation and identity lookups are warm; count every SQL read.
-        (run-graph "missing-package-dependencies" {:dependencies []})
-        (let [id (harness/fn-id "missing-package-dependencies")]
-          (binding [pg-util/*jdbc-override*
-                    {:execute! (fn [conn sql opts]
-                                 (swap! reads inc)
-                                 (jdbc/execute! conn sql opts))}]
-            (let [result (exec/execute-with-named-args harness/*context* id {:dependencies []})]
-              (is (= [] result))
-              (is (vector? result))))
-          (is (zero? @reads)))))))
+        (run {:dependencies []})
+        (binding [pg-util/*jdbc-override*
+                  {:execute! (fn [conn sql opts]
+                               (swap! reads inc)
+                               (jdbc/execute! conn sql opts))}]
+          (let [result (run {:dependencies []})]
+            (is (= [] result))
+            (is (vector? result))))
+        (is (zero? @reads))))))
 
 
 (deftest selection-entry-points-are-composed

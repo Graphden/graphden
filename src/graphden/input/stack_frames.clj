@@ -69,6 +69,57 @@
                scopes))))
 
 
+(defn- empty-literal?
+  [expressions address]
+  (= [:literal []] ((juxt :op :value) (get expressions address))))
+
+
+(defn- seed-fields
+  [analysis expressions scopes address expected]
+  (when-let [stack (domain/value-scope analysis expressions address)]
+    (let [id (collection :list)
+          items [stack [(ids/slot-id id :items)]]
+          builder (domain/value-scope analysis expressions items)
+          {:keys [argument-paths generated-list base-fn-id root-entry]} (get scopes builder)
+          frame (domain/value-scope analysis expressions [builder (:item-0 argument-paths)])]
+      (when (and frame generated-list (domain/native? analysis scopes stack id {:items [:list :any]} [:list :any] #{})
+                 (= [[:item-0] true true] (mapv generated-list [:operands :append-only? :infer-return?]))
+                 (= base-fn-id (:fn-id root-entry))
+                 (= {:item-0 :any :tail [:list :any]} (:args root-entry))
+                 (= #{} (:effects root-entry)) (= [:list :any] (:return root-entry))
+                 (= (select-keys (get scopes builder) [:base-fn-id :argument-paths :generated-list :root-entry])
+                    (select-keys (get-in analysis [:scopes (second builder) :signature-source])
+                                 [:base-fn-id :argument-paths :generated-list :root-entry]))
+                 (empty-literal? expressions [builder (:tail argument-paths)]))
+        (zipmap/closed-record-operands analysis expressions scopes frame expected)))))
+
+
+(defn seed-reads
+  "A fix seed can construct its first stack frame before the recursive
+   callback starts. Only the closed singleton stack and its native keys
+   operand can contain nil. Preserve the checks for all other fields."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (types/list-type? expected) (types/list-type? (second expected))
+             (types/record-type? (second (second expected)))
+             (= path [(ids/slot-id (collection :zipmap) :vals)]))
+    (let [record (second (second expected))
+          {:keys [child item-paths operands tail-address]}
+          (domain/generated-argument-list analysis expressions scopes address 'v expected)
+          stack [child (:item-0 item-paths)]
+          result (get-in analysis [:scopes (second scope) :signature :return])]
+      (when (and (= [:item-0 :item-1] operands)
+                 (empty-literal? expressions tail-address)
+                 (empty-literal? expressions [child (:item-1 item-paths)])
+                 (= stack (:stack (zipmap/closed-record-operands analysis expressions scopes scope result))))
+        (when-let [fields (seed-fields analysis expressions scopes stack record)]
+          (when-let [operand (:ks fields)]
+            (when (and (= [:list :any] (:ks record)) (keys-call? analysis expressions scopes operand))
+              (let [domain [:list (assoc record :ks optional-keys)]]
+                {[operand [:list :any]] optional-keys
+                 [stack [:list record]] domain
+                 [address expected] [:list domain]}))))))))
+
+
 (defn read-type
   "Native keys can return nil for an empty map. Retain the optional list
    at its generated operand, its stack entry and the matching emptiness test."

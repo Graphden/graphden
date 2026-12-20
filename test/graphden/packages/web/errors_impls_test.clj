@@ -4,8 +4,8 @@
   (:require
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
-    [graphden.test-infra.exec-harness :as harness]))
+    [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (use-fixtures :once (harness/exec-fixture (str (ns-name *ns*))))
@@ -13,17 +13,20 @@
 
 (defn- call
   [kw args]
-  (exec/execute-by-name harness/*context* (name kw) args))
+  (harness/execute-stock (name kw) args))
 
 
 (deftest error-boundary-turns-a-throw-into-its-mapped-status
-  (let [wrap (fn [handler] (call :error-boundary-wrap {:handler handler}))
+  (let [wrap (fn [handler]
+               (let [wrapped (call :error-boundary-wrap {:handler handler})]
+                 (fn [request]
+                   (wrapped (installed/ring-request (merge {:request-method :get :uri "/"} request))))))
         throwing (fn [t] (wrap (fn [_req] (throw t))))
         body-of (fn [resp] (json/parse-string (:body resp) true))]
 
     (testing "a handler that returns normally is untouched"
-      (is (= {:status 200 :body "ok"}
-             ((wrap (fn [_req] {:status 200 :body "ok"})) {:uri "/x"}))))
+      (is (= {:status 200 :headers {} :body "ok"}
+             ((wrap (fn [_req] {:status 200 :headers {} :body "ok"})) {:uri "/x"}))))
 
     (testing "a typed, author-facing throw keeps its status AND its message"
       ;; Losing the message here is what made sync errors unactionable.

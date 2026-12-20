@@ -8,9 +8,9 @@
    (`editor-panels-test`)."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.types.diagnostics :as diag]
     [graphden.versioning.storage.core :as vs]))
 
@@ -26,7 +26,7 @@
       (diag/record! branch zip-id [{:message "ref mismatch" :binding :keys}])
       (diag/record! branch add-id [{:message "Type mismatch on arg :nums" :arg-name :nums}
                                    {:message "no arg info"}])
-      (let [rows (exec/execute-with-named-args
+      (let [rows (installed/execute-with-named-args
                    harness/*context*
                    (harness/fn-id "type-diagnostics-list") {})]
         (testing "one display row per diagnostic, sorted by fn name"
@@ -47,7 +47,7 @@
                                     (sp/query-entities harness/*storage* :fn {}))))]
     (binding [diag/*diagnostics-override* (atom {})]
       (diag/record! branch anon-id [{:message "broken anonymous"}])
-      (let [rows (exec/execute-with-named-args
+      (let [rows (installed/execute-with-named-args
                    harness/*context*
                    (harness/fn-id "type-diagnostics-list") {})]
         (is (= [(str anon-id)] (mapv :fn-name rows))

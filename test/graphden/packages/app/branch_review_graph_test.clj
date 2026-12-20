@@ -2,10 +2,10 @@
   "Approval button state comes from the merge gate's actual stamp verdict."
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tc]
     [graphden.test-infra.exec-harness :as harness]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -14,7 +14,9 @@
 
 (defn- run-graph
   [name args]
-  (exec/execute-with-named-args harness/*context* (harness/fn-id name) args))
+  (if (= "proposal-approval-status" name)
+    (installed/execute-repeated harness/*context* (harness/fn-id name) {:source-branch-id 27} args)
+    (installed/execute-branch-local harness/*context* (harness/fn-id name) args)))
 
 
 (deftest stale-approval-remains-recorded-but-current-approval-can-be-renewed

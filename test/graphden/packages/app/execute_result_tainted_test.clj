@@ -8,7 +8,6 @@
    Runs `:_er-body` over the real synced app.execution graph."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.test-infra.exec-harness :as harness]))
 
 
@@ -22,7 +21,7 @@
 
 (defn- body
   [exec-row]
-  (exec/execute-by-name harness/*context* "_er-body" {:exec exec-row}))
+  (harness/execute-stock "_er-body" {:exec exec-row}))
 
 
 (deftest tainted-pane-keys-on-redaction-not-audit-flag-test

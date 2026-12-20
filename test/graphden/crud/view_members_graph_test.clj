@@ -6,7 +6,6 @@
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.entities.views :as views]
     [graphden.executor.context :as context]
-    [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records.ids :as ids]
@@ -20,7 +19,7 @@
 
 (defn- call
   [name args]
-  (exec/execute-by-name harness/*context* name args))
+  (harness/execute-stock name args))
 
 
 (defn- cohort
@@ -71,6 +70,7 @@
                      {:id v-unnamed :name nil :filters {:effects ["db"]}}]
         effects {a #{:db :app/db} b #{:db :io} c #{:db} e #{:io} anon #{:db} unnamed #{:db}}
         problems {:failed [c] :lint [b] :services [b] :apps [c]}
+        select-members (harness/prepare-stock "view-members")
         cases [{} {:name "  "} {:name "TOOLS.BE"} {:name "alpha"}
                {:effects ["db"]} {:effects ["app/db"]} {:effects [:app/db]}
                {:effects ["app/db" "db"]} {:effects [:db :io]} {:effects "db"}
@@ -89,12 +89,24 @@
     (cohort rows namespaces definitions effects problems
             (fn [_]
               (doseq [filters cases]
-                (is (= (views/view-members harness/*context* filters)
-                       (call "view-members" filters))
-                    (pr-str filters)))
-              (is (= [b c] (mapv :id (:fns (call "view-members" {:uses [a]})))))
-              (is (= [b] (mapv :id (:fns (call "view-members" {:views [v-tools]})))))
-              (is (= [c d e] (mapv :id (:fns (call "view-members" {:unused true})))))))))
+                (let [typed? (:stock-source harness/*context*)
+                      normalized (cond-> filters
+                                   (and typed? (string? (:effects filters))) (update :effects vector)
+                                   (and typed? (string? (:namespaces filters))) (update :namespaces vector)
+                                   (and typed? (string? (:uses filters))) (update :uses #(vector (parse-uuid %)))
+                                   (and typed? (string? (:views filters))) (update :views #(vector (parse-uuid %)))
+                                   (and typed? (contains? filters :unused)) (update :unused boolean))]
+                  (when (not= filters normalized)
+                    (is (= :execution-error/type-mismatch
+                           (try (select-members filters) nil
+                                (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+                        (pr-str filters)))
+                  (is (= (views/view-members harness/*context* filters)
+                         (select-members normalized))
+                      (pr-str filters))))
+              (is (= [b c] (mapv :id (:fns (select-members {:uses [a]})))))
+              (is (= [b] (mapv :id (:fns (select-members {:views [v-tools]})))))
+              (is (= [c d e] (mapv :id (:fns (select-members {:unused true})))))))))
 
 
 (deftest graph-selector-intersects-before-the-final-cap
@@ -139,9 +151,13 @@
                 (is (every? #(or (nil? %) (string? %) (keyword? %) (number? %) (boolean? %)
                                  (uuid? %) (coll? %))
                             (tree-seq coll? seq @snapshot)))
-                (is (= [id] (mapv :id (:fns (call "view-members"
-                                                  {:name "visible" :facts {:rows [{:id hidden :name "forged"}]}
-                                                   :candidate {:id hidden :name "forged"}}))))))))))
+                (let [forged {:name "visible" :facts {:rows [{:id hidden :name "forged"}]}
+                              :candidate {:id hidden :name "forged"}}]
+                  (if (:stock-source harness/*context*)
+                    (is (= :unknown-input-field
+                           (try (call "view-members" forged) nil
+                                (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
+                    (is (= [id] (mapv :id (:fns (call "view-members" forged))))))))))))
 
 
 (deftest public-view-inputs-retain-their-owned-slot-identities

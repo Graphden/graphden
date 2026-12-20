@@ -138,3 +138,22 @@
                    {:deleted-at (:created-at event)} {:merge-edge-id (random-uuid)}]]
       (is (not (check [(merge birth delta)] [event] true)))
       (is (not (check [birth] [(merge event delta)] true))))))
+
+
+(deftest focused-literal-trace-carries-its-own-failure
+  (let [owner (random-uuid)
+        row {:id (random-uuid) :value-present true :value nil}
+        initial {:owner owner :retry-literal-trace? :sparse-callback-presence :complete? false}
+        check (fn [reason]
+                (let [error (ex-info "trace" {:reason reason})
+                      trace {:answers {:graphden.input.source-env-routes/origins {:error error}}}
+                      layout {:literal-index (fn [id b] (when (= [owner row] [id b]) trace))}]
+                  (#'scoped/reader-index layout initial row)))
+        missing (check :owner)]
+    (is (:missing-owner? missing))
+    (is (false? (:retry-literal-trace? missing)))
+    (is (false? (:complete? missing)))
+    (is (= missing (#'scoped/reader-index {} missing row)))
+    (is (false? (:missing-owner? (check :budget))))
+    (is (false? (:missing-owner? (check :reader-id))))
+    (is (= initial (#'scoped/reader-index {} initial {:ref-fn-id (random-uuid)})))))

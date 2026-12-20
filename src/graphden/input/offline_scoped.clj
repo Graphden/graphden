@@ -198,11 +198,22 @@
          frame-history birth (every? #(<= (get @frame-history % Long/MAX_VALUE) birth) lineage))))
 
 
+(defn- reader-index
+  "A focused trace can reach a missing owner that the full callback walk
+   never visited. Use its actual failure when deciding whether to consult
+   historical definitions."
+  [{:keys [literal-index]} index binding]
+  (if (and (:retry-literal-trace? index) (bindings/value-binding? binding))
+    (let [trace (literal-index (:owner index) binding)]
+      (assoc (merge index trace)
+             :retry-literal-trace? false
+             :missing-owner? (= :owner (some-> trace :answers ::routes/origins :error ex-data :reason))))
+    index))
+
+
 (defn- reader-addresses
-  [{:keys [literal-index forwarded-writers] :as layout} index binding]
-  (let [index (if (and (:retry-literal-trace? index) (bindings/value-binding? binding))
-                (merge index (literal-index (:owner index) binding))
-                index)]
+  [{:keys [forwarded-writers] :as layout} index binding]
+  (let [index (reader-index layout index binding)]
     (when (:complete? index)
       (let [index (assoc index :historical-writer? (when-let [historical? (:historical-writer? layout)] (historical? (:id binding))))
             readers (into #{}
@@ -910,7 +921,7 @@
                                 (let [later (later-operands context binding addresses)
                                       checked (cond-> context later (assoc :projection-births later))
                                       inheritors (for [child (remove #{fn-id} (descendant-ids fn-id))
-                                                       :let [child-index (descendant-index child binding)
+                                                       :let [child-index (reader-index layout (descendant-index child binding) binding)
                                                              needed (bindings-needed layout producer child-index supplied-index child binding)]]
                                                    (when (descendant-readers-match? layout child-index binding addresses)
                                                      (if (and (= captures (:captures needed))

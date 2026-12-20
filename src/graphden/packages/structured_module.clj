@@ -395,25 +395,30 @@
           members)))
 
 
+(defn- validate-derived!
+  [dependencies id parent-ids base-input {:keys [name input return-type expects-effects lambda-params description] :as source}]
+  (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :return-type-wide? :configure :input :bind :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
+                 (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
+                 (or (not (contains? source :return-type)) (keyword? return-type)
+                     (map? return-type) (vector? return-type))
+                 (or (not (contains? source :return-type-wide?))
+                     (and (some? return-type) (boolean? (:return-type-wide? source))))
+                 (map? input) (every? simple-keyword? (keys input))
+                 (or (not (contains? source :expects-effects)) (and (set? expects-effects) (every? simple-keyword? expects-effects)))
+                 (or (not (contains? source :lambda-params)) (and (vector? lambda-params) (every? simple-keyword? lambda-params)))
+                 (or (not (contains? source :branch-local?)) (boolean? (:branch-local? source)))
+                 (or (nil? description) (string? description))
+                 (not (get-in dependencies [:fns id])))
+    (reject! :unsupported-derived-declaration)))
+
+
 (defn- derived-context
-  [dependencies namespace-id names {module-ns :namespace :keys [name input description expects-effects lambda-params return-type] :as source}]
+  [dependencies namespace-id names {module-ns :namespace :keys [name input return-type] :as source}]
   (let [id (ids/fn-id module-ns name)
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :return-type-wide? :configure :input :bind :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
-                   (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
-                   (or (not (contains? source :return-type)) (keyword? return-type)
-                       (map? return-type) (vector? return-type))
-                   (or (not (contains? source :return-type-wide?))
-                       (and (some? return-type) (boolean? (:return-type-wide? source))))
-                   (map? input) (every? simple-keyword? (keys input))
-                   (or (not (contains? source :expects-effects)) (and (set? expects-effects) (every? simple-keyword? expects-effects)))
-                   (or (not (contains? source :lambda-params)) (and (vector? lambda-params) (every? simple-keyword? lambda-params)))
-                   (or (not (contains? source :branch-local?)) (boolean? (:branch-local? source)))
-                   (or (nil? description) (string? description))
-                   (not (get-in dependencies [:fns id])))
-      (reject! :unsupported-derived-declaration))
+    (validate-derived! dependencies id parent-ids base-input source)
     (let [inherited (descriptor/resolve-contract dependencies base)
           capture (capture/prepare dependencies names id base source inherited)
           implicit (when capture (into [(:private capture)] (map #(keyword (get-in dependencies [:fields % :name]))) (:arguments capture)))

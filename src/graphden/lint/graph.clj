@@ -26,6 +26,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as input-view]
     [graphden.input.rows :as rows]
+    [graphden.input.type-values :as type-values]
     [graphden.lint.core :as lint]
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
@@ -117,38 +118,39 @@
     :else v))
 
 
-(defn- read-input-targets
-  "Read links only for visible composed owners, after the implementation
-   filter removed concealed parent edges. Keep UUIDs, never literal payloads."
-  [storage graph]
-  (let [owners (into #{} (comp (filter composed-row?) (filter :input-type-fn-id) (map :id)) (:fns graph))]
-    (when (seq owners)
-      (reduce (fn [targets {:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
-                (update targets fn-id (fnil into #{}) (remove nil? [ref-fn-id resolver-fn-id type-override-fn-id])))
-              {} (input-view/reference-bindings storage owners)))))
+(defn- index-targets
+  [graph {:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id] :as row}]
+  (let [type-id (or type-override-fn-id (type-values/reference-id row))
+        targets (remove nil? [ref-fn-id resolver-fn-id type-id])]
+    (if (seq targets)
+      (update-in graph [::input-targets fn-id] (fnil into #{}) targets)
+      graph)))
 
 
-(defn- read-input-shapes
-  "Keep semantic input differences in the branch memo without retaining
-   literals, version stamps or the identity of the writer row. Installed
-   definitions are linted from their package declarations."
+(defn- index-local-input
+  [owners graph raw]
+  (let [{:keys [fn-id scope-path target-path] :as row} (rows/normalize raw)
+        payload (select-keys row [:expression-kind :value :value-present :ref-fn-id :resolver-fn-id
+                                  :projection-scope-path :projection-path :public-name :public-root
+                                  :type-override-fn-id :required :terminal])]
+    (when-not (contains? owners fn-id)
+      (throw (ex-info "Unexpected input owner" {:type :input/invalid-owner})))
+    (assoc-in (index-targets graph row) [::input-shapes fn-id [scope-path target-path]]
+              [(if (rows/occupied? row) :value :metadata) (migration/canonical-sha256 payload)])))
+
+
+(defn- index-visible-inputs
+  "Derive local references and shape digests from the same authorized batch.
+   For installed definitions only links are needed. Never memoize payloads."
   [storage graph]
-  (let [owners (into #{} (comp (filter composed-row?) (filter :input-type-fn-id)
-                               (map :id) (remove owned/owned-fn-id?)) (:fns graph))]
-    (reduce
-      (fn [shapes batch]
-        (reduce
-          (fn [result raw]
-            (let [{:keys [fn-id scope-path target-path] :as row} (rows/normalize raw)
-                  payload (select-keys row [:expression-kind :value :value-present :ref-fn-id :resolver-fn-id
-                                            :projection-scope-path :projection-path :public-name :public-root
-                                            :type-override-fn-id :required :terminal])]
-              (when-not (contains? owners fn-id)
-                (throw (ex-info "Unexpected input owner" {:type :input/invalid-owner})))
-              (assoc-in result [fn-id [scope-path target-path]]
-                        [(if (rows/occupied? row) :value :metadata) (migration/canonical-sha256 payload)])))
-          shapes (input-view/authorized-bindings storage batch (* 8192 (count batch)))))
-      {} (partition-all 128 owners))))
+  (let [owners (into #{} (comp (filter composed-row?) (filter :input-type-fn-id) (map :id)) (:fns graph))
+        installed (into #{} (filter owned/owned-fn-id?) owners)
+        linked (reduce index-targets (assoc graph ::input-targets {} ::input-shapes {})
+                       (input-view/reference-bindings storage installed))]
+    (reduce (fn [result batch]
+              (reduce (partial index-local-input (set batch)) result
+                      (input-view/authorized-bindings storage batch (* 8192 (count batch)))))
+            linked (partition-all 128 (remove installed owners)))))
 
 
 (defn- graph-indexes
@@ -451,8 +453,7 @@
         same-ns? (and prev (= (:ns-rows prev) nss))]
     (if (and same-ns? (identical? (:snapshot prev) graph) (= (:epoch prev) epoch) (= (:suppress prev) suppress))
       (lint/warnings (:findings prev))
-      (let [linked (assoc graph ::input-targets (read-input-targets storage graph)
-                          ::input-shapes (read-input-shapes storage graph))
+      (let [linked (index-visible-inputs storage graph)
             entry (or (when same-ns? (delta-state prev linked suppress))
                       (full-state linked nss suppress))]
         (when (= epoch (context/invalidation-epoch ctx))

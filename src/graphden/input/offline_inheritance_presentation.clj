@@ -41,9 +41,11 @@
 (defn- member
   [index owner field]
   (let [input (get-in index [:fns owner :input-type-fn-id])
-        local (get-in index [:members input])]
+        local (get-in index [:members input])
+        occupied-names (into #{} (map #(get-in index [:fields (:slot-id %) :name])) local)]
+    ;; Never add a second label to the same input, even for a distinct field UUID.
     (when (and (uuid? input) (contains? (:fields index) field)
-               (not-any? #(= (:name (get-in index [:fields field])) (:name (get-in index [:fields (:slot-id %)]))) local))
+               (not (contains? occupied-names (get-in index [:fields field :name]))))
       {:id (ids/fn-slot-id input field) :fn-id input :slot-id field
        :position (inc (reduce max -1 (map :position local)))})))
 

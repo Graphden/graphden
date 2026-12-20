@@ -10,6 +10,7 @@
     [graphden.executor.context :as context]
     [graphden.executor.source-contract :as contract]
     [graphden.input.access :as access]
+    [graphden.input.authority :as authority]
     [graphden.input.storage :as inputs]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.epoch :as epoch]))
@@ -77,7 +78,13 @@
       (is (= [child] (cohort/inherit-input [row] external)))
       (is (thrown? clojure.lang.ExceptionInfo (cohort/inherit-input [child] external)))
       (is (thrown? clojure.lang.ExceptionInfo (cohort/inherit-input [row] {:fns []})))
-      (with-redefs [inputs/authorized-call (fn [_ facts f]
+      (with-redefs [sp/create-entities (fn [_ entity data]
+                                         (is (= [:fn [stored]] [entity data]))
+                                         (is (= {(:id row) input} access/*package-input-types*))
+                                         data)]
+        (is (= [(:id row)] (preparation/create-records! {} [child]))))
+      (with-redefs [authority/operations (constantly {})
+                    inputs/authorized-call (fn [_ facts f]
                                              (is (= {:operation :extend :phase :write :child stored} facts))
                                              (f))
                     sp/create-entity (fn [_ entity data]

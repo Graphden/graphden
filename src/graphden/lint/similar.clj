@@ -52,6 +52,56 @@
       :else [:literal-exact value])))
 
 
+(defn- argument
+  [visit! definition reference literal value seen depth path mask?]
+  (visit! path)
+  (cond
+    (keyword? value) (reference value seen depth path mask?)
+
+    (and (map? value) (or (:parent value) (seq (:parents value))))
+    [:inline (definition value seen (inc depth) (conj path :inline) mask?)]
+
+    (and (map? value) (some slot-res/binding-spec-keys (keys value)))
+    (let [spec (dissoc value :description)]
+      (case (set (keys spec))
+        #{:ref} (reference (:ref spec) seen depth path mask?)
+        #{:value} (literal (:value spec) path mask?)
+        ;; Type pins, renames and binding policy are exact
+        ;; contracts, not template holes.
+        [:binding (ordered-map
+                    (map (fn [[k v]]
+                           [k (case k
+                                :ref (reference v seen depth (conj path k) mask?)
+                                :value (literal v (conj path k) mask?)
+                                [:exact (literal v (conj path k) false)])]) spec))]))
+
+    (vector? value)
+    [:list (mapv (fn [i v] (argument visit! definition reference literal v seen depth (conj path i) mask?))
+                 (range) value)]
+
+    :else (literal value path mask?)))
+
+
+(defn- binding-form
+  [visit! definition reference literal form seen depth path mask?]
+  (visit! path)
+  (let [child (fn [k v] (binding-form visit! definition reference literal v seen depth (conj path k) mask?))]
+    (cond
+      (map? form) [:record (ordered-map (map (fn [[k v]] [k (child k v)]) form))]
+      (vector? form)
+      (let [[op operand & policy] form]
+        (case op
+          :value [:value (literal operand path mask?)]
+          :ref [:ref (if (map? operand)
+                       (definition operand seen (inc depth) (conj path :inline) mask?)
+                       (reference operand seen depth path mask?))
+                (literal policy (conj path :policy) false)]
+          :list-builder [:builder (mapv child (range) (:items operand))
+                         (literal (dissoc operand :items) (conj path :policy) false)]
+          [:exact (literal form path false)]))
+      :else [:exact (literal form path false)])))
+
+
 (defn- template
   [idx fd]
   (let [expanded (volatile! 0)
@@ -82,52 +132,6 @@
                   :base [:base target]
                   :ambiguous [:ambiguous target]
                   [:keyword kw])))
-            (argument
-              [value seen depth path mask?]
-              (visit! path)
-              (cond
-                (keyword? value) (reference value seen depth path mask?)
-
-                (and (map? value) (or (:parent value) (seq (:parents value))))
-                [:inline (definition value seen (inc depth) (conj path :inline) mask?)]
-
-                (and (map? value) (some slot-res/binding-spec-keys (keys value)))
-                (let [spec (dissoc value :description)]
-                  (case (set (keys spec))
-                    #{:ref} (reference (:ref spec) seen depth path mask?)
-                    #{:value} (literal (:value spec) path mask?)
-                    ;; Type pins, renames and binding policy are exact
-                    ;; contracts, not template holes.
-                    [:binding (ordered-map
-                                (map (fn [[k v]]
-                                       [k (case k
-                                            :ref (reference v seen depth (conj path k) mask?)
-                                            :value (literal v (conj path k) mask?)
-                                            [:exact (literal v (conj path k) false)])]) spec))]))
-
-                (vector? value)
-                [:list (mapv (fn [i v] (argument v seen depth (conj path i) mask?))
-                             (range) value)]
-
-                :else (literal value path mask?)))
-            (binding-form
-              [form seen depth path mask?]
-              (visit! path)
-              (let [child (fn [k v] (binding-form v seen depth (conj path k) mask?))]
-                (cond
-                  (map? form) [:record (ordered-map (map (fn [[k v]] [k (child k v)]) form))]
-                  (vector? form)
-                  (let [[op operand & policy] form]
-                    (case op
-                      :value [:value (literal operand path mask?)]
-                      :ref [:ref (if (map? operand)
-                                   (definition operand seen (inc depth) (conj path :inline) mask?)
-                                   (reference operand seen depth path mask?))
-                            (literal policy (conj path :policy) false)]
-                      :list-builder [:builder (mapv child (range) (:items operand))
-                                     (literal (dissoc operand :items) (conj path :policy) false)]
-                      [:exact (literal form path false)]))
-                  :else [:exact (literal form path false)])))
             (definition
               [current seen depth path mask?]
               (visit! path)
@@ -145,7 +149,7 @@
                       template-arg (if (:bind current) binding-form argument)
                       args (ordered-map
                              (map (fn [[slot value]]
-                                    [slot (template-arg value seen depth (conj path source slot)
+                                    [slot (template-arg visit! definition reference literal value seen depth (conj path source slot)
                                                         (and mask?
                                                              (not (or (= slot :tag)
                                                                       (and (= operation "if")

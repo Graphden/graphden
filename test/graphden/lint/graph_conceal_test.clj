@@ -113,7 +113,11 @@
     (is (unused?))
     (is (= [[:input-binding {:fn-id [owner]}]] @reads))
     (doseq [role [:ref-fn-id :resolver-fn-id :type-override-fn-id]]
-      (reset! links [{:fn-id owner :target-path [(uid 54) (uid 55)] role target}])
+      (reset! links [(merge {:id (uid 56) :fn-id owner :scope-path [] :target-path [(uid 54) (uid 55)] role target}
+                            (case role
+                              :ref-fn-id {:expression-kind "ref"}
+                              :resolver-fn-id {:expression-kind "value" :value-present true :value "test"}
+                              :type-override-fn-id {}))])
       (swap! epoch inc)
       (is (not (unused?)) (name role))
       (reset! links [])

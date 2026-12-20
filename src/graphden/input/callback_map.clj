@@ -575,8 +575,17 @@
        (not-any? some? (map row [:ref-fn-id :type-override-fn-id :resolver-fn-id :terminal :required :public-name]))))
 
 
+(defn- inactive-route?
+  [{:keys [bindings fns]} [writer caller carrier] owner]
+  (and (uuid? caller) (uuid? owner)
+       (not (contains? bindings writer))
+       (not (contains? fns caller))
+       (= writer (route-writer-id caller))
+       (= carrier (migration/derived-id :callback-envelope-input owner writer))))
+
+
 (defn- claimed-forwarding
-  [ctx path {:keys [id origin-fn-id origin-use-path] :as row}]
+  [structural? ctx path {:keys [id origin-fn-id origin-use-path] :as row}]
   (when (or (selector? row) (= "projection" (:expression-kind row)) (= "value" (:expression-kind row)))
     (let [[claim & others] (filter (fn [[binding _ _ _ forwarded]]
                                      (and (= binding (peek origin-use-path)) (contains? forwarded id)))
@@ -585,13 +594,14 @@
         (when-let [{:keys [scope-path target-path] :as stored} (covered-row ctx path row)]
           (let [[binding owner _ _ forwarded] claim
                 edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
-            (when (and edge (seq scope-path)
+            (when (and (seq scope-path)
                        (or (and (selector? stored)
                                 (= id (migration/derived-id :callback-envelope-lookup origin-fn-id scope-path target-path)))
                            (closed-preview-query? stored)
                            (original-capture? stored))
-                       (= [binding owner "ref" origin-fn-id handler-path]
-                          (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
+                       (or (and edge (= [binding owner "ref" origin-fn-id handler-path]
+                                        (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
+                           (and structural? (inactive-route? ctx claim origin-fn-id))))
               (forwarded id))))))))
 
 
@@ -711,11 +721,10 @@
                  (exact-projection-fallback? (subvec site (count prefix)) [label] fallback))))))))
 
 
-(defn with-forwarding
-  "Use the certified callback read at its exact inherited forwarding address."
-  [ctx [_ path] local]
+(defn- forwarded-rows
+  [structural? ctx [_ path] local]
   (let [claims (into {} (keep (fn [row]
-                                (when-let [id (claimed-forwarding ctx path row)]
+                                (when-let [id (claimed-forwarding structural? ctx path row)]
                                   [(:id row) id]))) local)]
     (if (seq claims)
       (let [by-field (group-by :target-path (filter rows/occupied? local))
@@ -753,6 +762,12 @@
       local)))
 
 
+(defn with-forwarding
+  "An executable callback requires a live, matching incoming route."
+  [ctx scope local]
+  (forwarded-rows false ctx scope local))
+
+
 (defn effective-action-rows
   "Use the same inherited action reader as compilation for structural
    collision checks. Every declared callback use must select the same
@@ -772,7 +787,7 @@
                                           (let [local (mapv #(assoc % :scope-path [] :origin-fn-id (:fn-id %)
                                                                     :origin-use-path [edge]) peers)]
                                             (= [(:id replacement)]
-                                               (mapv :id (with-forwarding ctx [parent (into [edge] scope-path)] local)))))
+                                               (mapv :id (forwarded-rows true ctx [parent (into [edge] scope-path)] local)))))
                                         uses)))))]
         (concat (remove covered? inherited) own))
       all)))

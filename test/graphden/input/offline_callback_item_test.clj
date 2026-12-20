@@ -202,6 +202,20 @@
         replacement (overlay selection)
         both [original replacement]
         structural #(callback-map/effective-action-rows % callback [projection] [selection])]
+    (let [writer (callback-map/route-writer-id parent)
+          envelope (migration/derived-id :callback-envelope-input callback writer)
+          inactive (-> ctx
+                       (update :bindings dissoc edge)
+                       (assoc-in [:fns callback :constraint]
+                                 (callback-map/declaration writer parent envelope #{id} {id old})))
+          local (mapv #(assoc % :origin-use-path [writer]) both)]
+      (is (= [selection] (structural inactive)))
+      (is (= local (callback-map/with-forwarding inactive [parent [writer step]] local)))
+      (is (= [projection selection] (structural (assoc-in inactive [:fns parent] {:parent-ids []}))))
+      (is (= [projection selection] (structural (assoc-in inactive [:bindings writer] handler))))
+      (is (= [projection selection]
+             (structural (assoc-in inactive [:fns callback :constraint]
+                                   (callback-map/declaration writer parent carrier #{id} {id old}))))))
     (is (= [selection] (structural ctx)))
     (is (= [projection selection] (structural (update ctx :bindings dissoc edge))))
     (is (= [projection selection] (structural (assoc-in ctx [:bindings old :required] true))))

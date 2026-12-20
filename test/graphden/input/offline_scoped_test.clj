@@ -69,6 +69,23 @@
                        (assoc-in listed [:versions edge 0 :created-at] after)
                        (assoc listed :migrated-lists #{})]]
         (is (not (valid? changed)))))
+    (let [again (assoc (stamp literal after) :change-id (random-uuid) :change-revision 7)
+          replay (fn [event]
+                   (let [events [event (first history)]]
+                     (-> ctx
+                         (assoc-in [:versions writer] events)
+                         (assoc-in [:versions-by-field [owner destination]] (reverse events)))))]
+      (is (check (replay again)))
+      (is (check (replay (dissoc again :change-revision))))
+      (is (check (replay (stamp literal after))))
+      (doseq [changed [(assoc again :created-at cutoff)
+                       (assoc again :branch-id (random-uuid))
+                       (assoc again :deleted-at after)
+                       (assoc again :value nil)
+                       (assoc again :type-override-fn-id (random-uuid))
+                       (dissoc again :change-id)]]
+        (is (not (check (replay changed)))))
+      (is (not (check (assoc-in (replay again) [:versions edge 0 :created-at] after)))))
     (is (check (assoc-in ctx [:versions edge 0 :created-at] cutoff)))
     (doseq [changed [(assoc-in ctx [:versions edge 0 :created-at] after)
                      (assoc-in ctx [:function-versions owner 0 :created-at] after)

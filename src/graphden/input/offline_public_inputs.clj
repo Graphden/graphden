@@ -3,6 +3,7 @@
    Storage, binding and execution use
    the complete reference path and field identity."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as ambient]
     [graphden.input.compile :as compile]
@@ -10,6 +11,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as aliases]
     [graphden.input.offline-reader-paths :as paths]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
@@ -336,3 +338,35 @@
               plan))
           plan))
       plan (sort-by key (group-by :fn-id (:fn-version source))))))
+
+
+(defn replay-literal-labels
+  "Publish original names for inputs exposed by a fixed graph after a
+   repeated literal has moved into its unique nested reader."
+  [source plan trusted]
+  (let [root (:id (first (remove :base-branch-id (:branch source))))
+        births (scoped/reasserted-writers source root)
+        moved (keep #(when (and (seq (:scope-path %)) (= "value" (:expression-kind %)))
+                       (births (:id %))) (get-in plan [:additions :input-binding]))]
+    (if-let [live (and (seq moved) (revisions/live-root source))]
+      (let [proof (update source :binding-version
+                          #(into (vec (vals births)) (remove (comp births :binding-id)) %))
+            fixed? (revisions/immutable-readers proof root)
+            original (lookups/build-lookups {:fns (:fn live) :slots (:slot live) :fn-slots (:fn-slot live)
+                                             :bindings (:binding live) :list-items (:binding-list-item live)})
+            target (ordinary/index-target source plan)]
+        (reduce (fn [current [owner [event & more]]]
+                  (if (or more (not (fixed? owner (:created-at event))))
+                    current
+                    (let [surface (surface/surface-names owner original)
+                          ports (index-ports (surface/public-free-entries owner original))
+                          rows (when (and (seq ports) (= (:accepted surface) (set (vals ports))))
+                                 (propose target owner trusted ports {:original original}))]
+                      (if (and (seq rows) (every? :public-name rows))
+                        (-> current
+                            (update-in [:additions :input-binding] into rows)
+                            (update-in [:additions :input-binding-version] into
+                                       (map (partial ordinary/projection-version event) rows)))
+                        current))))
+                plan (sort-by key (group-by :fn-id moved))))
+      plan)))

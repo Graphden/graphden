@@ -572,26 +572,68 @@
                :position-reads (position-reads initializer))))))
 
 
+(def ^:private historical-binding-fields
+  [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
+   :required :terminal :list-append :list-closed])
+
+
+(defn- repeated-literal-birth
+  "A package import can reassert the exact same literal many times. Prove
+   a single writer throughout and keep every event on its original identity."
+  [root binding history field-history shape]
+  (when (and (next history) (bindings/value-binding? binding)
+             (= (count history) (count field-history) (count (set (map :created-at history)))
+                (count (set (map :id history))))
+             (= (set history) (set field-history))
+             (every? #(and (= (:id binding) (:binding-id %))
+                           (= root (:branch-id %)) (uuid? (:id %)) (inst? (:created-at %))
+                           (not-any? % [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id])
+                           ;; Imports started recording change IDs before revision numbers.
+                           (if (:change-revision %)
+                             (and (pos-int? (:change-revision %)) (uuid? (:change-id %)))
+                             (or (nil? (:change-id %)) (uuid? (:change-id %))))
+                           (migration/same-edn? (mapv binding shape) (mapv % shape))) history)
+             (apply = (map (comp class :created-at) history)))
+    (revisions/historical-event root [(first (sort-by :created-at history))])))
+
+
+(defn reasserted-writers
+  "Index original events for unchanged literals. Only reader proofs use
+   this index. The migration output retains the full sequence of versions."
+  [source root]
+  (let [versions (group-by :binding-id (:binding-version source))
+        fields (group-by (juxt :fn-id :slot-id) (:binding-version source))]
+    (into {}
+          (keep (fn [{:keys [id fn-id slot-id] :as row}]
+                  (when-let [event (repeated-literal-birth root row (versions id)
+                                                           (fields [fn-id slot-id]) historical-binding-fields)]
+                    [id event])))
+          (:binding source))))
+
+
 (defn- unrevisioned-path?
   "Every edge on this original reader path must already be visible when
    the sole writer appears. Never compare a timestamp to a revision."
   [{:keys [bindings-by-id versions versions-by-field root-branch function-versions migrated-lists projection-births] list-readers :list-uses} binding uses dependencies]
-  (let [[writer] (versions (:id binding))
+  (let [shape historical-binding-fields
+        history (versions (:id binding))
+        repeated (repeated-literal-birth root-branch binding history
+                                         (versions-by-field [(:fn-id binding) (:slot-id binding)]) shape)
+        writer (or repeated (first history))
         created (:created-at writer)
-        shape [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
-               :required :terminal :list-append :list-closed]
         live? (fn [history]
                 (when-let [event (revisions/historical-event root-branch history)]
                   (and (instance? (class created) (:created-at event))
                        (not (pos? (compare (:created-at event) created))))))
         visible? (fn [id append?]
                    (let [{:keys [fn-id slot-id] :as edge} (bindings-by-id id)
-                         history (versions id)
+                         reasserted (and repeated (= id (:id binding)))
+                         history (if reasserted [writer] (versions id))
                          event (first history)]
                      (and edge (if append? (and (:list-append edge) (contains? migrated-lists id)) (value-expression? edge))
                           (live? history) (live? [(revisions/historical-function root-branch (function-versions fn-id))])
                           (= (mapv edge shape) (mapv event shape))
-                          (= [id] (mapv :binding-id (versions-by-field [fn-id slot-id]))))))]
+                          (or reasserted (= [id] (mapv :binding-id (versions-by-field [fn-id slot-id])))))))]
     (and (inst? created) (seq uses)
          (every? #(visible? % false) (conj dependencies (:id binding)))
          (every? (fn [id]

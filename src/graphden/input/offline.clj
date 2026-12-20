@@ -395,7 +395,7 @@
           #(let [trusted (native-links/stored-native-roots packages)
                  reserved (conj (into inline-secret/guarded-writers reserved-writers) theme-create/parent-writer)
                  writers (ordinary-captures/replay-immutable source inherited reserved trusted)]
-             (alias-families/replay source writers trusted)))
+             (public-inputs/replay-literal-labels source (alias-families/replay source writers trusted) trusted)))
         inherited))))
 
 

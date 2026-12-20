@@ -43,6 +43,28 @@
            (rejection #(prepare (assoc-in analysis [:scopes nested :signature :effects] #{:db}) result))))))
 
 
+(deftest pure-record-run-checks-both-wire-boundaries
+  (let [root (random-uuid)
+        signature {:execution #{:jvm-server} :effects #{} :return {:items [:list [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]]
+                                                                   :active :int}}
+        analysis {:public-input {:root {:type {:state {:active :int}}}}
+                  :scopes {[] {:signature signature :configured-contract {:type {:selector :any}}}}}
+        prepare (fn [analysis result]
+                  (#'run/prepare-run {} {} root {:analysis analysis :invoke (constantly result)}))
+        result {:items [1 "label" [:div {:value true}]] :active 2}
+        invoke (fn [result] ((:invoke (prepare analysis result)) {} {}))]
+    (is (= result (invoke (assoc result :private "omit"))))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke (assoc result :items [(Object.)]))))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke (assoc result :active "wrong"))))
+    (doseq [unsafe [(assoc-in analysis [:public-input :root :type :state] :any)
+                    (assoc-in analysis [:scopes [] :signature :effects] #{:db})
+                    (assoc-in analysis [:scopes [] :signature :return :items] [:list :any])
+                    (assoc-in analysis [:scopes [] :signature :return :items] :any)
+                    (assoc-in analysis [:scopes [] :signature :return :items] :hiccup-raw-string)
+                    (assoc-in analysis [:scopes [] :signature :execution] #{:browser})]]
+      (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe result))))))
+
+
 (defn- migrate-floor!
   [storage floor]
   (binding [access/*offline?* true]

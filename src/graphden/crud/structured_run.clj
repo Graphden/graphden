@@ -141,15 +141,33 @@
     (executor/execute (assoc ctx ::executor/named-root [root invoke] :allowed-effects #{}) root args)))
 
 
+(defn- projected-field
+  "Record results can contain heterogeneous lists. The bounded result codec
+   checks every element before projection. Exclude JVM-only raw HTML from
+   the Hiccup union even when the graph accepts it internally."
+  [t]
+  (cond
+    (types/record-type? t) (update-vals t projected-field)
+    (types/list-type? t) [:list (projected-field (types/list-elem t))]
+    (and (types/union-type? t)
+         (= #{:null :text :int :float :bool [:list :any] :hiccup-raw-string}
+            (set (types/union-members t))))
+    (types/make-union (remove #{:hiccup-raw-string} (types/union-members t)))
+    :else (values/contract t)))
+
+
 (defn- configured-data-return
-  "A pure graph with no public arguments keeps its configured values on the JVM.
-   Its dictionary result is still validated and bounded by the HTTP codec."
+  "Pure graphs keep configured intermediates on the JVM. Check all public
+   arguments separately and validate the projected result before HTTP."
   [analysis]
-  (let [result (get-in analysis [:scopes [] :signature :return])]
-    (when (and (= {} (get-in analysis [:public-input :root :type]))
-               (= [:map :any :any] result)
-               (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis))))
-      result)))
+  (when (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
+    (let [result (get-in analysis [:scopes [] :signature :return])]
+      (cond
+        (and (= {} (get-in analysis [:public-input :root :type])) (= [:map :any :any] result))
+        (validator/checked-type result)
+
+        (types/record-type? result)
+        (projected-field (validator/checked-type result))))))
 
 
 (defn- prepare-run
@@ -158,14 +176,13 @@
   (let [comparison? (comparison/direct-input? ctx frozen root trusted analysis)
         surface (:public-input analysis)
         callable-allowed? (internal-callable-fields analysis)
-        configured-return (when-not comparison? (configured-data-return analysis))
         result-type (input/call-with-types
                       frozen
                       (fn []
                         (when-not comparison? (check-input-contract! (get-in surface [:root :type])))
-                        (if configured-return
+                        (if-let [configured-return (when-not comparison? (configured-data-return analysis))]
                           (do (run! #(check-jvm-signature! (:signature %)) (vals (:scopes analysis)))
-                              (validator/checked-type configured-return))
+                              configured-return)
                           (do (check-scopes! analysis callable-allowed? comparison?)
                               (values/contract (get-in analysis [:scopes [] :signature :return]))))))]
     {:analysis analysis :targets targets

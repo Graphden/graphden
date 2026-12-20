@@ -565,7 +565,9 @@
           plan (scoped/relay-shared-reads plan)
           plan (if (and field-domains @reader-history (empty? (:exceptions plan)))
                  ((scoped/original-schema packages)
-                  #(public-inputs/replay source plan @reader-history (native-links/stored-native-roots packages)))
+                  #(let [trusted (native-links/stored-native-roots packages)
+                         projected (public-inputs/replay source plan @reader-history trusted)]
+                     (registry-install/replay-shared-installs source projected trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -364,3 +364,20 @@
                        (throw error)))))
             plan (sort roots))
     plan))
+
+
+(defn preserved-partial-captures?
+  "A reusable child may still need inputs after its lexical reads are bound.
+   Require exactly the proposed leaves to disappear and every other route,
+   dependency and callback contract to remain unchanged."
+  [before after removed]
+  (and (= :checked (:status before) (:status after))
+       (= (edge-identities before) (edge-identities after))
+       (= (callback-abis before) (callback-abis after))
+       (= removed (set/difference (set (map :address (vals (leaf-routes before))))
+                                  (set (map :address (vals (leaf-routes after))))))
+       (surviving-leaves-match? before after removed)
+       (every? (fn [[address {:keys [external-captures]}]]
+                 (= (filterv (complement (comp removed :target)) external-captures)
+                    (get-in after [:closures address :external-captures])))
+               (:closures before))))

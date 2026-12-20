@@ -347,3 +347,110 @@
                          (throw error))))]
         (reduce (partial replay-mount source history with-original trusted) values mounts))
       plan)))
+
+
+(defn- relative-read
+  "Move a handler read inside its direct child only if its source is
+   inside that same child. No reference or caller literal is portable."
+  [edge {:keys [scope-path target-path projection-scope-path expression-kind value value-present] :as row}]
+  (prove! (and (= edge (first scope-path)) (< 1 (count scope-path)) (= 1 (count target-path))))
+  (let [relative {:scope-path (subvec scope-path 1) :target-path target-path
+                  :expression-kind expression-kind :value-present value-present}]
+    (case expression-kind
+      "projection" (do (prove! (= edge (first projection-scope-path)))
+                       (assoc relative :projection-scope-path (subvec projection-scope-path 1)
+                              :projection-path (:projection-path row)))
+      "value" (do (prove! (and value-present (nil? value))) (assoc relative :value nil))
+      (prove! false))))
+
+
+(defn- child-reads
+  [{:keys [bindings]} {:keys [fn-id id]}]
+  (let [local (filter #(= id (first (:scope-path %))) (bindings fn-id))
+        reads (set (map (partial relative-read id) local))]
+    (prove! (and (seq reads) (= (count local) (count reads))
+                 (some #(= "projection" (:expression-kind %)) reads)
+                 (every? (fn [r]
+                           (or (= "value" (:expression-kind r))
+                               (= (:id r) (migration/derived-id :archived-handler-read fn-id (:scope-path r)
+                                                                (first (:target-path r)))))) local)))
+    reads))
+
+
+(defn- child-shape
+  [{:keys [bindings fns members]} owner]
+  (let [row (fns owner)]
+    [(:parent-ids row)
+     (set (map :slot-id (members (:input-type-fn-id row))))
+     (set (for [r (bindings owner)]
+            (if (seq (:scope-path r))
+              (dissoc r :id :fn-id)
+              (:target-path r))))]))
+
+
+(defn- shared-reads
+  [{:keys [bindings fns] :as index} raw parent]
+  (let [handlers (mapv #(unique! (keep :ref-fn-id (raw %))) install-routes)
+        calls (mapv (fn [handler]
+                      (unique! (filter #(and (empty? (:scope-path %))
+                                             (= [parent] (:parent-ids (fns (:ref-fn-id %)))))
+                                       (bindings handler)))) handlers)
+        siblings (set (map :ref-fn-id calls))]
+    (prove! (= 2 (count siblings)))
+    {:siblings siblings
+     :shape (unique! (map (partial child-shape index) siblings))
+     :reads (unique! (map (partial child-reads index) calls))}))
+
+
+(defn- bind-shared-reads
+  [source plan trusted index owner reads stamp]
+  (let [rows (for [{:keys [scope-path target-path] :as claim} reads]
+               (assoc claim :fn-id owner
+                      :id (migration/derived-id :archived-handler-read owner scope-path (first target-path))))
+        candidate (reduce #(ordinary/append-archived-projection %1 index stamp %2) plan (sort-by :id rows))
+        added (- (count (get-in candidate [:additions :input-binding])) (count (get-in plan [:additions :input-binding])))
+        removed (set (map (fn [row] [[owner (:scope-path row)] (:target-path row)]) rows))]
+    (prove! (= added (count rows) (count removed)))
+    (prove! (lexical/preserved-partial-captures?
+              (analyze index owner trusted) (analyze (ordinary/index-target source candidate) owner trusted) removed))
+    candidate))
+
+
+(defn- replay-child
+  [source plan trusted index stamps writers {:keys [siblings reads]} owner]
+  (let [local (writers owner)
+        versions (mapv #(ordinary/archived-writer-stamp stamps %) local)
+        family (mapcat (:functions stamps) (conj siblings owner))
+        declared (set (for [row (get-in index [:bindings owner]) :when (empty? (:scope-path row))]
+                        (first (:target-path row))))]
+    (prove! (and (= (count family) (inc (count siblings)))
+                 (every? #(and (nil? (:deleted-at %)) (= (:branch stamps) (:branch-id %))) family)
+                 (unique! (map (juxt :change-id :change-revision) family))
+                 (seq local) (every? some? versions)
+                 (= declared (set (map :slot-id local)))
+                 (every? (partial lexical/exact-stored-writer? index (:by-id index)) local)))
+    (bind-shared-reads source plan trusted index owner reads (first (sort-by :id versions)))))
+
+
+(defn replay-shared-installs
+  "The API and panel independently recovered the same recursive installer
+   reads. Recover them for single-use siblings with identical inherited
+   fields and local projections. Keep the sibling's own argument writers."
+  [source plan trusted]
+  (let [parent (ids/fn-id "app.registry" :install-package)
+        siblings (filter #(= [parent] (:parent-ids %)) (:fn source))]
+    (if (< (count siblings) 3)
+      plan
+      (try
+        (let [index (ordinary/index-target source plan)
+              writers (group-by :fn-id (:binding source))
+              {known :siblings :keys [shape] :as shared} (shared-reads index writers parent)
+              uses (frequencies (keep :ref-fn-id (:binding source)))
+              stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+                      :functions (group-by :fn-id (:fn-version source))}
+              targets (for [{:keys [id]} siblings
+                            :when (and (not (known id)) (= 1 (uses id)) (= shape (child-shape index id)))]
+                        id)]
+          (reduce #(replay-child source %1 trusted index stamps writers shared %2) plan targets))
+        (catch clojure.lang.ExceptionInfo error
+          (if (= ::unproved (:type (ex-data error))) plan (throw error)))))))

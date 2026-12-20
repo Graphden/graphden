@@ -1,7 +1,7 @@
 (ns graphden.packages.structured-bundle
   "Authenticated V2 bundle creation using the same Extend and input commands
-   as the editor. Registry packages admit local scalar literals on direct
-   children of installed package primitives. Whole graphs also carry checked
+   as the editor. Registry packages admit verified installed references and
+   scalar literals on direct children of package primitives. Whole graphs carry checked
    references and local input names. Replaying a different body is an error."
   (:require
     [clojure.string :as str]
@@ -62,16 +62,47 @@
   "Recognize structured syntax, including unsupported forms that must never
    fall through to the legacy parser."
   [definition]
-  (and (map? definition) (boolean (some #(contains? definition %) [:bind :input :configure :input-format]))))
+  (and (map? definition) (boolean (some #(contains? definition %) [:bind :input :configure :input-format :installed-parent]))))
+
+
+(defrecord InstalledNamespace
+  [references])
+
+
+(defn- registry-reference
+  "JSONB keeps UUIDs as strings. Decode only the canonical identity field
+   of a package reference, leaving all other data for exact comparison."
+  [definition]
+  (let [id (get-in definition [:installed :id])]
+    (if (string? id)
+      (let [decoded (parse-uuid id)]
+        (when-not (and decoded (= id (str decoded))) (reject! :stock-body-mismatch))
+        (assoc-in definition [:installed :id] decoded))
+      definition)))
+
+
+(defn- relocated-namespace
+  [fns relocate]
+  (let [path (:namespace (first fns))]
+    (when-not (and relocate (vector? fns) (seq fns) (string? path)
+                   (every? #(and (= path (:namespace %)) (simple-keyword? (:name %))
+                                 (= 2 (:input-format %)) (map? (:installed %))) fns))
+      (reject! :mixed-registry-bundle))
+    (let [destination (relocate path)]
+      (when-not (and (string? destination) (every? (complement str/blank?) (str/split destination #"\." -1)) (not= path destination))
+        (reject! :unsupported-relocation))
+      (map->InstalledNamespace {:namespace destination :references fns}))))
 
 
 (defn registry-module
   "Recognize the existing Registry vector only by explicit structured syntax.
-   This writer admits one namespace of direct children with external parents.
+   Accept one namespace of direct children or verified installed references.
    Namespace relocation changes only the owner identities, never literal data."
   ([fns] (registry-module fns nil))
   ([fns relocate]
-   (when (some structured-definition? fns)
+   (cond
+     (some #(and (map? %) (contains? % :installed)) fns) (relocated-namespace fns relocate)
+     (some structured-definition? fns)
      (let [path (:namespace (first fns))]
        (when-not (and (vector? fns) (string? path)
                       (every? #(and (map? %) (= path (:namespace %)) (map? (:bind %))
@@ -231,6 +262,11 @@
   (seq (sp/query-bounded-entities storage :binding {:fn-id (vec ids)} 1)))
 
 
+(defn- plain-alias?
+  [row]
+  (not-any? #(some? (get row %)) [:description :base-fn-id :return-type-fn-id :constraint :lambda-params]))
+
+
 (defn- complete?
   ([ctx storage definitions owners path]
    (complete? ctx storage definitions owners path literal-row))
@@ -244,9 +280,35 @@
           (every? (fn [{:keys [fn-id bindings names] :as definition}]
                     (let [namespace-id (:namespace-id (get owners fn-id))]
                       (and (= path (get namespaces namespace-id))
+                           (or (not (:installed-alias? definition))
+                               (and (plain-alias? (get owners fn-id)) (empty? (get-in frozen [:members fn-id]))))
                            (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
                                           (into (mapv binding-row bindings) names) (get by-owner fn-id)))))
                   definitions)))))
+
+
+(declare export-reference-subset installed-source)
+
+
+(defn- registry-definitions
+  [ctx storage {path :namespace :keys [references] :as source}]
+  (if (instance? InstalledNamespace source)
+    (let [_ (relocated-namespace references (constantly path))
+          paths (ns-path/path-map (sp/query-entities storage :ns {}))
+          catalog (installed-source ctx)
+          claims (export-reference-subset ctx paths (mapv registry-reference references))]
+      (mapv (fn [{:keys [name installed]}]
+              (let [parent (:id installed)
+                    id (ids/fn-id path name)
+                    input (get-in catalog [:fns parent :input-type-fn-id])]
+                (when-not (and (uuid? input) (not (owned/owned-fn-id? id)))
+                  (reject! :unsupported-relocation))
+                (when-let [guard (:execute-guard ctx)] (guard ctx parent))
+                {:fn-id id :bindings [] :installed-alias? true
+                 :declaration-records [{:id id :name (clojure.core/name name)
+                                        :input-type-fn-id input :parent-ids [parent]}]}))
+            claims))
+    (parse-module ctx storage source)))
 
 
 (defn materialization-facts
@@ -258,7 +320,7 @@
     (:storage ctx)
     (fn [storage]
       (let [ctx (assoc ctx :storage storage)
-            definitions (parse-module ctx storage source)
+            definitions (registry-definitions ctx storage source)
             owners (sp/read-entities storage :fn (mapv :fn-id definitions))
             all? (= (count definitions) (count owners))]
         {:expected (count definitions) :present (count owners) :body-required true
@@ -283,6 +345,30 @@
      fn-id)))
 
 
+(defn- install-references!
+  "Materialize only aliases of attested installed functions. Never copy a
+   package body or take a parent or descriptor from an incoming row."
+  [ctx storage path namespace-id definitions]
+  (let [ids (mapv :fn-id definitions)
+        branch (vs/current-branch-id storage)]
+    (when-not (and (uuid? namespace-id) branch (vs/versioned-storage? storage)) (reject! :unsupported-relocation))
+    (doseq [definition definitions
+            :let [{:keys [id input-type-fn-id] :as child} (child-row namespace-id definition)]
+            :when (not (sp/read-entity storage :fn id))]
+      (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input-type-fn-id}]
+        (input-storage/authorized-call
+          storage {:operation :extend :phase :write :child child}
+          (fn []
+            (writer/assert-creation-authorized! storage child branch)
+            (if (sp/read-entity (vs/unwrap storage) :fn id)
+              (when-not (vs/revive-entity! storage :fn id) (reject! :owner-conflict))
+              (sp/create-entity storage :fn child))))))
+    (let [owners (sp/read-entities storage :fn ids)]
+      (when-not (and (= (count ids) (count owners)) (complete? ctx storage definitions owners path))
+        (reject! :body-mismatch)))
+    ids))
+
+
 (defn install!
   "Own the commit and return the same ID and namespace receipt as the V1 installer."
   [storage source ctx]
@@ -290,14 +376,16 @@
   (bind/with-input-write storage
                          (fn [snapshot]
                            (let [ctx (assoc ctx :storage snapshot)
-                                 definitions (parse-module ctx snapshot source)
+                                 definitions (registry-definitions ctx snapshot source)
                                  _ (when (legacy-body? snapshot (map :fn-id definitions))
                                      (reject! :legacy-body))
                                  path (:namespace source)
                                  namespaces (loader/sync-namespaces! snapshot #{path})
                                  namespace-id (get namespaces path)]
                              (when-not (uuid? namespace-id) (reject! :namespace-refused))
-                             (with-meta (mapv (partial install-definition! ctx snapshot namespace-id) definitions)
+                             (with-meta (if (instance? InstalledNamespace source)
+                                          (install-references! ctx snapshot path namespace-id definitions)
+                                          (mapv (partial install-definition! ctx snapshot namespace-id) definitions))
                                (select-keys (meta namespaces) [:created-namespaces]))))))
 
 
@@ -435,22 +523,42 @@
     (if ordered (mapv by-id ordered) definitions)))
 
 
+(defn- reference-group
+  [ctx storage [path entries]]
+  (let [claims (mapv :installed-parent entries)]
+    (when-not (every? (fn [{:keys [installed-parent] :as entry}]
+                        (= entry {:name (:name installed-parent) :namespace path
+                                  :input-format 2 :installed-parent installed-parent}))
+                      entries)
+      (reject! :unsupported-relocation))
+    (let [source (relocated-namespace claims (constantly path))
+          definitions (registry-definitions ctx storage source)
+          owners (sp/read-entities storage :fn (mapv :fn-id definitions))
+          present (filterv #(contains? owners (:fn-id %)) definitions)]
+      (when (or (legacy-body? storage (mapv :fn-id definitions))
+                (and (seq present) (not (complete? ctx storage present owners path))))
+        (reject! :body-mismatch))
+      [path definitions])))
+
+
 (defn- graph-plan
   [storage fn-defs ctx]
   (assert-authenticated!)
   (let [{structured true legacy false} (group-by structured-definition? fn-defs)
         ids (mapv #(ids/fn-id (:namespace %) (:name %)) fn-defs)
         _ (when-not (= (count ids) (count (set ids))) (reject! :duplicate-owner))
-        batches (mapcat #(partition-all 128 %) (vals (group-by :namespace structured)))
+        {aliases true children false} (group-by #(contains? % :installed-parent) structured)
+        batches (mapcat #(partition-all 128 %) (vals (group-by :namespace children)))
         modules (mapv graph-module batches)
         _ (check-independent-legacy! structured legacy)
         ctx (assoc ctx :storage storage)
-        references (graph-references ctx storage structured)
+        groups (mapv (partial reference-group ctx storage) (group-by :namespace aliases))
+        references (graph-references ctx storage children)
         definitions (into [] (mapcat #(check-graph-module ctx storage references %)) modules)
         definitions (graph-install-order definitions)
-        protected (set (map :fn-id definitions))]
+        protected (into (set (map :fn-id definitions)) (map :fn-id) (mapcat second groups))]
     (check-graph-identities! storage fn-defs protected)
-    {:definitions definitions :protected protected :legacy legacy :declared ids}))
+    {:definitions definitions :groups groups :protected protected :legacy legacy :declared ids}))
 
 
 (defn preflight-graph!
@@ -468,14 +576,16 @@
   (bind/with-input-write
     storage
     (fn [snapshot]
-      (let [{:keys [definitions protected legacy declared]} (graph-plan snapshot fn-defs ctx)
+      (let [{:keys [definitions groups protected legacy declared]} (graph-plan snapshot fn-defs ctx)
             write-legacy (when (seq legacy) (prepare-legacy snapshot legacy protected))
             namespaces (loader/sync-namespaces! snapshot (into #{} (keep :namespace) fn-defs))
             ctx (assoc ctx :storage snapshot)
-            installed (mapv (fn [definition]
-                              (let [id (get namespaces (:namespace definition))]
-                                (when-not (uuid? id) (reject! :namespace-refused))
-                                (install-definition! ctx snapshot id definition true)))
+            aliases (mapcat (fn [[path entries]]
+                              (install-references! ctx snapshot path (get namespaces path) entries)) groups)
+            installed (into (vec aliases) (map (fn [definition]
+                                                 (let [id (get namespaces (:namespace definition))]
+                                                   (when-not (uuid? id) (reject! :namespace-refused))
+                                                   (install-definition! ctx snapshot id definition true))))
                             definitions)
             written (if write-legacy (into installed (write-legacy namespaces)) installed)]
         (when-not (every? (set written) declared) (reject! :incomplete-receipt))
@@ -694,8 +804,13 @@
     (fn [storage]
       (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
             ctx (assoc ctx :storage storage)]
-        (if (some #(contains? % :installed) definitions)
-          (export-reference-subset ctx paths definitions)
+        (cond
+          (some #(contains? % :installed) definitions) (export-reference-subset ctx paths definitions)
+          (some #(contains? % :installed-parent) definitions)
+          (do
+            (doseq [group (group-by :namespace definitions)] (reference-group ctx storage group))
+            definitions)
+          :else
           (let [owners (export-owners storage definitions paths)]
             (if (seq owners)
               (export-children ctx definitions owners paths nil)
@@ -762,6 +877,32 @@
     (map (juxt definition-key identity) (export-children ctx selected owners paths graph-owners))))
 
 
+(defn- exported-aliases
+  [{:keys [storage] :as ctx} catalog paths definitions rows]
+  (when (seq rows)
+    (let [references (into {} (keep (fn [{:keys [installed] :as entry}]
+                                      (when installed [(:id installed) entry]))) definitions)
+          ids (mapv :id rows)]
+      (when (or (legacy-body? storage ids)
+                (seq (sp/query-bounded-entities storage :input-binding {:fn-id ids} 1))
+                (seq (sp/query-bounded-entities storage :fn-slot {:fn-id ids} 1)))
+        (reject! :unsupported-export-owner))
+      (into {}
+            (map (fn [{:keys [id name namespace-id parent-ids input-type-fn-id] :as row}]
+                   (let [[parent] parent-ids
+                         claim (references parent)
+                         path (paths namespace-id)]
+                     (when-not (and (= 1 (count parent-ids)) claim (seq path)
+                                    (= (:name claim) (keyword name)) (not= path (:namespace claim))
+                                    (= id (ids/fn-id path (:name claim)))
+                                    (= input-type-fn-id (get-in catalog [:fns parent :input-type-fn-id]))
+                                    (plain-alias? row))
+                       (reject! :unsupported-export-owner))
+                     (when-let [guard (:execute-guard ctx)] (guard ctx parent))
+                     [[path name] {:namespace path :name (:name claim) :input-format 2 :installed-parent claim}])))
+            rows))))
+
+
 (defn export-whole-definitions
   "Encode authorable structured children in an already authorized graph snapshot.
    The caller supplies the same visible rows used to build the legacy envelope."
@@ -777,22 +918,22 @@
                                    (not (owned/owned-fn-id? id))))
                             fn-rows)
         graph-owners (into #{} (map :id) authorable)
-        _ (doseq [{:keys [id] :as row} fn-rows
-                  :when (composition? row)]
-            (when-not (or (graph-owners id)
-                          (and (owned/owned-fn-id? id) (composition? (get-in catalog [:fns id]))))
-              (reject! :unsupported-export-owner)))
+        aliases (filterv (fn [{:keys [id] :as row}]
+                           (and (composition? row) (not (graph-owners id))
+                                (not (and (owned/owned-fn-id? id) (composition? (get-in catalog [:fns id]))))))
+                         fn-rows)
+        alias-definitions (exported-aliases ctx catalog paths definitions aliases)
         visible-owners (group-by (fn [{:keys [namespace-id name]}] [(paths namespace-id) name]) authorable)
         definitions-by-name (group-by definition-key definitions)
         namespaces (group-by (comp first key) visible-owners)
         batches (mapcat #(partition-all 128 %) (vals namespaces))
-        replacements (into {} (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
+        replacements (into (or alias-definitions {}) (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
     (mapv (fn [definition] (get replacements (definition-key definition) definition)) definitions)))
 
 
 (defn- replacement-map
   [ctx storage source old-path]
-  (let [definitions (parse-module ctx storage source)
+  (let [definitions (registry-definitions ctx storage source)
         owners (sp/read-entities storage :fn (mapv :fn-id definitions))]
     (when-not (and (= (count definitions) (count owners))
                    (complete? ctx storage definitions owners (:namespace source)))

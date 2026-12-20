@@ -610,6 +610,38 @@
           (let [definitions (round-trip (export!))
                 changed (remote/from-bundle (assoc-in data [:input-binding 0 :value] "Other"))]
             (is (= #{root source consumer} (set (map #(get-in % [:installed :id]) definitions))))
+            (let [destination "demo@v3"
+                  relocate (fn [defs] (structured/registry-module defs (constantly destination)))
+                  plan (fn [defs] (#'structured/registry-definitions ctx storage (relocate defs)))
+                  selected (filterv #(= source (get-in % [:installed :id])) definitions)
+                  child (first (plan selected))]
+              (is (= (ids/fn-id destination :source) (:fn-id child)))
+              (is (= [source] (get-in child [:declaration-records 0 :parent-ids])))
+              (is (= (:id (migration/input-type-record {:id root}))
+                     (get-in child [:declaration-records 0 :input-type-fn-id])))
+              (let [ns-id (random-uuid)
+                    row (assoc (first (:declaration-records child)) :namespace-id ns-id)
+                    entry {:namespace destination :name :source :input-format 2 :installed-parent (first selected)}
+                    export-alias #(get (#'structured/exported-aliases ctx (:stock-source ctx)
+                                                                      {ns-id destination} definitions [%])
+                                       [destination "source"])]
+                (is (= entry (export-alias row)))
+                (is (= [destination [child]] (#'structured/reference-group ctx storage [destination [entry]])))
+                (is (thrown? clojure.lang.ExceptionInfo (export-alias (assoc row :name "changed"))))
+                (is (thrown? clojure.lang.ExceptionInfo (export-alias (assoc row :id (random-uuid)))))
+                (is (thrown? clojure.lang.ExceptionInfo
+                      (#'structured/reference-group ctx storage [destination [(assoc entry :bind {})]]))))
+              (is (empty? (:bindings child)))
+              (is (= [child] (plan (update-in selected [0 :installed :id] str))))
+              (is (thrown? clojure.lang.ExceptionInfo (structured/registry-module selected)))
+              (is (thrown? clojure.lang.ExceptionInfo (structured/registry-module selected identity)))
+              (doseq [mutation [(into selected selected)
+                                (assoc-in selected [0 :installed :id] consumer)
+                                (assoc-in selected [0 :installed :id] (str consumer))
+                                (assoc-in selected [0 :installed :id] "bad")
+                                (assoc-in selected [0 :installed :graph] "other")
+                                (assoc-in selected [0 :bind] {})]]
+                (is (thrown? clojure.lang.ExceptionInfo (plan mutation)))))
             (is (nil? (verify storage definitions)))
             (is (thrown? clojure.lang.ExceptionInfo (verify changed definitions)))
             (doseq [mutation [(pop definitions) (conj definitions (first definitions))

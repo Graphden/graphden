@@ -12,6 +12,7 @@
     [graphden.input.offline-reader-paths :as paths :refer [prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-typed-aliases :as typed]
     [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -194,5 +195,6 @@
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding live))
                  :list-rows emitted :list-uses (merge (scoped/list-uses source emitted lists root)
                                                       (scoped/historical-list-uses source emitted lists root))}]
-        (reduce (partial install ctx) plan (keep (fn [[owner family]] (family-claim ctx owner family)) families)))
+        (typed/replay-installed
+          ctx (reduce (partial install ctx) plan (keep (fn [[owner family]] (family-claim ctx owner family)) families))))
       plan)))

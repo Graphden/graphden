@@ -152,3 +152,43 @@
     (if (and (:graph history) (= 1 (count (:branch source))) (seq pending))
       (or (attempt #(restore source plan history original trusted pending)) plan)
       plan)))
+
+
+(defn- fixed-local?
+  [{:keys [root versions fixed parents mounted projected]} {:keys [row callers move] removals :drop}]
+  (let [{:keys [id fn-id]} row
+        stamp (revisions/single-root-event root (versions id))
+        event (revisions/single-root-event root (projected id))
+        provenance (juxt :id :branch-id :created-at :change-id :change-revision :author-id :author-label)]
+    (and stamp event (= (provenance stamp) (provenance event))
+         (= fn-id (:fn-id stamp) (:fn-id event))
+         (= [(:slot-id stamp)] (:target-path row))
+         (= (:type-override-fn-id stamp) (:type-override-fn-id row))
+         (= id (:binding-id stamp) (:input-binding-id event))
+         (nil? (:org-id row))
+         (= (dissoc row :id :org-id) (select-keys event (keys (dissoc row :id :org-id))))
+         (not (or (parents fn-id) (mounted fn-id) (seq callers) (seq move) (seq removals)))
+         (@fixed fn-id stamp))))
+
+
+(defn replay-installed
+  "On unmerged branches use only local, unchanged type declarations.
+   No historical caller projection or specialization may need relocation."
+  [{:keys [source graph trusted] :as ctx} plan]
+  (let [pending (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan))]
+    (if (and (next (:branch source)) (seq pending))
+      (let [idx (ordinary/index-target source plan)
+            proposals (collect idx graph pending (fn [check] (check)) trusted)
+            rows (get-in plan [:additions :input-binding-version])
+            scopes (into #{} (keep #(peek (:scope-path %))) rows)
+            proofs (assoc ctx
+                          :parents (set (mapcat :parent-ids (:fn source)))
+                          :mounted (into #{} (keep #(when (scopes (:input-binding-id %)) (:ref-fn-id %))) rows)
+                          :projected (group-by :input-binding-id rows))
+            accepted (into {} (filter (comp (partial fixed-local? proofs) val)) proposals)]
+        (if (seq accepted)
+          (-> (reduce install plan (vals accepted))
+              (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                              (not (and (= code :rename-projection-required) (accepted id)))) %)))
+          plan))
+      plan)))

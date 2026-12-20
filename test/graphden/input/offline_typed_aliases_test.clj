@@ -34,3 +34,31 @@
     (is (nil? (:type-override-fn-id (project true))))
     (is (= [(:id row) "projection" [] [field] false]
            (mapv (project true) [:id :expression-kind :projection-scope-path :projection-path :value-present])))))
+
+
+(deftest local-type-port-needs-one-unchanged-installation
+  (let [[owner root id version slot type-id] (repeatedly 6 random-uuid)
+        row {:id id :fn-id owner :org-id nil :target-path [slot] :scope-path [] :type-override-fn-id type-id}
+        stamp {:id version :branch-id root :fn-id owner :created-at #inst "2026-01-02"
+               :binding-id id :slot-id slot :type-override-fn-id type-id}
+        event (-> (merge (dissoc row :id :org-id) stamp)
+                  (dissoc :slot-id :binding-id)
+                  (assoc :input-binding-id id))
+        ctx {:root root :versions {id [stamp]} :projected {id [event]}
+             :parents #{} :mounted #{} :fixed (delay (fn [id at] (and (= id owner) (= at stamp))))}
+        proof {:row row :callers #{}}
+        check #(#'aliases/fixed-local? % proof)]
+    (is (check ctx))
+    (doseq [changed [(assoc ctx :parents #{owner})
+                     (assoc ctx :mounted #{owner})
+                     (assoc ctx :fixed (delay (constantly false)))
+                     (update-in ctx [:versions id] conj stamp)
+                     (update-in ctx [:projected id] conj event)
+                     (assoc-in ctx [:projected id 0 :id] (random-uuid))
+                     (assoc-in ctx [:projected id 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:projected id 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:projected id 0 :type-override-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected id 0 :target-path] [(random-uuid)])]]
+      (is (not (check changed))))
+    (doseq [key [:move :drop :callers]]
+      (is (not (#'aliases/fixed-local? ctx (assoc proof key [row])))))))

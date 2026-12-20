@@ -146,6 +146,41 @@
                         (sort-by :path others))}))))
 
 
+(defn- standalone-readers
+  "A unary entry can use its required parameter several times and also
+   interpolate it into an optional untyped field. Only join an uncalled
+   entry when the archived argument reaches exactly these occurrences."
+  [owner ports analysis {:keys [original uses called]}]
+  (let [[slot label] (first ports)
+        routes (sort-by :path (fields analysis))
+        primary? #(= [slot] (second (:address %)))
+        typed (filter primary? routes)
+        [leader & others] typed]
+    (when (and (= 1 (count ports)) (= :checked (:status analysis))
+               (= [(name label)] (get-in original [:fn-map owner :lambda-params]))
+               (not (contains? called owner)) (seq others) (some (complement primary?) routes)
+               (:required leader) (not= :any (:type leader)))
+      (let [sites (:readers (env/supplied-reader-ownership original owner label))
+            links (into {} (map (juxt :from :source)) (:projections analysis))
+            targets (set (map (partial aliases/terminal links uses owner) sites))
+            [[_ source] path] (:address leader)]
+        (paths/prove!
+          (and (= (count routes) (count sites) (count targets))
+               (= targets (set (map :address routes)))
+               (every? #(empty? (:callbacks %)) sites)
+               (every? (fn [{[[root via] _] :address :as route}]
+                         (and (= root owner) (seq via) (:whole-bindable? route)
+                              (= label (peek (:path route))) (= (inc (count via)) (count (:path route)))
+                              (if (primary? route)
+                                (= (dissoc leader :address :path) (dissoc route :address :path))
+                                (and (= :any (:type route)) (false? (:required route))))))
+                       routes)))
+        {:ports ports
+         :readers (mapv (fn [{[[_ via] target] :address}]
+                          (assoc (paths/project owner (first path) [via target]) :projection-scope-path source))
+                        (remove #{leader} routes))}))))
+
+
 (defn- propose
   [target owner trusted ports evidence]
   (try
@@ -156,7 +191,8 @@
           _ (when inherited?
               (paths/prove! (and (= 1 (count ports) (count (fields before)))
                                  (list-frame? (:uses evidence) (fields before)))))
-          shared (named-readers owner ports before evidence)
+          shared (or (named-readers owner ports before evidence)
+                     (standalone-readers owner ports before evidence))
           readers (or (:readers shared) (shared-readers owner ports before evidence))
           ports (:ports shared ports)
           frame (if (seq readers) (update frozen :bindings into (map (juxt :id identity)) readers) frozen)
@@ -205,6 +241,8 @@
         latest (:latest history)
         original ((:graph history) latest)
         evidence {:original original
+                  :called (into (into #{} (mapcat :parent-ids) (vals (:fns target)))
+                                (mapcat (juxt :ref-fn-id :resolver-fn-id)) (vals (:by-id target)))
                   :writers (enclosing-writers (vals (:by-id target)))
                   :uses (scoped/list-uses source (:by-id target)
                                           (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))

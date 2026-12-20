@@ -72,3 +72,28 @@
       (is (= {local :n} (:ports shared)))
       (is (= 2 (count (:readers shared))))
       (is (every? #(= [[] [local]] ((juxt :projection-scope-path :projection-path) %)) (:readers shared))))))
+
+
+(deftest standalone-parameter-can-feed-a-second-untyped-field
+  (let [[owner primary secondary left right other] (repeatedly 6 random-uuid)
+        field (fn [edge slot type required]
+                {:kind :input-field :address [[owner [edge]] [slot]] :type type
+                 :required required :whole-bindable? true})
+        routes {[:a :arg] (field left primary :text true)
+                [:b :arg] (field right primary :text true)
+                [:c :arg] (field other secondary :any false)}
+        sites (mapv (fn [{[[_ via] [slot]] :address}] {:uses via :slot-id slot :callbacks []}) (vals routes))
+        recover (fn [routes sites called]
+                  (with-redefs [env/supplied-reader-ownership (fn [_ _ _] {:readers sites})]
+                    (#'inputs/standalone-readers owner {primary :arg}
+                                                 {:status :checked :public-input {:routes routes}}
+                                                 {:called called :original {:fn-map {owner {:lambda-params ["arg"]}}}})))
+        {:keys [readers ports]} (recover routes sites #{})]
+    (is (= {primary :arg} ports))
+    (is (= [[right] [other]] (mapv :scope-path readers)))
+    (is (every? #(= [[left] [primary]] ((juxt :projection-scope-path :projection-path) %)) readers))
+    (is (nil? (recover routes sites #{owner})))
+    (is (thrown? clojure.lang.ExceptionInfo (recover routes (rest sites) #{})))
+    (is (thrown? clojure.lang.ExceptionInfo (recover routes (assoc-in sites [0 :callbacks] [left]) #{})))
+    (is (thrown? clojure.lang.ExceptionInfo (recover (assoc-in routes [[:c :arg] :type] :int) sites #{})))
+    (is (thrown? clojure.lang.ExceptionInfo (recover (assoc-in routes [[:c :arg] :required] true) sites #{})))))

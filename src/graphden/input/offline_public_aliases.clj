@@ -116,6 +116,35 @@
   (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted)))
 
 
+(defn installed-port
+  "Preserve the compiler's public identity when a single argument fans out
+   to distinct occurrences. Only the original source may strengthen a
+   synthetic optional alias into a required public field."
+  [{:keys [graph list-uses trusted]} idx owner]
+  (let [a (analysis idx owner trusted)
+        {:keys [routes ports]} (evidence idx graph list-uses #{} owner a)
+        [label targets] (one routes)
+        {:keys [slot-id ext-name optional? captured?]} (one (surface/public-free-entries owner graph))
+        field (get-in idx [:fields slot-id])
+        shape (juxt :type-fn-id :name :required)
+        source (get-in idx [:fields (:source-slot-id field)])
+        strengthen? (false? (:required field))
+        dest (if strengthen? (migration/derived-id :installed-alias-field owner slot-id) slot-id)
+        leader (first (filter #(= [slot-id] (second %)) targets))]
+    (prove! (and (= :checked (:status a)) leader (= label ext-name) (false? optional?) (not captured?)
+                 (uuid? (:type-fn-id field)) (nil? (:org-id field))
+                 (or (true? (:required field))
+                     (and strengthen? (true? (:required source)) (= (:type-fn-id source) (:type-fn-id field))))
+                 (every? (fn [[[_ via] [slot] :as address]]
+                           (and (seq via) (= (shape field) (shape (get-in idx [:fields slot])))
+                                (= {:default? false :required (:required field)} (ports address)))) targets)))
+    (let [{:keys [member]} (one (proposal idx owner {:routes [[label #{leader}]] :ports ports}))
+          input (:fn-id member)]
+      (cond-> {:member (assoc member :id (ids/fn-slot-id input dest) :slot-id dest)
+               :rows (mapv (fn [[[_ via] path]] (paths/project owner dest [via path])) (sort targets))}
+        strengthen? (assoc :slot (assoc field :id dest :required true :source-slot-id slot-id))))))
+
+
 (defn- moves
   [uses local-proposal]
   (let [ports (into {} (map (juxt (juxt :scope-path :target-path) :projection-path)) (mapcat :rows local-proposal))]

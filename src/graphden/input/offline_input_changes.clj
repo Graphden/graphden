@@ -30,14 +30,8 @@
 
 
 (defn- additions
-  [source index changes owners-in-order version-kind]
+  [index changes owners-in-order version-kind stamp]
   (let [owners (into {} (map #(vector (get-in index [:fns % :input-type-fn-id]) %)) owners-in-order)
-        history (group-by :fn-id (:fn-version source))
-        stamp (fn [id]
-                (let [row (one (get history id))]
-                  (prove! (and (nil? (:deleted-at row)) (uuid? (:change-id row))
-                               (= (get-in source [:branch 0 :id]) (:branch-id row))))
-                  row))
         members (into [] (keep :member) changes)
         projections (vec (mapcat :rows changes))]
     {:slot (into [] (keep :slot) changes)
@@ -45,6 +39,7 @@
      :fn-slot-version
      (mapv (fn [m]
              (let [birth (stamp (owners (:fn-id m)))]
+               (prove! (uuid? (:id birth)))
                (merge (select-keys birth [:branch-id :change-id :change-revision :created-at :author-id :author-label])
                       (dissoc m :org-id) {:fn-slot-id (:id m) :id (migration/derived-id version-kind (:id m) (:id birth))})))
            members)
@@ -52,10 +47,10 @@
      :input-binding-version (mapv #(ordinary/projection-version (stamp (:fn-id %)) (dissoc % :org-id)) projections)}))
 
 
-(defn install
-  "Apply a collision-free proposal to both the current rows and their versions."
-  [source plan index changes owners-in-order version-kind]
-  (let [added (additions source index changes owners-in-order version-kind)
+(defn install-at
+  "Install a checked set of public inputs at the proven event of each owner."
+  [source plan index changes owners-in-order version-kind stamp]
+  (let [added (additions index changes owners-in-order version-kind stamp)
         ids (map :id (mapcat val added))
         used (set ids)
         moves (into {} (keep :move) changes)
@@ -70,8 +65,20 @@
         (update-in [:additions :fn-slot] move-copies :id moves)
         (update-in [:additions :fn-slot-version] move-copies :fn-slot-id moves)
         (update :additions #(merge-with into % added))
-        (update-in [:mapping :binding-origins] into
+        (update-in [:mapping :binding-origins] (fnil into {})
                    (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) rows))))
+
+
+(defn install
+  "Apply a collision-free proposal to both the current rows and their versions."
+  [source plan index changes owners-in-order version-kind]
+  (let [history (group-by :fn-id (:fn-version source))
+        stamp (fn [id]
+                (let [row (one (get history id))]
+                  (prove! (and (nil? (:deleted-at row)) (uuid? (:change-id row))
+                               (= (get-in source [:branch 0 :id]) (:branch-id row))))
+                  row))]
+    (install-at source plan index changes owners-in-order version-kind stamp)))
 
 
 (defn install-labels

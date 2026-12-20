@@ -7,8 +7,10 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as trails]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-native-links :as native]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-aliases :as public]
     [graphden.input.offline-reader-paths :as paths :refer [prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -141,16 +143,21 @@
     {:rows rows :members members :owner owner :family family :stamp stamp}))
 
 
-(defn- family-claim
-  [ctx owner family]
+(defn- attempt
+  [check]
   (try
-    (when-let [stamp (installation ctx owner)]
-      (check-family ctx owner stamp family))
+    (check)
     (catch clojure.lang.ExceptionInfo error
       (when-not (or (= ::paths/unsupported (:type (ex-data error)))
                     (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
                                (some-> error ex-data :type namespace)))
         (throw error)))))
+
+
+(defn- family-claim
+  [ctx owner family]
+  (when-let [stamp (installation ctx owner)]
+    (attempt #(check-family ctx owner stamp family))))
 
 
 (defn- install
@@ -165,6 +172,66 @@
                                             (not (and (= code :rename-projection-required) (family id)))) %)))
         plan))
     plan))
+
+
+(def ^:private installation-stamp
+  (juxt :branch-id :change-id :change-revision :created-at :author-id :author-label))
+
+
+(defn- installed-child
+  [{:keys [graph functions versions root fixed]} members stamp child]
+  (let [row (paths/one (get-in graph [:bindings-by-fn child]))
+        event (revisions/single-root-event root (versions (:id row)))]
+    (prove! (and (uuid? (:ref-fn-id row)) (= (installation-stamp stamp) (installation-stamp event))
+                 (revisions/single-root-event root (functions child))
+                 (= members (aliases/aliases graph child))
+                 (@fixed child event)))
+    event))
+
+
+(defn- install-level
+  [{:keys [source] :as ctx} plan events level]
+  (let [idx (ordinary/index-target source plan)
+        ports (mapv #(public/installed-port ctx idx %) level)
+        candidate (changes/install-at source plan idx ports level :alias-projection events)
+        updated (ordinary/index-target source candidate)]
+    (prove! (every? #(checked? ctx updated %) level))
+    candidate))
+
+
+(defn- restore-family
+  "Replay a single atomic installation from the parent down. A descendant
+   can supply the public field exposed by its immediate parent. Never
+   publish a partial family when another generation cannot be checked."
+  [{:keys [graph root functions fixed pending versions] :as ctx} plan owner family]
+  (let [ports (get-in graph [:bindings-by-fn owner])
+        events (mapv #(revisions/single-root-event root (versions (:id %))) ports)
+        stamp (first events)
+        birth (revisions/single-root-event root (functions owner))
+        batch (juxt :change-id :change-revision :author-id :author-label)]
+    (when (and (next family) (every? pending family) birth stamp (uuid? (:change-id stamp))
+               (= (batch birth) (batch stamp)) (every? :ref-fn-id ports)
+               (apply = (map installation-stamp events))
+               (@fixed owner stamp))
+      (let [claim (check-family ctx owner stamp #{owner})
+            heirs (disj family owner)
+            events (into {} (map #(vector % (installed-child ctx (:members claim) stamp %))) heirs)
+            initial (install ctx plan claim)]
+        (prove! (not (identical? initial plan)))
+        (loop [candidate initial remaining heirs parents #{owner}]
+          (if (seq remaining)
+            (let [level (sort (filter #(parents (paths/one (get-in graph [:fn-map % :parent-ids]))) remaining))]
+              (prove! (seq level))
+              (recur (install-level ctx candidate events level)
+                     (reduce disj remaining level) (set level)))
+            (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
+                                                      (not (and (= code :rename-projection-required)
+                                                                (heirs id)))) %))))))))
+
+
+(defn- replay-installed
+  [ctx plan [owner family]]
+  (or (attempt #(restore-family ctx plan owner family)) plan))
 
 
 (defn replay
@@ -194,7 +261,9 @@
                  :by-path (group-by (juxt :scope-path :target-path) (vals emitted))
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding live))
                  :list-rows emitted :list-uses (merge (scoped/list-uses source emitted lists root)
-                                                      (scoped/historical-list-uses source emitted lists root))}]
-        (typed/replay-installed
-          ctx (reduce (partial install ctx) plan (keep (fn [[owner family]] (family-claim ctx owner family)) families))))
+                                                      (scoped/historical-list-uses source emitted lists root))}
+            claims (keep (fn [[owner family]] (family-claim ctx owner family)) families)
+            restored (reduce (partial install ctx) plan claims)
+            installed (if (next (:branch source)) (reduce (partial replay-installed ctx) restored families) restored)]
+        (typed/replay-installed ctx installed))
       plan)))

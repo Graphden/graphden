@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-alias-families :as families]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-native-links :as native]))
 
 
@@ -84,3 +85,44 @@
         (is (thrown? clojure.lang.ExceptionInfo (check changed)))))
     (with-redefs [native/direct-native-reader (constantly (random-uuid))]
       (is (thrown? clojure.lang.ExceptionInfo (check ctx))))))
+
+
+(deftest inherited-reference-must-belong-to-the-same-installation
+  (let [[root owner child edge target] (repeatedly 5 random-uuid)
+        row {:id edge :fn-id child :ref-fn-id target}
+        birth {:id (random-uuid) :branch-id root :fn-id child :created-at #inst "2026-01-01"}
+        event (assoc birth :id (random-uuid) :binding-id edge :change-id (random-uuid)
+                     :change-revision 20 :created-at #inst "2026-02-01")
+        stamp (assoc event :id (random-uuid) :binding-id (random-uuid) :fn-id owner)
+        ctx {:root root :functions {child [birth]} :versions {edge [event]}
+             :fixed (delay (fn [id at] (and (= child id) (= event at))))
+             :graph {:fn-slots-by-fn {} :fn-map {owner {} child {:parent-ids [owner]}} :bindings-by-fn {child [row]}}}
+        check #(#'families/installed-child %1 #{} %2 child)]
+    (is (= event (check ctx stamp)))
+    (doseq [changed [(assoc stamp :author-label "other")
+                     (assoc stamp :created-at #inst "2026-02-02")
+                     (assoc stamp :change-revision 21)
+                     (assoc stamp :change-id (random-uuid))]]
+      (is (thrown? clojure.lang.ExceptionInfo (check ctx changed))))
+    (doseq [changed [(assoc ctx :fixed (delay (constantly false)))
+                     (update-in ctx [:versions edge] conj event)
+                     (update-in ctx [:functions child] conj birth)
+                     (assoc-in ctx [:graph :bindings-by-fn child 0 :ref-fn-id] nil)]]
+      (is (thrown? clojure.lang.ExceptionInfo (check changed stamp))))))
+
+
+(deftest new-alias-members-and-projections-appear-together
+  (let [[root owner input field edge target] (repeatedly 6 random-uuid)
+        idx {:fns {owner {:input-type-fn-id input}}}
+        event {:id (random-uuid) :fn-id owner :branch-id root :binding-id edge
+               :change-id (random-uuid) :change-revision 9 :created-at #inst "2026-01-02"}
+        member {:id (random-uuid) :fn-id input :slot-id field :position 1}
+        row {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [target]
+             :expression-kind "projection" :projection-scope-path [] :projection-path [field]}
+        add #(changes/install-at {} % idx [{:member member :rows [row]}] [owner] :alias-projection {owner event})
+        plan (add {})
+        facts (juxt :branch-id :change-id :change-revision :created-at)]
+    (is (= (facts event) (facts (get-in plan [:additions :fn-slot-version 0]))
+           (facts (get-in plan [:additions :input-binding-version 0]))))
+    (is (= (:id row) (get-in plan [:mapping :binding-origins [[owner [edge]] [target]]])))
+    (is (thrown? clojure.lang.ExceptionInfo (add plan)))))

@@ -5,6 +5,7 @@
     [graphden.executor.browser-source :as source]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
+    [graphden.input.editor-constructors :as constructors]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
@@ -56,6 +57,15 @@
       (::stock-catalog/graph-fingerprint (meta catalog))
       (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))
              :archive (:archive catalog)))))
+
+
+(defn bind-installation
+  "Bind the approved catalog and its template and constructor metadata from
+   the same native generation to one storage handle."
+  [storage catalog {:keys [template-modules base-fns]}]
+  (assoc (bind-catalog storage catalog)
+         :template-modules template-modules
+         :native-list-fields (constructors/native-list-fields base-fns)))
 
 
 (defn- public-rows?

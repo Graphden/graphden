@@ -21,7 +21,7 @@
 (deftest clones-share-only-their-templates-factory-programs
   (let [catalog {:branch (random-uuid) :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}
         template (fn [] {:stock-catalog catalog ::installed/factory-programs (atom {})})
-        original (template)
+        original (assoc (template) :template-modules {"menu" {:input-format 2}})
         a (Object.)
         b (Object.)
         bind-source (fn [storage bootstrap] (:stock-source (installed/bind-context {} storage bootstrap)))
@@ -30,6 +30,8 @@
         cache #(::stock/factories (meta %))]
     (is (identical? a (:storage left)))
     (is (identical? b (:storage right)))
+    (is (identical? (:template-modules original) (:template-modules right)))
+    (is (= {} (:native-list-fields left)))
     (is (identical? (::installed/factory-programs original) (cache left)))
     (is (identical? (cache left) (cache right)))
     (is (not (identical? (cache left) (cache (bind-source a (template))))))))

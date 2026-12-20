@@ -19,7 +19,6 @@
     [graphden.fleet.command :as fleet-command]
     [graphden.fleet.router :as fleet-router]
     [graphden.http-host.lifecycle :as http-host]
-    [graphden.input.editor-constructors :as constructors]
     [graphden.input.route-mounts :as mounts]
     [graphden.input.stock-catalog :as stock-catalog]
     [graphden.input.stock-source :as stock-source]
@@ -233,9 +232,7 @@
       (cond-> (-> (exec/create-context ctx-opts)
                   (assoc :notify-emitter emitter :checker-cache checker-cache :source-manifest source-manifest))
         installed (assoc :stock-source
-                         (assoc (stock-source/bind-catalog storage installed)
-                                :template-modules (:template-modules base-fns)
-                                :native-list-fields (constructors/native-list-fields (:base-fns base-fns))))
+                         (stock-source/bind-installation storage installed base-fns))
         vault-client (assoc :vault vault-client)
         ;; The LISTEN side of the NOTIFY pair — event-driven SSE
         ;; (`:sse-stream` :wake-on-writes) registers per-stream

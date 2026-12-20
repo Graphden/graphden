@@ -88,7 +88,7 @@
   ;; Each clone authenticates its own snapshot. route-mounts/factory-program
   ;; checks both the exact frozen source and native implementation identity
   ;; before reusing code. Request handlers and storage remain clone-local.
-  (let [source (stock/bind-catalog storage (:stock-catalog bootstrap))]
+  (let [source (stock/bind-installation storage (:stock-catalog bootstrap) bootstrap)]
     (assoc ctx :stock-source (vary-meta source assoc ::stock/factories (::factory-programs bootstrap)))))
 
 

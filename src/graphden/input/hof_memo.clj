@@ -27,6 +27,10 @@
     (ids/fn-id "app.registry" :api-packages-panel-install)})
 
 
+(def ^:private mirror-download
+  [(ids/fn-id "app.registry" :mirror-remote-package!) (ids/fn-id "app.registry" :_mrp-response)])
+
+
 (def ^:private registry-downloads
   #{(ids/fn-id "app.registry" :_mrp-response)
     (ids/fn-id "app.registry" :_rrv-list-response)
@@ -153,7 +157,8 @@
         method (when (and (= try-id id) (owned/owned-fn-id? root) (owned/owned-fn-id? target)
                           (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
                  (or (registry-hub-methods [root target])
-                     (when (and (install-routes root) (registry-downloads target)) "get")))
+                     (when (or (= mirror-download [root target])
+                               (and (install-routes root) (registry-downloads target))) "get")))
         operator (if method {:path path :args try-arguments :result '[:union a b]} (operators id))
         allowed-effects (if (and method (= [(ids/slot-id id :body)] path)) registry-download-effects {})
         expression (expressions address)

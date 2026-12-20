@@ -138,6 +138,13 @@
       (is (empty? (profiles (assoc-in plan [:scopes try-scope :target-id] (random-uuid))))))
     (with-redefs [owned/owned-fn-id? #{root}]
       (is (empty? (profiles plan))))
+    (let [mirror (ids/fn-id "app.registry" :mirror-remote-package!)
+          checked (assoc analysis :fn-id mirror)
+          other (ids/fn-id "app.registry" :_rrv-list-response)]
+      (with-redefs [owned/owned-fn-id? #{mirror download other}]
+        (is (= [source] (get-in (hof-memo/profiles plan checked) [body :external])))
+        (is (empty? (hof-memo/profiles (assoc-in plan [:expressions method :value] "post") checked)))
+        (is (empty? (hof-memo/profiles (assoc-in plan [:scopes try-scope :target-id] other) checked)))))
     (doseq [[verb response-name names] [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-handler :api-sync-pull]]
                                         ["post" :_hub-push-response [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]]]
             name names

@@ -120,12 +120,12 @@ version, that its stored expression agrees with that version and that
 the edge and its owner existed by the writer's timestamp. A competing
 writer on the same field prevents this conversion.
 
-For an immutable root append without revision stamps, the planner can
-reconstruct an empty list followed by a single batch of operands. The
-first layout uses the binding's timestamp. The populated signature, tail
-position and operand memberships use the batch timestamp. The operand
-versions retain their own IDs and stamps. Different authors, staggered
-operand births or a missing version block this conversion. The planner
+For a root append without revision stamps, the planner reconstructs the
+empty layout at binding creation and each successive prefix at the time
+its operands appeared. Each batch adds memberships and updates the signature
+and tail position. Later content edits keep their original IDs and stamps.
+Out-of-order positions, timestamp ties within an item's history, mixed
+authorship at creation and missing versions block this conversion. The planner
 reports each unresolved chain separately so one failure does not hide
 other results. Any unresolved chain still blocks the entire installation.
 

@@ -148,42 +148,50 @@
       (reject! :list-constructor-history-required (:binding-id (peek chain))))))
 
 
-(defn- unstamped-batch
-  "Older installations inserted the append before its operands. Prove a
-   single immutable root append followed by one complete operand batch.
-   Use actual row times for both layouts. Never assume a shared transaction."
+(defn- unstamped-batches
+  "Older installations inserted the append before its operands. Prove
+   increasing prefixes on the root branch. Separate content edits keep
+   their own version IDs and must pass replay-item-versions."
   [root-branch [local & more] binding-versions item-versions]
   (let [edges (binding-versions (:binding-id local))
-        edge (first edges)
         items (mapv #(item-versions (:id %)) (:items local))
-        batch (mapv first items)
-        created (:created-at edge)]
-    (when (and (empty? more) (inst? created)
-               (every? #(= 1 (count %)) (cons edges items))
-               (every? #(and (= root-branch (:branch-id %)) (uuid? (:id %))
-                             (= (:binding-id local) (:binding-id %))
-                             (instance? (class created) (:created-at %))
-                             (= ((juxt :author-id :author-label) edge) ((juxt :author-id :author-label) %))
-                             (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
-                                          :merge-source-version-id :merge-selected-version-id]))
-                       (cons edge batch))
-               (or (empty? batch)
-                   (and (apply = (map :created-at batch))
-                        (neg? (compare created (:created-at (first batch)))))))
-      batch)))
+        created (:created-at (first edges))
+        valid? (fn [versions]
+                 (and (seq versions)
+                      (every? #(and (= root-branch (:branch-id %)) (uuid? (:id %))
+                                    (= (:binding-id local) (:binding-id %))
+                                    (instance? (class created) (:created-at %))
+                                    (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
+                                                 :merge-source-version-id :merge-selected-version-id])) versions)
+                      (= (count versions) (count (set (map :created-at versions))))))]
+    (when (and (empty? more) (inst? created) (every? valid? (cons edges items)))
+      (let [births (mapv earliest items)
+            start (earliest edges)
+            times (map :created-at births)]
+        (when (and (apply = (map (juxt :author-id :author-label) (cons start births)))
+                   (or (empty? times) (and (neg? (compare (:created-at start) (first times)))
+                                           (= times (sort times)))))
+          (partition-by :created-at births))))))
 
 
 (defn- constructor-history
-  [chain field names rows edges batch]
-  (if (seq batch)
+  [chain field names rows edges batches]
+  (if (seq batches)
     (let [initial [(assoc (first chain) :items [])]
           prior (records/materialize-chain initial field names)
-          known (into {} (map (juxt (juxt :kind :id) identity)) prior)
-          changed (remove #(= % (known [(:kind %) (:id %)])) rows)]
-      ;; The input descriptor and seal survive the transition. Only the
-      ;; constructor signature, tail position and new memberships change.
-      (concat (records/replay-constructor-versions initial prior edges)
-              (records/replay-constructor-versions chain changed [(first batch)])))
+          index #(into {} (map (juxt (juxt :kind :id) identity)) %)]
+      ;; Emit only new or changed declarations. The input descriptor and
+      ;; seal survive each change of signature and tail position.
+      (loop [[batch & more] batches
+             size 0
+             known (index prior)
+             result (records/replay-constructor-versions initial prior edges)]
+        (let [n (+ size (count batch))
+              prefix (update-in chain [0 :items] subvec 0 n)
+              current (if more (records/materialize-chain prefix field names) rows)
+              changed (remove #(= % (known [(:kind %) (:id %)])) current)
+              versions (into result (records/replay-constructor-versions prefix changed [(first batch)]))]
+          (if more (recur more n (index current) versions) versions))))
     (records/replay-constructor-versions chain rows edges)))
 
 
@@ -193,15 +201,15 @@
         field (fields (:target-id (first chain)))]
     (when-not (and field (every? some? chain))
       (reject! :list-source-origin-required (peek ids)))
-    (let [batch (unstamped-batch root-branch chain binding-versions item-versions)
-          _ (when-not batch (chain-history root-branch chain binding-versions item-versions))
+    (let [batches (unstamped-batches root-branch chain binding-versions item-versions)
+          _ (when-not batches (chain-history root-branch chain binding-versions item-versions))
           rows (records/materialize-chain chain field names)
           old-edges (mapcat binding-versions ids)
           old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))
           edges (records/replay-binding-versions chain rows old-edges)
           items (records/replay-item-versions chain rows old-items)]
       (concat rows
-              (constructor-history chain field names rows old-edges batch)
+              (constructor-history chain field names rows old-edges batches)
               (map #(assoc % :kind :input-binding-version) (concat edges items))))))
 
 

@@ -45,7 +45,7 @@
 (deftest old-list-rejects-ambiguous-operand-history
   (let [{:keys [fragments item-versions] :as ctx} (fixture)
         [edge] (keys fragments)
-        [item] (keys item-versions)
+        item (:id (first (:items (fragments edge))))
         change #(update-in ctx [:item-versions item 0] merge %)]
     (doseq [changed [(change {:change-revision 1})
                      (change {:change-id (random-uuid)})
@@ -75,3 +75,24 @@
     (is (= [{:code :compile/invalid-lambda-params :entity :binding :id (:id bad)}] (:issues result)))
     (is (= #{edge} (:bindings result)))
     (is (= (set (#'lists/lower-chain ctx [edge])) (set (:rows result))))))
+
+
+(deftest successive-prefixes-retain-content-edits-without-extra-layout-versions
+  (let [{:keys [fragments item-versions] :as ctx} (fixture)
+        [[edge {:keys [tail-id builder-id items]}]] (seq fragments)
+        [a b] (map :id items)
+        edited (assoc (first (item-versions a)) :value "changed" :created-at #inst "2026-01-01T00:00:03"
+                      :id (random-uuid))
+        input (-> ctx
+                  (assoc-in [:item-versions b 0 :created-at] #inst "2026-01-01T00:00:02")
+                  (update-in [:item-versions a] #(into [edited] %)))
+        rows (sort-by :created-at (#'lists/lower-chain input [edge]))
+        versions (filter #(= :fn-slot-version (:kind %)) rows)
+        signature (filter #(and (= :fn-version (:kind %)) (= builder-id (:fn-id %))) rows)
+        writes (filter #(= a (:input-binding-id %)) rows)]
+    (is (= [0 1 2] (mapv :position (filter #(= tail-id (:slot-id %)) versions))))
+    (is (= [0 1 2] (mapv #(count (nth (:constraint %) 5)) signature)))
+    (is (= ["0" "changed"] (mapv :value writes)))
+    (is (= (:id edited) (:id (last writes))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'lists/lower-chain (assoc-in input [:item-versions a 0 :position] 1) [edge])))))

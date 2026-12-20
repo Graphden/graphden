@@ -597,13 +597,20 @@
     [path definitions]))
 
 
+(defn- registry-entry?
+  [definition]
+  (and (= 2 (:input-format definition)) (contains? definition :input)))
+
+
 (defn- graph-plan
   [storage fn-defs ctx]
   (assert-authenticated!)
   (let [{structured true legacy false} (group-by structured-definition? fn-defs)
         ids (mapv #(ids/fn-id (:namespace %) (:name %)) fn-defs)
         _ (when-not (= (count ids) (count (set ids))) (reject! :duplicate-owner))
-        {aliases true children false} (group-by #(contains? % :installed-parent) structured)
+        {compositions true direct false} (group-by registry-entry? structured)
+        derived (mapv #(registry-module/registry-source % nil) (vals (group-by :namespace compositions)))
+        {aliases true children false} (group-by #(contains? % :installed-parent) direct)
         batches (mapcat #(partition-all 128 %) (vals (group-by :namespace children)))
         modules (mapv graph-module batches)
         _ (check-independent-legacy! structured legacy)
@@ -612,9 +619,10 @@
         references (graph-references ctx storage children)
         definitions (into [] (mapcat #(check-graph-module ctx storage references %)) modules)
         definitions (graph-install-order definitions)
-        protected (into (set (map :fn-id definitions)) (map :fn-id) (mapcat second groups))]
+        protected (into (set (map :fn-id definitions)) (map :fn-id) (mapcat second groups))
+        protected (into protected (map #(ids/fn-id (:namespace %) (:name %))) compositions)]
     (check-graph-identities! storage fn-defs protected)
-    {:definitions definitions :groups groups :protected protected :legacy legacy :declared ids}))
+    {:definitions definitions :derived derived :groups groups :protected protected :legacy legacy :declared ids}))
 
 
 (defn preflight-graph!
@@ -632,16 +640,17 @@
   (bind/with-input-write
     storage
     (fn [snapshot]
-      (let [{:keys [definitions groups protected legacy declared]} (graph-plan snapshot fn-defs ctx)
+      (let [{:keys [definitions derived groups protected legacy declared]} (graph-plan snapshot fn-defs ctx)
             write-legacy (when (seq legacy) (prepare-legacy snapshot legacy protected))
             namespaces (loader/sync-namespaces! snapshot (into #{} (keep :namespace) fn-defs))
             ctx (assoc ctx :storage snapshot)
             aliases (mapcat (fn [[path entries]]
                               (install-references! ctx snapshot path (get namespaces path) entries)) groups)
-            installed (into (vec aliases) (map (fn [definition]
-                                                 (let [id (get namespaces (:namespace definition))]
-                                                   (when-not (uuid? id) (reject! :namespace-refused))
-                                                   (install-definition! ctx snapshot id definition true))))
+            composed (mapcat (fn [source] (registry-module/install! ctx snapshot source (get namespaces (:namespace source)))) derived)
+            installed (into (into (vec aliases) composed) (map (fn [definition]
+                                                                 (let [id (get namespaces (:namespace definition))]
+                                                                   (when-not (uuid? id) (reject! :namespace-refused))
+                                                                   (install-definition! ctx snapshot id definition true))))
                             definitions)
             written (if write-legacy (into installed (write-legacy namespaces)) installed)]
         (when-not (every? (set written) declared) (reject! :incomplete-receipt))
@@ -862,6 +871,11 @@
             ctx (assoc ctx :storage storage)]
         (cond
           (some #(contains? % :installed) definitions) (export-reference-subset ctx paths definitions)
+          (some registry-entry? definitions)
+          (do
+            (when-not (:body-present (registry-module/facts ctx storage (registry-module/registry-source definitions nil)))
+              (reject! :body-mismatch))
+            definitions)
           (some #(contains? % :installed-parent) definitions)
           (do
             (doseq [group (group-by :namespace definitions)] (reference-group ctx storage group))
@@ -996,8 +1010,12 @@
                                    (not (owned/owned-fn-id? id))))
                             fn-rows)
         graph-owners (into #{} (map :id) authorable)
+        derived (filterv registry-module/derived-owner? fn-rows)
+        derived-ids (set (map :id derived))
+        derived-entries (mapcat (partial registry-module/export-group ctx (:storage ctx) paths)
+                                (group-by :namespace-id derived))
         aliases (filterv (fn [{:keys [id] :as row}]
-                           (and (composition? row) (not (graph-owners id))
+                           (and (composition? row) (not (graph-owners id)) (not (derived-ids id))
                                 (not (and (owned/owned-fn-id? id) (composition? (get-in catalog [:fns id]))))))
                          fn-rows)
         alias-definitions (exported-aliases ctx catalog paths definitions aliases)
@@ -1005,7 +1023,8 @@
         definitions-by-name (group-by definition-key definitions)
         namespaces (group-by (comp first key) visible-owners)
         batches (mapcat #(partition-all 128 %) (vals namespaces))
-        replacements (into (or alias-definitions {}) (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
+        derived-definitions (into (or alias-definitions {}) (map (juxt definition-key identity)) derived-entries)
+        replacements (into derived-definitions (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
     (mapv (fn [definition] (get replacements (definition-key definition) definition)) definitions)))
 
 

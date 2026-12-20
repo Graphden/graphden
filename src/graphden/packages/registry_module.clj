@@ -8,6 +8,7 @@
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.authority :as authority]
+    [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.stock-source :as stock]
@@ -15,6 +16,7 @@
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.wire :as wire]
+    [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-module :as module]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -199,3 +201,39 @@
     (when (empty? (sp/read-entities storage :fn ids)) (write! storage groups))
     (when-not (matches? ctx storage groups) (reject! :body-mismatch))
     ids))
+
+
+(defn derived-owner?
+  [{:keys [id name parent-ids input-type-fn-id] :as row}]
+  (and name (seq parent-ids) (not (owned/owned-fn-id? id))
+       (= input-type-fn-id (:id (migration/input-type-record row)))))
+
+
+(defn- with-alias-origins
+  "The codec reads alias order from the original memberships. Reconstruct
+   those origins from declared slots only, then verify every generated row
+   against the actual installation. No membership is written."
+  [frozen {:keys [id input-type-fn-id]}]
+  (let [origins (for [{:keys [slot-id position]} (get-in frozen [:members input-type-fn-id])
+                      :let [label (get-in frozen [:fields slot-id :name])]
+                      :when (and label (= slot-id (ids/slot-id id label)))]
+                  {:id (ids/fn-slot-id id slot-id) :slot-id slot-id :fn-id id :position position})]
+    (if (seq origins) (assoc-in frozen [:members id] (vec origins)) frozen)))
+
+
+(defn export-group
+  [ctx storage paths [ns-id owners]]
+  (let [roots (mapv :id owners)
+        frozen (view/collect-roots storage roots (tenancy/browser-source-policy storage))
+        frozen (reduce with-alias-origins (update frozen :bindings #(update-vals % rows/normalize)) owners)
+        read-body (codec/checked-body-reader frozen paths)
+        entries (mapv (fn [id]
+                        (-> (read-body id)
+                            (assoc :input-format 2)
+                            (update :bind #(mapv vec (sort-by (comp pr-str key) %)))))
+                      roots)
+        source (registry-source entries nil)]
+    (when-not (and (= (:namespace source) (paths ns-id))
+                   (:body-present (facts ctx storage source)))
+      (reject! :body-mismatch))
+    entries))

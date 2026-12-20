@@ -13,10 +13,12 @@
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-fixture :as rf :refer [*bootstrap* publish-req storage]]
+    [graphden.packages.registry-module :as registry-module]
     [graphden.packages.structured-bundle :as bundle]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]
+    [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as vcore]))
 
 
@@ -574,6 +576,20 @@
                          :dependencies [:if :non-blank? :str-trim :str-upper :div :add :count]
                          :package-dependencies [] :content-hash "anon-h"})
       (is (true? (:ok (rf/execute *bootstrap* install-id {:pkg-name "anon.demo" :pkg-version "1.0.0"}))))
+      (testing "recovered module code installs into an empty namespace and replays exactly"
+        (let [path "anondemo@1-0-0"
+              ns-id (:namespace-id (sp/read-entity st :fn (ids/fn-id path :avg)))
+              owners (sp/query-entities st :fn {:namespace-id ns-id})
+              exported (registry-module/export-group ctx st (ns-path/path-map (sp/query-entities st :ns {})) [ns-id owners])
+              destination "anondemo@2-0-0"
+              copy (bundle/registry-module exported (constantly destination))
+              written (bundle/install! st copy ctx)]
+          (is (= 7 (count exported)))
+          (is (= 7 (count (bundle/preflight-graph! st exported ctx))))
+          (is (= 16 (count written)))
+          (is (= written (bundle/install! st copy ctx)))
+          (is (true? (:body-present (bundle/materialization-facts ctx copy))))
+          (is (== 5 (installed/execute-branch-local ctx (ids/fn-id destination :avg) {:values [2 4 9]})))))
       (testing "the slot-bound anon's free arg surfaces and the fn runs"
         (is (= "HI" (installed/execute-branch-local ctx (ids/fn-id "anondemo@1-0-0" :shout) {:text "hi"})))
         (is (= "nothing" (installed/execute-branch-local ctx (ids/fn-id "anondemo@1-0-0" :shout) {:text " "}))))

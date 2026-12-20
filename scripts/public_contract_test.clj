@@ -5,6 +5,7 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is run-tests testing]]
     [graphden.packages.records :as records]
+    [graphden.packages.records.ids :as ids]
     [public-contract :as contract]))
 
 
@@ -147,6 +148,27 @@
         (contract/cli-options ["--unknown" "x"] nil)))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Expected --base"
         (contract/cli-options ["--base"] nil))))
+
+
+(deftest structured-public-inputs-use-linked-ownership
+  (let [path "packages/fixture/main/fns.edn"
+        source (pr-str {:input-format 2 :namespace "app.marketplace"
+                        :private-fns [{:name :_reader :parent :identity :input {} :bind {}}]
+                        :fns [{:name :semver-rank :parent :_reader :input {:inherited {:type :text}} :bind {}}]})
+        owner (records/fn-id "app.marketplace" :semver-rank)
+        version (records/slot-id owner :version)
+        snapshot {:fn-id owner :slots {version {:name "version" :required true
+                                                :type-fn-id (records/primitive-fn-id :text)
+                                                :source-slot-id (random-uuid)}}}
+        report (fn [text contract]
+                 (let [pins (delay {path {:converted (ids/digest-hex "SHA-256" source)
+                                          :public-inputs {:semver-rank contract}}})
+                       defs (#'contract/read-module (str "resources/" path) text pins)]
+                   (contract/compare-definitions [identity-definition rank] (cons identity-definition defs))))]
+    (is (empty? (:breaking (report source snapshot))))
+    (is (= [:own-slot-removed] (mapv :kind (:breaking (report source (assoc snapshot :slots {}))))))
+    (is (thrown? clojure.lang.ExceptionInfo (report source (assoc snapshot :fn-id (random-uuid)))))
+    (is (thrown? clojure.lang.ExceptionInfo (report (str source " ") snapshot)))))
 
 
 (defn- git!

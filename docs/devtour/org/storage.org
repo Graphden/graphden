@@ -25,13 +25,13 @@ Stores input bindings at stable UUID field paths. Each function points to a vers
 :PROPERTIES:
 :CUSTOM_ID: storage/prepare-installation
 :FILE: src/graphden/input/stock_catalog.clj
-:LINE: 162
+:LINE: 165
 :MINS: 1.4
 :END:
 
 Checks the approved source fingerprint and builds the migration plan and installation receipt together. A receipt pins the resolved public main branch, including generated helpers. The installer supplies the expected package names and owner IDs independently. An existing artifact must pass a fresh comparison before it can receive a receipt.
 
-- source :: [[file:../../../src/graphden/input/stock_catalog.clj::(defn prepare-installation][src/graphden/input/stock_catalog.clj:162]]
+- source :: [[file:../../../src/graphden/input/stock_catalog.clj::(defn prepare-installation][src/graphden/input/stock_catalog.clj:165]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]]
 - referenced from :: [[file:storage.org::#storage/install-stock!][install-stock!]]
 

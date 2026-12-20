@@ -10,7 +10,9 @@
     [clojure.edn :as edn]
     [clojure.set :as set]
     [clojure.string :as str]
+    [graphden.input.native-declaration :as native]
     [graphden.packages.records :as records]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parser]))
 
 
@@ -81,6 +83,16 @@
      :return-type-fn-id (:return-type-fn-id root)}))
 
 
+(defn- linked-contract
+  [definition pin]
+  (let [id (definition-id definition)
+        contract (get-in @pin [:public-inputs (:name definition)])]
+    (when-not (and (= id (:fn-id contract)) (map? (:slots contract)))
+      (throw (ex-info "Missing linked public input" {:fn-id id :source-file (:source-file definition)})))
+    (assoc contract :name (keyword (:namespace definition) (name (:name definition)))
+           :source-file (:source-file definition) :base-fn? false :composed? true)))
+
+
 (defn contract-snapshots
   "Resolve cross-module declarations once, then parse only selected roots.
    Nested record fields and private inline helpers are not root-owned slots."
@@ -91,7 +103,10 @@
       (into {}
             (comp (filter #(contains? selected-ids (definition-id %)))
                   (map (fn [definition]
-                         [(definition-id definition) (root-contract prepared definition)])))
+                         [(definition-id definition)
+                          (if-let [pin (::linked (meta definition))]
+                            (linked-contract definition pin)
+                            (root-contract prepared definition))])))
             (:fn-defs prepared)))))
 
 
@@ -173,21 +188,35 @@
 
 
 (defn- read-module
-  [path content]
-  (let [module (edn/read-string content)]
+  [path content pins]
+  (let [module (edn/read-string content)
+        structured? (= 2 (:input-format module))
+        pin (delay
+              (let [entry (get @pins (subs path (count "resources/")))]
+                (when-not (= (:converted entry) (ids/digest-hex "SHA-256" content))
+                  (throw (ex-info "Public input snapshot does not match the module" {:source-file path})))
+                entry))]
     (when-not (and (map? module) (vector? (:fns module)))
       (throw (ex-info "Expected package module with :fns vector" {:source-file path})))
-    (mapv #(assoc % :namespace (:namespace module) :source-file path) (:fns module))))
+    (mapv (fn [d]
+            (let [definition (assoc d :namespace (:namespace module) :source-file path)]
+              (cond
+                (and structured? (or (:parent d) (:parents d)))
+                (vary-meta definition assoc ::linked pin)
+                (and structured? (:input d))
+                (assoc definition :args (native/abi-fields d))
+                :else definition)))
+          (concat (:fns module) (:private-fns module)))))
 
 
 (defn- read-definitions
   [root sha paths]
-  (into []
-        (mapcat (fn [path]
-                  (read-module path (if sha
-                                      (git-output root "show" (str sha ":" path))
-                                      (slurp (str (fs/path root path)))))))
-        paths))
+  (let [read-path (fn [path]
+                    (if sha
+                      (git-output root "show" (str sha ":" path))
+                      (slurp (str (fs/path root path)) :encoding "UTF-8")))
+        pins (delay (edn/read-string (read-path "test/fixtures/input-migration/checker-pairs.edn")))]
+    (into [] (mapcat #(read-module % (read-path %) pins)) paths)))
 
 
 (defn check-revisions

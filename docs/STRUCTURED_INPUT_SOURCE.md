@@ -888,6 +888,16 @@ file digest and the canonical digest of the complete original declaration
 vector. The installed-package smoke tests independently check public input
 signatures and effects on the linked V2 graph.
 
+The generator also writes the public compositions’ own fields to
+`:public-inputs` in each checker pair. It reads membership by function UUID
+from the verified layout. The visible `:input` alone includes inherited
+fields and can omit a configured alias that still has its original UUID.
+`bb public-contract-check` compares the linked field identities, source
+links and requiredness for changed public compositions. The snapshot must
+match the module bytes in the same revision. Regenerate the pair when
+changing a converted module and review the reported type and callback
+changes separately.
+
 ### Testing a pinned installation in PostgreSQL
 
 Use a checkout containing the converted modules, including any external

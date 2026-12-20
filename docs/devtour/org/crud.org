@@ -134,13 +134,13 @@ The MCP handler tests a command result and then reports success or failure. Thes
 :PROPERTIES:
 :CUSTOM_ID: crud/execute-presentation
 :FILE: src/graphden/crud/structured_run.clj
-:LINE: 122
+:LINE: 125
 :MINS: 1.9
 :END:
 
 Runs an installed renderer or editor registry in the caller's authorized graph. Keep this context when testing a presentation. Running the graph function alone omits the installed dependencies and the branch access checks.
 
-- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:122]]
+- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:125]]
 
 * 11. create-entity
 :PROPERTIES:

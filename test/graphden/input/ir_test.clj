@@ -2974,3 +2974,14 @@
     (is (= [[:child true]] (run renderer hiccup)))
     (is (empty? (run renderer :any)))
     (is (empty? (run (random-uuid) hiccup)))))
+
+
+(deftest routing-wide-nested-records-preserves-each-lazy-cell
+  (let [names (mapv #(keyword (str "field-" %)) (range 16))
+        fields (mapv (fn [k] {:address [[] [(random-uuid)]] :name k}) names)
+        address [[] [(random-uuid)]]
+        node {:address address :kind :input-field :name :item :fields fields}
+        cells (zipmap names (repeatedly #(input/field-cell (fn [] (throw (ex-info "forced" {}))))))
+        [values sources] (arguments/route-sources {:root {:fields [node]}} {:item (input/record-view cells)})]
+    (is (= (assoc (zipmap (map :address fields) (repeat nil)) address {}) values))
+    (is (= (zipmap (map :address fields) (map cells names)) sources))))

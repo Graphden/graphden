@@ -15,25 +15,27 @@
    (route-values surface supplied (fn [record {:keys [name]}] (get record name))))
   ([{:keys [whole-record-inputs] :as surface} supplied leaf-value]
    (letfn [(route
-             [node value path]
-             (let [fields (:fields node)
-                   accepted (set (map :name fields))]
-               (when-not (map? value)
-                 (ir/reject! :record-input-required {:path path}))
-               (let [extras (remove accepted (keys value))
-                     key-type (get whole-record-inputs (:address node))]
-                 (when (and (seq extras) (or (nil? key-type) (and (= :keyword key-type) (not-every? keyword? extras))))
-                   (ir/reject! :unknown-input-field {:path path}))
-                 (into (if (= :input-field (:kind node)) {(:address node) (if (input/record-view? value)
-                                                                            (input/dictionary-view (select-keys (input/cache-token value) extras))
-                                                                            (select-keys value extras))} {})
-                       (mapcat (fn [{:keys [name address] :as field}]
-                                 (when (contains? value name)
-                                   (if (contains? field :fields)
-                                     (route field (get value name) (conj path name))
-                                     {address (leaf-value value field)}))))
-                       fields))))]
-     (route (:root surface) supplied []))))
+             [out {:keys [fields address kind]} value path]
+             (when-not (map? value)
+               (ir/reject! :record-input-required {:path path}))
+             (let [accepted (into #{} (map :name) fields)
+                   cells (when (input/record-view? value) (input/cache-token value))
+                   extras (remove accepted (keys (or cells value)))
+                   key-type (get whole-record-inputs address)]
+               (when (and (seq extras) (or (nil? key-type) (and (= :keyword key-type) (not-every? keyword? extras))))
+                 (ir/reject! :unknown-input-field {:path path}))
+               (reduce (fn [acc {:keys [name address] :as field}]
+                         (cond
+                           (not (contains? value name)) acc
+                           (contains? field :fields) (route acc field (get value name) (conj path name))
+                           :else (assoc! acc address (leaf-value value field))))
+                       (if (= :input-field kind)
+                         (assoc! out address (if cells
+                                               (input/dictionary-view (select-keys cells extras))
+                                               (select-keys value extras)))
+                         out)
+                       fields)))]
+     (persistent! (route (transient {}) (:root surface) supplied [])))))
 
 
 (defn route-sources

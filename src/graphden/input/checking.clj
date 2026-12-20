@@ -139,7 +139,7 @@
        (= :bool (get-in node [:signature :return]))))
 
 
-(defn- json-comparison?
+(defn- lookup-comparison-domain
   [graph variable literal value]
   (let [[scope] (:address literal)
         node (get-in graph [:scopes (second scope)])]
@@ -148,7 +148,9 @@
          (native-equality? node) (= variable (variables/type-in-scope scope 'a))
          (not-any? #(and (not (equality-fields [(:id %)])) (types/type-any? #{variable} (:type %)))
                    (get-in node [:configured-contract :fields]))
-         (lookup/json-field? graph value))))
+         (cond
+           (lookup/json-field? graph value) :jsonb
+           (lookup/projected-keyword-field? graph value) [:union :null :text]))))
 
 
 (defn- equality-union
@@ -183,7 +185,9 @@
                (native-equality? (get-in graph [:scopes (second scope)]))
                (= variable (variables/type-in-scope scope 'a)))
           [variable broad]
-          (and (= :any broad) (json-comparison? graph variable (:literal by-mode) (:value by-mode))) [variable :jsonb])))))
+          (= :any broad)
+          (when-let [domain (lookup-comparison-domain graph variable (:literal by-mode) (:value by-mode))]
+            [variable domain]))))))
 
 
 (defn- equality-solution

@@ -105,6 +105,25 @@
         left (assoc (value-ref binding :any) :address [scope (get-in equality [:argument-paths :a])] :expected-type variable)
         right (assoc (literal :text "step") :address [scope (get-in equality [:argument-paths :b])] :expected-type variable)
         solve (fn [g] (#'checking/equality-union {variable :text} [left right] g))]
+    (let [field (random-uuid)
+          domain [:map :keyword :any]
+          projection {:expected-type [:union :null domain]
+                      :reference {:mode :projection :actual-type domain :source [target-scope [field]]}
+                      :expression {:kind :projection :scope target-scope :path [field]}
+                      :binding-id (random-uuid)}
+          projected (-> graph
+                        (assoc-in [:scopes [binding] :configured-contract :fields]
+                                  [{:id field :type [:union :null domain]}
+                                   {:id (first (second (source :coll))) :type [:union :null domain]}])
+                        (assoc-in [:scopes [binding] :metadata-proofs binding] {:address (source :coll) :asserted-type [:union :null domain]})
+                        (assoc-in [:scopes [binding] :bindings (source :coll)] projection))]
+      (is (= [variable [:union :null :text]] (solve projected)))
+      (doseq [changed [(assoc-in projected [:scopes [binding] :metadata-proofs binding :address] (source :key))
+                       (assoc-in projected [:scopes [binding] :bindings (source :default)] (literal :text ""))
+                       (assoc-in projected [:scopes [binding] :bindings (source :coll) :reference :actual-type] :any)
+                       (assoc-in projected [:scopes [binding] :bindings (source :coll) :expression :scope] scope)
+                       (assoc-in projected [:scopes [binding] :configured-contract :fields 0 :type] :any)]]
+        (is (nil? (solve changed)))))
     (is (= [variable :jsonb] (solve graph)))
     (doseq [changed [(assoc-in graph [:scopes [] :metadata-proofs binding] {:type :text})
                      (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:db})

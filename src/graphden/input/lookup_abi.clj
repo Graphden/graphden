@@ -303,6 +303,26 @@
            (= :jsonb (get-in producer [:signature :return]))))))
 
 
+(defn projected-keyword-field?
+  "A literal keyword lookup on a projected keyword dictionary can return
+   nil for an absent key. Only the collection may have a configured type."
+  [graph entry]
+  (when-let [{:keys [scope path node default collection]} (field-lookup graph entry :any)]
+    (let [domain [:map :keyword :any]
+          [origin field] (get-in collection [:reference :source])]
+      (and (literal-default? default nil :null)
+           (= :projection (get-in collection [:reference :mode]))
+           (= scope origin) (= 1 (count field))
+           (= {:kind :projection :scope origin :path field} (:expression collection))
+           (= domain (get-in collection [:reference :actual-type]))
+           (= [:union :null domain] (:expected-type collection)
+              (:type (descriptor/find-node (:configured-contract node) field))
+              (:type (descriptor/find-node (:configured-contract node) path)))
+           (every? #(and (= [scope path] (:address %))
+                         (= [:union :null domain] (:asserted-type %)))
+                   (vals (:metadata-proofs node)))))))
+
+
 (defn- keyword-dictionary-source?
   [graph {:keys [scope path node collection]}]
   (let [domain [:map :keyword :any]

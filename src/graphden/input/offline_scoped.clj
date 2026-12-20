@@ -614,6 +614,15 @@
           (:binding source))))
 
 
+(defn immutable-literal-readers
+  "Collapse only byte-equivalent literal reassertions for dependency
+   checks. The output plan always retains the full version history."
+  [source root births]
+  (let [proof (update source :binding-version
+                      #(into (vec (vals births)) (remove (comp births :binding-id)) %))]
+    (revisions/immutable-readers proof root)))
+
+
 (defn- unrevisioned-path?
   "Every edge on this original reader path must already be visible when
    the sole writer appears. Never compare a timestamp to a revision."

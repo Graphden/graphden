@@ -349,9 +349,7 @@
         moved (keep #(when (and (seq (:scope-path %)) (= "value" (:expression-kind %)))
                        (births (:id %))) (get-in plan [:additions :input-binding]))]
     (if-let [live (and (seq moved) (revisions/live-root source))]
-      (let [proof (update source :binding-version
-                          #(into (vec (vals births)) (remove (comp births :binding-id)) %))
-            fixed? (revisions/immutable-readers proof root)
+      (let [fixed? (scoped/immutable-literal-readers source root births)
             original (lookups/build-lookups {:fns (:fn live) :slots (:slot live) :fn-slots (:fn-slot live)
                                              :bindings (:binding live) :list-items (:binding-list-item live)})
             target (ordinary/index-target source plan)]

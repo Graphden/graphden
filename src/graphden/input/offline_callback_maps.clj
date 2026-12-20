@@ -1770,6 +1770,14 @@
                             type-id position (versions (:id writer))))))
 
 
+(defn- closed-handler?
+  "A historical target with no authored parameters must have been closed
+   before its writer was installed. Both source views must infer the same ABI."
+  [fixed target stamp abi]
+  (and fixed (= [] (:parameters abi)) (= {} (:positional abi) (:captured abi))
+       (@fixed target (:created-at stamp))))
+
+
 (defn- positional-route-scope
   [{:keys [graph functions rows function-versions branch by-port list-uses reader-history historical?] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
@@ -1782,14 +1790,17 @@
                (= branch (:branch-id version)) (nil? (:deleted-at version))
                (= parameters (published-parameters version)) stamp
                (or (some? parameters)
-                   (and reader-history (nil? (:lambda-params (functions target))) (nil? (:lambda-params version))))
+                   (and (or reader-history (:fixed-handlers context))
+                        (nil? (:lambda-params (functions target))) (nil? (:lambda-params version))))
                row (= [writer caller [] [handler] "ref" target]
                       (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
       (let [abi (original-handler-abi graph caller source)
             [scope & more] (route-reference-scopes context caller)]
         (when (and scope (empty? more) (= source (:row abi))
-                   (if parameters (= parameters (:parameters abi))
-                       (original-nullary? reader-history source (:change-revision stamp) abi))
+                   (cond
+                     parameters (= parameters (:parameters abi))
+                     historical? (closed-handler? (:fixed-handlers context) target stamp abi)
+                     :else (original-nullary? reader-history source (:change-revision stamp) abi))
                    (not-any? :expression-kind (by-port [caller scope [handler]])))
           (let [trace (routes/reference-reader-index graph caller source {})
                 [{:keys [reader origin]} & others] (filter #(= writer (get-in % [:origin :binding-id])) (:reads trace))]
@@ -1803,6 +1814,7 @@
                              (delayed-handler context stamp target reader origin scope))]
                 (when (or direct? shared)
                   {:scope scope :target target :shared shared
+                   :abi (select-keys abi [:type :type-id :parameters :positional :captured])
                    :inferred-nullary? (and (nil? parameters) (nil? (:org-id version))
                                            (nil? (:org-id (functions target))))})))))))))
 
@@ -1857,6 +1869,8 @@
       (let [base (route-context source plan branch)
             context (if live
                       (assoc base :historical? true
+                             :fixed-handlers (delay (scoped/immutable-literal-readers
+                                                      source branch (scoped/reasserted-writers source branch)))
                              :list-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
                              :graph (with-callable-bodies (:graph base) (get-in plan [:changes :fn]))
                              :current-index (delay (update (source-index (assoc live :ns (:ns source)))
@@ -1865,10 +1879,14 @@
                                                                      (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                                                      branch))
                       (assoc base :reader-history reader-history))
-            targets (with-schema #(into {} (keep (fn [row]
-                                                   (when-let [proof (checked-route-scope context row)]
-                                                     [(:id row) proof]))) possible))
-            nullaries (exclusive-nullary-targets source targets)
+            proved (with-schema #(into {} (keep (fn [row]
+                                                  (when-let [proof (checked-route-scope context row)]
+                                                    [(:id row) proof]))) possible))
+            nullaries (exclusive-nullary-targets source proved)
+            targets (if live
+                      (into {} (remove (fn [[_ {:keys [target inferred-nullary?]}]]
+                                         (and inferred-nullary? (not (nullaries target))))) proved)
+                      proved)
             address (fn [id]
                       (when-let [{:keys [scope shared]} (targets id)]
                         (or (:address shared) [scope [handler]])))

@@ -105,3 +105,19 @@
                      (assoc edit :branch-id (random-uuid))
                      (assoc edit :deleted-at (:created-at edit))]]
       (is (nil? (proof caller changed))))))
+
+
+(deftest historical-inferred-handler-needs-an-unchanged-closed-target
+  (let [target (random-uuid)
+        stamp {:created-at #inst "2026-01-03"}
+        fixed (delay (fn [id at] (and (= target id) (= at (:created-at stamp)))))
+        abi {:parameters [] :positional {} :captured {}}
+        prove #(#'callbacks/closed-handler? fixed target stamp %)]
+    (is (prove abi))
+    (is (not (#'callbacks/closed-handler? fixed (random-uuid) stamp abi)))
+    (is (not (#'callbacks/closed-handler? fixed target {} abi)))
+    (doseq [changed [(assoc abi :parameters [:request])
+                     (assoc abi :positional {(random-uuid) :request})
+                     (assoc abi :captured {(random-uuid) :environment})
+                     (dissoc abi :parameters)]]
+      (is (not (prove changed))))))

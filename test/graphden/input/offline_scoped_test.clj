@@ -81,3 +81,21 @@
                      (update ctx :bindings-by-id dissoc edge)]]
       (is (not (check changed))))
     (is (not (#'scoped/unrevisioned-path? ctx literal [edge] #{(random-uuid)})))))
+
+
+(deftest late-operand-stamps-only-its-own-projection
+  (let [[branch owner writer append item other target] (repeatedly 7 random-uuid)
+        row {:id writer :fn-id owner :value-present true :value false}
+        start {:id (random-uuid) :branch-id branch :created-at #inst "2026-01-01"}
+        birth (assoc start :id (random-uuid) :created-at #inst "2026-01-02" :item-id item)
+        ctx {:root-branch branch :versions {writer [start]} :list-uses {item {:event birth}}}
+        delayed #(#'scoped/later-operands % row [[[item] [target]] [[other] [target]]])
+        claim {:paths [[[append item] [target]] [[other] [target]]] :projection-births {[append item] birth}}
+        emitted (:additions (scoped/shared-writer {} {} row claim (random-uuid) 0 [start]))
+        stamps (into {} (map (juxt :scope-path :created-at)) (:input-binding-version emitted))]
+    (is (= {[item] birth} (delayed ctx)))
+    (is (nil? (delayed (assoc-in ctx [:list-uses item :event :author-label] "other"))))
+    (is (nil? (delayed (assoc-in ctx [:list-uses item :event :change-revision] 4))))
+    (is (= {[other] (:created-at start) [append item] (:created-at birth)} stamps))
+    (is (= [(:created-at start)] (mapv :created-at (:fn-slot-version emitted))))
+    (is (= #{writer} (#'scoped/delayed-conflicts {writer row} {writer claim} #{[owner [[append item] [target]]]})))))

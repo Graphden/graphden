@@ -574,7 +574,7 @@
 (defn- unrevisioned-path?
   "Every edge on this original reader path must already be visible when
    the sole writer appears. Never compare a timestamp to a revision."
-  [{:keys [bindings-by-id versions versions-by-field root-branch function-versions migrated-lists] list-readers :list-uses} binding uses dependencies]
+  [{:keys [bindings-by-id versions versions-by-field root-branch function-versions migrated-lists projection-births] list-readers :list-uses} binding uses dependencies]
   (let [[writer] (versions (:id binding))
         created (:created-at writer)
         shape [:fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id :type-override-fn-id
@@ -596,9 +596,36 @@
          (every? (fn [id]
                    (if-let [{:keys [path event]} (get list-readers id)]
                      (and (= [(:binding-id event) id] path) (= id (:item-id event))
-                          (live? [event]) (visible? (first path) true))
+                          (or (live? [event])
+                              (and (get projection-births uses)
+                                   (revisions/historical-event root-branch [event])
+                                   (not (pos? (compare (:created-at event) (:created-at (projection-births uses)))))))
+                          (visible? (first path) true))
                      (visible? id false)))
                  uses))))
+
+
+(defn- later-operands
+  "An operand added after a literal must not move that literal into an
+   absent scope. Keep its membership at the original stamp and introduce
+   each projection when the last operand on that path becomes visible."
+  [{:keys [root-branch versions] items :list-uses} binding addresses]
+  (when (bindings/value-binding? binding)
+    (when-let [writer (revisions/historical-event root-branch (versions (:id binding)))]
+      (let [created (:created-at writer)
+            author (juxt :author-id :author-label)]
+        (not-empty
+          (into {}
+                (keep (fn [[uses]]
+                        (let [events (keep #(get-in items [% :event]) uses)]
+                          (when (and (seq events)
+                                     (every? #(and (= (class created) (class (:created-at %)))
+                                                   (= (author writer) (author %))
+                                                   (revisions/historical-event root-branch [%])) events))
+                            (let [last-item (last (sort-by (juxt :created-at :id) events))]
+                              (when (pos? (compare (:created-at last-item) created))
+                                [uses last-item]))))))
+                addresses))))))
 
 
 (defn- stable-path?
@@ -645,6 +672,20 @@
        vals))
 
 
+(defn- delayed-conflicts
+  [bindings found occupied]
+  (let [hidden (group-by #(get-in bindings [(key %) :fn-id]) (filter (comp seq :implicit val) found))
+        nested #(map val (hidden (:ref-fn-id (bindings %))))]
+    (into #{}
+          (keep (fn [[id {:keys [paths projection-births]}]]
+                  (when (and projection-births
+                             (or (not-every? (set (map first paths)) (keys projection-births))
+                                 (some #(or (occupied [(:fn-id (bindings id)) %])
+                                            (not= % (public-bindings/capture-address found % nested))) paths)))
+                    id)))
+          found)))
+
+
 (defn- complete-public-claims
   [candidates cross-references context planned]
   (let [{bindings :bindings-by-id :keys [versions]} context
@@ -652,7 +693,7 @@
         stamps (memoize (fn [id] (into #{} (map #(select-keys % version-stamp-keys)) (versions id))))]
     (loop [found (complete-captures (relocate-bound-inputs candidates) cross-references)]
       ;; Recheck projected paths after pruning because a nested writer may have disappeared.
-      (let [conflicts (into #{}
+      (let [conflicts (into (delayed-conflicts bindings found occupied)
                             (mapcat (fn [claims]
                                       (let [shared (filter :shared? claims)]
                                         (when (and (seq shared)
@@ -788,7 +829,9 @@
                             (when-let [{:keys [dependencies captures public shared-public implicit]}
                                        (bindings-needed layout producer origin-index supplied-index fn-id binding)]
                               (when-let [addresses (reader-addresses layout origin-index binding)]
-                                (let [inheritors (for [child (remove #{fn-id} (descendant-ids fn-id))
+                                (let [later (later-operands context binding addresses)
+                                      checked (cond-> context later (assoc :projection-births later))
+                                      inheritors (for [child (remove #{fn-id} (descendant-ids fn-id))
                                                        :let [child-index (descendant-index child binding)
                                                              needed (bindings-needed layout producer child-index supplied-index child binding)]]
                                                    (when (descendant-readers-match? layout child-index binding addresses)
@@ -810,7 +853,7 @@
                                                                          (<= (:birth proof) birth))
                                                                     true)) implicit)
                                                         (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames))))
-                                             (every? #(stable-path? context binding % dependencies) addresses)
+                                             (every? #(stable-path? checked binding % dependencies) addresses)
                                              (every? (fn [{:keys [address wrapper]}]
                                                        (and (stable-path? context binding address #{})
                                                             (or (nil? wrapper)
@@ -819,6 +862,9 @@
                                                      (into public shared-public))
                                              (every? some? inheritors))
                                     [id {:paths (vec (sort (into #{} (map #(replay-address list-readers (subvec % 0 2))) addresses)))
+                                         :projection-births (when later
+                                                              (into {} (map (fn [[uses event]]
+                                                                              [(first (replay-address list-readers [uses []])) event])) later))
                                          :captures (into captures (filter cross-references) dependencies)
                                          :implicit implicit
                                          :bound-inputs (into {} (filter vector?) inheritors)
@@ -900,7 +946,7 @@
 
 (defn shared-writer
   "Emit one lexical field and its verified scoped readers, keeping the writer identity."
-  [found captures-at-reference {:keys [id fn-id org-id type-override-fn-id]} {:keys [paths public]} type-id position versions]
+  [found captures-at-reference {:keys [id fn-id org-id type-override-fn-id]} {:keys [paths public projection-births]} type-id position versions]
   (let [field-id (migration/derived-id :lexical-field id)
         input-id (:id (migration/input-type-record {:id fn-id}))
         field {:id field-id :name (str "$lexical-" id) :type-fn-id (or type-override-fn-id type-id) :required false}
@@ -916,7 +962,9 @@
                  :fn-slot [(own member)]
                  :fn-slot-version (mapv #(stamped-row member :fn-slot-id %) versions)
                  :input-binding (mapv own reads)
-                 :input-binding-version (vec (for [input-read reads version versions]
+                 :input-binding-version (vec (for [input-read reads
+                                                   :let [birth (get projection-births (:scope-path input-read))]
+                                                   version (if birth [birth] versions)]
                                                (stamped-row input-read :input-binding-id version)))}}))
 
 
@@ -976,7 +1024,7 @@
         types (into {} (map (juxt :id :type-fn-id)) (:slot source))
         versions (group-by :binding-id (:binding-version source))
         members (group-by :fn-id (get-in plan [:additions :fn-slot]))
-        shared? (fn [[id {:keys [paths]}]] (or (:ref-fn-id (bindings id)) (next paths)))
+        shared? (fn [[id {:keys [paths projection-births]}]] (or projection-births (:ref-fn-id (bindings id)) (next paths)))
         shared (group-by (comp :fn-id bindings key) (filter shared? found))
         public-reads (emitted-public-reads bindings found)
         targets (into {} (keep (fn [{:keys [id ref-fn-id expression-kind]}]

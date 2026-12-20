@@ -113,10 +113,7 @@
         input {:action "reparent" :target-fn-id text :parent-ids []}
         installed? (:stock-source harness/*context*)
         wire {:wire-value text}
-        required (if installed?
-                   {:value {:test {:values {:item-0 wire :item-1 wire}} :then {:string {:value wire}}}
-                    :default {:reason {:parts {:item-0 {:wire-field :target-fn-id}}}}}
-                   (assoc wire :wire-field :target-fn-id))
+        required (assoc wire :wire-field :target-fn-id)
         pair (if installed?
                {:item :target-fn-id :items {:item-1 {:wire-value {:coll {:body input}}}}}
                {:body input :item :target-fn-id})

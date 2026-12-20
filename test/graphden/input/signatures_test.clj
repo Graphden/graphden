@@ -339,3 +339,18 @@
       (is (= (check resolved scope field) (check (dissoc resolved ::signatures/inference-view) scope field))))
     (is (not (check resolved root field)))
     (is (not (check (assoc-in resolved [:dependencies 0 :binding-id] other) sibling field)))))
+
+
+(deftest erased-conditional-needs-a-checked-nullable-reference-and-literal-nil
+  (let [implementation {:base-fn-id (ids/fn-id "core.logic" :if)
+                        :root-entry {:namespace "core.logic" :name :if :effects #{}
+                                     :args '{:test :any :then a :else b} :return '[:union a b]}}
+        address [[(random-uuid) []] [(random-uuid)]]
+        bindings {:then {:ref (random-uuid) :type [:union :null :uuid] :address address :reference-address address}
+                  :else {:type :null :value-present true :value nil}}
+        infer? #(#'signatures/nullable-conditional? %1 {:bindings-info %2})]
+    (is (infer? implementation bindings))
+    (is (not (infer? (assoc implementation :base-fn-id (random-uuid)) bindings)))
+    (is (not (infer? implementation (assoc-in bindings [:then :type] :any))))
+    (is (not (infer? implementation (assoc-in bindings [:then :reference-address] nil))))
+    (is (not (infer? implementation (assoc-in bindings [:else :value-present] false))))))

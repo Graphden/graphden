@@ -539,6 +539,22 @@
       {:source source :type (:return result)})))
 
 
+(defn- nullable-conditional?
+  "Storage can erase a nullable scalar union to Any. Let the normal if
+   rule infer it when the checked reference already includes the nil arm."
+  [{:keys [base-fn-id root-entry]} {:keys [bindings-info]}]
+  (let [{:keys [then else]} bindings-info
+        domain (:type then)]
+    (and (= base-fn-id (ids/fn-id "core.logic" :if))
+         (= ["core.logic" :if #{} '{:test :any :then a :else b} '[:union a b]]
+            ((juxt :namespace :name :effects :args :return) root-entry))
+         (uuid? (:ref then)) (= (:address then) (:reference-address then))
+         (vector? domain) (= :union (first domain)) (= 3 (count domain))
+         (some #{:null} (rest domain))
+         (contains? #{:uuid :int :text :keyword :bool :numeric} (types/strip-null domain))
+         (= :null (:type else)) (true? (:value-present else)) (nil? (:value else)))))
+
+
 (defn infer-use
   "Infer one use from resolved dependency signatures through the supplied
    existing-engine callback. The implementation descriptor is shared with the
@@ -562,6 +578,9 @@
                       (and stored-return (not (:infer-return? generated-list)))
                       (assoc :return-type (types/resolve renaming (variables/type-in-scope implementation-scope stored-return))))
         facts (binding-facts graph scope argument-paths)
+        declaration (if (and (= :any stored-return) (nullable-conditional? implementation facts))
+                      (dissoc declaration :return-type)
+                      declaration)
         guarded-reads (into {} (mapcat (fn [{:keys [address type]}]
                                          (conditional/disjunction-narrowing graph address type)))
                             (vals (:bindings-info facts)))

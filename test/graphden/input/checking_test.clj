@@ -124,6 +124,11 @@
                        (assoc-in projected [:scopes [binding] :bindings (source :coll) :expression :scope] scope)
                        (assoc-in projected [:scopes [binding] :configured-contract :fields 0 :type] :any)]]
         (is (nil? (solve changed)))))
+    (let [peer (merge right (literal :keyword :tainted))
+          compare-keyword #(#'checking/equality-union {variable :keyword} [left peer] %)]
+      (is (= [variable [:union :null :keyword]] (compare-keyword graph)))
+      (is (nil? (compare-keyword (assoc-in graph [:scopes [binding] :bindings (source :default)] (literal :bool false)))))
+      (is (nil? (compare-keyword (assoc-in graph [:scopes [binding] :metadata-proofs binding] {:type :keyword})))))
     (is (= [variable :jsonb] (solve graph)))
     (doseq [changed [(assoc-in graph [:scopes [] :metadata-proofs binding] {:type :text})
                      (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:db})

@@ -142,13 +142,17 @@
 (defn- lookup-comparison-domain
   [graph variable literal value]
   (let [[scope] (:address literal)
-        node (get-in graph [:scopes (second scope)])]
-    (and (= :text (get-in literal [:reference :actual-type]))
-         (= :value (get-in literal [:expression :kind])) (string? (get-in literal [:expression :value]))
+        node (get-in graph [:scopes (second scope)])
+        kind (get-in literal [:reference :actual-type])
+        constant (get-in literal [:expression :value])]
+    (and (= :value (get-in literal [:expression :kind]))
+         (or (and (= :text kind) (string? constant))
+             (and (= :keyword kind) (keyword? constant)))
          (native-equality? node) (= variable (variables/type-in-scope scope 'a))
          (not-any? #(and (not (equality-fields [(:id %)])) (types/type-any? #{variable} (:type %)))
                    (get-in node [:configured-contract :fields]))
          (cond
+           (= :keyword kind) (when (lookup/optional-field-lookup? graph value) [:union :null :keyword])
            (lookup/json-field? graph value) :jsonb
            (lookup/projected-keyword-field? graph value) [:union :null :text]))))
 

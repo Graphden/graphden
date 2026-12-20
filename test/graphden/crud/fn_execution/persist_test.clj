@@ -372,6 +372,7 @@
   (let [calls (atom [])]
     (binding [log/*logger-factory* (capturing-log-factory calls)]
       (persist/log-effect-drift! "exec-id" ["db"] ["db"])
+      (persist/log-effect-drift! "structured-id" #{:env :db} ["db" "env"])
       (is (empty? @calls)
           "declared == runtime → no log line"))))
 

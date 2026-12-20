@@ -1017,7 +1017,8 @@
    the fleet without the editor's History panel being open."
   [execution-id declared runtime]
   (when (or (seq declared) (seq runtime))
-    (let [d (set declared)
+    ;; Structured plans retain keyword effects. Recorded traces use JSON names.
+    (let [d (into #{} (map name) declared)
           r (set runtime)
           widened (clojure.set/difference r d)
           unobserved (clojure.set/difference d r)]

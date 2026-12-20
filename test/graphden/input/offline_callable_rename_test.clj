@@ -224,3 +224,28 @@
                      (assoc-in source [:fn-slot-version 0 :change-revision] 3)
                      (assoc-in source [:fn 0 :org-id] (random-uuid))]]
       (is (nil? (proof changed))))))
+
+
+(deftest historical-host-domain-requires-both-published-shapes
+  (let [old [:null :text :int :float :bool [:list :any]]
+        current (conj old :hiccup-raw-string)
+        declaration {:namespace "web.html" :name :hiccup-node :union old}
+        raw (original [declaration])
+        row (first (:fn raw))
+        source (-> raw
+                   (assoc :ns [{:id (:namespace-id row) :name "web.html"}])
+                   (update-in [:fn-version 0] dissoc :change-id :change-revision))
+        rewrite (fn [snapshot union]
+                  (let [packages {:base-fn-defs {} :fn-defs [(assoc declaration :union union)]}]
+                    (offline-types/canonical-nominals (offline-types/package-fields packages snapshot) snapshot)))
+        changes (rewrite source current)]
+    (is (= [(into [:union] current)] (mapv :constraint (:fn changes)) (mapv :constraint (:fn-version changes))))
+    (is (= (mapv :id (:fn-version source)) (mapv :id (:fn-version changes))))
+    (is (empty? (:fn (rewrite source (conj current :keyword)))))
+    (doseq [changed [(assoc-in source [:fn 0 :org-id] (random-uuid))
+                     (assoc-in source [:fn-version 0 :change-revision] 4)
+                     (assoc-in source [:fn-version 0 :branch-id] (random-uuid))
+                     (update source :fn-version into (:fn-version source))
+                     (update-in source [:fn 0 :constraint] pop)
+                     (update-in source [:fn-version 0 :constraint] pop)]]
+      (is (empty? (:fn (rewrite changed current)))))))

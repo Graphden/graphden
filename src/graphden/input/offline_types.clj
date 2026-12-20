@@ -291,15 +291,34 @@
              (migration/same-edn? (mapv stored shape) (mapv row shape))))))
 
 
+(def ^:private host-domain-history
+  ;; The host renderer already accepted pre-rendered values before this
+  ;; JVM-only leaf had a name in the published union.
+  (let [tree [:union :null :text :int :float :bool [:list :any]]]
+    {(ids/fn-id "web.html" :hiccup-node) {:before tree :after (conj tree :hiccup-raw-string)}}))
+
+
+(defn- historical-host-domain?
+  [branch original row shape history]
+  (when-let [{:keys [before after]} (host-domain-history (:id row))]
+    (and (uuid? branch) (nil? (:org-id row))
+         (revisions/historical-event branch history)
+         (= (:id row) (:fn-id (first history)))
+         (= after (:constraint original))
+         (migration/same-edn? (mapv (assoc original :constraint before) shape) (mapv row shape)))))
+
+
 (defn canonical-nominals
   "Resolve published legacy structural types and callable fields to
-   exact stored type IDs. Every stored body must match its authored source."
+   exact stored type IDs. Require an authored body or its published host predecessor."
   [{:keys [names] :as domains} source]
   (let [fns (into {} (map (juxt :id identity)) (:fn source))
         memberships (set (map :fn-id (:fn-slot source)))
         versions (group-by :fn-id (:fn-version source))
         paths (ns-path/path-map (:ns source))
         aliases (nominal-names (:fn source) paths)
+        [root & more] (remove :base-branch-id (:branch source))
+        branch (when (and (empty? more) (empty? (:branch-merge source))) (:id root))
         shape [:name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
         rewrite (fn [[original ns-label]]
                   (let [id (:id original)
@@ -307,7 +326,9 @@
                         history (versions id)
                         shape (cond-> shape (:anonymous-hash original) (into [:namespace-id :org-id]))]
                     (when (and row (empty? (:parent-ids row)) (not (memberships id))
-                               (seq history) (stored-type-body? original row shape)
+                               (seq history)
+                               (or (stored-type-body? original row shape)
+                                   (historical-host-domain? branch original row shape history))
                                (every? #(and (nil? (:deleted-at %))
                                              (migration/same-edn? (mapv row shape) (mapv % shape)))
                                        history))

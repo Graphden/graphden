@@ -96,7 +96,12 @@
   (-> definition
       (update-present :parent ref-fn)
       (update-present :parents #(mapv ref-fn %))
-      (update-present :args #(update-vals % (partial map-argument-refs ref-fn)))
+      ;; Native declarations store type forms directly in :args. Compositions
+      ;; store expressions, including lists of ordinary function references.
+      (update-present :args #(update-vals % (partial (if (or (:parent definition) (:parents definition))
+                                                       map-argument-refs
+                                                       map-type-refs)
+                                                     ref-fn)))
       (update-present :input #(update-vals % (partial map-field-refs ref-fn)))
       (update-present :bind #(update-vals % (partial map-binding-refs ref-fn)))
       (update-present :configure #(update-vals % (partial map-field-refs ref-fn)))

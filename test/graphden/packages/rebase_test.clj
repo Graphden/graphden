@@ -87,6 +87,8 @@
   (let [nominal [:graphden.input/nominal (str (random-uuid))]
         variable [:graphden.input/value-variable "a"]
         rewrite #(rebase/rewrite-references % (fn [label] (if (= label :item) :lib/item (throw (ex-info "Unexpected reference" {:label label})))))]
+    (is (= {:args {:xs [:list nominal] :y variable :callback [:fn {:x :lib/item} nominal]}}
+           (rewrite {:args {:xs [:list nominal] :y variable :callback [:fn {:x :item} nominal]}})))
     (is (= {:return-type [:fn {:x nominal :y variable} :lib/item]}
            (rewrite {:return-type [:fn {:x nominal :y variable} :item]})))
     (is (thrown? clojure.lang.ExceptionInfo (rewrite {:return-type [:graphden.input/nominal "invalid"]})))))

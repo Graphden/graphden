@@ -551,7 +551,7 @@
                  [:map :any :any]))))))
 
 
-(deftest flatten-rule-unnests-exactly-one-level
+(deftest flatten-rule-retains-only-proven-leaves
   (let [r (rule 'flatten-return-rule)]
     (is (= [:list :int]
            (r {:coll {:type [:list [:list :int]]}} [:list :any])))
@@ -559,9 +559,13 @@
       (is (= [:list :any] (r {:coll {:type [:list :int]}} [:list :any])))
       (is (= [:list :any] (r {:coll {:type :jsonb}} [:list :any])))
       (is (= [:list :any] (r {} [:list :any]))))
-    (testing "triple nesting models only ONE level statically"
-      (is (= [:list [:list :int]]
-             (r {:coll {:type [:list [:list [:list :int]]]}} [:list :any]))))))
+    (testing "recursive flatten cannot promise nested items after a single level"
+      (is (= [1 2] (call :flatten {:coll [[[1 2]]]})))
+      (is (= [:list :any]
+             (r {:coll {:type [:list [:list [:list :int]]]}} [:list :any]))))
+    (testing "record leaves survive recursive flatten intact"
+      (is (= [:list {:n :int}]
+             (r {:coll {:type [:list [:list {:n :int}]]}} [:list :any]))))))
 
 
 (deftest pairs-to-map-rule-is-all-or-nothing

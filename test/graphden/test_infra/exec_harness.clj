@@ -52,18 +52,17 @@
   "Prepare one authorized packaged root for a fixed test case matrix.
    Discard the runner before changing the graph, branch or policy."
   [fn-name]
-  (let [ctx *context*]
-    (if (:stock-source ctx)
-      (let [row (lookup/query-fn-by-name *storage* fn-name)]
-        (when-not row
-          (throw (ex-info "Missing packaged function" {:fn-name fn-name})))
-        (let [root (:id row)
-              prepared (installed/prepare ctx root)]
-          (fn [args]
-            (exec/execute prepared root
-                          (cond-> args
-                            (map? (:request args)) (update :request installed/ring-request))))))
-      #(exec/execute-by-name ctx fn-name %))))
+  (let [ctx *context*
+        row (lookup/query-fn-by-name *storage* fn-name)]
+    (when-not row
+      (throw (ex-info "Missing packaged function" {:fn-name fn-name})))
+    (let [root (:id row)
+          prepared (installed/prepare ctx root)]
+      (fn [args]
+        (exec/execute prepared root
+                      (cond-> args
+                        (and (:stock-source ctx) (map? (:request args)))
+                        (update :request installed/ring-request)))))))
 
 
 (defn execute-stock

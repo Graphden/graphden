@@ -40,3 +40,25 @@
     (is (= [tag [(assoc entry 3 0)]] (#'dependencies/move-receipt member constraint)))
     (doseq [changed [(assoc entry 0 (str (random-uuid))) (assoc entry 2 (str (random-uuid))) (assoc entry 3 0)]]
       (is (thrown? clojure.lang.ExceptionInfo (#'dependencies/move-receipt member [tag [changed]]))))))
+
+
+(deftest install-receipts-keep-both-original-writers-or-neither
+  (let [owner (ids/fn-id "app.registry" :_inst-write-then-continue)
+        stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid) :change-revision 3}
+        group (fn [field depth]
+                (let [slot (ids/slot-id owner field)
+                      reader {:slot-id (random-uuid) :uses (vec (repeatedly depth random-uuid))}]
+                  {:stamp stamp :rows [(#'update/project {:list-uses {}} owner slot reader)]}))
+        groups [(group :materialization-receipt 3) (group :pin-receipt 2)]
+        base {:additions {:input-binding [] :input-binding-version []} :mapping {:binding-origins {}}}
+        replay #(#'update/install-projection-groups base %1 %2)
+        written (replay {} groups)
+        rows (get-in written [:additions :input-binding])
+        versions (get-in written [:additions :input-binding-version])]
+    (is (= [[(ids/slot-id owner :materialization-receipt)] [(ids/slot-id owner :pin-receipt)]]
+           (mapv :projection-path rows)))
+    (is (= (mapv :id rows) (mapv :input-binding-id versions)))
+    (is (= [3 3] (mapv :change-revision versions)))
+    (is (= base (replay {} [(first groups) nil])))
+    (is (= base (replay {:input-binding [(second rows)]} groups)))
+    (is (= base (replay (:additions written) groups)))))

@@ -134,10 +134,8 @@
 
 
 (defn- write-result-projection
-  [{:keys [index history] :as ctx} [field step position]]
-  (let [owner (registry :_upd-ok)
-        envelope (registry :_upd-ok-envelope)
-        receiver (if position envelope (registry :_package-created-namespaces))
+  [{:keys [index history] :as ctx} owner envelope depth [field step position]]
+  (let [receiver (if position envelope (registry :_package-created-namespaces))
         original ((:graph history) (:latest history))]
     (when-let [{:keys [writer readers stamp]} (archived-writer ctx owner (name field))]
       (let [local (only (filter (comp empty? :uses) readers))
@@ -148,7 +146,7 @@
                    (empty? (:callbacks local)) (empty? (:callbacks receipt))
                    (ordinary/exact-list-reader? index original local)
                    (ordinary/exact-list-reader? index original receipt)
-                   (= (if position 1 2) (count (:uses receipt))))
+                   (= (if position depth (inc depth)) (count (:uses receipt))))
           (let [row (project ctx owner (:slot-id writer) receipt)
                 scope (:scope-path row)
                 actual (get-in index [:by-id (peek scope) :ref-fn-id])
@@ -210,11 +208,14 @@
                          candidate (install-projection-groups start (target plan) claims)]
                      (if (identical? candidate start) plan candidate))
                    plan)
-            receipts (mapv (partial write-result-projection ctx)
-                           [[:materialization-receipt 0 nil] [:rewritten 1 4] [:pin-receipt 2 6]])]
-        (if (every? some? receipts)
-          (install-projection-groups base (target base) receipts)
-          base))
+            updates (mapv (partial write-result-projection ctx (registry :_upd-ok) (registry :_upd-ok-envelope) 1)
+                          [[:materialization-receipt 0 nil] [:rewritten 1 4] [:pin-receipt 2 6]])
+            base (install-projection-groups base (target base) updates)
+            ;; Installation routes both results through the final-step
+            ;; conditional before the success envelope reads them.
+            installs (mapv (partial write-result-projection ctx (registry :_inst-write-then-continue) (registry :_inst-ok) 2)
+                           [[:materialization-receipt 0 nil] [:pin-receipt 1 6]])]
+        (install-projection-groups base (target base) installs))
       plan)))
 
 

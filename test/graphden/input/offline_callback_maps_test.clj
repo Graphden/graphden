@@ -45,3 +45,33 @@
     (is (= (:scope row) (proof row)))
     (is (nil? (proof nil)))
     (is (nil? (proof (assoc row :scope [(random-uuid)]))))))
+
+
+(deftest historical-handler-stays-at-declaration-until-operand-exists
+  (let [[branch owner target reader edge item writer type-id] (repeatedly 8 random-uuid)
+        field @#'callbacks/handler
+        event {:id (random-uuid) :branch-id branch :created-at #inst "2026-01-01"}
+        stamp (assoc event :id (random-uuid) :created-at #inst "2026-01-02" :binding-id writer)
+        operand (assoc event :id (random-uuid) :created-at #inst "2026-01-03" :item-id item :binding-id edge)
+        append {:id edge :fn-id owner :slot-id (random-uuid) :list-append true}
+        context {:branch branch :source-rows {edge append writer {:id writer :fn-id owner :slot-id field :ref-fn-id target}}
+                 :stored-fields {field {:type-fn-id type-id}}
+                 :members {}
+                 :versions {edge [(assoc (merge append event) :binding-id edge)] writer [stamp]}
+                 :function-versions (into {} (map #(vector % [(assoc event :fn-id %)])) [owner target reader])
+                 :list-uses {item {:event operand}}}
+        delay-read #(#'callbacks/delayed-handler % stamp target {:fn-id reader :uses [item]} {:fn-id owner} [edge item])
+        {:keys [address additions]} (delay-read context)
+        [projection] (:input-binding additions)]
+    (is (= [[] (:projection-path projection)] address))
+    (is (= [edge item] (:scope-path projection)))
+    (is (= [field] (:target-path projection)))
+    (is (= [type-id] (mapv :type-fn-id (:slot additions))))
+    (is (= [(:created-at stamp)] (mapv :created-at (:fn-slot-version additions))))
+    (is (= [(:created-at operand)] (mapv :created-at (:input-binding-version additions))))
+    (doseq [changed [(assoc-in context [:list-uses item :event :author-id] (random-uuid))
+                     (assoc-in context [:list-uses item :event :created-at] (:created-at stamp))
+                     (assoc-in context [:list-uses item :event :change-revision] 4)
+                     (assoc-in context [:versions edge 0 :created-at] (:created-at operand))
+                     (assoc context :stored-fields {})]]
+      (is (nil? (delay-read changed))))))

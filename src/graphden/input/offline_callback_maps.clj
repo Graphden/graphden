@@ -1726,6 +1726,30 @@
                  (concat (:uses reader) (:uses origin))))))
 
 
+(defn- delayed-handler
+  "Keep a callable at its original declaration when only the list operand
+   selecting that callable arrived later in the same historical import."
+  [{:keys [branch list-uses source-rows versions members stored-fields] :as context}
+   stamp target reader origin scope]
+  (let [[item & rest-path] (:uses reader)
+        event (get-in list-uses [item :event])
+        writer (source-rows (:binding-id stamp))
+        input (:id (migration/input-type-record {:id (:fn-id writer)}))
+        type-id (get-in stored-fields [handler :type-fn-id])
+        position (inc (reduce max -1 (keep :position (members input))))
+        author (juxt :author-id :author-label)]
+    (when (and event (uuid? type-id) (= item (:item-id event))
+               (revisions/historical-event branch [event])
+               (= (author stamp) (author event))
+               (= (class (:created-at stamp)) (class (:created-at event)))
+               (pos? (compare (:created-at event) (:created-at stamp)))
+               (historical-route? context stamp target
+                                  (assoc reader :uses (cons (:binding-id event) rest-path)) origin))
+      (scoped/shared-writer {} (constantly nil) writer
+                            {:paths [[scope [handler]]] :projection-births {scope event}}
+                            type-id position (versions (:id writer))))))
+
+
 (defn- positional-route-scope
   [{:keys [graph functions rows function-versions branch by-port list-uses reader-history historical?] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
@@ -1750,13 +1774,16 @@
                 [{:keys [reader origin]} & others] (filter #(= writer (get-in % [:origin :binding-id])) (:reads trace))]
             (when (and (:complete? trace) reader (empty? others)
                        (= [handler-owner handler [] nil] ((juxt :fn-id :slot-id :callbacks :item-id) reader))
-                       (= [scope [handler]] (scoped/replay-address list-uses [(:uses reader) [handler]]))
-                       (if historical?
-                         (historical-route? context stamp target reader origin)
-                         (read-existed? context (:change-revision stamp) {:reader reader :fallback origin})))
-              {:scope scope :target target
-               :inferred-nullary? (and (nil? parameters) (nil? (:org-id version))
-                                       (nil? (:org-id (functions target))))})))))))
+                       (= [scope [handler]] (scoped/replay-address list-uses [(:uses reader) [handler]])))
+              (let [direct? (if historical?
+                              (historical-route? context stamp target reader origin)
+                              (read-existed? context (:change-revision stamp) {:reader reader :fallback origin}))
+                    shared (when (and historical? (not direct?))
+                             (delayed-handler context stamp target reader origin scope))]
+                (when (or direct? shared)
+                  {:scope scope :target target :shared shared
+                   :inferred-nullary? (and (nil? parameters) (nil? (:org-id version))
+                                           (nil? (:org-id (functions target))))})))))))))
 
 
 (defn- with-callable-bodies
@@ -1820,8 +1847,14 @@
                                                    (when-let [proof (checked-route-scope context row)]
                                                      [(:id row) proof]))) possible))
             nullaries (exclusive-nullary-targets source targets)
-            scope-of #(get-in targets [% :scope])
-            move (fn [id-key row] (if-let [scope (scope-of (id-key row))] (assoc row :scope-path scope) row))
+            address (fn [id]
+                      (when-let [{:keys [scope shared]} (targets id)]
+                        (or (:address shared) [scope [handler]])))
+            extra (keep (comp :additions :shared val) targets)
+            move (fn [id-key row]
+                   (if-let [[scope path] (address (id-key row))]
+                     (assoc row :scope-path scope :target-path path)
+                     row))
             declaration-row (fn [id-key items]
                               (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
         (-> plan
@@ -1832,9 +1865,10 @@
                     (seq nullaries) (update-in [:mapping :inferred-nullary-handlers] (fnil into #{}) nullaries))
             (update-in [:additions :input-binding] #(mapv (partial move :id) %))
             (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
+            (cond-> (seq extra) (update :additions #(apply merge-with into % extra)))
             (update-in [:mapping :binding-origins]
-                       #(into {} (map (fn [[[[owner _] path :as address] id]]
-                                        [(if-let [scope (scope-of id)] [[owner scope] path] address) id])) %))))
+                       #(into {} (map (fn [[[[owner _] _ :as prior] id]]
+                                        [(if-let [[scope path] (address id)] [[owner scope] path] prior) id])) %))))
       plan)))
 
 

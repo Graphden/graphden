@@ -4,15 +4,32 @@
     [cheshire.core :as json]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.test-setup :as setup]
     [graphden.packages.registry-fixture :as rf :refer [*bootstrap* run-named storage]]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.graph-harness :as graph]
     [graphden.test-infra.seams :as ts]
     [graphden.versioning.storage.core :as vs]))
 
 
 (use-fixtures :once ts/isolated-seams-fixture (rf/bootstrap-fixture "registry-receipts-test"))
+
+
+(def ^:private routes
+  {:create-branch-handler [:api-branches-root "/branches"]
+   :list-branches-handler [:api-branches-root "/branches"]
+   :delete-branch-handler [:api-branch-by-ref "/branches/:ref"]
+   :delete-entity-handler [:entity-by-id "/:type/:id"]
+   :_uninstall-handler [:api-packages-uninstall "/packages/uninstall"]
+   :withdraw-package-handler [:api-packages-withdraw "/packages/withdraw"]
+   :publish-package-handler [:api-packages-publish "/packages/publish"]})
+
+
+(defn- request!
+  [bootstrap handler request]
+  (let [[route path] (routes handler)]
+    (binding [graph/*graph* bootstrap]
+      ((graph/route-handler route handler (:request-method request) path)
+       (merge {:uri path} request)))))
 
 
 (defn- delete-request
@@ -25,7 +42,7 @@
   (run-named "publish-package"
              {:pkg-name name :pkg-version version
               :bundle {:namespace name :namespaces [name]
-                       :fns [{:namespace name :name :receipt-leaf :parent :const :args {:value value}}]
+                       :fns [{:namespace name :name :receipt-leaf :parent :core.logic/const :bind {:value [:value value]}}]
                        :dependencies [] :package-dependencies [] :secrets [] :secret-paths-included? false}}))
 
 
@@ -64,12 +81,12 @@
         pin-id (get-in installed [:pin :id])
         wrong (str (random-uuid))
         uninstall (fn [id]
-                    (setup/via-graph *bootstrap* :_uninstall-handler
-                                     (delete-request {"name" name "expected-id" (str id)})))
+                    (request! *bootstrap* :_uninstall-handler
+                              (delete-request {"name" name "expected-id" (str id)})))
         withdraw (fn [id]
-                   (setup/via-graph *bootstrap* :withdraw-package-handler
-                                    (delete-request {"name" name "version" "1.0.0"
-                                                     "expected-id" (str id)})))]
+                   (request! *bootstrap* :withdraw-package-handler
+                             (delete-request {"name" name "version" "1.0.0"
+                                              "expected-id" (str id)})))]
     (is (= 409 (:status (uninstall wrong))))
     (is (some? (sp/read-entity (storage) :package-install pin-id)))
     (is (= 200 (:status (uninstall pin-id))))
@@ -91,7 +108,7 @@
 
 (defn- handler-body
   [bootstrap handler request]
-  (let [response (setup/via-graph bootstrap handler request)]
+  (let [response (request! bootstrap handler request)]
     (is (= 200 (:status response)) (str handler " " (:body response)))
     (json/parse-string (:body response) true)))
 
@@ -130,16 +147,16 @@
   [consumer author pin releases namespaces caller-binding]
   (let [consumer-id (parse-uuid (:id consumer))
         on-consumer (bootstrap-on consumer-id)]
-    (let [blocked (setup/via-graph on-consumer :_uninstall-handler
-                                   (delete-request {"name" "tutorial-greet"
-                                                    "expected-id" (str (:id pin))}))]
+    (let [blocked (request! on-consumer :_uninstall-handler
+                            (delete-request {"name" "tutorial-greet"
+                                             "expected-id" (str (:id pin))}))]
       (is (= 409 (:status blocked)) "A live graph reference keeps the pin"))
     (sp/delete-entity (:storage on-consumer) :binding (:id caller-binding))
     ;; The ordinary uninstall endpoint returns the refreshed HTMX panel,
     ;; not a JSON envelope. Its decisive outcome is exact pin removal.
-    (let [response (setup/via-graph on-consumer :_uninstall-handler
-                                    (delete-request {"name" "tutorial-greet"
-                                                     "expected-id" (str (:id pin))}))]
+    (let [response (request! on-consumer :_uninstall-handler
+                             (delete-request {"name" "tutorial-greet"
+                                              "expected-id" (str (:id pin))}))]
       (is (= 200 (:status response)))
       (is (re-find #"text/html"
                    (or (some (fn [[key value]]
@@ -158,9 +175,9 @@
                                                      "version" (:version release)
                                                      "expected-id" (:id release)}))))))
     (doseq [ns-row (reverse namespaces)]
-      (let [response (setup/via-graph *bootstrap* :process-delete-entity
-                                      {:uri (str "/api/entities/ns/" (:id ns-row))
-                                       :request-method :delete :headers {}})]
+      (let [response (request! *bootstrap* :delete-entity-handler
+                               {:uri (str "/api/entities/ns/" (:id ns-row))
+                                :request-method :delete :headers {}})]
         (is (= 200 (:status response)) (str "Exact empty namespace cleanup: " (:body response)))))))
 
 
@@ -180,8 +197,8 @@
                                                       :parent-ids [const-id]})
             value (sp/create-entity author-view :binding {:fn-id (:id source) :slot-id value-slot :value 1})
             first-release (release-from-source! author-bootstrap "1.0.0")
-            installed (exec/execute-by-name (:ctx consumer-bootstrap) "install-package"
-                                            {:pkg-name "tutorial-greet" :pkg-version "1.0.0"})
+            installed (rf/execute consumer-bootstrap (get-in consumer-bootstrap [:all-name->id :install-package])
+                                  {:pkg-name "tutorial-greet" :pkg-version "1.0.0"})
             first-ns (first (:created-namespaces installed))
             first-ref (:id (first (sp/query-entities consumer-view :fn {:namespace-id (:id first-ns)})))
             shop (sp/create-entity consumer-view :ns {:name "tutorial-shop"})
@@ -192,8 +209,8 @@
         (is (nil? (sp/read-entity consumer-view :fn (:id source))) "Sibling sees no later author version")
         (sp/update-entity author-view :binding (:id value) {:value 2})
         (let [second-release (release-from-source! author-bootstrap "1.0.1")
-              invoke #(exec/execute-by-name (:ctx consumer-bootstrap) "update-package-version"
-                                            {:pkg-name "tutorial-greet" :pkg-version %})
+              invoke #(rf/execute consumer-bootstrap (get-in consumer-bootstrap [:all-name->id :update-package-version])
+                                  {:pkg-name "tutorial-greet" :pkg-version %})
               updated (invoke "1.0.1")
               second-ns (first (:created-namespaces updated))
               second-ref (:id (first (sp/query-entities consumer-view :fn {:namespace-id (:id second-ns)})))]
@@ -218,14 +235,14 @@
         existing-id (:id created)
         existing-row (sp/read-entity (storage) :branch (parse-uuid existing-id))
         counts-with-existing (raw-lifecycle-counts)
-        rejected (setup/via-graph *bootstrap* :create-branch-handler
-                                  (rf/publish-req {:name "must-not-adopt-existing" :id existing-id}))]
+        rejected (request! *bootstrap* :create-branch-handler
+                           (rf/publish-req {:name "must-not-adopt-existing" :id existing-id}))]
     (is (= 409 (:status rejected)))
     (is (false? (:ok (json/parse-string (:body rejected) true))))
     (is (= existing-row (sp/read-entity (storage) :branch (parse-uuid existing-id))))
     (is (= counts-with-existing (raw-lifecycle-counts)) "No adopted identity or appended versions")
-    (let [malformed (setup/via-graph *bootstrap* :create-branch-handler
-                                     (rf/publish-req {:name "must-not-create-malformed" :id "wrong"}))]
+    (let [malformed (request! *bootstrap* :create-branch-handler
+                              (rf/publish-req {:name "must-not-create-malformed" :id "wrong"}))]
       (is (= 400 (:status malformed)))
       (is (= counts-with-existing (raw-lifecycle-counts))))
     ;; The library guard repeats the no-existing check inside the writer,
@@ -237,8 +254,8 @@
         (is (= :constraint-violation/branch-id-exists (:type (ex-data error))))))
     ;; Simulate a committed create with a lost response: only the pre-staged
     ;; UUID/name/base is available for the fresh read and exact deletion.
-    (setup/via-graph *bootstrap* :create-branch-handler
-                     (rf/publish-req {:name "receipt-lost-reply" :id (str id)}))
+    (request! *bootstrap* :create-branch-handler
+              (rf/publish-req {:name "receipt-lost-reply" :id (str id)}))
     (let [listed (:branches (handler-body *bootstrap* :list-branches-handler
                                           {:request-method :get :headers {}}))
           row (first (filter #(= (str id) (:id %)) listed))]

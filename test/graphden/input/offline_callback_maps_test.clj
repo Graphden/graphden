@@ -89,3 +89,19 @@
                      (assoc-in context [:versions edge 0 :created-at] (:created-at operand))
                      (assoc context :stored-fields {})]]
       (is (nil? (delay-read changed))))))
+
+
+(deftest historical-caller-policy-does-not-change-the-handler-address
+  (let [[branch caller target] (repeatedly 3 random-uuid)
+        birth {:id (random-uuid) :branch-id branch :fn-id caller
+               :created-at #inst "2026-01-01" :expects-effects ["io"]}
+        edit (assoc birth :id (random-uuid) :created-at #inst "2026-01-02" :expects-effects ["db"])
+        proof (fn [id later]
+                (#'callbacks/route-declaration branch {id [(assoc later :fn-id id) (assoc birth :fn-id id)]} id caller))]
+    (is (= (:id birth) (:id (proof caller edit))))
+    (is (nil? (proof target edit)))
+    (doseq [changed [(assoc edit :lambda-params [])
+                     (assoc edit :return-type-fn-id (random-uuid))
+                     (assoc edit :branch-id (random-uuid))
+                     (assoc edit :deleted-at (:created-at edit))]]
+      (is (nil? (proof caller changed))))))

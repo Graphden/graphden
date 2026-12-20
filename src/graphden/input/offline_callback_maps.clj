@@ -1719,6 +1719,15 @@
                                          (get-in rows [id :ref-fn-id]) event)))))
 
 
+(defn- route-declaration
+  "Only prove the route address. A change to the caller's effect policy
+   does not change its reader path. Keep every policy on its original
+   version and require unchanged declarations on the reader and handler."
+  [branch versions id caller]
+  (let [events (versions id)]
+    (revisions/historical-function branch (if (= id caller) (map #(dissoc % :expects-effects) events) events))))
+
+
 (defn- historical-route?
   [{:keys [branch function-versions list-uses source-rows] :as context} stamp target reader origin]
   (let [cut (:created-at stamp)
@@ -1727,7 +1736,7 @@
                         (not (pos? (compare (:created-at event) cut)))))
         fixed? #(visible? (historical-edge context (source-rows %)))]
     (and (seq (:uses reader))
-         (every? #(visible? (revisions/historical-function branch (function-versions %)))
+         (every? #(visible? (route-declaration branch function-versions % (:fn-id origin)))
                  [target (:fn-id reader) (:fn-id origin)])
          (every? (fn [id]
                    (if-let [event (get-in list-uses [id :event])]
@@ -1768,7 +1777,8 @@
         [version & later] (function-versions target)
         stamp ((if historical? historical-edge stable-binding) context source)
         row (rows writer)]
-    (when (and (<= (count parameters) 1) version (empty? later)
+    (when (and (<= (count parameters) 1) version
+               (or (empty? later) (and historical? (revisions/historical-function branch (function-versions target))))
                (= branch (:branch-id version)) (nil? (:deleted-at version))
                (= parameters (published-parameters version)) stamp
                (or (some? parameters)

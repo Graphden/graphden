@@ -157,18 +157,18 @@
           capture (fn [ids]
                     (binding [source/*installed-inputs* stock-source]
                       (source/capture-nodes storage ids (tenancy/browser-source-policy storage))))
-          ;; Only a single repeatable-read import may share a projection.
-          ;; A refused batch must not suppress unrelated owner diagnostics.
-          batches (into {}
-                        (mapcat (fn [ids]
-                                  (let [batch (delay (try (projected-inputs (capture ids))
-                                                          (catch clojure.lang.ExceptionInfo _ nil)))]
-                                    (map #(vector % batch) ids))))
-                        (partition-all 128 (remove stock? snapshot-ids)))]
-      (fn [{:keys [id]}]
-        (when-not (stock? id)
-          (or (some-> (batches id) deref (get id))
-              (capture [id])))))))
+          ;; The compiler's cached dependencies can predate an import.
+          ;; Derive ordering and checker rows from the same authorized
+          ;; projection, retaining references between different batches.
+          batches (for [ids (partition-all 128 (remove stock? snapshot-ids))]
+                    (try (capture ids)
+                         (catch clojure.lang.ExceptionInfo _ nil)))
+          projected (into {} (mapcat projected-inputs) batches)]
+      {:reverse-deps (when (and (seq batches) (every? some? batches))
+                       (reduce (partial merge-with into) {} (map deps/build-reverse-deps batches)))
+       :read (fn [{:keys [id]}]
+               (when-not (stock? id)
+                 (or (projected id) (capture [id]))))})))
 
 
 (defn- call-with-read-snapshot
@@ -222,7 +222,7 @@
    (record-fn-types! branch-ctx branch-id fn-ids nil))
   ([branch-ctx branch-id fn-ids options]
    (when (seq fn-ids)
-     (let [reader (input-reader branch-ctx (when (::import-snapshot? options) fn-ids))
+     (let [{reader :read imported-deps :reverse-deps} (input-reader branch-ctx (when (::import-snapshot? options) fn-ids))
            options (cond-> options
                      reader (assoc :input-source reader
                                    :record-structured! #(record-structured! branch-ctx % (:namespace-paths options))))
@@ -231,7 +231,7 @@
            {:keys [ordered cyclic]}
            (if (:preserve-order? options)
              {:ordered fn-ids}
-             (deps/dependency-order (compile-runtime/ctx-reverse-deps branch-ctx) fn-ids))]
+             (deps/dependency-order (or imported-deps (compile-runtime/ctx-reverse-deps branch-ctx)) fn-ids))]
        (when (seq cyclic)
          (log/warn "cycle in branch type recheck; checking remaining fns in stable order"
                    {:branch-id branch-id :cycle-fn-ids cyclic}))

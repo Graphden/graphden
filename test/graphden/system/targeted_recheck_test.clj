@@ -145,7 +145,7 @@
                     (swap! calls conj (vec ids))
                     {:fns (mapv #(hash-map :id %) ids)
                      :bindings [edge] :fn-slots [member] :list-items [item]})]
-      (let [read! (#'recheck/input-reader ctx [a b pinned])]
+      (let [{read! :read} (#'recheck/input-reader ctx [a b pinned])]
         (is (nil? (read! {:id pinned})))
         (is (= {:bindings [edge] :list-items [item] :fn-slots nil} (read! {:id a})))
         (is (= {:bindings nil :list-items [] :fn-slots [member]} (read! {:id b})))
@@ -155,9 +155,27 @@
                     (if (= [b] (vec ids))
                       {:fns [{:id b}]}
                       (throw (ex-info "Refused" {:type :authz/forbidden}))))]
-      (let [read! (#'recheck/input-reader ctx [a b])]
+      (let [{read! :read} (#'recheck/input-reader ctx [a b])]
         (is (thrown? clojure.lang.ExceptionInfo (read! {:id a})))
         (is (= {:fns [{:id b}]} (read! {:id b})))))))
+
+
+(deftest import-orders-references-across-projection-batches
+  (let [ids (vec (repeatedly 129 random-uuid))
+        consumer (first ids)
+        producer (peek ids)
+        captures (atom 0)
+        ctx {:storage {} :stock-source {:fns {}}}]
+    (with-redefs [source/capture-nodes
+                  (fn [_ batch _]
+                    (swap! captures inc)
+                    {:fns (mapv #(hash-map :id %) batch)
+                     :bindings (when (= consumer (first batch))
+                                 [{:id (random-uuid) :fn-id consumer :ref-fn-id producer}])})]
+      (let [{:keys [reverse-deps] read! :read} (#'recheck/input-reader ctx ids)]
+        (is (= #{consumer} (reverse-deps producer)))
+        (is (= producer (get-in (read! {:id consumer}) [:bindings 0 :ref-fn-id])))
+        (is (= 2 @captures))))))
 
 
 (deftest branch-recovery-publishes-only-checked-remaining-inputs

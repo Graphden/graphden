@@ -421,7 +421,11 @@
    — which keeps a cross-branch merge correct. Returns nil."
   [source-branch-id target-branch-id merged-first]
   (cr/record-effect! :db)
-  (let [merge-bumps (some-> epoch/*request-bump-log* deref seq vec)
+  ;; defbase arguments are lazy. Resolve both identities while their
+  ;; invocation is still readable on this thread.
+  (let [source-id source-branch-id
+        target-id target-branch-id
+        merge-bumps (some-> epoch/*request-bump-log* deref seq vec)
         merged-first-ids (into [] (keep (fn [m] (some-> (:id m) str parse-uuid))) merged-first)
         ;; Capture the router on the REQUEST thread. Like `merge-bumps`
         ;; above, `current-router` reads dynamic/per-thread state
@@ -462,7 +466,7 @@
             (tc/with-org request-org
                          (binding [br-epoch/*epoch-state-override* epoch-state]
                            (run-merge-post-commit! ctx router merge-bumps
-                                                   source-branch-id target-branch-id
+                                                   source-id target-id
                                                    merged-first-ids)))))
         t (Thread. ^Runnable post-commit! "merge-post-commit")]
     (Thread/.start t)

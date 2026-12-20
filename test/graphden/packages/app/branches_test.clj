@@ -17,6 +17,7 @@
    into its own copy (`test-infra.seams`), never the process global."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.runtime :as runtime]
     [graphden.tenancy.context :as tc]
     [graphden.test-infra.impls :as impls]
     [graphden.test-infra.seams :as ts]))
@@ -109,3 +110,19 @@
         (fn []
           (is (true? (f {:write-policy "owner" :owner-id "o1"} "u2")))
           (is (true? (f {:write-policy "admins"} "u2"))))))))
+
+
+(deftest merge-finisher-receives-resolved-branch-identities
+  (let [caller (Thread/currentThread)
+        reads (atom [])
+        arg (fn [id] (runtime/thunk #(do (swap! reads conj (Thread/currentThread)) id)))
+        source (random-uuid)
+        target (random-uuid)
+        finished (atom nil)
+        finish (ns-resolve 'graphden.packages.app.branches.impls 'run-merge-post-commit!)]
+    (with-redefs-fn {finish (fn [_ _ _ from to _] (reset! finished [from to (Thread/currentThread)]))}
+      #((priv 'merge-post-commit!) {:source-branch-id (arg source) :target-branch-id (arg target)
+                                    :merged-first []} {}))
+    (is (= [caller caller] @reads))
+    (is (= [source target] (take 2 @finished)))
+    (is (not= caller (last @finished)))))

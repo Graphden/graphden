@@ -13,8 +13,8 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.wait :as wait]
     [org.httpkit.server :as hk])
   (:import
@@ -54,7 +54,7 @@
   (let [{:keys [ctx]} ga/*bootstrap*
         handler-id (ga/fn-id :_contact-demo-clock-handler)
         stop (hk/run-server
-               (fn [req] (exec/execute ctx handler-id {:request req}))
+               (fn [req] (installed/execute ctx handler-id {:request req}))
                {:port 0})
         port (:local-port (meta stop))
         lines (atom [])

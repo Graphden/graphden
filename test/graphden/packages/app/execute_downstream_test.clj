@@ -6,8 +6,8 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.test-setup :as setup]))
+    [graphden.executor.test-setup :as setup]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *bootstrap* nil)
@@ -22,8 +22,8 @@
 (defn- render
   [exec-row]
   (let [{:keys [ctx all-name->id]} *bootstrap*]
-    (pr-str (exec/execute-with-named-args ctx (get all-name->id :_er-downstream)
-                                          {:exec exec-row}))))
+    (pr-str (installed/execute-with-named-args ctx (get all-name->id :_er-downstream)
+                                               {:exec exec-row}))))
 
 
 (deftest downstream-pane-test

@@ -4,7 +4,9 @@
   (:require
     [clojure.java.io :as io]
     [clojure.set :as set]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.input.artifact-edn :as artifact]
     [graphden.input.compile :as compiled]
@@ -77,21 +79,48 @@
         info (ig/init-key :exec/base-fns opts)
         rows (ig/init-key :exec/fn-entities (assoc opts :base-fns info))]
     (assoc info :fn-rows rows :ns-id-map (set/map-invert (ns-path/path-map (:ns image)))
+           ::factory-programs (atom {})
            ::rich-types @(registry/active-rich-types-atom))))
 
 
 (defn bind-context
   [ctx storage bootstrap]
-  (assoc ctx :stock-source (stock/bind-catalog storage (:stock-catalog bootstrap))))
+  ;; Each clone authenticates its own snapshot. route-mounts/factory-program
+  ;; checks both the exact frozen source and native implementation identity
+  ;; before reusing code. Request handlers and storage remain clone-local.
+  (let [source (stock/bind-catalog storage (:stock-catalog bootstrap))]
+    (assoc ctx :stock-source (vary-meta source assoc ::stock/factories (::factory-programs bootstrap)))))
+
+
+(defn- prepare-root
+  [ctx root storage authorize!]
+  (let [frozen (view/collect storage root authorize!)
+        {:keys [invoke]} (compiled/compile-boot-stored (:base-fns ctx) frozen root)]
+    (assoc ctx ::runtime/named-root [root invoke])))
 
 
 (defn prepare
   "Prepare the authorized root so input discovery and execution share a snapshot."
   [ctx root]
   (if (:stock-source ctx)
-    (stock/with-snapshot ctx
-                         (fn [storage authorize!]
-                           (let [frozen (view/collect storage root authorize!)
-                                 {:keys [invoke]} (compiled/compile-boot-stored (:base-fns ctx) frozen root)]
-                             (assoc ctx ::runtime/named-root [root invoke]))))
+    (stock/with-snapshot ctx (partial prepare-root ctx root))
     ctx))
+
+
+(defn execute-branch-local
+  "A branch-local primitive must use the caller's live policy, outside shared Ring preparation."
+  [ctx root args]
+  (let [prepared (if (:stock-source ctx)
+                   (source/with-context-snapshot ctx (:storage ctx) (partial prepare-root ctx root))
+                   ctx)]
+    (exec/execute-with-named-args prepared root args)))
+
+
+(defn execute
+  [ctx root args]
+  (exec/execute (prepare ctx root) root args))
+
+
+(defn execute-with-named-args
+  [ctx root args]
+  (exec/execute-with-named-args (prepare ctx root) root args))

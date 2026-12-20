@@ -5,11 +5,11 @@
     [clojure.set :as set]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.editor.theme :as theme]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.records :as records]
     [graphden.packages.registry-fixture :as rf]
     [graphden.storage.protocol.core :as sp]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as seams]
     [graphden.versioning.storage.core :as vs]))
 
@@ -43,7 +43,7 @@
     ;; The first theme evaluation must work without a manual execute warmup.
     (is (= {:ok true :payload expected-payload}
            (theme/evaluate (:ctx rf/*bootstrap*) {:fn-id (str root-id) :org "public" :owner "anonymous"})))
-    (is (= expected-payload (exec/execute-with-named-args (:ctx rf/*bootstrap*) root-id {})))))
+    (is (= expected-payload (installed/execute-with-named-args (:ctx rf/*bootstrap*) root-id {})))))
 
 
 (defn- sync-definitions!

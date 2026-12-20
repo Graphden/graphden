@@ -3,9 +3,9 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.fn-execution :as fn-exec]
     [graphden.crud.fn-execution.errors :as errors]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *graph* nil)
@@ -21,8 +21,8 @@
 
 (defn- display
   [limit]
-  (exec/execute-with-named-args (:ctx *graph*) (ids/fn-id "app.execution" :recent-failures)
-                                {:days 7 :limit limit}))
+  (installed/execute-with-named-args (:ctx *graph*) (ids/fn-id "app.execution" :recent-failures)
+                                     {:days 7 :limit limit}))
 
 
 (deftest scoped-facts-are-projected-capped-and-formatted-test
@@ -65,7 +65,7 @@
         calls (atom 0)]
     (with-redefs [fn-exec/trace-read-facts
                   (fn [_ _] (swap! calls inc) payload)]
-      (let [result (exec/execute-with-named-args
+      (let [result (installed/execute-with-named-args
                      (:ctx *graph*) (ids/fn-id "app.execution" :execute-trace-rows)
                      {:id (random-uuid)})]
         (is (= (assoc payload :rows [(assoc row :fn-name (str (subs fid 0 8) "…"))
@@ -74,7 +74,7 @@
         (is (= "named" (get-in result [:rows 1 :fn-name])))
         (is (= 1 @calls))))
     (with-redefs [fn-exec/trace-read-facts (fn [_ _] {:found? false :rows []})]
-      (let [result (exec/execute-with-named-args
+      (let [result (installed/execute-with-named-args
                      (:ctx *graph*) (ids/fn-id "app.execution" :execute-trace-rows) {:id nil})]
         (is (= {:found? false :rows []} result))
         (is (vector? (:rows result)))))))

@@ -7,8 +7,8 @@
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.interface :as exec]
-    [graphden.executor.test-setup :as setup]))
+    [graphden.executor.test-setup :as setup]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *bootstrap* nil)
@@ -28,7 +28,7 @@
 (deftest shipped-asset
   (let [{:keys [ctx all-name->id]} *bootstrap*
         id (get all-name->id :shipped-asset)
-        run (fn [c path] (exec/execute-with-named-args c id {:path path}))
+        run (fn [c path] (installed/execute-with-named-args c id {:path path}))
         gated (assoc ctx :allowed-effects cr/cloud-request-allowed-effects)]
     (testing "a shipped asset reads as its exact text — under the cloud's request gate"
       (is (= (slurp (io/resource "packages/app/auth-pages/auth.css"))

@@ -6,9 +6,9 @@
     [cheshire.core :as json]
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.system.deploy-config :as deploy-config]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]
     [graphden.test-infra.wait :as wait]
     [org.httpkit.client :as http-client]
@@ -35,7 +35,7 @@
 
 (defn- run-fn
   [kw args]
-  (exec/execute-with-named-args (:ctx *bootstrap*) (fn-id kw) args))
+  (installed/execute-with-named-args (:ctx *bootstrap*) (fn-id kw) args))
 
 
 (defn- with-stub-hub

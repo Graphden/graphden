@@ -7,13 +7,13 @@
     [cheshire.core :as json]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.registry-shared :as registry-shared]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.deploy-config :as deploy-config]
     [graphden.tenancy.context :as tc]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]))
 
 
@@ -55,7 +55,7 @@
 (defn- run-named
   [fn-name args]
   (let [{:keys [ctx all-name->id]} *bootstrap*]
-    (exec/execute-with-named-args ctx (get all-name->id fn-name) args)))
+    (installed/execute-with-named-args ctx (get all-name->id fn-name) args)))
 
 
 (defn- body-json
@@ -304,10 +304,10 @@
   ;; `package-owned`; the card's notice must say WHICH fns and where the fix
   ;; belongs (mirrors the packages chip's notice), not just the reason code.
   (let [{:keys [ctx all-name->id]} *bootstrap*
-        bundle (exec/execute-with-named-args ctx (get all-name->id :export-namespace)
-                                             {:root "app.contact-demo"})]
-    (exec/execute-with-named-args ctx (get all-name->id :publish-package)
-                                  {:pkg-name "mk-owned" :pkg-version "1.0.0" :bundle bundle})
+        bundle (installed/execute-with-named-args ctx (get all-name->id :export-namespace)
+                                                  {:root "app.contact-demo"})]
+    (installed/execute-with-named-args ctx (get all-name->id :publish-package)
+                                       {:pkg-name "mk-owned" :pkg-version "1.0.0" :bundle bundle})
     (let [resp (setup/via-graph *bootstrap* :_mka-install-handler
                                 {:request-method :post
                                  :query-params {"name" "mk-owned" "version" "1.0.0" "fork" "1"}

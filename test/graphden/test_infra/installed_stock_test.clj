@@ -1,6 +1,7 @@
 (ns graphden.test-infra.installed-stock-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.stock-source :as stock]
     [graphden.test-infra.installed-stock :as installed]))
 
 
@@ -15,3 +16,20 @@
       (is (thrown? clojure.lang.ExceptionInfo (installed/select-release {names (dissoc release key)} names))))
     (is (thrown? clojure.lang.ExceptionInfo
           (installed/select-release {names (assoc release :directory "local")} names)))))
+
+
+(deftest clones-share-only-their-templates-factory-programs
+  (let [catalog {:branch (random-uuid) :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}
+        template (fn [] {:stock-catalog catalog ::installed/factory-programs (atom {})})
+        original (template)
+        a (Object.)
+        b (Object.)
+        bind-source (fn [storage bootstrap] (:stock-source (installed/bind-context {} storage bootstrap)))
+        left (bind-source a original)
+        right (bind-source b original)
+        cache #(::stock/factories (meta %))]
+    (is (identical? a (:storage left)))
+    (is (identical? b (:storage right)))
+    (is (identical? (::installed/factory-programs original) (cache left)))
+    (is (identical? (cache left) (cache right)))
+    (is (not (identical? (cache left) (cache (bind-source a (template))))))))

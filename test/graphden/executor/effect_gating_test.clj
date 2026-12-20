@@ -7,9 +7,9 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.system.deploy-config :as deploy-config]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.test-infra.seams :as ts]))
 
 
@@ -27,8 +27,8 @@
   (let [{:keys [ctx all-name->id]} *bootstrap*
         env-id (get all-name->id :env)
         run (fn [c]
-              (exec/execute-with-named-args c env-id
-                                            {:name "GRAPHDEN_NONEXISTENT_VAR_XYZ"}))]
+              (installed/execute-branch-local c env-id
+                                              {:name "GRAPHDEN_NONEXISTENT_VAR_XYZ"}))]
     (testing "unrestricted ctx (no :allowed-effects) — :env runs, no gate"
       (is (nil? (run ctx)) "reads a missing env var → nil, must not throw"))
     (testing "restricted ctx without :env — forbidden-effect thrown before the read"
@@ -52,7 +52,7 @@
   ;; from `:env`. Only declared keys exist — nothing else is reachable.
   (let [{:keys [ctx all-name->id]} *bootstrap*
         dc-id (get all-name->id :deploy-config)
-        run (fn [c k] (exec/execute-with-named-args c dc-id {:key k}))]
+        run (fn [c k] (installed/execute-with-named-args c dc-id {:key k}))]
     (try
       (deploy-config/install! {:hub-url "https://hub.example"})
       (testing "the strict request-level cloud set (no :env) still reads a declared key"
@@ -76,8 +76,8 @@
   (let [{:keys [ctx all-name->id]} *bootstrap*
         pg-query-id (get all-name->id :pg-query)
         run (fn [c]
-              (exec/execute-with-named-args c pg-query-id
-                                            {:hsql {:select [1]}}))]
+              (installed/execute-with-named-args c pg-query-id
+                                                 {:hsql {:select [1]}}))]
     (testing ":raw-sql is a recognised, cloud-forbidden effect"
       (is (contains? cr/known-effects :raw-sql))
       (is (contains? cr/cloud-forbidden-effects :raw-sql)))

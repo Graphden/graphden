@@ -2,9 +2,9 @@
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.fn-execution.lookup :as lookup]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *graph* nil)
@@ -21,8 +21,8 @@
 
 (defn- display
   [fn-id]
-  (exec/execute-with-named-args (:ctx *graph*) (ids/fn-id "web.crud" :free-arg-entries)
-                                {:fn-id fn-id}))
+  (installed/execute-with-named-args (:ctx *graph*) (ids/fn-id "web.crud" :free-arg-entries)
+                                     {:fn-id fn-id}))
 
 
 (deftest public-holes-retain-canonical-identities-and-requiredness-test

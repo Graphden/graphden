@@ -7,9 +7,9 @@
     [graphden.editor.components :as components]
     [graphden.editor.root-plan :as root-plan]
     [graphden.executor.browser-server :as server]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:dynamic *graph* nil)
@@ -24,20 +24,33 @@
         (try (f) (finally (setup/close-graph! graph)))))))
 
 
+(def ^:private ring-request
+  {:request-method :post :uri "/fixture" :query-string "" :headers {} :body nil :async-channel nil})
+
+
 (def ^:private endpoints
   {:component [:_editor-configuration-plan #'components/export-resolved {:input {}}]
-   :root [:_editor-root-plan #'root-plan/export-current {:request {}}]
-   :server [:_editor-server-call #'server/invoke-current {:request {} :input {}}]
+   :root [:_editor-root-plan #'root-plan/export-current {:request ring-request}]
+   :server [:_editor-server-call #'server/invoke-current {:request ring-request :input {}}]
    :preview [:_ui-components-create-preview #'creation/preview {:input {}}]
    :apply [:_ui-components-create-apply #'creation/apply! {:input {}}]})
 
 
 (defn- response
   [endpoint native-result]
-  (let [[fn-name operation args] (get endpoints endpoint)]
+  (let [[fn-name operation args] (get endpoints endpoint)
+        ctx (:ctx *graph*)
+        run (fn [root supplied]
+              (installed/execute-with-named-args ctx (ids/fn-id "app.ui-components" root) supplied))]
     (with-redefs-fn {operation (fn [& _] native-result)}
-      #(exec/execute-with-named-args (:ctx *graph*)
-                                     (ids/fn-id "app.ui-components" fn-name) args))))
+      ;; Batch items contain callback-local fields. Let the real HTTP handler
+      ;; serialize them while the invocation is still open.
+      #(if (and (= endpoint :component) (:batch-complete? native-result))
+         (let [request (assoc ring-request :body "{}")
+               {:keys [status body]} (run :_editor-configuration-plan-handler {:request request})]
+           (is (= 200 status))
+           (json/parse-string body true))
+         (run fn-name args)))))
 
 
 (defn- failure

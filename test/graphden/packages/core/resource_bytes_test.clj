@@ -9,8 +9,8 @@
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
+    [graphden.test-infra.installed-stock :as installed]
     [graphden.web.errors :as web-errors]))
 
 
@@ -26,7 +26,7 @@
 (deftest read-resource-bytes
   (let [{:keys [ctx all-name->id]} *bootstrap*
         id (get all-name->id :read-resource-bytes)
-        run (fn [c path] (exec/execute-with-named-args c id {:path path}))]
+        run (fn [c path] (installed/execute-with-named-args c id {:path path}))]
     (testing "a shipped resource comes back as its exact bytes"
       (let [expected (with-open [in (io/input-stream (io/resource "logback.xml"))]
                        (java.io.InputStream/.readAllBytes in))
@@ -47,8 +47,8 @@
   ;; so `ex-data`'s `:type` was nil and the error boundary answered an
   ;; opaque 500 instead of the `execution-error/*` 400.
   (let [{:keys [ctx all-name->id]} *bootstrap*
-        data (try (exec/execute-with-named-args ctx (get all-name->id :read-resource)
-                                                {:path "landing/does-not-exist.txt"})
+        data (try (installed/execute-with-named-args ctx (get all-name->id :read-resource)
+                                                     {:path "landing/does-not-exist.txt"})
                   nil
                   (catch clojure.lang.ExceptionInfo ex (ex-data ex)))]
     (is (= :execution-error/resource-not-found (:type data)) (pr-str data))

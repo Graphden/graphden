@@ -20,10 +20,10 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.compile-runtime]
-    [graphden.executor.interface :as exec]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.example-contracts :as examples]
-    [graphden.test-infra.golden-app :as ga]))
+    [graphden.test-infra.golden-app :as ga]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def ^:private package-set
@@ -54,7 +54,7 @@
 
 (defn- run
   ([nm] (run nm {}))
-  ([nm args] (exec/execute (ctx) (fn-id nm) args)))
+  ([nm args] (installed/execute (ctx) (fn-id nm) args)))
 
 
 ;; ============================================================================

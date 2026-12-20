@@ -3,6 +3,7 @@
   (:require
     [graphden.input.binding-domains :as domains]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
     [graphden.input.type-values :as type-values]
@@ -523,9 +524,31 @@
               fields)))))
 
 
+(defn- historical-native-field?
+  "Before change IDs, boot wrote functions and memberships in separate batches.
+   Require a single unchanged root event for both, in dependency order."
+  [{:keys [historical-root fns versions fn-versions]} {:keys [row membership module]} revision]
+  (let [{:keys [fn-id slot-id id]} membership
+        owner (fns fn-id)
+        born (revisions/historical-event historical-root (fn-versions fn-id))
+        joined (revisions/historical-event historical-root (versions id))
+        shape [:name :anonymous-hash :return-type-fn-id :base-fn-id :element-fn-id :constraint
+               :lambda-params :expects-effects :input-type-fn-id]]
+    (and born joined (nil? (:migration-stage revision))
+         (nil? (:source-slot-id row)) (= slot-id (:id row) (:id revision))
+         (= id (ids/fn-slot-id fn-id slot-id)) (= slot-id (ids/slot-id fn-id (keyword (:name row))))
+         (= fn-id (ids/fn-id module (keyword (:name owner))))
+         (empty? (:parent-ids owner)) (empty? (:parent-ids born))
+         (not-any? :org-id [owner row membership])
+         (not-any? #(or (:author-id %) (:author-label %)) [born joined])
+         (or (empty? (:descriptions revision)) (= (:description row) (first (:descriptions revision))))
+         (not (pos? (compare (:created-at born) (:created-at joined))))
+         (migration/same-edn? (mapv owner shape) (mapv born shape)))))
+
+
 (defn- published-field-revision
-  [{:keys [fn-versions fns names paths root versions migration-stage]}
-   {:keys [type type-id module row membership]}]
+  [{:keys [fn-versions fns names paths root versions migration-stage] :as context}
+   {:keys [type type-id module row membership] :as field}]
   (let [token (when (history/revision-id row)
                 (history/token (with-meta row {::history/logical-type type})))
         revision (history/resolve-token token)
@@ -533,7 +556,7 @@
         stamps [:branch-id :change-id :change-revision]
         [birth & more] (versions (:id membership))
         lineage (fn-versions owner)]
-    (when (and root revision (= migration-stage (:migration-stage revision))
+    (when (and revision (= migration-stage (:migration-stage revision))
                (or (migration/same-edn? type (:after revision))
                    (and (:restore-from-original? revision)
                         (migration/same-edn? type (:before revision))))
@@ -543,11 +566,14 @@
                birth (empty? more) (seq lineage)
                (= (select-keys birth [:fn-id :slot-id :position :input-default])
                   (select-keys membership [:fn-id :slot-id :position :input-default]))
-               (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
-                             (uuid? (:change-id %)) (pos-int? (:change-revision %)))
-                       (cons birth lineage))
-               (= (select-keys birth stamps)
-                  (select-keys (apply min-key :change-revision lineage) stamps)))
+               (or (and root
+                        (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                                      (uuid? (:change-id %)) (pos-int? (:change-revision %)))
+                                (cons birth lineage))
+                        (= (select-keys birth stamps)
+                           (select-keys (apply min-key :change-revision lineage) stamps)))
+                   (and (contains? (:native-ids context) owner)
+                        (historical-native-field? context field revision))))
       {:type token :physical type-id :revision revision})))
 
 
@@ -569,9 +595,11 @@
 (defn- field-history-context
   [names source]
   (let [[branch & other-branches] (:branch source)
+        [base & others] (remove :base-branch-id (:branch source))
         topology (when (and (empty? other-branches) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
                    (:id branch))]
-    {:root topology :names names :versions (group-by :fn-slot-id (:fn-slot-version source))
+    {:historical-root (when (and (empty? others) (empty? (:branch-merge source))) (:id base))
+     :root topology :names names :versions (group-by :fn-slot-id (:fn-slot-version source))
      :fn-versions (group-by :fn-id (:fn-version source))
      :fns (into {} (map (juxt :id identity)) (:fn source))
      :paths (ns-path/path-map (:ns source))}))
@@ -615,7 +643,7 @@
 
 (defn structural-aliases
   [{:keys [fields names native-ids] :as domains} source]
-  (let [{:keys [versions] :as history-context} (field-history-context names source)]
+  (let [{:keys [versions] :as history-context} (assoc (field-history-context names source) :native-ids native-ids)]
     (into (merge (generic-native-aliases domains source) (pinned-callable-aliases domains source))
           (keep (fn [[id {:keys [type type-id module row membership canonical?] :as field}]]
                   (cond

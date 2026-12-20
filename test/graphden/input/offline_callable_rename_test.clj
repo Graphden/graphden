@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-types :as offline-types]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as record-types]
@@ -187,3 +188,39 @@
     (is (empty? (proof source fns (assoc-in published [parent :args :value :as] :other))))
     (is (empty? (proof (assoc-in source [:slot 1 :name] "other") fns published)))
     (is (empty? (proof (assoc-in source [:slot 0 :type-fn-id] (random-uuid)) fns published)))))
+
+
+(deftest historical-native-domain-needs-unchanged-platform-births
+  (let [module "core.collections"
+        ns-id (random-uuid)
+        branch (random-uuid)
+        fork (random-uuid)
+        owner (ids/fn-id module :get)
+        slot (ids/slot-id owner :coll)
+        member (ids/fn-slot-id owner slot)
+        physical (ids/primitive-fn-id :any)
+        revision (history/revision {:id slot})
+        field {:id slot :name "coll" :type-fn-id physical :required true
+               :description (first (:descriptions revision))}
+        f {:id owner :namespace-id ns-id :name "get" :parent-ids [] :return-type-fn-id physical}
+        m {:id member :fn-id owner :slot-id slot :position 0}
+        domains {:names {} :native-ids #{owner}
+                 :fields {slot {:id slot :type (:after revision) :type-id physical
+                                :membership m :row field :module module}}}
+        source {:branch [{:id fork :base-branch-id branch} {:id branch}] :ns [{:id ns-id :name module}]
+                :fn [f] :fn-slot [m] :slot [field]
+                :fn-version [(assoc f :fn-id owner :id (random-uuid) :branch-id branch :created-at (java.util.Date. 1))]
+                :fn-slot-version [(assoc m :fn-slot-id member :id (random-uuid) :branch-id branch :created-at (java.util.Date. 2))]}
+        proof #(get (offline-types/structural-aliases domains %) slot)]
+    (is (= {:physical physical :native? true :type [history/tag (str slot)]} (proof source)))
+    (doseq [changed [(assoc source :branch-merge [{}])
+                     (update source :fn-version into (:fn-version source))
+                     (update source :fn-slot-version into (:fn-slot-version source))
+                     (assoc-in source [:fn-version 0 :return-type-fn-id] (random-uuid))
+                     (assoc-in source [:fn-version 0 :author-id] (random-uuid))
+                     (assoc-in source [:fn-slot-version 0 :branch-id] fork)
+                     (assoc-in source [:fn-slot-version 0 :created-at] (java.util.Date. 0))
+                     (assoc-in source [:fn-slot-version 0 :position] 1)
+                     (assoc-in source [:fn-slot-version 0 :change-revision] 3)
+                     (assoc-in source [:fn 0 :org-id] (random-uuid))]]
+      (is (nil? (proof changed))))))

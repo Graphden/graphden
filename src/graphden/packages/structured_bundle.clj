@@ -573,19 +573,6 @@
     result))
 
 
-(defn export-definitions
-  "Encode structured bodies from one authorized snapshot before publishing."
-  [ctx definitions]
-  (browser-source/with-read-snapshot
-    (:storage ctx)
-    (fn [storage]
-      (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
-            owners (export-owners storage definitions paths)]
-        (if (seq owners)
-          (export-children (assoc ctx :storage storage) definitions owners paths nil)
-          definitions)))))
-
-
 (defn- definition-key
   [{path :namespace :keys [name]}]
   [path (some-> name clojure.core/name)])
@@ -683,6 +670,36 @@
                             :installed {:id id :graph (:graph-fingerprint catalog)}})))
                 refs))
             {} rows)))
+
+
+(defn- export-reference-subset
+  [ctx paths definitions]
+  (let [catalog (installed-source ctx)]
+    (when-not (:graph-fingerprint catalog) (reject! :missing-stock-source-definitions))
+    (let [references (installed-references ctx catalog paths)
+          selected (mapv #(get references (definition-key %)) definitions)]
+      (when-not (and (every? some? selected) (= (count selected) (count (set selected)))
+                     (= selected definitions))
+        (reject! :stock-body-mismatch))
+      selected)))
+
+
+(defn export-definitions
+  "Keep authenticated package references when selecting a namespace from
+   a whole graph. Validate each selected identity against the installation
+   again. Authored children use the ordinary declaration writer's contract."
+  [ctx definitions]
+  (browser-source/with-read-snapshot
+    (:storage ctx)
+    (fn [storage]
+      (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
+            ctx (assoc ctx :storage storage)]
+        (if (some #(contains? % :installed) definitions)
+          (export-reference-subset ctx paths definitions)
+          (let [owners (export-owners storage definitions paths)]
+            (if (seq owners)
+              (export-children ctx definitions owners paths nil)
+              definitions)))))))
 
 
 (defn verify-skipped-definitions!

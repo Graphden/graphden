@@ -832,6 +832,7 @@
             ;; Pinned by `graph-parity-test` against the canonical edge set.
             (mapcat (fn [b] (keep b [:ref-fn-id :type-override-fn-id :resolver-fn-id]))
                     bindings)
+            (mapcat #(keep % [:ref-fn-id :resolver-fn-id]) (get-in ctx [:input-bindings fn-id]))
             (filter some? item-ids))))
 
 
@@ -934,6 +935,10 @@
                            (comp (filter #(under-ns? (:namespace-id %) root))
                                  (map :id))
                            (vals (:fns ctx)))
+        structured (filter #(get-in ctx [:fns % :input-type-fn-id]) owned-fn-ids)
+        edges (mapcat #(sp/query-entities storage :input-binding {:fn-id (vec %)})
+                      (partition-all 256 structured))
+        ctx (assoc ctx :input-bindings (group-by :fn-id edges))
         ;; name index for resolving constraint type-name keywords → ns(s).
         ;; A name can be defined in SEVERAL namespaces (ADR-identity-model
         ;; stage 5: names are per-namespace), so key to the SET of defining

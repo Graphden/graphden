@@ -81,6 +81,12 @@
 
 
 (deftest export-dependency-walk-covers-canonical
+  (let [reference (random-uuid)
+        resolver (random-uuid)
+        ctx {:fns {owner-id {:id owner-id :parent-ids []}}
+             :input-bindings {owner-id [{:ref-fn-id reference} {:resolver-fn-id resolver}
+                                        {:value (random-uuid)}]}}]
+    (is (= #{reference resolver} (set (#'export/fn-ref-fn-ids owner-id ctx)))))
   ;; The export dependency-closure walk (fn-ref-fn-ids) — a binding with all
   ;; three fn-ref fields must contribute all three to the exported deps.
   (let [fn-ref-fn-ids @#'export/fn-ref-fn-ids

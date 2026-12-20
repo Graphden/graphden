@@ -517,8 +517,12 @@ carries `org-id` and is a **tenant-forbidden**-adjacent decision: a tenant may
 read/write their *own* org's pins (to install/update packages in their project)
 but not others' — so it is org-scoped, not in `tenant-forbidden-entities`.
 
-No change to `:binding` / `:binding-list-item`: references stay `ref-fn-id`
-UUIDs (AD-2). No symbolic-ref column.
+The V2 registry artifact carries local references as qualified names.
+Installation resolves them to `:ref-fn-id` UUIDs on versioned
+`:input-binding` rows. The target and scope paths identify the input
+occurrence. A package upgrade rewrites authorized references on the
+selected branch, preserving the previous branch versions. See
+[the registry wire format and ownership checks](MARKETPLACE.md#11-the-starter-catalogue).
 
 ---
 

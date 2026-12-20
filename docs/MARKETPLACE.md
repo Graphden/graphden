@@ -442,12 +442,25 @@ parent, an input descriptor and a vector of `[path expression]` pairs in
 rejected before parsing. On install, only local `:ref` expressions follow
 the versioned namespace. Literal data retains its original values.
 
-The standalone installer derives the helper functions, input descriptors
+The installer derives the helper functions, input descriptors
 and list constructors together. It checks every parent against the
 installed source, writes all bindings in one transaction and compiles the
 stored roots before commit. The returned IDs include the generated rows
-so the functions can run immediately. A decorated store needs explicit
-authorization for this batch operation.
+so the functions can run immediately.
+
+On a hosted branch the organization must own the branch and have write
+access to the destination namespace. The tenancy adapter accepts only the
+batch produced by the module reader. Each binding owner and each local
+reference target must have been created in the same change. The adapter
+rejects generic binding writes and installations on stores that lack
+this operation. Retrying an unchanged installation returns the same IDs.
+A conflicting edit aborts the transaction and preserves the local graph.
+
+Graph export groups these definitions by namespace. It recovers the
+declared inputs and local references from the authorized view, then checks
+that parsing those declarations reproduces the installed rows. Importing
+the result under a different namespace generates fresh local identities.
+The qualified parents still refer to the installed package catalog.
 
 ## 12. What is deliberately not here
 

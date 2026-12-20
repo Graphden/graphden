@@ -123,6 +123,13 @@
   (dissoc row :kind :org-id))
 
 
+(defn- semantic-row
+  [kind row]
+  (let [data (dissoc (row-data row) :author-id :author-label)]
+    (into {} (remove (comp nil? val))
+          (if (= kind :input-binding) (rows/normalize data) data))))
+
+
 (defn- matches?
   [ctx storage groups]
   (let [roots (mapv :id (filter :name (:fn groups)))
@@ -132,7 +139,7 @@
         bindings (filter #(owners (:fn-id %)) (vals (:bindings frozen)))
         actual {:fn (:fns frozen) :slot (:fields frozen)
                 :fn-slot (into {} (map (juxt :id identity)) members)
-                :input-binding (update-vals (:bindings frozen) rows/normalize)}]
+                :input-binding (:bindings frozen)}]
     (check-compiled! ctx frozen roots)
     (and (= (count members) (count (:fn-slot groups)))
          (= (count bindings) (count (:input-binding groups)))
@@ -141,7 +148,8 @@
                    (every? (fn [item]
                              (let [row (row-data item)
                                    current (get-in actual [kind (:id row)])]
-                               (and current (every? (fn [[k v]] (= v (get current k))) row))))
+                               (and current (migration/same-edn? (semantic-row kind row)
+                                                                 (semantic-row kind current)))))
                            expected))
                  groups))))
 

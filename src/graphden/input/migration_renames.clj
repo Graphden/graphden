@@ -56,6 +56,28 @@
       (not-every? (partial ordered-positions? birth binding) (vals positions)) :rename-position-history-required)))
 
 
+(defn- unrevisioned-rename?
+  "Before change stamps existed, a root alias could be installed before
+   its binding. A single live version of each row proves the alias exists
+   at every cutoff where the projection is visible. Keep the three original
+   timestamps separate. No transaction identity is inferred."
+  [{:keys [branches merge-branches fn-versions]} [member & more-members] [writer & more-writers]]
+  (let [[owner & more-owners] (fn-versions (:fn-id writer))
+        root (:branch-id writer)
+        rows [owner member writer]
+        created (:created-at owner)]
+    (and (empty? more-owners) (empty? more-members) (empty? more-writers)
+         (uuid? root) (contains? branches root) (nil? (branches root)) (empty? merge-branches)
+         (nat-int? (:position member)) (inst? created)
+         (every? #(and (uuid? (:id %)) (= root (:branch-id %))
+                       (instance? (class created) (:created-at %))
+                       (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
+                                    :merge-source-version-id :merge-selected-version-id])) rows)
+         (apply = (map (juxt :author-id :author-label) rows))
+         (neg? (compare created (:created-at member)))
+         (neg? (compare (:created-at member) (:created-at writer))))))
+
+
 (defn- history-issue
   [type-id membership binding membership-versions binding-versions topology]
   (let [memberships (get membership-versions (:id membership))
@@ -68,6 +90,7 @@
       :rename-binding-history-changed
       (= (frequencies (map #(select-keys % stamp-fields) memberships))
          (frequencies (map #(select-keys % stamp-fields) bindings))) nil
+      (unrevisioned-rename? topology memberships bindings) nil
       :else (position-history-issue topology memberships bindings))))
 
 
@@ -221,11 +244,12 @@
         bindings (group-by (juxt :fn-id :slot-id) binding)
         binding-versions (group-by :binding-id binding-version)
         membership-versions (group-by :fn-slot-id fn-slot-version)
-        topology {:branches (into {} (map (juxt :id :base-branch-id)) branch)
+        topology {:fn-versions (group-by :fn-id fn-version)
+                  :branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
         lineage {:fns fns :by-owner by-owner :bindings bindings :fields fields
                  :versions-by-slot (group-by (juxt :fn-id :slot-id) binding-version)
-                 :binding-versions binding-versions :fn-versions (group-by :fn-id fn-version)}
+                 :binding-versions binding-versions :fn-versions (:fn-versions topology)}
         any-id (ids/primitive-fn-id :any)
         primitives (into {} (map #(vector (ids/primitive-fn-id %) %)) [:any :text :bool :int :numeric :keyword :uuid :null :jsonb])
         nominal-data (nominal-data-type fns fields by-owner fn-version)]

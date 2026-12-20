@@ -105,6 +105,14 @@ binding retains its original version. This case refuses tombstones, changes to
 binding policy, ambiguous ordering and merge cutoffs involving a touched branch.
 A binding that also supplies a value or reference requires further evidence.
 
+For unrevisioned scalar renames, the alias can predate its binding. The
+planner accepts this order when the owner, membership and binding each have
+one live version on the same root branch, with matching authorship, no
+change stamps and no merges. The owner must precede the membership, and
+the membership must precede the binding. This proves that the alias exists
+whenever the projection is visible. The migration keeps each timestamp and
+leaves missing revision numbers unset.
+
 Apply regenerates the plan, verifies its source and target checksums, and compares
 the current raw graph snapshot under the ordinary semantic writer lock. Every
 branch's resulting structural view is checked before commit. Any failure rolls

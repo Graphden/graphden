@@ -188,3 +188,41 @@
             expected {:code code :entity :binding :id binding-id}]
         (is (some #{expected} exceptions))
         (is (nil? (get-in additions [:input-binding 0 :projection-path])))))))
+
+
+(deftest unrevisioned-root-alias-precedes-every-use-of-its-projection
+  (let [raw (fixture)
+        [writer] (:binding-version raw)
+        root (:branch-id writer)
+        owner (:fn-id writer)
+        birth #inst "2026-08-01T00:00:00"
+        field #inst "2026-08-01T00:00:01"
+        bound-at #inst "2026-08-01T00:00:02"
+        stamp #(assoc %1 :created-at %2 :change-id nil :change-revision nil)
+        source (-> raw
+                   (assoc :branch [{:id root}]
+                          :fn-version [(stamp {:id (random-uuid) :branch-id root :fn-id owner} birth)])
+                   (update-in [:fn-slot-version 0] stamp field)
+                   (update-in [:binding-version 0] stamp bound-at))
+        {:keys [exceptions additions]} (migration/plan source)
+        [projection] (:input-binding-version additions)]
+    (is (empty? exceptions) (pr-str exceptions))
+    (is (= [(ids/slot-id owner :body)] (:projection-path projection)))
+    (is (= [(:id writer) root bound-at nil nil]
+           ((juxt :id :branch-id :created-at :change-id :change-revision) projection)))
+    (is (= field (get-in additions [:fn-slot-version 0 :created-at])))
+    (doseq [changed [(assoc-in source [:fn-slot-version 0 :created-at] birth)
+                     (assoc-in source [:binding-version 0 :created-at] birth)
+                     (assoc-in source [:binding-version 0 :change-id] (random-uuid))
+                     (assoc-in source [:fn-version 0 :change-revision] 1)
+                     (assoc-in source [:fn-version 0 :deleted-at] field)
+                     (assoc-in source [:fn-slot-version 0 :author-label] "other")
+                     (assoc-in source [:fn-slot-version 0 :branch-id] (random-uuid))
+                     (assoc-in source [:branch 0 :base-branch-id] (random-uuid))
+                     (assoc source :branch-merge [{:target-branch-id root}])
+                     (update source :fn-version into (:fn-version source))
+                     (update source :fn-slot-version into (:fn-slot-version source))
+                     (update source :binding-version into (:binding-version source))]]
+      (let [plan (migration/plan changed)]
+        (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions plan)))
+        (is (nil? (get-in plan [:additions :input-binding-version 0 :projection-path])))))))

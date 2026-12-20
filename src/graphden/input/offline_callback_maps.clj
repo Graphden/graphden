@@ -11,6 +11,7 @@
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-query-key :as query-key]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.stored-route-scopes :as scopes]
@@ -1700,12 +1701,37 @@
             (conj (vec (subseq cuts >= revision < latest)) latest))))
 
 
+(defn- historical-edge
+  [{:keys [branch versions]} {:keys [id org-id] :as row}]
+  (let [event (revisions/historical-event branch (versions id))]
+    (when (and event (nil? org-id) (= id (:binding-id event))
+               (migration/same-edn? (compare-row row) (compare-row event)))
+      event)))
+
+
+(defn- historical-route?
+  [{:keys [branch function-versions list-uses source-rows] :as context} stamp target reader origin]
+  (let [cut (:created-at stamp)
+        visible? (fn [event]
+                   (and event (= (class cut) (class (:created-at event)))
+                        (not (pos? (compare (:created-at event) cut)))))
+        fixed? #(visible? (historical-edge context (source-rows %)))]
+    (and (seq (:uses reader))
+         (every? #(visible? (revisions/historical-event branch (function-versions %)))
+                 [target (:fn-id reader) (:fn-id origin)])
+         (every? (fn [id]
+                   (if-let [event (get-in list-uses [id :event])]
+                     (and (visible? event) (fixed? (:binding-id event)))
+                     (fixed? id)))
+                 (concat (:uses reader) (:uses origin))))))
+
+
 (defn- positional-route-scope
-  [{:keys [graph functions rows function-versions branch by-port list-uses reader-history] :as context}
+  [{:keys [graph functions rows function-versions branch by-port list-uses reader-history historical?] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
   (let [parameters (published-parameters (functions target))
         [version & later] (function-versions target)
-        stamp (stable-binding context source)
+        stamp ((if historical? historical-edge stable-binding) context source)
         row (rows writer)]
     (when (and (<= (count parameters) 1) version (empty? later)
                (= branch (:branch-id version)) (nil? (:deleted-at version))
@@ -1725,10 +1751,37 @@
             (when (and (:complete? trace) reader (empty? others)
                        (= [handler-owner handler [] nil] ((juxt :fn-id :slot-id :callbacks :item-id) reader))
                        (= [scope [handler]] (scoped/replay-address list-uses [(:uses reader) [handler]]))
-                       (read-existed? context (:change-revision stamp) {:reader reader :fallback origin}))
+                       (if historical?
+                         (historical-route? context stamp target reader origin)
+                         (read-existed? context (:change-revision stamp) {:reader reader :fallback origin})))
               {:scope scope :target target
                :inferred-nullary? (and (nil? parameters) (nil? (:org-id version))
                                        (nil? (:org-id (functions target))))})))))))
+
+
+(defn- with-callable-bodies
+  [graph changes]
+  (reduce (fn [g {:keys [id constraint]}]
+            (if (and (vector? constraint) (= :fn (first constraint)) (get-in g [:fn-map id]))
+              (assoc-in g [:fn-map id :constraint] constraint)
+              g))
+          graph changes))
+
+
+(defn- checked-route-scope
+  [context row]
+  (try
+    (when-let [scope (positional-route-scope context row)]
+      (if-let [current (:current-index context)]
+        (let [latest (get-in @current [:source-rows (:id row)])]
+          (when (and latest (= scope (positional-route-scope (merge context @current) latest)))
+            scope))
+        scope))
+    (catch clojure.lang.ExceptionInfo error
+      ;; An invalid legacy handler stays in the unresolved inventory.
+      (when-not (and (:historical? context)
+                     (#{:compile/invalid-lambda-params :compile/ambiguous-lambda-params} (:type (ex-data error))))
+        (throw error)))))
 
 
 (defn- exclusive-nullary-targets
@@ -1749,12 +1802,22 @@
   "Replay a proven unary or nullary handler at its original route map
    insertion. Persist the original nullary ABI for handlers used only there."
   [source plan with-schema & [reader-history]]
-  (let [branch (original-branch source)
-        possible (unresolved-handlers source plan)]
+  (let [possible (unresolved-handlers source plan)
+        live (when (and (seq possible) (next (:branch source))) (revisions/live-root source))
+        branch (if live (:id (first (remove :base-branch-id (:branch source)))) (original-branch source))]
     (if (and branch (seq possible))
-      (let [context (assoc (route-context source plan branch) :reader-history reader-history)
+      (let [base (route-context source plan branch)
+            context (if live
+                      (assoc base :historical? true
+                             :graph (with-callable-bodies (:graph base) (get-in plan [:changes :fn]))
+                             :current-index (delay (update (source-index (assoc live :ns (:ns source)))
+                                                           :graph with-callable-bodies (get-in plan [:changes :fn])))
+                             :list-uses (scoped/historical-list-uses source (:rows base)
+                                                                     (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                                                     branch))
+                      (assoc base :reader-history reader-history))
             targets (with-schema #(into {} (keep (fn [row]
-                                                   (when-let [proof (positional-route-scope context row)]
+                                                   (when-let [proof (checked-route-scope context row)]
                                                      [(:id row) proof]))) possible))
             nullaries (exclusive-nullary-targets source targets)
             scope-of #(get-in targets [% :scope])

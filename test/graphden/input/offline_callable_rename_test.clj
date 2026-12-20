@@ -5,6 +5,7 @@
     [graphden.input.offline-types :as offline-types]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as record-types]
     [graphden.types.nominal :as nominal]))
 
 
@@ -138,3 +139,51 @@
     (is (= [[:fn {} nominal]] (mapv :constraint (:fn (rewrite (assoc source :fn-slot []))))))
     (is (empty? (:fn (rewrite (update source :fn-version
                                       (fn [versions] (mapv #(assoc % :constraint [:fn {} :int]) versions)))))))))
+
+
+(deftest historical-callable-restores-only-the-published-variables
+  (let [module "historical-callables"
+        authored [:fn {:arg 'b} 'c]
+        declarations [{:namespace module :name :reader :return-type authored}]
+        source (original declarations)
+        owner (first (filter #(= "reader" (:name %)) (:fn source)))
+        id (:return-type-fn-id owner)
+        source (assoc source :ns [{:id (:namespace-id owner) :name module}])
+        replace-body (fn [key rows body]
+                       (mapv #(if (= id (key %)) (assoc % :constraint body) %) rows))
+        stored [:fn {:arg "b"} "c"]
+        legacy (-> source (update :fn (partial replace-body :id) stored)
+                   (update :fn-version (partial replace-body :fn-id) stored))
+        domains (offline-types/package-fields {:base-fn-defs {} :fn-defs declarations} legacy)
+        changes #(offline-types/canonical-nominals domains %)
+        result (changes legacy)]
+    (is (uuid? id))
+    (is (= [authored] (mapv :constraint (:fn result))))
+    (is (= [authored] (mapv :constraint (:fn-version result))))
+    (is (empty? (:fn (changes source))))
+    (is (empty? (:fn (changes (update legacy :fn-version (partial replace-body :fn-id) [:fn {:arg "x"} "c"])))))
+    (is (empty? (:fn (changes (-> legacy
+                                  (update :fn (partial replace-body :id) [:fn {:arg "b"} "d"])
+                                  (update :fn-version (partial replace-body :fn-id) [:fn {:arg "b"} "d"]))))))))
+
+
+(deftest callable-alias-needs-the-declared-parent-and-original-field
+  (let [form [:fn {:arg 'b} 'c]
+        module "inherited-callables"
+        owner (ids/fn-id module :adapter)
+        parent (ids/fn-id module :specialized)
+        slot (ids/slot-id owner :handler)
+        source-id (random-uuid)
+        inline (first (record-types/inline-fn-type-rows-from-form form))
+        source {:fn-slot [{:fn-id owner :slot-id slot :id (ids/fn-slot-id owner slot)}]
+                :slot [{:id slot :name "handler" :source-slot-id source-id :type-fn-id (:id inline)}
+                       {:id source-id :name "value"}]}
+        fns {owner {:parent-ids [parent]}}
+        published {owner {:args {:value {:as :handler}}}
+                   parent {:namespace module :args {:value {:as :value :type form}}}}
+        proof #'offline-types/inherited-callables]
+    (is (= [[inline module]] (proof source fns published)))
+    (is (empty? (proof source {} published)))
+    (is (empty? (proof source fns (assoc-in published [parent :args :value :as] :other))))
+    (is (empty? (proof (assoc-in source [:slot 1 :name] "other") fns published)))
+    (is (empty? (proof (assoc-in source [:slot 0 :type-fn-id] (random-uuid)) fns published)))))

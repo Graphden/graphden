@@ -110,12 +110,35 @@
       [inline ns-label])))
 
 
+(defn- inherited-callables
+  "A pure alias may inherit its callable type from a parent narrowing
+   the source field. Check both declarations and the stored alias IDs."
+  [source fns published]
+  (let [slots (into {} (map (juxt :id identity)) (:slot source))]
+    (for [{:keys [id fn-id slot-id]} (:fn-slot source)
+          :let [{:keys [source-slot-id type-fn-id name]} (slots slot-id)]
+          :when (and source-slot-id name (= id (ids/fn-slot-id fn-id slot-id))
+                     (= slot-id (ids/slot-id fn-id name)))
+          :let [owner (published fn-id)
+                field (keyword (:name (slots source-slot-id)))]
+          :when (and field (= {:as (keyword name)} (get-in owner [:args field])))
+          parent (:parent-ids (fns fn-id))
+          :let [declaration (published parent)
+                spec (get-in declaration [:args field])
+                type (when (map? spec) (:type spec))]
+          :when (and (= field (:as spec)) (types/fn-type? type))
+          inline (record-types/inline-fn-type-rows-from-form type)
+          :when (= type-fn-id (:id inline))]
+      [inline (:namespace declaration)])))
+
+
 (defn- published-nominal-rows
   [{:keys [declarations fields names native-ids]} paths fns source]
   (let [published (into {} (map (juxt :fn-id identity))
                         (filter #(= (:namespace %) (paths (:namespace-id (fns (:fn-id %))))) declarations))]
     (concat
       (published-callables source fns (vals published))
+      (inherited-callables source fns published)
       (keep (fn [{ns-label :namespace :as declaration}]
               (when (some declaration [:union :map :tuple :variant :fn-type])
                 [(first (parse/parse-fn-def declaration names)) ns-label]))
@@ -232,6 +255,18 @@
      :fn-version (into [] (mapcat second) unambiguous)}))
 
 
+(defn- stored-type-body?
+  "Old JSON storage stringified variables. Compare against the authored
+   type in structural positions only. Never infer variables from literals."
+  [original row shape]
+  (or (migration/same-edn? (mapv original shape) (mapv row shape))
+      (and (types/fn-type? (:constraint original))
+           (= (:id row) (record-types/resolve-type-ref (:constraint original) {}))
+           (let [stored (update original :constraint nominal/walk-type
+                                #(if (types/type-var? %) (str %) %) (constantly nil) 0)]
+             (migration/same-edn? (mapv stored shape) (mapv row shape))))))
+
+
 (defn canonical-nominals
   "Resolve published legacy structural types and callable fields to
    exact stored type IDs. Every stored body must match its authored source."
@@ -248,7 +283,7 @@
                         history (versions id)
                         shape (cond-> shape (:anonymous-hash original) (into [:namespace-id :org-id]))]
                     (when (and row (empty? (:parent-ids row)) (not (memberships id))
-                               (seq history) (migration/same-edn? (mapv original shape) (mapv row shape))
+                               (seq history) (stored-type-body? original row shape)
                                (every? #(and (nil? (:deleted-at %))
                                              (migration/same-edn? (mapv row shape) (mapv % shape)))
                                        history))
@@ -256,7 +291,7 @@
                         (let [encoded (first (persisted/encode-rows [original] names ns-label))
                               body (:constraint encoded)
                               references (persisted/references encoded)]
-                          (when (and (not (migration/same-edn? (:constraint original) body))
+                          (when (and (not (migration/same-edn? (:constraint row) body))
                                      (= (attest-nominals aliases (:constraint original)) references)
                                      (every? fns references))
                             [(assoc row :constraint body)

@@ -137,15 +137,62 @@
         (catch clojure.lang.ExceptionInfo _ nil)))))
 
 
+(defn- source-graph
+  [raw]
+  (assoc (lookups/build-lookups {:fns (:fn raw) :slots (:slot raw) :fn-slots (:fn-slot raw)
+                                 :bindings (:binding raw) :list-items (:binding-list-item raw)})
+         :namespace-paths (ns-path/path-map (:ns raw))))
+
+
+(defn- installed-port
+  [{:keys [root graph functions members occupied]} id]
+  (let [[field & more] (get-in graph [:fn-slots-by-fn id])
+        birth (revisions/single-root-event root (functions id))
+        member (revisions/single-root-event root (members id))
+        shape (juxt :slot-id :position :input-default)
+        body (juxt :name :constraint :base-fn-id :return-type-fn-id :lambda-params :expects-effects)]
+    (when (and field (empty? more) birth member (not (occupied id))
+               (= (body birth) (body (get-in graph [:fn-map id])))
+               (= (:id field) (:fn-slot-id member))
+               (= (shape field) (shape member)))
+      [birth member])))
+
+
+(defn- installed-link
+  "A later package install can narrow an earlier boot field. Neither
+   declaration has writers, and both memberships have a single root event."
+  [{:keys [root graph] :as index} owner links]
+  (let [[base] (get-in graph [:fn-map owner :parent-ids])
+        [birth member] (installed-port index owner)
+        [parent port] (installed-port index base)
+        stamp (juxt :change-id :change-revision)]
+    (when (and (pos-int? (:change-revision birth)) (= (stamp birth) (stamp member))
+               (revisions/historical-event root [parent]) (revisions/historical-event root [port])
+               (every? #(neg? (compare (:created-at %) (:created-at birth))) [parent port]))
+      (let [context {:graph graph :versions {} :birth {owner (:change-revision birth)}}
+            accepted (into {} (keep (partial port-link context [owner base] owner owner)) links)]
+        (when (seq accepted) [owner accepted])))))
+
+
+(defn installed-claims
+  [raw domains with-schema]
+  (let [[root & more] (remove :base-branch-id (:branch raw))]
+    (when (and (uuid? (:id root)) (empty? more) (empty? (:branch-merge raw)))
+      (let [graph (source-graph raw)
+            links (declared-links graph domains)
+            index {:graph graph :root (:id root) :functions (group-by :fn-id (:fn-version raw))
+                   :members (group-by :fn-id (:fn-slot-version raw))
+                   :occupied (set (map :fn-id (concat (:binding raw) (:binding-version raw))))}]
+        (with-schema #(into {} (keep (fn [[owner ports]] (installed-link index owner ports))) links))))))
+
+
 (defn claims
   "Omit only the redundant inherited membership in the migrated owner's type.
    The native declaration retains its own physical field and version rows."
   [raw domains with-schema history]
   (let [[root & more] (:branch raw)]
     (when (and domains root (empty? more) (nil? (:base-branch-id root)) (empty? (:branch-merge raw)))
-      (let [graph (assoc (lookups/build-lookups {:fns (:fn raw) :slots (:slot raw) :fn-slots (:fn-slot raw)
-                                                 :bindings (:binding raw) :list-items (:binding-list-item raw)})
-                         :namespace-paths (ns-path/path-map (:ns raw)))
+      (let [graph (source-graph raw)
             links (declared-links graph domains)
             birth (update-vals (group-by :fn-id (:fn-version raw))
                                #(when (every? (comp pos-int? :change-revision) %)

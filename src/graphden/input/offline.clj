@@ -249,8 +249,10 @@
         forwards (forward/claims source with-schema {:lists list-result :domains field-domains})
         aliases (reference-alias/claims source (:prepared field-domains) with-schema)
         history (frames/original-history source forward/history)
-        replacements (when (and field-domains history)
-                       (native-links/claims source field-domains with-schema history))
+        replacements (when field-domains
+                       (if history
+                         (native-links/claims source field-domains with-schema history)
+                         (native-links/installed-claims source field-domains with-schema)))
         plan (-> (migration/plan canonical structural-aliases forwards aliases replacements)
                  (assoc :source-fingerprint (migration/fingerprint source))
                  (update :changes #(merge-with into % nominals))

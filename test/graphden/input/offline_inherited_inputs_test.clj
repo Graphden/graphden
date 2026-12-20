@@ -45,3 +45,31 @@
                      [(assoc reader :slot-id (random-uuid))]]]
       (is (thrown? clojure.lang.ExceptionInfo (moves graph readers))))
     (is (thrown? clojure.lang.ExceptionInfo (moves (assoc graph :children-by-fn {owner [(random-uuid)]}) [reader])))))
+
+
+(deftest narrowed-boot-field-requires-one-unoccupied-installation
+  (let [[root owner base local port] (repeatedly 5 random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        install (assoc event :id (random-uuid) :created-at #inst "2026-02-01"
+                       :change-id (random-uuid) :change-revision 7)
+        field (fn [id slot] {:id (ids/fn-slot-id id slot) :fn-id id :slot-id slot :position 0})
+        version (fn [stamp id slot]
+                  (merge (field id slot) stamp {:id (random-uuid) :fn-slot-id (ids/fn-slot-id id slot)}))
+        graph {:fn-map {owner {:parent-ids [base]} base {}}
+               :fn-slots-by-fn {owner [(field owner local)] base [(field base port)]}}
+        index {:graph graph :root root :occupied #{}
+               :functions {owner [(assoc install :fn-id owner)] base [(assoc event :fn-id base)]}
+               :members {owner [(version install owner local)] base [(version event base port)]}}
+        claim (fn [context]
+                (with-redefs-fn {#'links/port-link (fn [_ _ _ _ [_ native]] [(ids/fn-slot-id owner local) native])}
+                  #(#'links/installed-link context owner {local port})))]
+    (is (= [owner {(ids/fn-slot-id owner local) port}] (claim index)))
+    (doseq [changed [(assoc index :occupied #{owner})
+                     (assoc index :occupied #{base})
+                     (assoc-in index [:members owner 0 :change-id] (random-uuid))
+                     (assoc-in index [:members owner 0 :slot-id] port)
+                     (assoc-in index [:members base 0 :branch-id] (random-uuid))
+                     (assoc-in index [:members base 0 :created-at] (:created-at install))
+                     (update-in index [:functions owner] conj install)
+                     (update-in index [:members owner] conj event)]]
+      (is (nil? (claim changed))))))

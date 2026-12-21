@@ -1597,18 +1597,58 @@
 
 
 (defn- restore-input!
-  [storage branch id data]
+  [storage branch id data batch?]
   (let [version (stamp/version-record (res/entity-config :fn) id branch (now) data)
         operations (input-authority/operations storage)
         validate! (if operations
                     (or (:validate-revival! operations)
                         (throw (ex-info "Cannot validate restored inputs" {:type :authz/forbidden})))
-                    input-storage/validate-revival!)]
+                    (when-not batch? input-storage/validate-revival!))]
     (input-authority/call
       storage branch {:operation :restore-input :phase :write :version version}
       #(binding [input-access/*package-input-types* {id (:input-type-fn-id data)}]
          (sp/create-entity storage :fn-version version)
-         (validate! storage branch id)))))
+         (when validate! (validate! storage branch id))))))
+
+
+(defn- revive-locked!
+  [st branch-id entity-name id batch?]
+  (if-let [tomb (res/resolve-tombstone st entity-name id branch-id)]
+    (let [{:keys [version-id-field]} (get res/entity-config entity-name)
+          data (res/extract-version-data tomb version-id-field)
+          shape (merge (sp/read-entity st entity-name id) data {:id id})]
+      (uniq/xact-lock! (tx/datasource st)
+                       [(uniq/collision-lock-key branch-id entity-name shape)])
+      (uniq/check-fn-name-collision! st branch-id entity-name shape)
+      (uniq/check-resource-override-path-collision! st branch-id entity-name shape)
+      (uniq/check-list-item-position-collision! st branch-id entity-name shape)
+      (if (and (= entity-name :fn) (:input-type-fn-id data))
+        (restore-input! st branch-id id data batch?)
+        (create-version-record! st entity-name id branch-id data))
+      true)
+    false))
+
+
+(defn revive-inputs!
+  "Restore a set of tombstoned input owners in one ordinary graph write.
+   Decorated stores require their individual scoped revival operation."
+  [storage ids]
+  (let [base (unwrap storage)
+        branch (current-branch-id storage)]
+    (when-not (and (versioned-storage? storage) (uuid? branch) (seq ids) (every? uuid? ids)
+                   (tx/datasource base) (nil? (input-authority/operations base)))
+      (throw (ex-info "Cannot batch input restoration" {:type :authz/forbidden})))
+    (with-write* base :fn
+      (fn []
+        (writer/call-with-write
+          base {:entity :fn :ids ids}
+          (fn [st]
+            (assert-not-merge-protected! st branch :fn)
+            (uniq/xact-lock! (tx/datasource st) (uniq/row-lock-keys branch :fn ids))
+            (doseq [id ids]
+              (when-not (revive-locked! st branch :fn id true)
+                (throw (ex-info "Missing deleted input owner" {:type :input/invalid-row :code :missing-owner}))))
+            (input-storage/validate-revivals! st branch ids)))))))
 
 
 (defn revive-entity!
@@ -1640,17 +1680,4 @@
           (fn [st]
             (assert-not-merge-protected! st branch-id entity-name)
             (uniq/xact-lock! (tx/datasource st) (uniq/row-lock-keys branch-id entity-name [id]))
-            (if-let [tomb (res/resolve-tombstone st entity-name id branch-id)]
-              (let [{:keys [version-id-field]} (get res/entity-config entity-name)
-                    data (res/extract-version-data tomb version-id-field)
-                    shape (merge (sp/read-entity st entity-name id) data {:id id})]
-                (uniq/xact-lock! (tx/datasource st)
-                                 [(uniq/collision-lock-key branch-id entity-name shape)])
-                (uniq/check-fn-name-collision! st branch-id entity-name shape)
-                (uniq/check-resource-override-path-collision! st branch-id entity-name shape)
-                (uniq/check-list-item-position-collision! st branch-id entity-name shape)
-                (if (and (= entity-name :fn) (:input-type-fn-id data))
-                  (restore-input! st branch-id id data)
-                  (create-version-record! st entity-name id branch-id data))
-                true)
-              false)))))))
+            (revive-locked! st branch-id entity-name id false)))))))

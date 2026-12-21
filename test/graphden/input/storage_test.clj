@@ -2010,3 +2010,54 @@
             (is (= "Application error." (get-body)))
             (finally (byo/stop-byo! handle))))
         (finally (hub :timeout 100))))))
+
+
+(deftest batched-revival-test
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [input owner user name] :as seed} (seed! v)
+          other (:id (sp/create-entity v :fn {:name "other" :input-type-fn-id input}))
+          ids [owner other]
+          row (sp/create-entity v :input-binding (literal seed [user name] "Alice"))
+          reads (atom 0)
+          read! input-storage/read-view]
+      (binding [vs/*tombstone-delete?* true]
+        (doseq [id ids] (sp/delete-entity v :fn id)))
+      (is (empty? (sp/read-entities v :fn ids)))
+      (binding [access/*offline?* false]
+        (with-redefs [input-storage/read-view (fn [s b] (swap! reads inc) (read! s b))]
+          (vs/revive-inputs! v ids)))
+      (is (= 1 @reads))
+      (is (= [input input] (mapv :input-type-fn-id (vals (sp/read-entities v :fn ids)))))
+      (is (= "Alice" (:value (sp/read-entity v :input-binding (:id row))))))))
+
+
+(deftest failed-revival-rolls-back-test
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner input]} (seed! v)
+          descriptor (:id (sp/create-entity v :fn {:name "retired-input"}))
+          other (:id (sp/create-entity v :fn {:name "other" :input-type-fn-id descriptor}))
+          ids [owner other]]
+      (binding [vs/*tombstone-delete?* true]
+        (doseq [id (conj ids descriptor)] (sp/delete-entity v :fn id)))
+      (is (= :input/invalid-row (attempt #(vs/revive-inputs! v [owner (random-uuid)]))))
+      (is (empty? (sp/read-entities v :fn ids)))
+      (is (= :input/invalid-row (attempt #(vs/revive-inputs! v ids))))
+      (is (empty? (sp/read-entities v :fn ids)))
+      (is (true? (vs/revive-entity! v :fn owner)))
+      (is (= input (:input-type-fn-id (sp/read-entity v :fn owner)))))))
+
+
+(deftest revival-name-conflict-test
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner input]} (seed! v)
+          other (:id (sp/create-entity v :fn {:name "other" :input-type-fn-id input}))
+          ids [owner other]]
+      (binding [vs/*tombstone-delete?* true]
+        (doseq [id ids] (sp/delete-entity v :fn id)))
+      (sp/create-entity v :fn {:name "other" :input-type-fn-id input})
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already exists"
+            (vs/revive-inputs! v ids)))
+      (is (empty? (sp/read-entities v :fn ids))))))

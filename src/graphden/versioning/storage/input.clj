@@ -219,18 +219,24 @@
     snapshot))
 
 
-(defn validate-revival!
-  "Recheck the revived owner's contract and body before commit. Restoring
-   history must not resurrect dangling references to a now-deleted target."
-  [storage branch id]
-  (let [{:keys [fns] :as view} (read-view storage branch)
-        owner (get fns id)
-        targets (concat [(:input-type-fn-id owner)] (:parent-ids owner)
-                        (keep owner [:return-type-fn-id :base-fn-id :element-fn-id]))]
-    (when-not (and owner (every? #(valid-reference? owner (get fns %)) targets))
-      (reject! :invalid-reference))
+(defn validate-revivals!
+  "Check every restored declaration and the complete graph in one postimage."
+  [storage branch ids]
+  (let [{:keys [fns] :as view} (read-view storage branch)]
+    (doseq [id ids
+            :let [owner (get fns id)
+                  targets (concat [(:input-type-fn-id owner)] (:parent-ids owner)
+                                  (keep owner [:return-type-fn-id :base-fn-id :element-fn-id]))]]
+      (when-not (and owner (every? #(valid-reference? owner (get fns %)) targets))
+        (reject! :invalid-reference)))
     (validate-view! view)
     nil))
+
+
+(defn validate-revival!
+  "Recheck the revived owner's contract and body before commit."
+  [storage branch id]
+  (validate-revivals! storage branch [id]))
 
 
 (defn validate-candidates!

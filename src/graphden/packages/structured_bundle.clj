@@ -409,7 +409,8 @@
    package body or take a parent or descriptor from an incoming row."
   [ctx storage path namespace-id definitions]
   (let [ids (mapv :fn-id definitions)
-        branch (vs/current-branch-id storage)]
+        branch (vs/current-branch-id storage)
+        pending (volatile! [])]
     (when-not (and (uuid? namespace-id) branch (vs/versioned-storage? storage)) (reject! :unsupported-relocation))
     (doseq [definition definitions
             :let [{:keys [id input-type-fn-id] :as child} (child-row namespace-id definition)]
@@ -420,9 +421,19 @@
           (fn []
             (writer/assert-creation-authorized! storage child branch)
             (if (sp/read-entity (vs/unwrap storage) :fn id)
-              (when-not (vs/revive-entity! storage :fn id) (reject! :owner-conflict))
+              (if (authority/operations (vs/unwrap storage))
+                (when-not (vs/revive-entity! storage :fn id) (reject! :owner-conflict))
+                (vswap! pending conj id))
               (do (sp/create-entity storage :fn child)
                   (doseq [row (:bindings definition)] (create-binding! storage row))))))))
+    (when (seq @pending)
+      (binding [vs/*enforce-require-merge?* true]
+        (try
+          (vs/revive-inputs! storage @pending)
+          (catch clojure.lang.ExceptionInfo error
+            (if (= :missing-owner (:code (ex-data error)))
+              (reject! :owner-conflict)
+              (throw error))))))
     (let [owners (sp/read-entities storage :fn ids)]
       (when-not (and (= (count ids) (count owners)) (complete? ctx storage definitions owners path))
         (reject! :body-mismatch)))

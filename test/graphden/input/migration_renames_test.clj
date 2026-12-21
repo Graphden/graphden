@@ -321,3 +321,39 @@
                       (assoc-in base [:fn-slot-version 0 :branch-id] (random-uuid))
                       (assoc base :branch-merge [{:target-branch-id root}])]]
       (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions (migration/plan snapshot)))))))
+
+
+(deftest staged-owner-edits-keep-the-first-projection-at-its-own-stamp
+  (let [raw (fixture)
+        [writer] (:binding-version raw)
+        [member] (:fn-slot-version raw)
+        root (:branch-id writer)
+        owner (:fn-id writer)
+        initial {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-08-01"
+                 :change-revision 1 :change-id (random-uuid)}
+        edit (merge initial (select-keys writer [:change-id :change-revision])
+                    {:id (random-uuid) :created-at #inst "2026-11-20" :lambda-params ["body"]})
+        field (merge member (select-keys initial [:change-id :change-revision]) {:created-at #inst "2026-08-02"})
+        named (assoc raw :branch [{:id root}] :fn-version [edit initial] :fn-slot-version [field])
+        clear-stamp #(dissoc % :change-id :change-revision)
+        retired (-> named
+                    (update-in [:fn-version 1] assoc :return-type-fn-id (:type-override-fn-id writer))
+                    (update-in [:fn-version 0] dissoc :lambda-params)
+                    (update :fn-version #(mapv clear-stamp %))
+                    (update :fn-slot-version #(mapv clear-stamp %))
+                    (update :binding-version #(mapv clear-stamp %)))]
+    (doseq [snapshot [named retired]]
+      (let [plan (migration/plan snapshot)
+            versions (get-in plan [:additions :input-binding-version])]
+        (is (empty? (:exceptions plan)))
+        (is (= [[(:id writer) (:created-at writer) [(ids/slot-id owner :body)]]]
+               (mapv (juxt :id :created-at :projection-path) versions)))))
+    (doseq [snapshot [(assoc-in named [:fn-version 0 :lambda-params] ["outside"])
+                      (assoc-in named [:fn-version 0 :lambda-params] ["body" "other"])
+                      (assoc-in named [:fn-version 0 :expects-effects] #{:db})
+                      (assoc-in named [:fn-version 0 :created-at] #inst "2026-11-22")
+                      (assoc-in named [:fn-version 1 :change-id] (random-uuid))
+                      (assoc-in retired [:fn-version 1 :return-type-fn-id] (random-uuid))
+                      (assoc-in retired [:fn-version 0 :return-type-fn-id] (random-uuid))
+                      (assoc-in retired [:fn-version 0 :lambda-params] ["body"])]]
+      (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions (migration/plan snapshot)))))))

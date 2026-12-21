@@ -91,11 +91,38 @@
                                   (uuid? (:return-type-fn-id %)))) later))))))
 
 
+(defn- staged-owner?
+  "A later edit can publish the sole alias as a parameter or retire
+   its result annotation before the first projection. Require the exact
+   input type pin at that edit. Neither change may affect later calls."
+  [{:keys [fields by-owner]} [birth edit & later :as owners] memberships writer]
+  (let [shape (juxt :name :parent-ids :base-fn-id :input-type-fn-id :element-fn-id
+                    :constraint :expects-effects :return-type-fn-id :lambda-params)
+        owner (:fn-id writer)
+        [member & more] (get by-owner owner)
+        field (get fields (:slot-id member))
+        pin (:type-override-fn-id writer)]
+    (or (apply = (map shape owners))
+        (and edit (empty? later) member (empty? more)
+             (uuid? pin) (= pin (:type-fn-id field)) (= (:slot-id writer) (:source-slot-id field))
+             (every? #(= (:id member) (:fn-slot-id %)) memberships)
+             (neg? (compare (:created-at edit) (:created-at writer)))
+             (nil? (:lambda-params birth))
+             (or (and (pos-int? (:change-revision birth)) (pos-int? (:change-revision edit))
+                      (= (:change-id birth) (:change-id (first memberships)))
+                      (= 1 (count memberships)) (zero? (:position (first memberships)))
+                      (= [(:name field)] (:lambda-params edit))
+                      (= (shape (dissoc edit :lambda-params)) (shape birth)))
+                 (and (not-any? :change-id owners) (= pin (:return-type-fn-id birth))
+                      (nil? (:return-type-fn-id edit))
+                      (= (shape (dissoc birth :return-type-fn-id)) (shape edit))))))))
+
+
 (defn- staged-rename?
   "A root alias may be declared before a later edit introduces its
    projection, or change position after it. Keep each event at its own
    stamp. Require every membership and writer to follow its owner edit."
-  [{:keys [branches merge-branches fn-versions]} memberships [writer & more]]
+  [{:keys [branches merge-branches fn-versions] :as topology} memberships [writer & more]]
   (let [versions (fn-versions (:fn-id writer))
         root (:branch-id writer)
         events (concat versions memberships [writer])
@@ -112,10 +139,8 @@
       (let [owners (sort-by :created-at versions)
             fields (sort-by :created-at memberships)
             ordered? #(neg? (compare (:created-at %1) (:created-at %2)))
-            prior (fn [event] (last (take-while #(ordered? % event) owners)))
-            shape (juxt :name :parent-ids :base-fn-id :input-type-fn-id :element-fn-id :lambda-params
-                        :constraint :expects-effects :return-type-fn-id)]
-        (and (apply = (map shape owners))
+            prior (fn [event] (last (take-while #(ordered? % event) owners)))]
+        (and (staged-owner? topology owners fields writer)
              (ordered? (first owners) (first fields))
              (ordered? (first fields) writer)
              (every? (fn [[a b]]
@@ -332,7 +357,7 @@
         bindings (group-by (juxt :fn-id :slot-id) binding)
         binding-versions (group-by :binding-id binding-version)
         membership-versions (group-by :fn-slot-id fn-slot-version)
-        topology {:fn-versions (group-by :fn-id fn-version)
+        topology {:fields fields :by-owner by-owner :fn-versions (group-by :fn-id fn-version)
                   :branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
         lineage {:branches (:branches topology) :merge-branches (:merge-branches topology)

@@ -30,19 +30,13 @@
     (assoc body :fn-id owner :path (bind/named-path path))))
 
 
-(defn- graph
-  [exec-ctx ctx owner]
-  (or (when (some :ref-fn-id (vals (:bindings ctx)))
-        (run/compiled-analysis exec-ctx ctx owner))
-      (structured/analyze ctx owner)))
-
-
 (defn- proposal
   [exec-ctx ctx {:keys [fn-id path new-name]}]
   (context/call-with-types
     ctx
     (fn []
-      (let [[[owner uses] fields :as address] (structured/rename-address ctx (graph exec-ctx ctx fn-id) path)]
+      (let [before (structured/edit-analysis exec-ctx ctx fn-id)
+            [[owner uses] fields :as address] (structured/rename-address ctx before path)]
         (when-not (= fn-id owner)
           (reject! :input/leaf-unavailable "This input field is unavailable for renaming"))
         (when (= (peek path) (keyword new-name))
@@ -54,7 +48,10 @@
               _ (when (seq others) (reject! :input/binding-conflict "This input has competing names"))
               new-path (conj (pop path) (keyword new-name))
               resolve-after (fn [proposed]
-                              (structured/rename-address proposed (graph exec-ctx proposed fn-id) new-path))
+                              (let [after (if (:compiled-input? before)
+                                            (run/compiled-analysis exec-ctx proposed fn-id)
+                                            (structured/analyze proposed fn-id))]
+                                (structured/rename-address proposed after new-path)))
               resets? (when existing
                         (try
                           (= address (resolve-after (update ctx :bindings dissoc (:id existing))))

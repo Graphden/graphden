@@ -86,6 +86,14 @@
                                       {:check-expression check/check-input-binding})))
 
 
+(defn edit-analysis
+  "Use the inspector's compiled input when available. Inherited native
+   arguments may need their implementation signature even without references."
+  [exec-ctx ctx owner]
+  (or (run/compiled-analysis exec-ctx ctx owner)
+      (context/call-with-types ctx #(analyze ctx owner))))
+
+
 (defn- checked-producer?
   "A reference can return a callable instead of closing over its arguments.
    Require the compiled child at this occurrence and the exact callable

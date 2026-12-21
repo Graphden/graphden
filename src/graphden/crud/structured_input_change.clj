@@ -4,7 +4,6 @@
     [graphden.crud.request :as request]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
-    [graphden.crud.structured-run :as run]
     [graphden.input.access :as access]
     [graphden.input.context :as input]
     [graphden.input.storage :as input-storage]
@@ -42,9 +41,7 @@
 
 (defn- open-path
   [exec-ctx ctx owner row]
-  (let [opened (or (when (some :ref-fn-id (vals (:bindings ctx)))
-                     (run/compiled-analysis exec-ctx ctx owner))
-                   (structured/analyze ctx owner))
+  (let [opened (structured/edit-analysis exec-ctx ctx owner)
         address [[owner (:scope-path row)] (:target-path row)]
         path (some #(when (= address (:address (val %))) (key %))
                    (get-in opened [:public-input :routes]))]
@@ -76,9 +73,7 @@
     ctx
     (fn []
       (when (= action :edit)
-        (let [before (or (when (some :ref-fn-id (vals (:bindings ctx)))
-                           (run/compiled-analysis exec-ctx ctx fn-id))
-                         (structured/analyze ctx fn-id))]
+        (let [before (structured/edit-analysis exec-ctx ctx fn-id)]
           (when-not (structured/editable-binding? ctx before binding-id)
             (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))))
       (open-path exec-ctx (update ctx :bindings dissoc binding-id) fn-id row))))

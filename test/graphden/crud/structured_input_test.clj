@@ -4,10 +4,14 @@
     [graphden.crud.entities.list :as entities]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-rename :as rename]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.browser-source :as source]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.read-view :as read-view]))
+    [graphden.input.read-view :as read-view]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest occupied-projection-concealment-test
@@ -279,3 +283,36 @@
                     (assoc-in graph [:scopes [] :obligations 0 :trigger] :call)
                     (assoc-in graph [:scopes [] :obligations 0 :expected-type] :any)]]
       (is (= {:status :unavailable} (project unsafe))))))
+
+
+(deftest native-edits-use-the-inspector-signature-without-any-reference-rows
+  (let [[owner input slot id] (repeatedly 4 random-uuid)
+        ctx (context/build-context
+              {:fns {owner {:id owner :input-type-fn-id input}}
+               :members {input [{:slot-id slot :position 0}]}
+               :fields {slot {:id slot :name "url" :required true :type-fn-id (ids/primitive-fn-id :text)}}
+               :bindings {}})
+        command {:fn-id owner :path [:url] :value "first" :binding-id id}
+        inspect structured/analyze
+        analyze (fn [_ snapshot root]
+                  (is (= owner root))
+                  (assoc (inspect snapshot root) :compiled-input? true))]
+    (with-redefs [run/compiled-analysis analyze
+                  structured/analyze (fn [& _] (throw (AssertionError. "Lost the native signature")))]
+      (let [row (bind/checked-row {} ctx command id)
+            post (assoc-in ctx [:bindings id] row)
+            path (#'change/checked-path {} post :remove command row)
+            edit (#'change/replacement {} post row (assoc command :value "second") path)
+            renamed (#'rename/proposal {} ctx (assoc command :new-name "endpoint"))
+            marker (:row renamed)
+            named (assoc-in ctx [:bindings (:id marker)] marker)
+            reset (#'rename/proposal {} named (assoc command :path [:endpoint] :new-name "url"))]
+        (is (= [slot] (:target-path row) (:target-path marker)))
+        (is (= [:url] path))
+        (is (= "second" (:value edit)))
+        (is (= [:create :remove] (mapv :operation [renamed reset])))
+        (is (= marker (:row reset))))
+      (with-redefs [run/compiled-analysis (fn [exec snapshot root]
+                                            (when (empty? (:bindings snapshot)) (analyze exec snapshot root)))]
+        (is (thrown? clojure.lang.ExceptionInfo (bind/checked-row {} ctx command id)))
+        (is (thrown? clojure.lang.ExceptionInfo (#'rename/proposal {} ctx (assoc command :new-name "endpoint"))))))))

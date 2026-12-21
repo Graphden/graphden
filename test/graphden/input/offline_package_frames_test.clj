@@ -682,7 +682,9 @@
         stamp {:id (random-uuid) :branch-id root :created-at #inst "2026-01-03" :scope-path [] :expression-kind "ref"}
         event (assoc stamp :input-binding-id first-step :fn-id owner :ref-fn-id helper)
         nested (assoc stamp :id (random-uuid) :input-binding-id second-step :fn-id helper :ref-fn-id child)
-        ctx {:root root :target {:fns {child {:parent-ids [(ids/fn-id "web.crud" :query-param)]}}}
+        ctx {:root root :target {:fns {child {:parent-ids [(ids/fn-id "web.crud" :query-param)]}}
+                                 :fields {(first (:target-path (first readers))) {:name "request"}
+                                          (first (:target-path (second readers))) {:name "param-name"}}}
              :stock {:fns {(:id type) type}} :member-events {}
              :projected {first-step [event] second-step [nested]}}
         check #(#'frames/query-template % owner input members readers)]
@@ -710,9 +712,56 @@
              :projected {id [(migration/path-binding {} version true)]}}
         check #(#'frames/query-argument % frames child)]
     (is (= {:owner child :input input :argument id} (check ctx)))
+    (let [moved (fn [t]
+                  (check (-> ctx
+                             (assoc-in [:histories :binding id 0 :created-at] t)
+                             (assoc-in [:projected id 0 :created-at] t))))]
+      (is (moved #inst "2026-01-04"))
+      (is (nil? (moved #inst "2026-01-02"))))
     (doseq [changed [(assoc ctx :origins {})
                      (assoc-in ctx [:projected id 0 :value] "other")
                      (assoc-in ctx [:target :fns child :parent-ids] [parent (random-uuid)])
                      (assoc-in ctx [:original child 3 0 :value] "other")
                      (assoc-in ctx [:projected id 0 :created-at] #inst "2026-01-02")]]
       (is (nil? (check changed))))))
+
+
+(deftest typed-callback-read-repeats-an-existing-local-declaration
+  (let [[owner input parameter target type-id root] (repeatedly 6 random-uuid)
+        declaration {:id owner :lambda-params ["value"]}
+        field {:id parameter :name "value" :type-fn-id type-id}
+        fields {parameter field target (assoc field :id target)}
+        ctx {:target {:fields fields :fns {type-id {:id type-id}} :members {input [{:slot-id parameter}]}}
+             :stock {:fields fields}}
+        row {:id (random-uuid) :fn-id owner :scope-path [] :target-path [parameter]
+             :value-present false :type-override-fn-id type-id}
+        projection (assoc row :scope-path [(random-uuid)] :expression-kind "projection"
+                          :target-path [target] :projection-scope-path [] :projection-path [parameter])
+        check #(#'frames/parameter-read? %1 declaration input %2)
+        birth {:id (random-uuid) :created-at #inst "2026-01-01" :branch-id root}
+        port (assoc birth :slot-id parameter :created-at #inst "2026-01-02")]
+    (is (check ctx row))
+    (is (check ctx projection))
+    (is (= port (#'frames/route-stamp [birth port] {} {} row)))
+    (is (not (check (assoc-in ctx [:target :members input] []) row)))
+    (is (not (check (assoc-in ctx [:stock :fields target :name] "other") projection)))
+    (is (not (check ctx (assoc row :value :unexpected))))
+    (is (not (check ctx (assoc projection :type-override-fn-id (random-uuid)))))
+    (is (not (check ctx (assoc projection :projection-scope-path [(random-uuid)]))))))
+
+
+(deftest reference-type-matches-the-local-port-and-original-version
+  (let [[id child owner root field type-id] (repeatedly 6 random-uuid)
+        raw {:id id :fn-id owner :ref-fn-id child :slot-id field :value-present false}
+        row (migration/path-binding {} raw false)
+        desired (assoc row :type-override-fn-id type-id)
+        source (assoc raw :id (random-uuid) :binding-id id :branch-id root :created-at #inst "2026-01-01")
+        fields {field {:id field :type-fn-id type-id}}
+        ctx {:root root :target {:fields fields :fns {type-id {:id type-id}}} :stock {:fields fields}
+             :histories {:binding {id [source]}} :projected {id [(migration/path-binding {} source true)]}}
+        check #(#'frames/reference-type % row desired)]
+    (is (= [id {:type-override-fn-id type-id}] (check ctx)))
+    (is (nil? (check (assoc-in ctx [:projected id 0 :ref-fn-id] (random-uuid)))))
+    (is (nil? (check (assoc-in ctx [:histories :binding id] [source source]))))
+    (is (nil? (check (assoc-in ctx [:target :fields field :type-fn-id] (random-uuid)))))
+    (is (nil? (#'frames/reference-type ctx desired desired)))))

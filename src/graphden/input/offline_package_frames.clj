@@ -214,7 +214,9 @@
 
 (defn- route-stamp
   [events steps births row]
-  (let [field (first (:projection-path row))
+  (let [field (first (if (and (:type-override-fn-id row) (empty? (:scope-path row)))
+                       (:target-path row)
+                       (:projection-path row)))
         source (when (empty? (:projection-scope-path row)) (some #(when (= field (:slot-id %)) %) events))
         path (concat (:scope-path row) (:projection-scope-path row))]
     (last (sort-by (juxt :created-at :id) (cons (or (get births field) source (first events)) (map steps path))))))
@@ -573,23 +575,71 @@
         {:type type :field field :event birth}))))
 
 
+(defn- declared-type?
+  [{:keys [stock target]} {:keys [target-path type-override-fn-id]}]
+  (let [[slot & more] target-path
+        field (get-in target [:fields slot])]
+    (and (uuid? type-override-fn-id) (empty? more) (not (:org-id field))
+         (= type-override-fn-id (:type-fn-id field))
+         (get-in target [:fns type-override-fn-id])
+         (migration/same-edn? (payload field) (payload (get-in stock [:fields slot]))))))
+
+
+(defn- parameter-read?
+  "A callback can repeat its field declaration on a parameter or on
+   a projection of that parameter. Both types must already exist locally."
+  [{:keys [target] :as ctx} owner input row]
+  (let [projection? (= "projection" (:expression-kind row))
+        [slot & more] (if projection? (:projection-path row) (:target-path row))
+        name (get-in target [:fields slot :name])]
+    (and (:type-override-fn-id row) (empty? more) (string? name)
+         (some #{name} (:lambda-params owner))
+         (some #(= slot (:slot-id %)) (get-in target [:members input]))
+         (declared-type? ctx row)
+         (if projection?
+           (and (= [] (:projection-scope-path row)) (route? (dissoc row :type-override-fn-id)))
+           (and (= [] (:scope-path row)) (false? (:value-present row))
+                (= #{:id :fn-id :scope-path :target-path :type-override-fn-id :value-present}
+                   (set (keys (payload row)))))))))
+
+
+(defn- reference-type
+  [{:keys [root histories projected] :as ctx} {:keys [id] :as row} desired]
+  (when (and (= "ref" (:expression-kind row)) (nil? (:type-override-fn-id row))
+             (= [] (:scope-path row)) (declared-type? ctx desired))
+    (let [source (revisions/single-root-event root (get-in histories [:binding id]))
+          event (revisions/single-root-event root (projected id))]
+      (when (and source event (= id (:binding-id source)) (= (:ref-fn-id row) (:ref-fn-id source))
+                 (migration/same-edn? (migration/path-binding {} source true) event))
+        [id {:type-override-fn-id (:type-override-fn-id desired)}]))))
+
+
 (defn- query-template
   [{:keys [root target stock histories projected member-events]} owner input added routes]
-  (when (and (= 2 (count added) (count routes)) (some :input-default added))
-    (let [path (:scope-path (first routes))
+  (when (and (= 2 (count added)) (some :input-default added) (seq routes))
+    (let [query (ids/fn-id "web.crud" :query-param)
+          path (some #(when (= [(ids/slot-id query :request)] (:target-path %)) (:scope-path %)) routes)
           steps (mapv #(revisions/single-root-event root (projected %)) path)
           event (first steps)
           ports (get-in target [:members input])
           {:keys [field type members readers]} (query/template-ports owner input ports path)
           names (map #(get-in target [:fields (:slot-id %) :name]) ports)
+          sources {"request" (:id field) "param-name" (:slot-id (second members))}
+          connected? (fn [{:keys [id target-path scope-path projection-path projection-scope-path]}]
+                       (let [[slot & more] target-path
+                             source (sources (get-in target [:fields slot :name]))]
+                         (and source (empty? more) (= (first path) (first scope-path))
+                              (= projection-scope-path []) (= [source] projection-path)
+                              (= id (migration/derived-id :query-projection owner scope-path target-path)))))
           step (last steps)
           stamp (juxt :created-at :change-revision :change-id)]
       (when (and event (= path (mapv :input-binding-id steps))
                  (= (map :fn-id steps) (cons owner (map :ref-fn-id (butlast steps))))
                  (every? #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %))
                                (= (stamp event) (stamp %))) steps)
-                 (= [(ids/fn-id "web.crud" :query-param)] (get-in target [:fns (:ref-fn-id step) :parent-ids]))
-                 (= (ordered members) (ordered added)) (= (ordered readers) (ordered routes))
+                 (= [query] (get-in target [:fns (:ref-fn-id step) :parent-ids]))
+                 (= (ordered members) (ordered added)) (every? (set (ordered routes)) readers)
+                 (every? connected? routes)
                  (not-any? #{"request" "param-name"} names)
                  (not-any? #(member-events (:id %)) members)
                  (not (get-in target [:fields (:id field)]))
@@ -641,7 +691,9 @@
                                    (nested-literal ctx input row desired)
                                    (shared (:id row)) [(:id row) {:target-path (:target-path desired)}]
                                    (and desired (not= (:target-path row) (:target-path desired)))
-                                   (native-port ctx input row desired))))) rows)]
+                                   (native-port ctx input row desired)
+                                   (:type-override-fn-id desired)
+                                   (reference-type ctx row desired))))) rows)]
     (when (and input (not (:org-id owner)) (not (:branch-local? owner))
                (or constraint (seq defaults) (seq added) (seq routes) (seq edits))
                (installed id) (original id)
@@ -656,7 +708,7 @@
                            (migration/same-edn? (payload (get-in stock [:fields slot-id]))
                                                 (payload local-field)))) fields)
                (or request (every? member? added))
-               (every? #(or (readers (:id %)) (route? %)) routes)
+               (every? #(or (readers (:id %)) (route? %) (parameter-read? ctx owner input %)) routes)
                (not-any? (comp projected :id) routes))
       (when-let [events (original-events ctx (installed id)
                                          (when (and (empty? added) (empty? edits)
@@ -855,8 +907,8 @@
 
 
 (defn- query-argument
-  "A literal can occupy the name port introduced on its parent in the
-   same change. The child already writes to that exact field."
+  "The child already writes to the exact name port. Accept a literal
+   introduced with that port or in a later local change."
   [{:keys [root installed original histories projected target origins] :as ctx} frames owner]
   (let [[parent & others] (get-in target [:fns owner :parent-ids])
         {:keys [event parameter]} (get-in frames [parent :request])]
@@ -870,8 +922,10 @@
                    (= [parameter] (:target-path row)) (= [] (:scope-path row))
                    (= "value" (:expression-kind row)) (string? (:value row))
                    (= (:value row) (:value source)) (= parameter (:slot-id source))
-                   (= (select-keys event [:created-at :change-id :change-revision])
-                      (select-keys writer [:created-at :change-id :change-revision]))
+                   (= (class (:created-at event)) (class (:created-at writer)))
+                   (or (neg? (compare (:created-at event) (:created-at writer)))
+                       (= (select-keys event [:created-at :change-id :change-revision])
+                          (select-keys writer [:created-at :change-id :change-revision])))
                    (migration/same-edn? (migration/path-binding {} source true) writer)
                    (migration/same-edn? (installed owner) (original owner))
                    (original-events ctx (installed owner) nil))

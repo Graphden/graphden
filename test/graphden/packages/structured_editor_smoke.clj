@@ -88,6 +88,21 @@
         (is (empty? (sp/query-entities storage :binding {:fn-id owner})))))))
 
 
+(defn- check-series!
+  [origin token storage]
+  (let [owner (ids/fn-id "people.records" :series)
+        definition {:namespace "people.records" :name :series :parent :app.reprs/svg-polyline-points
+                    :bind {:width [:value 200] :height [:value 100]}}
+        imported (request origin token :post "/api/import/graph?target=main"
+                          {:content-type "application/edn" :body (pr-str {:fns [definition]})})]
+    (when (is (= 200 (:status imported)))
+      (browser/exercise-origin! 720 origin token editor-script owner)
+      (let [rows (sp/query-entities storage :input-binding {:fn-id owner})]
+        (is (= 3 (count rows)))
+        (is (= #{200 100 [10 0]} (set (map :value rows))))
+        (is (empty? (sp/query-entities storage :binding {:fn-id owner})))))))
+
+
 (defn- check-router!
   [ctx token]
   (let [branch-router (ig/init-key :exec/branch-router {:context ctx})
@@ -97,6 +112,7 @@
       (browser/with-server handler
                            (fn [origin]
                              (check-editor! origin token (:storage ctx))
+                             (check-series! origin token (:storage ctx))
                              (mcp/exercise! request origin token (:storage ctx))))
       (finally
         (ig/halt-key! :exec/api-routes-js-cache :ok)

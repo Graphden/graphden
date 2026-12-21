@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 const {observeRootServerCalls, recoveredStaleCalls, rootServerDiagnostic} = require('../root-server-call-test-helpers');
 const [origin, owner] = process.argv.slice(2);
+// The series fixture binds only width and height on app.reprs/svg-polyline-points.
+const seriesOwner = '158d90fa-0474-54ad-b6cc-27cbb54e6501';
 const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
 const expected = {id: '1', name: 'Second browser edit', email: 'second@example.org'};
 const alias = {'display-name': 'Ada', 'contact-email': 'a@example.org', id: '1'};
@@ -73,12 +75,58 @@ async function revealInputs(page, name) {
   if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.press('Enter');
 }
 
+async function checkSeries(page, bookmark) {
+  const binding = () => page.evaluate(id => window.gdStructuredInputFor(id)?.occupied
+    ?.find(field => field.path.join('.') === 'nums'), owner);
+  const refresh = async () => {
+    await page.evaluate(url => history.replaceState(null, '', url), bookmark);
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available' && window.gdGraphEditsReady(), owner);
+  };
+  const runSeries = async (input, expected) => {
+    await page.locator(`.node-overlay[data-original-fn-id="${owner}"] .ancestor-line[data-level="0"] .fn-run-trigger`).click();
+    const run = page.getByRole('form', {name: 'Run function'});
+    if (input) await run.getByRole('textbox', {name: 'nums', exact: true}).fill(JSON.stringify(input));
+    const [response] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === '/api/execute' && item.request().method() === 'POST'),
+      run.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.deepEqual(response.request().postDataJSON().args, input ? {nums: input} : {});
+    assert.equal((await response.json()).result, expected);
+  };
+  await runSeries([0, 5, 10], '0.0,100.0 100.0,50.0 200.0,0.0');
+  await refresh();
+  await revealInputs(page, 'Structured inputs');
+  await page.getByRole('button', {name: 'Bind nums', exact: true}).press('Enter');
+  const bind = page.getByRole('dialog', {name: 'Bind nums', exact: true});
+  await bind.getByRole('textbox').fill('[0, 10]');
+  const created = await change(page, bind, 'Bind');
+  await refresh();
+  const before = await binding();
+  assert.equal(before['binding-id'], created['binding-id']);
+  await revealInputs(page, 'Structured inputs');
+  await page.getByRole('button', {name: 'Edit nums', exact: true}).press('Enter');
+  const edit = page.getByRole('dialog', {name: 'Edit nums', exact: true});
+  const field = edit.getByRole('textbox');
+  assert.deepEqual(JSON.parse(await field.inputValue()), [0, 10]);
+  await field.fill('[10, 0]');
+  const saved = await change(page, edit, 'Save');
+  await refresh();
+  const after = await binding();
+  assert.equal(before['binding-id'], saved['binding-id']);
+  assert.equal(before['binding-id'], after['binding-id']);
+  assert.notEqual(before['version-id'], after['version-id']);
+  await runSeries(null, '0.0,0.0 200.0,100.0');
+  console.log(JSON.stringify({verifiedSeries: owner, binding: after['binding-id'], version: after['version-id']}));
+}
+
 async function main() {
   const preflight = origin === '--preflight' && process.argv.length === 3;
   if (!preflight) {
     assert.equal(new URL(origin).hostname, '127.0.0.1');
     assert.equal(new URL(origin).origin, origin);
-    assert.equal(owner, '2b1cfe62-0271-5a29-9312-e1394ea7cc3c');
+    assert.ok(owner === '2b1cfe62-0271-5a29-9312-e1394ea7cc3c' || owner === seriesOwner);
     assert.ok(token);
   }
   const browser = await chromium.launch({executablePath: process.env.GD_LESSON_CHROMIUM || undefined, args: ['--no-sandbox']});
@@ -114,6 +162,12 @@ async function main() {
     const bookmark = origin + '/#fn:' + owner;
     assert.equal((await page.goto(origin, {waitUntil: 'domcontentloaded'})).status(), 200);
     await selectOwner(page);
+    if (owner === seriesOwner) {
+      await checkSeries(page, bookmark);
+      assert.deepEqual(pageErrors, []);
+      assert.deepEqual(problems.filter(([,status]) => status >= 500), []);
+      return;
+    }
     // Each apply invalidates in-flight plans. Observe the installed root before
     // starting the next series of writes, including after a cold page reload.
     const installedRoot = () => page.waitForFunction(() => window.gdEditorRoot?.rootId())

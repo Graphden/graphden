@@ -1766,6 +1766,8 @@
                         (vec-effects-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (hiccup-list-read analysis expressions scopes address expected-type))
+                      (when (and (= :invoke op) (empty? additional-types))
+                        (list-domain/nullable-map-sequence analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)

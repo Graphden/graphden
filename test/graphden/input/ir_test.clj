@@ -986,6 +986,36 @@
     (is (nil? (proof (assoc-in graph [:scopes [binding-id] :signature :return] :any) expression abi)))))
 
 
+(deftest native-map-enumeration-preserves-an-explicit-null-arm
+  (doseq [[name element] [[:keys 'k] [:vals 'v]]]
+    (let [[owner edge] (repeatedly 2 random-uuid)
+          scope [owner []]
+          child [owner [edge]]
+          id (ids/fn-id "core.collections" name)
+          abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name
+                                           :args '{:map [:map k v]} :return [:list element] :effects #{}}
+               :argument-paths {:map [(ids/slot-id id :map)]}}
+          address [scope [(random-uuid)]]
+          result [:list :keyword]
+          expected '[:union :null :text [:list :any] [:map a :any]]
+          check (fn [domain source]
+                  (let [binding {:binding-id edge :expected-type domain :expression {:kind :ref :fn-id id}
+                                 :reference {:mode :value :actual-type result}}
+                        analysis {:scopes {[] {:bindings {address binding}}
+                                           [edge] {:fn-id id :signature-source abi :signature {:return result}}}}
+                        expr {address {:op :invoke :type domain :scope child :target-id id :binding-id edge}}]
+                    (list-domain/nullable-map-sequence analysis expr {child source} address domain)))
+          checked (check expected abi)]
+      (is (= [:union :null [:list :any]] checked))
+      (is (nil? (validator/validate! checked nil)))
+      (is (= [:a] (validator/validate! checked [:a])))
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! checked {})))
+      (is (nil? (check [:list :any] abi)))
+      (is (nil? (check [:union :text [:list :any]] abi)))
+      (is (nil? (check [:union :null [:list :keyword]] abi)))
+      (is (nil? (check expected (assoc-in abi [:root-entry :effects] #{:io})))))))
+
+
 (deftest native-sort-accepts-the-empty-map-result-from-native-keys
   (let [[owner edge] (repeatedly 2 random-uuid)
         scope [owner []]

@@ -80,6 +80,22 @@
      (when (native-vector-result? analysis scopes child) expected))))
 
 
+(defn nullable-map-sequence
+  "Native keys and vals return nil for an empty map. Preserve that arm
+   only when the consumer explicitly accepts both nil and arbitrary lists."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (types/union-type? expected)
+    (let [arms (set (types/union-members expected))
+          actual (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])]
+      (when (and (arms :null) (arms [:list :any]))
+        (when-let [source (checked-list-result-scope analysis expressions address actual expected)]
+          (when (or (native? analysis scopes source (ids/fn-id "core.collections" :keys)
+                             '{:map [:map k v]} '[:list k] #{})
+                    (native? analysis scopes source (ids/fn-id "core.collections" :vals)
+                             '{:map [:map k v]} '[:list v] #{}))
+            [:union :null [:list :any]]))))))
+
+
 (defn empty-keys-sort-type
   "Keep the sort operand check while admitting the native keys result for an empty map."
   [analysis expressions scopes [scope path :as address] expected]

@@ -372,10 +372,28 @@
     (f)))
 
 
+(defn- plain-type-name?
+  [x]
+  (or (keyword? x) (and (symbol? x) (nil? (meta x)))))
+
+
 (defn- simple-member?
   [member]
-  (or (keyword? member)
-      (and (vector? member) (nil? (meta member)) (every? keyword? member))))
+  (or (plain-type-name? member)
+      (and (nil? (meta member))
+           (or (and (instance? clojure.lang.PersistentVector member)
+                    (every? plain-type-name? member))
+               (and (instance? clojure.lang.PersistentArrayMap member)
+                    (<= (count member) 8)
+                    (every? keyword? (keys member))
+                    (every? keyword? (vals member)))))))
+
+
+(defn- union-cache-key
+  [members]
+  ;; Map equality ignores the field order retained in the returned record.
+  (cond-> [*type-compare-depth* members]
+    (some map? members) (conj (mapv #(when (map? %) (vec (keys %))) members))))
 
 
 (defn make-union
@@ -391,11 +409,12 @@
   ;; than equality of the cache key. Partition nested comparisons by depth
   ;; so a hit never bypasses the remaining recursion budget.
   (if (and *union-cache*
+           (or (nil? *alias-view*) (identical? (:aliases *union-cache*) *alias-view*))
            (vector? members) (<= 2 (count members) 16) (every? simple-member? members)
            *type-aliases-override* (identical? (:aliases *union-cache*) @*type-aliases-override*)
            shapes/*marker-registry-override* (identical? (:markers *union-cache*) (shapes/markers-snapshot)))
     (let [entries (:entries *union-cache*)
-          cache-key [*type-compare-depth* members]]
+          cache-key (union-cache-key members)]
       (or (get @entries cache-key)
           (let [result (canonical-union members)]
             (swap! entries #(if (< (count %) 256) (assoc % cache-key result) %))

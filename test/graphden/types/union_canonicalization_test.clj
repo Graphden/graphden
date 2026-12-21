@@ -127,3 +127,22 @@
                     (types/resolve-alias row))))
             (swap! types/*type-aliases-override* assoc :alias :text)
             (is (= [:union :numeric :text] (:left (types/resolve-alias row))))))))))
+
+
+(deftest union-cache-retains-field-order-and-symbol-metadata
+  (binding [types/*type-aliases-override* (atom {:alias :int})
+            shapes/*marker-registry-override* (atom {})]
+    (types/call-with-union-cache
+      (fn []
+        (let [nullable #(types/make-union [:null %])
+              row (array-map :left :text :right :int)
+              reversed (array-map :right :int :left :text)
+              variable (with-meta 'a {:line 42})]
+          (is (identical? (nullable row) (nullable (into (array-map) row))))
+          (is (= [:right :left] (vec (keys (some #(when (map? %) %) (nullable reversed))))))
+          (is (identical? (nullable '[:map a :any]) (nullable [:map (symbol "a") :any])))
+          (is (= {:line 42} (meta (second (some #(when (vector? %) %) (nullable [:map variable :any]))))))
+          (let [cached (nullable row)]
+            (binding [types/*alias-view* {:alias :text}]
+              (is (not (identical? cached (nullable row)))))
+            (is (identical? cached (nullable row)))))))))

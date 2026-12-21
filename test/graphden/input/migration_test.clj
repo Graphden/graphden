@@ -206,3 +206,19 @@
     (is (nil? (origin (update-in plan [:additions :input-binding] conj (assoc row :id other)))))
     (is (nil? (origin (assoc-in plan [:additions :input-binding 0 :id] other))))
     (is (= other (origin (assoc-in plan [:mapping :binding-origins [[owner [edge]] [field]]] other))))))
+
+
+(deftest streamed-fingerprints-use-the-original-table-format
+  (let [field (random-uuid)
+        row {:id (random-uuid) :fn-id (random-uuid) :scope-path [] :target-path [field]
+             :value-present true :expression-kind "value" :value {:missing nil :items [false "🧪"]}}
+        source (assoc (fixture) :branch [] :input-binding [row])
+        raw (-> source
+                (update :fn reverse)
+                (assoc-in [:fn-version 0 :description] nil)
+                (assoc-in [:input-binding 0 :target-path] [(str field)]))
+        expected (migration/canonical-sha256 (update-vals source #(sort-by (comp str :id) %)))]
+    (is (= (migration/canonical-sha256 {}) (migration/fingerprint {})))
+    (is (= expected (migration/fingerprint raw)))
+    (is (= expected (binding [*print-level* 1 *print-length* 1] (migration/fingerprint source))))
+    (is (not= expected (migration/fingerprint (update-in raw [:input-binding 0 :value] dissoc :missing))))))

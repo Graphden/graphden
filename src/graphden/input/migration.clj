@@ -11,7 +11,8 @@
     (java.io
       BufferedWriter
       OutputStream
-      OutputStreamWriter)
+      OutputStreamWriter
+      Writer)
     (java.nio.charset
       StandardCharsets)
     (java.security
@@ -80,9 +81,8 @@
   (with-stable-printing #(pr-str (canonical value))))
 
 
-(defn canonical-sha256
-  "Hash canonical EDN without building its complete UTF-8 representation."
-  [value]
+(defn- printed-sha256
+  [emit!]
   (let [digest (MessageDigest/getInstance "SHA-256")
         ;; Babashka exposes OutputStream but not java.security.DigestOutputStream.
         sink (proxy [OutputStream] []
@@ -94,8 +94,14 @@
     (with-open [writer (BufferedWriter.
                          (OutputStreamWriter. sink StandardCharsets/UTF_8))]
       (binding [*out* writer]
-        (with-stable-printing #(pr (canonical value)))))
+        (with-stable-printing emit!)))
     (str/join (map #(format "%02x" (bit-and 255 %)) (MessageDigest/.digest digest)))))
+
+
+(defn canonical-sha256
+  "Hash canonical EDN without building its complete UTF-8 representation."
+  [value]
+  (printed-sha256 #(pr (canonical value))))
 
 
 (defn- unambiguous-key?
@@ -141,18 +147,34 @@
       (= (canonical-edn left) (canonical-edn right))))
 
 
+(defn- emit-table!
+  [[entity records]]
+  ;; The fingerprint format represents a sorted table as [:sequence [...]].
+  ;; Keep only the row being printed in canonical form.
+  (print "[")
+  (pr (canonical entity))
+  (print " [:sequence [")
+  (let [normalize (if (#{:input-binding :input-binding-version} entity) input-rows/normalize identity)]
+    (loop [rows (seq (sort-by (comp str :id) records))]
+      (when rows
+        (pr (canonical (into {} (remove (comp nil? val)) (normalize (first rows)))))
+        (when (next rows) (Writer/.write ^Writer *out* " "))
+        (recur (next rows)))))
+  (print "]]]"))
+
+
 (defn fingerprint
   "Ignore SQL's absent-column nils, but preserve nils INSIDE literal values."
   [snapshot]
-  (let [rows (into (sorted-map)
-                   (map (fn [[entity records]]
-                          [entity (sort-by (comp str :id)
-                                           (map #(into {} (remove (comp nil? val))
-                                                       (if (contains? #{:input-binding :input-binding-version} entity)
-                                                         (input-rows/normalize %)
-                                                         %)) records))]))
-                   snapshot)]
-    (canonical-sha256 rows)))
+  (printed-sha256
+    (fn []
+      (print "[:map [")
+      (loop [tables (seq (edn-order (comp canonical key) (into (sorted-map) snapshot)))]
+        (when tables
+          (emit-table! (first tables))
+          (when (next tables) (Writer/.write ^Writer *out* " "))
+          (recur (next tables))))
+      (print "]]"))))
 
 
 (defn- closure

@@ -404,6 +404,46 @@
       [id projection])))
 
 
+(defn- alias-step?
+  [{:keys [target stock root histories]} birth via [edge step]]
+  (and step (= edge (:input-binding-id step)) (not= edge (:input-binding-id birth))
+       (= "ref" (:expression-kind step)) (uuid? (:ref-fn-id step))
+       (= (:ref-fn-id step) (get-in target [:by-id edge :ref-fn-id]))
+       (migration/same-edn? (payload (get-in target [:by-id edge]))
+                            (payload (get-in stock [:by-id edge])))
+       (= (class (:created-at birth)) (class (:created-at step)))
+       (or (not (pos? (compare (:created-at step) (:created-at birth))))
+           (let [item (revisions/single-root-event root (get-in histories [:item edge]))
+                 stamp (juxt :change-id :change-revision :author-id :author-label)]
+             (and item (= edge (peek via) (:item-id item))
+                  (= (peek (pop via)) (:binding-id item)) (uuid? (:binding-id item))
+                  (= (:ref-fn-id step) (:ref-fn-id item))
+                  (= (:created-at step) (:created-at item))
+                  (= (stamp birth) (stamp step) (stamp item)))))))
+
+
+(defn- nested-alias
+  "An open declaration can feed its original field through a nested
+   invocation. Keep the first version if a list item appeared later."
+  [{:keys [target stock root projected origins] :as ctx} {:keys [fn-id id target-path] :as row}]
+  (let [desired (get-in stock [:by-id id])
+        via (:scope-path desired)]
+    (when (and (nil? (:expression-kind row)) (= "projection" (:expression-kind desired))
+               (vector? via) (seq via) (= target-path (:target-path desired))
+               (= id (get origins [[fn-id []] target-path]))
+               (not (contains? origins [[fn-id via] target-path]))
+               (not-any? #(and (= via (:scope-path %)) (= target-path (:target-path %))) (get-in target [:bindings fn-id])))
+      (when-let [[_ edit] (direct-route ctx row (assoc desired :scope-path []))]
+        (let [birth (first (projected id))
+              steps (mapv #(revisions/single-root-event root (projected %)) via)
+              last-step (peek steps)]
+          (when (every? (partial alias-step? ctx birth via) (map vector via steps))
+            (let [edit (assoc edit :scope-path via)]
+              {:id id :edit edit
+               :transition (when (pos? (compare (:created-at last-step) (:created-at birth)))
+                             (ordinary/projection-version last-step (merge (dissoc row :author-id :author-label) edit)))})))))))
+
+
 (defn- native-port
   [{:keys [root target projected histories member-events origins inherited-slot]} input
    {:keys [id fn-id target-path] :as row} expected]
@@ -1026,7 +1066,9 @@
                                (let [desired (get-in stock [:by-id (:id row)])]
                                  (cond
                                    (and (nil? (:expression-kind row)) (= "projection" (:expression-kind desired)))
-                                   (direct-route ctx row desired)
+                                   (if (= (:id row) (get-in ctx [:nested-alias :id]))
+                                     [(:id row) (get-in ctx [:nested-alias :edit])]
+                                     (direct-route ctx row desired))
                                    (shared (:id row))
                                    [(:id row) (cond-> {:target-path (:target-path desired)}
                                                 (seq (:scope-path row)) (assoc :scope-path []))]
@@ -1079,6 +1121,14 @@
                        (:parameter request) (assoc (:parameter request) (:event request))
                        (and additive? (some #(next (projected (:input-binding-id %))) stamps))
                        (merge (current-births added routes stamps)))}))))))
+
+
+(defn- nested-alias-frame
+  [ctx id]
+  (let [[proposal & more] (keep (partial nested-alias ctx) (get-in ctx [:target :bindings id]))]
+    (when (and proposal (empty? more))
+      (when-let [frame (candidate (assoc ctx :nested-alias proposal) id)]
+        (assoc frame :transition (:transition proposal))))))
 
 
 (defn- shared-port
@@ -2040,6 +2090,7 @@
   (let [owners (keys installed)
         direct (into {} (keep (fn [id]
                                 (when-let [frame (or (candidate ctx id)
+                                                     (nested-alias-frame ctx id)
                                                      (replaced-native-port ctx trusted id)
                                                      (when (contains? trusted id)
                                                        (local-delegate ctx graph trusted id)))]

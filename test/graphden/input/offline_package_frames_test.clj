@@ -88,6 +88,34 @@
     (is (= [id route] (check ctx)))
     (is (= (merge event route) (#'frames/project {id route} :input-binding-id event)))
     (is (= expected (#'frames/project {id route} :id row)))
+    (let [[edge item ref] (repeatedly 3 random-uuid)
+          via [edge item]
+          step {:id (random-uuid) :branch-id root :input-binding-id edge :expression-kind "ref" :ref-fn-id ref
+                :created-at (:created-at writer)}
+          last-step (assoc step :input-binding-id item :id (random-uuid) :created-at #inst "2026-01-03")
+          source {:id (random-uuid) :branch-id root :item-id item :binding-id edge
+                  :ref-fn-id ref :created-at (:created-at last-step)}
+          edges {edge {:id edge :ref-fn-id ref} item {:id item :ref-fn-id ref}}
+          proof (-> ctx
+                    (assoc :origins {[[owner []] [native]] id} :stock {:by-id (assoc edges id (assoc expected :scope-path via))})
+                    (assoc-in [:target :by-id] edges)
+                    (assoc-in [:histories :item item] [source])
+                    (update :projected assoc edge [step] item [last-step]))
+          propose #(#'frames/nested-alias % row)
+          {:keys [edit transition]} (propose proof)]
+      (is (= (assoc route :scope-path via) edit))
+      (is (= (:created-at last-step) (:created-at transition)))
+      (is (= id (:input-binding-id transition)))
+      (is (= via (:scope-path transition)))
+      (is (= {:id id :edit (assoc route :scope-path [edge]) :transition nil}
+             (propose (assoc-in proof [:stock :by-id id :scope-path] [edge]))))
+      (doseq [changed [(assoc-in proof [:histories :item item 0 :binding-id] (random-uuid))
+                       (assoc-in proof [:histories :item item 0 :created-at] (:created-at writer))
+                       (assoc-in proof [:projected item 0 :change-id] (random-uuid))
+                       (assoc-in proof [:target :by-id item :ref-fn-id] (random-uuid))
+                       (update-in proof [:projected edge] conj step)
+                       (assoc-in proof [:origins [[owner via] [native]]] (random-uuid))]]
+        (is (nil? (propose changed)))))
     (is (nil? (#'frames/direct-route ctx row (assoc expected :public-root true))))
     (doseq [changed [(assoc-in ctx [:histories :fn-slot member 0 :created-at] #inst "2026-01-03")
                      (assoc-in ctx [:histories :binding id 0 :ref-fn-id] (random-uuid))

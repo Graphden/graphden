@@ -113,18 +113,13 @@
       changes)))
 
 
-(def ^:private nullable-types
-  (into #{(ids/primitive-fn-id :any)}
-        (map #(ids/fn-id "core.refinements" %)) [:nullable-text :nullable-uuid :nullable-bool]))
-
-
 (defn- optional-fields
   [graph index edit-commands]
   (let [fields (:fields index)
         originals (for [owner edit-commands
                         {:keys [slot-id]} (get-in graph [:fn-slots-by-fn owner])
                         :let [field (fields slot-id)]
-                        :when (and (:source-slot-id field) (nullable-types (:type-fn-id field)))]
+                        :when (defaults/nullable-alias? field)]
                     field)]
     (into {}
           (map (fn [{:keys [id required] :as row}]

@@ -13,6 +13,17 @@
    [(ids/fn-id "app.registry" :_hub-base) :hub-url :nullable-text false]])
 
 
+(def ^:private nullable-types
+  (into #{(ids/primitive-fn-id :any)}
+        (map #(ids/fn-id "core.refinements" %)) [:nullable-text :nullable-uuid :nullable-bool]))
+
+
+(defn nullable-alias?
+  "Only the published nullable domains can receive archived alias defaults."
+  [{:keys [source-slot-id type-fn-id]}]
+  (and source-slot-id (contains? nullable-types type-fn-id)))
+
+
 (defn optional-field-id
   [field]
   (migration/derived-id :archived-optional-forwarded-input field))

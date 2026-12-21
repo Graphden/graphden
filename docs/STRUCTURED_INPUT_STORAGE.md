@@ -182,8 +182,10 @@ Nested reads introduced with new parameters must follow writers born in
 the same change. A generated input with a stable history may gain precise
 type information if all prior receipt entries remain in order. Only a
 published field revision that explicitly allows omission can give a
-previously required copied field a nil default. The original membership
-and its copied version must agree. For inherited aliases, the planner
+previously required copied field a nil default. A nullable forwarded
+alias may also use the verified package's separate optional field.
+The planner derives that field from the local definition, keeps the
+original field and requires the original membership to match its copy. For inherited aliases, the planner
 checks the parent projection and the child's membership. A nested reader
 can use a lexical field when it still targets the same physical port.
 When the readers target different fields, the planner traces every use in

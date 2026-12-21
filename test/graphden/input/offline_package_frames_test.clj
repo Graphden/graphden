@@ -357,3 +357,31 @@
     (is (not (matches ctx (assoc-in trace [:readers-by-origin {:binding-id id} 0 :callbacks] [edge]) rows)))
     (is (not (matches ctx trace (pop rows))))
     (is (not (matches ctx trace (conj rows (first rows)))))))
+
+
+(deftest forwarded-nullable-alias-needs-the-pinned-optional-field
+  (let [[owner root original] (repeatedly 3 random-uuid)
+        slot (ids/slot-id owner :note)
+        optional (migration/derived-id :archived-optional-forwarded-input slot)
+        field {:id slot :name "note" :source-slot-id (random-uuid) :required true
+               :type-fn-id (ids/fn-id "core.refinements" :nullable-text)}
+        source {:branch-id root :fn-id owner :fn-slot-id original :slot-id slot :position 0
+                :id (random-uuid) :created-at #inst "2026-01-01"}
+        input (migration/derived-id :input-type owner)
+        member (migration/derived-id :membership owner original)
+        row {:id member :fn-id input :slot-id slot :position 0}
+        event (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                     :fn-slot-id member :fn-id input)
+        ctx {:root root :target {:fields {slot field}} :member-events {member [event]}
+             :stock {:fields {optional (assoc field :id optional :required false)}}
+             :histories {:fn-slot {original [source]}} :memberships {member {:id original :fn-id owner}}}
+        edit {:slot-id optional :input-default {:value nil}}
+        check #(#'frames/omitted-nil % owner {} row (merge row edit))]
+    (is (= [member edit] (check ctx)))
+    (doseq [changed [(assoc-in ctx [:stock :fields optional :required] true)
+                     (assoc-in ctx [:target :fields optional] field)
+                     (assoc-in ctx [:target :fields slot :name] "other")
+                     (assoc-in ctx [:stock :fields optional :source-slot-id] (random-uuid))
+                     (assoc-in ctx [:target :fields slot :type-fn-id] (ids/primitive-fn-id :text))
+                     (assoc-in ctx [:member-events member 0 :position] 1)]]
+      (is (nil? (check changed))))))

@@ -6,12 +6,14 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as history]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]
     [graphden.util.ns-path :as path]))
 
@@ -309,10 +311,22 @@
       approved)))
 
 
+(defn- forwarded-alias?
+  [{:keys [target stock]} owner field expected]
+  (let [{:keys [id required]} field
+        port (if required (forwarded/optional-field-id id) id)]
+    (and (string? (:name field)) (forwarded/nullable-alias? field)
+         (boolean? required) (= port (:slot-id expected))
+         (= id (ids/slot-id owner (:name field)))
+         (or (not required) (nil? (get-in target [:fields port])))
+         (migration/same-edn? (payload (assoc field :id port :required false))
+                              (payload (get-in stock [:fields port]))))))
+
+
 (defn- omitted-nil
-  "Only the published required-to-optional revision authorizes a nil
-   default on a copied field. Require its original, untouched birth."
-  [{:keys [target root member-events histories memberships]} owner approved row expected]
+  "Restore a published optional field or a nullable alias from a pinned
+   package. The original membership and its copy must be unchanged."
+  [{:keys [target root member-events histories memberships] :as ctx} owner approved row expected]
   (let [{:keys [id fn-id slot-id position]} row
         field (get-in target [:fields slot-id])
         origin (get memberships id)
@@ -320,13 +334,16 @@
         event (revisions/single-root-event root (get member-events id))
         entry (some #(when (= id (:membership-id %)) %) (receipt/entries (:constraint approved)))
         revision (history/resolve-token (:type entry))
-        edit {:input-default {:value nil}}]
-    (when (and source event (:default-nil? revision)
-               (true? (:before-required revision)) (false? (:after-required revision))
-               (true? (:required field)) (= slot-id (:slot-id source) (:field-id entry)
-                                            (:id revision) (history/revision-id field))
-               (= (:type-fn-id field) (:before-id revision) (:type-id entry))
-               (= position (:position entry) (:position source))
+        edit (cond-> {:input-default {:value nil}}
+               (not= slot-id (:slot-id expected)) (assoc :slot-id (:slot-id expected)))]
+    (when (and source event (= slot-id (:slot-id source)) (= position (:position source))
+               (or (and (:default-nil? revision)
+                        (true? (:before-required revision)) (false? (:after-required revision))
+                        (true? (:required field)) (= slot-id (:slot-id expected) (:field-id entry)
+                                                     (:id revision) (history/revision-id field))
+                        (= (:type-fn-id field) (:before-id revision) (:type-id entry))
+                        (= position (:position entry)))
+                   (and (nil? entry) (= owner (:fn-id origin)) (forwarded-alias? ctx owner field expected)))
                (= (:fn-id origin) (:fn-id source)) (= (:id origin) (:fn-slot-id source))
                (= id (migration/derived-id :membership owner (:id origin)))
                (= fn-id (migration/derived-id :input-type owner))
@@ -399,7 +416,11 @@
                                   (when (and dest (not= dest (:target-path row))
                                              (= dest [(migration/derived-id :lexical-field key)]))
                                     (when-let [port (lexical-port ctx input added routes row)] [key port]))))) rows)
-        slots (into {} (map (juxt :id identity)) (map :field (vals shared)))
+        aliases (into {} (keep (fn [{:keys [id slot-id]}]
+                                 (when-let [port (:slot-id (defaults id))]
+                                   [port (assoc (get-in target [:fields slot-id]) :id port :required false)])))
+                      existing)
+        slots (into aliases (map (juxt :id identity)) (map :field (vals shared)))
         readers (set (map :reader (vals shared)))
         edits (into {} (keep (fn [row]
                                (let [desired (get-in stock [:by-id (:id row)])]

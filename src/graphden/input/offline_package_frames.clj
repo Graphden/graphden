@@ -588,6 +588,50 @@
       [id edit])))
 
 
+(defn- implicit-default
+  "An implicit reader can borrow an existing nil default when the reader
+   and the declaring field were installed in one numbered change."
+  [{:keys [graph target histories root member-events memberships]} owner approved
+   {:keys [id fn-id slot-id position] :as row} expected]
+  (when (and (= id (migration/derived-id :implicit-input-member owner slot-id))
+             (= fn-id (migration/derived-id :input-type owner))
+             (not (contains? memberships id)) (member? row)
+             (migration/same-edn? (payload (assoc row :input-default {:value nil})) (payload expected)))
+    (when-let [parent (get-in graph [:fn-by-slot slot-id])]
+      (let [field (get-in target [:fields slot-id])
+            origin (ids/fn-slot-id parent slot-id)
+            input (migration/derived-id :input-type parent)
+            copy (migration/derived-id :membership parent origin)
+            source (revisions/single-root-event root (get-in histories [:fn-slot origin]))
+            birth (revisions/single-root-event root (get-in histories [:fn owner]))
+            member (revisions/single-root-event root (get member-events copy))
+            event (revisions/single-root-event root (get member-events id))
+            original (some #(when (= copy (:id %)) %) (get-in target [:members input]))
+            entry (some #(when (= copy (:membership-id %)) %)
+                        (receipt/entries (get-in target [:fns input :constraint])))
+            revision (history/resolve-token (:type entry))
+            stamp (select-keys birth [:branch-id :created-at :change-id :change-revision :author-id :author-label])]
+        (when (and (not= owner parent) source birth member event
+                   (uuid? (:change-id birth)) (pos-int? (:change-revision birth))
+                   (= owner (:fn-id birth)) (= parent (:fn-id source)) (= origin (:fn-slot-id source))
+                   (= (mapv birth [:change-id :change-revision]) (mapv source [:change-id :change-revision]))
+                   (not-any? :org-id [source field original birth]) (nil? (:input-default source))
+                   (= input (:fn-id original)) (= {:value nil} (:input-default original))
+                   (= slot-id (:slot-id original) (:slot-id source) (:field-id entry)
+                      (:id revision) (history/revision-id field))
+                   (= (:position source) (:position original) (:position entry))
+                   (= (:type-fn-id field) (:type-id entry) (:before-id revision))
+                   (:default-nil? revision) (:restore-from-original? revision)
+                   (= (:required field) (:before-required revision))
+                   (false? (get revision :after-required (:required field)))
+                   (some #{(assoc entry :membership-id id :position position)} (receipt/entries (:constraint approved)))
+                   (migration/same-edn? (assoc source :id (migration/derived-id :membership-version parent (:id source))
+                                               :fn-id input :fn-slot-id copy :input-default {:value nil}) member)
+                   (migration/same-edn? (assoc stamp :id (migration/derived-id :lexical-version id (:id birth))
+                                               :fn-slot-id id :fn-id fn-id :slot-id slot-id :position position) event))
+          [id {:input-default {:value nil}}])))))
+
+
 (defn- project
   [edits key row]
   (if-let [projection (get edits (key row))] (merge row projection) row))
@@ -823,7 +867,8 @@
         defaults (into {} (keep (fn [row]
                                   (let [desired (by-member (:id row))]
                                     (when (= {:value nil} (:input-default desired))
-                                      (omitted-nil ctx id approved row desired))))) existing)
+                                      (or (omitted-nil ctx id approved row desired)
+                                          (implicit-default ctx id approved row desired)))))) existing)
         expected (get-in stock [:bindings id])
         routes (remove (comp (:by-id target) :id) expected)
         [missing & more] (remove (comp by-member :id) existing)
@@ -1370,8 +1415,43 @@
                    (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) routes))))
 
 
+(defn- projection-leaves
+  "Follow whole-field projections from an installed writer. Stop at
+   the last argument before local projections into native ports."
+  [owner path projections]
+  (let [out (group-by :source (remove #(= (first (:source %)) (first (:from %))) projections))]
+    (loop [pending [[[owner []] path]] visited #{} leaves []]
+      (if-let [[[root via] target :as address] (peek pending)]
+        (when (and (= owner root) (= 1 (count target)) (not (visited address)))
+          (let [next-reads (out address)]
+            (recur (into (pop pending) (map :from) next-reads) (conj visited address)
+                   (cond-> leaves
+                     (and (seq via) (empty? next-reads)) (conj {:scope-path via :target-path target})))))
+        leaves))))
+
+
+(defn- inherited-reads?
+  [{:keys [root histories projected origins fixed] :as ctx} trial trusted {:keys [fn-id id slot-id ref-fn-id]}]
+  (let [source (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (projected id))
+        writer (get-in trial [:by-id id])
+        address [[fn-id []] [slot-id]]]
+    (and source event (uuid? ref-fn-id) (= id (:binding-id source) (origins address))
+         (= fn-id (:fn-id source) (:fn-id writer)) (= slot-id (:slot-id source))
+         (= ref-fn-id (:ref-fn-id source) (:ref-fn-id writer))
+         (= "ref" (:expression-kind writer)) (= [] (:scope-path writer)) (= [slot-id] (:target-path writer))
+         (migration/same-edn? (migration/path-binding {} source true) event)
+         fixed (@fixed fn-id source)
+         (when-let [analysis (checked-analysis trial trusted fn-id)]
+           (let [leaves (projection-leaves fn-id [slot-id] (:projections analysis))]
+             (and (seq leaves)
+                  (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
+                              (= ref-fn-id (:target-fn-id %))) (:dependencies analysis))
+                  (matching-ports? ctx source leaves)))))))
+
+
 (defn- covered?
-  [frames checked inherited bindings {:keys [id code]}]
+  [frames checked inherited reads? bindings {:keys [id code]}]
   (case code
     :rename-projection-required (and (checked id)
                                      (or (inherited id) (get-in frames [id :retirement :replacement]) (seq (:routes (frames id)))
@@ -1383,7 +1463,8 @@
            (or (= id (:argument (frames fn-id)))
                (get-in edits [id :target-path]) (seq (get-in edits [id :scope-path]))
                (and (some #(= slot-id (:slot-id %)) members)
-                    (some #(and (= [] (:projection-scope-path %)) (= [slot-id] (:projection-path %))) routes)))))
+                    (or (some #(and (= [] (:projection-scope-path %)) (= [slot-id] (:projection-path %))) routes)
+                        (reads? (bindings id)))))))
     false))
 
 
@@ -1543,7 +1624,7 @@
                                      [id deps])))) roots)
         verified (into frames (keep (fn [id] (when-let [frame (:frame (tested id))] [id frame]))) (keys checked))
         lifted (filter #(covered? (if (= :cross-reference-input (:code %)) verified frames)
-                                  checked inherited bindings %) (:exceptions plan))
+                                  checked inherited (partial inherited-reads? ctx trial trusted) bindings %) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
         ;; Dependencies already selected for an independently checked root
         ;; need no further edits to support a public name on another owner.

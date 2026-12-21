@@ -1220,3 +1220,68 @@
                         (assoc-in ctx [:projected edge 0 :author-label] "changed")
                         (assoc-in ctx [:member-events (:id member)] [birth])]]
           (is (nil? (propose change direct [:request]))))))))
+
+
+(deftest implicit-input-borrows-only-a-default-from-the-same-change
+  (let [[root owner] (repeatedly 2 random-uuid)
+        parent (ids/fn-id "app.common.tests" :_anon-a2bb56dac96e0ebf)
+        slot (ids/slot-id parent :route)
+        domain (ids/primitive-fn-id :sequence)
+        field {:id slot :type-fn-id domain :required false
+               :source-slot-id (ids/slot-id (ids/fn-id "core.collections" :rest) :coll)}
+        origin (ids/fn-slot-id parent slot)
+        copy (migration/derived-id :membership parent origin)
+        member (migration/derived-id :implicit-input-member owner slot)
+        input (migration/derived-id :input-type parent)
+        stamp {:branch-id root :change-id (random-uuid) :change-revision 7 :created-at #inst "2026-01-01"}
+        birth (assoc stamp :id (random-uuid) :fn-id owner)
+        source (assoc stamp :id (random-uuid) :fn-slot-id origin :fn-id parent :slot-id slot :position 1)
+        edit {:input-default {:value nil}}
+        original (merge edit {:id copy :fn-id input :slot-id slot :position 1})
+        copied (merge source edit {:id (migration/derived-id :membership-version parent (:id source))
+                                   :fn-id input :fn-slot-id copy})
+        row {:id member :fn-id (migration/derived-id :input-type owner) :slot-id slot :position 4}
+        event (merge row stamp {:id (migration/derived-id :lexical-version member (:id birth)) :fn-slot-id member})
+        descriptor (fn [id position]
+                     {:constraint [:graphden.input/field-types-v1
+                                   [[(str slot) (str domain) (str id) position
+                                     [:graphden.input/field-abi-revision-v1 (str slot)]]]]})
+        ctx {:root root :graph {:fn-by-slot {slot parent}}
+             :histories {:fn {owner [birth]} :fn-slot {origin [source]}}
+             :target {:members {input [original]} :fields {slot field} :fns {input (descriptor copy 1)}}
+             :member-events {member [event] copy [copied]}}
+        check #(#'frames/implicit-default % owner (descriptor member 4) row (merge row edit))]
+    (is (= [member edit] (check ctx)))
+    (doseq [[path value] [[[:histories :fn owner 0 :change-revision] 8]
+                          [[:histories :fn-slot origin 0 :branch-id] (random-uuid)]
+                          [[:member-events member 0 :fn-slot-id] copy]
+                          [[:member-events member 0 :position] 3]
+                          [[:member-events copy 0 :input-default] nil]
+                          [[:member-events copy] [copied copied]]
+                          [[:target :members input 0 :input-default] nil]
+                          [[:target :fns input] (descriptor copy 2)]
+                          [[:target :fields slot :required] true]
+                          [[:memberships member] {:id origin}]]]
+      (is (nil? (check (assoc-in ctx path value))) (str path)))))
+
+
+(deftest inherited-reads-follow-only-the-supplied-field-across-calls
+  (let [[owner first-call second-call property port native] (repeatedly 6 random-uuid)
+        root [[owner []] [property]]
+        relay [[owner [first-call]] [port]]
+        leaf [[owner [first-call second-call]] [property]]
+        other [[owner [second-call]] [port]]
+        projections [{:from relay :source root}
+                     {:from leaf :source relay}
+                     {:from [(first leaf) [native]] :source leaf}
+                     {:from other :source root}]
+        read-ports #(#'frames/projection-leaves owner [property] %)]
+    (is (= #{{:scope-path [first-call second-call] :target-path [property]}
+             {:scope-path [second-call] :target-path [port]}}
+           (set (read-ports projections))))
+    (is (empty? (read-ports (drop 1 (butlast projections)))))
+    (doseq [changed [(conj projections {:from root :source leaf})
+                     (conj projections {:from leaf :source root})
+                     (assoc-in projections [1 :from 0 0] (random-uuid))
+                     (assoc-in projections [1 :from 1] [property port])]]
+      (is (nil? (read-ports changed))))))

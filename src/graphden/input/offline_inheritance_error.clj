@@ -102,7 +102,7 @@
 
 
 (defn- claim
-  [{:keys [rows versions owner-rows owner-versions origins source-versions history stored-ids shared-revision]} writer]
+  [{:keys [rows versions owner-rows owner-versions origins source-versions check-readers stored-ids shared-revision]} writer]
   (let [{:keys [id fn-id value]} writer
         row (rows id)
         version (matching-version row :input-binding-id versions)
@@ -122,7 +122,7 @@
                (= old [[fn-id []] [reason-alias]]) (= id (origins old)) (not-any? origins new-addresses)
                (= [id] (mapv :id (owner-rows fn-id))) (= [(:id version)] (mapv :id (owner-versions fn-id)))
                (not-any? stored-ids [copy copy-version])
-               (revisions/same-readers? history fn-id writer reader-pair original-readers))
+               (check-readers fn-id writer reader-pair original-readers))
       {:original first-row :copy (assoc second-row :id copy)
        :version (first (locations version))
        :copy-version (assoc (second (locations version)) :id copy-version :input-binding-id copy)
@@ -130,7 +130,7 @@
 
 
 (defn- computed-claim
-  [{:keys [rows versions source-versions history stored-ids occupied functions members fields shared-revision]}
+  [{:keys [rows versions source-versions check-readers stored-ids occupied functions members fields shared-revision]}
    {:keys [id fn-id slot-id ref-fn-id] :as writer}]
   (let [row (rows id)
         stamp (matching-version row :input-binding-id versions)
@@ -164,7 +164,7 @@
                (not-any? #(= "reason" (get-in fields [(:slot-id %) :name])) existing)
                (not-any? occupied (map address readers))
                (not-any? stored-ids (map :id (mapcat val additions)))
-               (revisions/same-readers? history fn-id writer reader-pair original-readers))
+               (check-readers fn-id writer reader-pair original-readers))
       additions)))
 
 
@@ -206,8 +206,13 @@
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         candidates (filter #(and (issues (:id %)) (= reason-alias (:slot-id %))) (:binding source))
         literals (filter #(string? (:value %)) candidates)
-        refs (filter :ref-fn-id candidates)]
-    (if (and history (seq candidates))
+        refs (filter :ref-fn-id candidates)
+        root (:id (first (remove :base-branch-id (:branch source))))
+        check-readers (when (seq candidates)
+                        (if history
+                          (partial revisions/same-readers? history)
+                          (revisions/fixed-reader-check source root)))]
+    (if check-readers
       (let [bindings (get-in plan [:additions :input-binding])
             versions (get-in plan [:additions :input-binding-version])
             rows (into {} (map (juxt :id identity)) bindings)
@@ -217,10 +222,10 @@
             context {:rows rows :versions by-binding :owner-rows (group-by :fn-id bindings)
                      :owner-versions (group-by :fn-id versions) :origins (get-in plan [:mapping :binding-origins])
                      :shared-revision (when (every? some? shared-versions) (apply max (map :change-revision shared-versions)))
-                     :source-versions (group-by :binding-id (:binding-version source)) :history history
+                     :source-versions (group-by :binding-id (:binding-version source)) :check-readers check-readers
                      :stored-ids (into (set (keys rows)) (map :id) versions)}
             evidenced? (and (stored-readers? rows) (:shared-revision context)
-                            (= #{(:id (first (:branch source)))} (set (map :branch-id shared-versions))))
+                            (= #{root} (set (map :branch-id shared-versions))))
             claims (when evidenced? (with-schema #(into [] (keep (partial claim context)) literals)))
             replace-rows (fn [existing k copies]
                            (let [by-id (into {} (map (juxt :id identity)) (map k claims))]

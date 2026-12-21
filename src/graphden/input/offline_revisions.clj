@@ -395,6 +395,27 @@
    :required :terminal :type-override-fn-id :list-append :list-closed])
 
 
+(defn fixed-reader-check
+  "For an unmerged installation with older unnumbered rows, prove the
+   entire reader family was already present when the writer was installed.
+   The resolved graph supplies authors and the exact callback environment."
+  [source root]
+  (when (and (next (:branch source)) (= [root] (mapv :id (remove :base-branch-id (:branch source)))))
+    (when-let [live (live-root source)]
+      (let [fixed? (fixed-reader-family source root)
+            versions (group-by :binding-id (:binding-version source))
+            graph (assoc (lookups/build-lookups {:fns (:fn live) :slots (:slot live) :fn-slots (:fn-slot live)
+                                                 :bindings (:binding live) :list-items (:binding-list-item live)})
+                         :namespace-paths (ns-path/path-map (:ns source)))]
+        (fn [owner binding expected readers]
+          (let [stamp (single-root-event root (versions (:id binding)))
+                writer (get-in graph [:binding-by-fn-slot [owner (:slot-id binding)]])]
+            (and stamp writer (= owner (:fn-id binding))
+                 (migration/same-edn? (mapv writer literal-shape) (mapv binding literal-shape))
+                 (fixed? owner stamp)
+                 (= expected (readers graph owner writer)))))))))
+
+
 (def ^:private retired-readers
   (delay
     (-> "migrations/structured-input/retired-reader-graphs.edn" io/resource slurp edn/read-string :records)))

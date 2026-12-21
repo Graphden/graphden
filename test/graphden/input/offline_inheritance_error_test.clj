@@ -79,3 +79,35 @@
       (is (= plan (replay (assoc-in source [:binding-version 0 :value] "earlier") plan trace)))
       (let [occupied (assoc-in plan [:mapping :binding-origins operand] (random-uuid))]
         (is (= occupied (replay source occupied trace)))))))
+
+
+(deftest installed-reader-pair-survives-unrelated-forks
+  (let [{:keys [plan source trace old remaining scalar operand]} (fixture)
+        [[owner] [field]] old
+        wrapper (ids/fn-id "app.inheritance" :_inheritance-wire-error)
+        message (ids/slot-id (ids/fn-id "core.system" :ex-info) :message)
+        root (get-in source [:branch 0 :id])
+        fork (random-uuid)
+        birth (assoc (select-keys (first (:binding-version source)) [:branch-id :change-id :change-revision])
+                     :created-at #inst "2026-01-03" :author-label "Installer" :id (random-uuid) :fn-id owner)
+        installed (-> source
+                      (update :branch conj {:id fork :base-branch-id root})
+                      (assoc :fn [{:id owner :parent-ids [wrapper]} {:id wrapper}]
+                             :slot [{:id field :source-slot-id message} {:id message}]
+                             :fn-version [birth {:id (random-uuid) :fn-id wrapper :branch-id root
+                                                 :created-at #inst "2026-01-01"}])
+                      (update-in [:binding-version 0] assoc :created-at #inst "2026-01-02" :author-label "Installer"))
+        plan (update-in plan [:additions :input-binding-version 0] assoc
+                        :created-at #inst "2026-01-02" :author-label "Installer")
+        replay (fn [s]
+                 (with-redefs [routes/literal-reader-index (fn [_ _ writer]
+                                                             (when (= "Installer" (:author-label writer)) trace))]
+                   (errors/replay s plan (fn [query] (query)) nil)))
+        result (replay installed)]
+    (is (= [remaining] (:exceptions result)))
+    (is (every? #(uuid? (get-in result [:mapping :binding-origins %])) [scalar operand]))
+    (doseq [changed [(assoc-in installed [:fn-version 1 :created-at] #inst "2026-01-04")
+                     (assoc-in installed [:binding-version 0 :branch-id] fork)
+                     (assoc-in installed [:fn-version 0 :change-id] (random-uuid))
+                     (assoc installed :branch-merge [{:id (random-uuid)}])]]
+      (is (= plan (replay changed))))))

@@ -126,3 +126,26 @@
            (facts (get-in plan [:additions :input-binding-version 0]))))
     (is (= (:id row) (get-in plan [:mapping :binding-origins [[owner [edge]] [target]]])))
     (is (thrown? clojure.lang.ExceptionInfo (add plan)))))
+
+
+(deftest original-reader-must-match-the-inherited-projection
+  (let [[owner parent writer-id target edge child field projection] (repeatedly 8 random-uuid)
+        writer {:id writer-id :slot-id field :ref-fn-id target}
+        reader {:uses [edge] :fn-id child :slot-id field}
+        source [[owner []] [field]]
+        at [[owner [edge]] [field]]
+        idx {:by-id {edge {:ref-fn-id child}
+                     projection {:fn-id parent :scope-path [edge] :target-path [field]
+                                 :expression-kind "projection" :projection-scope-path [] :projection-path [field]}}}
+        analysis {:scopes {[] {:bindings {source {:binding-id writer-id :reference {:mode :value}
+                                                  :expression {:kind :ref :fn-id target}}}}
+                           [edge] {:bindings {at {:binding-id projection :reference {:mode :projection :source source}}}}}
+                  :projections [{:source source :from at}]}
+        check #(#'families/inherited-read? %1 owner parent writer %2 %3)]
+    (is (check idx reader analysis))
+    (is (not (check (assoc-in idx [:by-id projection :fn-id] owner) reader analysis)))
+    (is (not (check idx (assoc reader :callbacks [child]) analysis)))
+    (is (not (check idx (assoc reader :item-id edge) analysis)))
+    (is (not (check idx (assoc reader :fn-id target) analysis)))
+    (is (not (check idx reader (assoc-in analysis [:scopes [] :bindings source :binding-id] edge))))
+    (is (not (check idx reader (update analysis :projections conj {:from at :source source}))))))

@@ -89,14 +89,15 @@
       (:readers (routes/supplied-reader-ownership graph owner name)))))
 
 
-(defn- checked?
+(defn- checked-analysis
   [{:keys [graph trusted]} target owner]
   (let [old (surface/surface-names owner graph)
         result (compile/compile-stored (view/collect-frozen owner target) owner trusted)
         fields (get-in result [:analysis :public-input :root :fields])]
-    (and (= :checked (get-in result [:analysis :status]))
-         (= (:names old) (mapv :name fields))
-         (= (:accepted old) (set (:names old))))))
+    (when (and (= :checked (get-in result [:analysis :status]))
+               (= (:names old) (mapv :name fields))
+               (= (:accepted old) (set (:names old))))
+      (:analysis result))))
 
 
 (defn- child-inputs?
@@ -139,7 +140,7 @@
       (when-not (= owner child)
         (prove! (and (child-inputs? ctx owner child fields)
                      (every? (fn [[field reads]] (= reads (observed graph child field))) sites))))
-      (prove! (checked? ctx target child)))
+      (prove! (checked-analysis ctx target child)))
     {:rows rows :members members :owner owner :family family :stamp stamp}))
 
 
@@ -189,14 +190,54 @@
     event))
 
 
+(defn- inherited-read?
+  [idx owner parent writer reader analysis]
+  (let [{:keys [uses slot-id callbacks item-id fn-id]} reader
+        source [[owner []] [(:slot-id writer)]]
+        at [[owner uses] [slot-id]]
+        root (get-in analysis [:scopes [] :bindings source])
+        bound (get-in analysis [:scopes uses :bindings at])
+        projection (get-in idx [:by-id (:binding-id bound)])]
+    (and (= 1 (count uses)) (empty? callbacks) (nil? item-id)
+         (= fn-id (get-in idx [:by-id (first uses) :ref-fn-id]))
+         (= (:id writer) (:binding-id root))
+         (= :value (get-in root [:reference :mode]))
+         (= {:kind :ref :fn-id (:ref-fn-id writer)} (:expression root))
+         (= [parent uses [slot-id] "projection" [] [(:slot-id writer)]]
+            (mapv projection [:fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path]))
+         (= :projection (get-in bound [:reference :mode]))
+         (= source (get-in bound [:reference :source]))
+         (= [at] (mapv :from (filter #(= source (:source %)) (:projections analysis)))))))
+
+
+(defn- inherited-writer
+  "A leaf can fill the input just installed on its parent. Require the
+   original single read and the actual inherited projection to coincide."
+  [{:keys [graph]} idx owner analysis]
+  (let [[parent] (get-in graph [:fn-map owner :parent-ids])
+        [writer] (get-in graph [:bindings-by-fn owner])
+        input (get-in idx [:fns parent :input-type-fn-id])]
+    (when (and (empty? (get-in graph [:children-by-fn owner]))
+               (some #(= (:slot-id writer) (:slot-id %)) (get-in idx [:members input])))
+      (let [trace (routes/reference-reader-index graph owner writer {})
+            [site & more] (filter #(= (:id writer) (get-in % [:origin :binding-id])) (:reads trace))]
+        (when (and (:complete? trace) site (empty? more)
+                   (inherited-read? idx owner parent writer (:reader site) analysis))
+          (:id writer))))))
+
+
 (defn- install-level
   [{:keys [source] :as ctx} plan events level]
   (let [idx (ordinary/index-target source plan)
         ports (mapv #(public/installed-port ctx idx %) level)
         candidate (changes/install-at source plan idx ports level :alias-projection events)
-        updated (ordinary/index-target source candidate)]
-    (prove! (every? #(checked? ctx updated %) level))
-    candidate))
+        updated (ordinary/index-target source candidate)
+        checked (mapv #(checked-analysis ctx updated %) level)]
+    (prove! (every? some? checked))
+    (let [writers (set (keep identity (map #(inherited-writer ctx updated %1 %2) level checked)))]
+      (update candidate :exceptions
+              #(filterv (fn [{:keys [code id]}]
+                          (not (and (= code :cross-reference-input) (writers id)))) %)))))
 
 
 (defn- restore-family

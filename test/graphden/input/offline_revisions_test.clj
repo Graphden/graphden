@@ -230,3 +230,19 @@
                      [(assoc installed :deleted-at (:created-at installed))]
                      [(dissoc installed :change-id :change-revision)]]]
       (is (not (check changed))))))
+
+
+(deftest sparse-input-versions-replace-the-entire-expression
+  (let [[root owner id field ref-id] (repeatedly 5 random-uuid)
+        path {:fn-id owner :scope-path [] :target-path [field]}
+        link (assoc path :expression-kind "ref" :ref-fn-id ref-id :value-present false)
+        literal (assoc path :expression-kind "value" :value-present true :value false)
+        version (fn [payload revision date]
+                  (assoc payload :input-binding-id id :id (random-uuid) :branch-id root
+                         :created-at date :change-id (random-uuid) :change-revision revision))
+        events [(version link 1 #inst "2026-01-01") (version literal 2 #inst "2026-01-02")]]
+    (doseq [base [link literal]]
+      (let [at (revisions/structured-target-at {:input-binding [(assoc base :id id)]}
+                                               {:additions {:input-binding-version events}})]
+        (is (= [(assoc link :id id)] (:input-binding (at 1))))
+        (is (= [(assoc literal :id id)] (:input-binding (at 2))))))))

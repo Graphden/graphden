@@ -31,13 +31,16 @@
 
 (defn- visible-rows
   [source kind histories visible?]
-  (let [id-key (:version-id-field (resolution/entity-config kind))]
+  (let [{id-key :version-id-field fields :version-data-fields} (resolution/entity-config kind)
+        ;; Generated input versions omit unused expression fields. An absent
+        ;; reference or literal replaces the old payload just like SQL NULL.
+        base (if (= kind :input-binding) #(apply dissoc % fields) identity)]
     (into []
           (keep (fn [{:keys [id] :as row}]
                   (if-let [history (histories id)]
                     (when-let [event (last (filter visible? history))]
                       (when-not (resolution/tombstone? event)
-                        (merge row (resolution/extract-version-data event id-key))))
+                        (merge (base row) (resolution/extract-version-data event id-key))))
                     row)))
           (source kind))))
 

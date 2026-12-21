@@ -119,8 +119,8 @@
         [member & more] (filter #(= local (:slot-id %)) (get-in graph [:fn-slots-by-fn declaring]))
         [port & duplicate] (filter #(= native (:slot-id %)) (get-in graph [:fn-slots-by-fn base]))
         org (get-in graph [:fn-map declaring :org-id])
-        birth-revision (birth owner)]
-    (when (and member port birth-revision (empty? more) (empty? duplicate)
+        born (birth owner)]
+    (when (and member port born (empty? more) (empty? duplicate)
                (= local (ids/slot-id declaring name)) (= native (ids/slot-id base name) (:source-slot-id field))
                (= (:id member) (ids/fn-slot-id declaring local)) (= (:id port) (ids/fn-slot-id base native))
                (= (:name field) (:name target))
@@ -132,7 +132,7 @@
         (let [[reader & others] (:readers (routes/supplied-reader-ownership graph owner name))]
           (when (or (and reader (empty? others) (= [] (:uses reader) (:callbacks reader))
                          (= owner (:fn-id reader)) (contains? #{native local} (:slot-id reader)))
-                    (and (nil? reader) (bound-native-port? context owner local native name)))
+                    (and (pos-int? born) (nil? reader) (bound-native-port? context owner local native name)))
             [(:id member) native]))
         (catch clojure.lang.ExceptionInfo _ nil)))))
 
@@ -174,6 +174,49 @@
         (when (seq accepted) [owner accepted])))))
 
 
+(defn- earlier-local-link
+  "A package upgrade can introduce a native parent after the caller
+   already declared its port. Copy only the caller's membership when
+   it spans the parent's entire lifetime and neither port has a writer."
+  [{:keys [graph root functions members versions]} owner links]
+  (let [[base & more] (get-in graph [:fn-map owner :parent-ids])
+        birth (revisions/historical-function root (functions owner))
+        parent (revisions/single-root-event root (functions base))
+        stamp (juxt :change-id :change-revision)
+        body (juxt :name :constraint :base-fn-id :return-type-fn-id :lambda-params :expects-effects)
+        member (fn [id slot]
+                 (let [rows (filter #(or (= slot (:slot-id %)) (= (ids/fn-slot-id id slot) (:fn-slot-id %))) (members id))
+                       row (revisions/single-root-event root rows)
+                       current (some #(when (= slot (:slot-id %)) %) (get-in graph [:fn-slots-by-fn id]))
+                       shape (juxt :fn-id :slot-id :position :input-default)]
+                   (when (and row current (= (:fn-slot-id row) (:id current)) (= (shape row) (shape current)))
+                     row)))]
+    (when (and birth parent (empty? more) (pos-int? (:change-revision parent))
+               (= owner (:fn-id birth)) (= base (:fn-id parent))
+               (= (body birth) (body (get-in graph [:fn-map owner])))
+               (= (body parent) (body (get-in graph [:fn-map base])))
+               (not-any? :org-id (map (:fn-map graph) [owner base])))
+      (let [claim (fn [[local physical :as pair]]
+                    (let [field (member owner local)
+                          port (member base physical)
+                          domain (juxt :type-fn-id :required)]
+                      (when (and field port (revisions/historical-event root [field])
+                                 (= (stamp parent) (stamp port))
+                                 (apply = (map (comp class :created-at) [birth field parent port]))
+                                 (not (pos? (compare (:created-at birth) (:created-at field))))
+                                 (neg? (compare (:created-at field) (:created-at parent)))
+                                 (not (pos? (compare (:created-at parent) (:created-at port))))
+                                 (= (:position field) (:position port))
+                                 (uuid? (get-in graph [:slot-map local :type-fn-id]))
+                                 (boolean? (get-in graph [:slot-map local :required]))
+                                 (= (domain (get-in graph [:slot-map local])) (domain (get-in graph [:slot-map physical])))
+                                 (not-any? versions [[owner local] [base local] [owner physical] [base physical]]))
+                        (port-link {:graph graph :versions versions :birth {owner birth}}
+                                   [owner base] owner owner pair))))
+            accepted (into {} (keep claim) links)]
+        (when (seq accepted) [owner accepted])))))
+
+
 (defn installed-claims
   [raw domains with-schema]
   (let [[root & more] (remove :base-branch-id (:branch raw))]
@@ -182,8 +225,9 @@
             links (declared-links graph domains)
             index {:graph graph :root (:id root) :functions (group-by :fn-id (:fn-version raw))
                    :members (group-by :fn-id (:fn-slot-version raw))
+                   :versions (group-by (juxt :fn-id :slot-id) (concat (:binding raw) (:binding-version raw)))
                    :occupied (set (map :fn-id (concat (:binding raw) (:binding-version raw))))}]
-        (with-schema #(into {} (keep (fn [[owner ports]] (installed-link index owner ports))) links))))))
+        (with-schema #(into {} (keep (fn [[owner ports]] (or (installed-link index owner ports) (earlier-local-link index owner ports)))) links))))))
 
 
 (defn claims

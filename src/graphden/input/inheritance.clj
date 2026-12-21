@@ -137,6 +137,24 @@
         (remove (comp hidden :id) visible)))))
 
 
+(defn- visible-fields
+  "Use the native argument's position for a verified local replacement.
+   Keep the local identity, type and requiredness. Repeated occurrences
+   still go through add-field's conflict checks."
+  [ctx owner contracts]
+  (let [hidden (into (native/hidden-input-fields ctx owner) (vals (get-in ctx [:source-native-field-links owner])))
+        fields (mapcat :fields contracts)]
+    (if (seq hidden)
+      (let [by-id (into {} (map (juxt :id identity)) fields)
+            links (merge (get-in ctx [:source-native-field-links owner]) (get-in ctx [::native/input-links owner]))
+            replacements (into {} (keep (fn [[local physical]]
+                                          (let [port (by-id local)]
+                                            (when (and port (= (:name port) (:name (by-id physical))))
+                                              [physical port])))) links)]
+        (keep #(if (hidden (:id %)) (replacements (:id %)) %) fields))
+      fields)))
+
+
 (defn declared-view
   "Returns the derived declared contract and origin-preserving authored rows
    visible through parent identity. A diamond visits a declaration once.
@@ -148,9 +166,8 @@
     (fn []
       (let [order (declaration-order ctx fn-id)
             contracts (mapv #(declaration ctx %) order)
-            hidden (into (native/hidden-input-fields ctx fn-id) (vals (get-in ctx [:source-native-field-links fn-id])))
             fields (:fields (reduce add-field {:by-id {} :by-name {} :fields []}
-                                    (remove (comp hidden :id) (mapcat :fields contracts))))
+                                    (visible-fields ctx fn-id contracts)))
             fields (native/separate-borrowed-binders ctx order fields)
             structural (into {} (map (juxt :name :type)) fields)
             rich (reduce #(preserve-wrappers %2 %1) structural (distinct (map :type contracts)))

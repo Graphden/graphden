@@ -74,3 +74,18 @@
         view (inheritance/declared-view ctx child)]
     (is (= [field] (mapv :id (get-in view [:contract :fields]))))
     (is (= [] (:bindings view)))))
+
+
+(deftest native-replacement-keeps-the-argument-position-and-the-local-identity
+  (let [[owner physical second-id local] (repeatedly 4 random-uuid)
+        original {:id physical :name :item :type :text :required true}
+        next-field {:id second-id :name :next :type :text}
+        replacement (assoc original :id local :required false)
+        contracts [{:fields [original next-field]} {:fields [replacement]}]
+        check (fn [ctx] (vec (#'inheritance/visible-fields ctx owner contracts)))]
+    (is (= [original next-field replacement] (check {})))
+    (doseq [links [:source-native-field-links :graphden.input.native-schema/input-links]]
+      (let [ctx {links {owner {local physical}}}]
+        (is (= [replacement next-field replacement] (check ctx)))
+        (is (= [replacement next-field]
+               (:fields (reduce #'inheritance/add-field {:fields []} (check ctx)))))))))

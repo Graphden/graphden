@@ -102,3 +102,32 @@
                           (assoc-in [:items-by-binding edge] [{:ref-fn-id (random-uuid)}])) proof))))
     (doseq [other [{:ref-fn-id (random-uuid)} {:resolver-fn-id (random-uuid)}]]
       (is (not (check (update-in graph [:bindings-by-fn owner] conj other) proof))))))
+
+
+(deftest a-local-port-can-predate-a-new-native-parent
+  (let [[owner base root local physical domain] (repeatedly 6 random-uuid)
+        field (fn [id slot] {:id (ids/fn-slot-id id slot) :fn-id id :slot-id slot :position 0})
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        install (assoc event :id (random-uuid) :created-at #inst "2026-02-01"
+                       :change-id (random-uuid) :change-revision 7)
+        version (fn [stamp id slot]
+                  (merge (field id slot) stamp {:id (random-uuid) :fn-slot-id (ids/fn-slot-id id slot)}))
+        graph {:fn-map {owner {:parent-ids [base]} base {}}
+               :slot-map {physical {:type-fn-id domain :required true} local {:type-fn-id domain :required true}}
+               :fn-slots-by-fn {owner [(field owner local)] base [(field base physical)]}}
+        index {:graph graph :root root :versions {}
+               :functions {owner [(assoc event :fn-id owner)] base [(assoc install :fn-id base)]}
+               :members {owner [(version event owner local)] base [(version install base physical)]}}
+        claim (fn [ctx]
+                (with-redefs-fn {#'links/port-link (fn [_ _ _ _ [_ native]] [(ids/fn-slot-id owner local) native])}
+                  #(#'links/earlier-local-link ctx owner {local physical})))]
+    (is (= [owner {(ids/fn-slot-id owner local) physical}] (claim index)))
+    (doseq [changed [(assoc-in index [:versions [owner local]] [event])
+                     (assoc-in index [:versions [owner physical]] [event])
+                     (assoc-in index [:versions [base physical]] [event])
+                     (assoc-in index [:members base 0 :change-revision] 8)
+                     (assoc-in index [:members owner 0 :created-at] #inst "2026-03-01")
+                     (assoc-in index [:graph :slot-map physical :required] false)
+                     (assoc-in index [:graph :slot-map local :type-fn-id] (random-uuid))
+                     (update-in index [:members owner] conj (version install owner local))]]
+      (is (nil? (claim changed))))))

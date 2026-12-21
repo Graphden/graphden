@@ -8,6 +8,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-list :as source-list]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -23,6 +24,69 @@
   [graph owner]
   (let [{:keys [bindings env-bindings]} (eager/resolved-frame owner graph)]
     (filterv #(= :seq (:kind %)) (concat bindings env-bindings))))
+
+
+(defn- root-ports
+  "Resolve a fixed list against a single visible root. The raw identity
+   tables may include superseded lambda declarations and deleted siblings."
+  [source]
+  (when-let [live (and (next (:branch source)) (revisions/live-root source))]
+    (let [graph (lookups/build-lookups {:fns (:fn live) :slots (:slot live) :fn-slots (:fn-slot live)
+                                        :bindings (:binding live) :list-items (:binding-list-item live)})]
+      {:bindings (into {} (map (juxt :id identity)) (:binding live))
+       :items (group-by :binding-id (:binding-list-item live))
+       :resolve-ports (memoize (partial resolved-ports graph))})))
+
+
+(defn- same-operand?
+  [root versions row current]
+  (let [events (versions (:id row))
+        ordered (sort-by :created-at events)
+        fields #(dissoc % :author-id :author-label)]
+    (and current (seq events)
+         (if (next events)
+           (and (every? #(and (= root (:branch-id %)) (uuid? (:ref-fn-id %))
+                              (= (:position row) (:position %)) (= (:binding-id row) (:binding-id %))
+                              (nil? (:value %)) (not (:literal %)) (nil? (:deleted-at %))) events)
+                (= (:ref-fn-id row) (:ref-fn-id (first ordered)))
+                (= (:ref-fn-id current) (:ref-fn-id (last ordered)))
+                (migration/same-edn? (fields row) (assoc (fields current) :ref-fn-id (:ref-fn-id row))))
+           (and (revisions/single-root-event root events)
+                (migration/same-edn? (fields row) (fields current)))))))
+
+
+(defn- fixed-root-ports
+  [{:keys [bindings items resolve-ports]} {:keys [root-branch binding-versions item-versions]} binding raw]
+  (let [id (:id binding)
+        visible (get bindings id)
+        fields #(dissoc % :author-id :author-label)
+        current (into {} (map (juxt :id identity)) (get items id))
+        originals (into {} (map (juxt :id identity)) raw)]
+    (when (and visible (revisions/single-root-event root-branch (binding-versions id))
+               (migration/same-edn? (fields binding) (fields visible))
+               (= (count current) (count raw) (count originals))
+               (every? #(same-operand? root-branch item-versions % (current (:id %))) raw))
+      (let [[port & more] (filter #(= [id] (:list-binding-ids %)) (resolve-ports (:fn-id binding)))]
+        (when (and port (empty? more))
+          ;; Use the live graph only to locate the list. The identity row
+          ;; retains its birth reference. replay-item-versions supplies
+          ;; each later reference at its actual revision.
+          [(update port :items
+                   (fn [rows]
+                     (mapv (fn [row]
+                             (if-let [ref-id (:ref-fn-id (originals (:id row)))]
+                               (assoc row :ref-fn-id ref-id)
+                               row)) rows)))])))))
+
+
+(defn- list-ports
+  [ports context binding raw]
+  (try
+    (ports (:fn-id binding))
+    (catch clojure.lang.ExceptionInfo error
+      (or (when (#{:compile/invalid-lambda-params :compile/ambiguous-lambda-params} (:type (ex-data error)))
+            (fixed-root-ports (some-> context :visible deref) context binding raw))
+          (throw error)))))
 
 
 (defn- fragment
@@ -246,6 +310,29 @@
                   (map #(assoc % :kind :input-binding-version) versions)))))))
 
 
+(defn- replaced-empty-list
+  "Keep the original empty builder at its birth when a later root edit
+   replaces the entire append with one ordinary reference."
+  [root chain rows edges items batches]
+  (when (and batches (= 1 (count chain)) (= 2 (count edges)) (empty? items)
+             (empty? (:items (first chain))))
+    (let [[start edit] (sort-by :created-at edges)
+          address (juxt :branch-id :fn-id :slot-id :binding-id)
+          reference (:ref-fn-id edit)]
+      (when (and (= root (:branch-id start)) (= (address start) (address edit))
+                 (neg? (compare (:created-at start) (:created-at edit)))
+                 (not= (:id start) (:id edit)) (uuid? reference)
+                 (not-any? #(or (:change-id %) (:change-revision %)) edges)
+                 (not-any? edit [:list-append :list-closed :value-present])
+                 (not-any? (comp some? edit) [:value :resolver-fn-id :type-override-fn-id :override-kind :required :terminal])
+                 (nil? (:deleted-at edit)))
+        (concat rows
+                (records/replay-constructor-versions chain rows [start])
+                (map #(assoc % :kind :input-binding-version)
+                     (conj (records/replay-binding-versions chain rows [start])
+                           (migration/path-binding {} edit true))))))))
+
+
 (defn- lower-chain
   [{:keys [fields names fragments binding-versions item-versions root-branch identity-owners]} ids]
   (let [chain (mapv fragments ids)
@@ -267,7 +354,8 @@
           _ (when-not (or identity-only? batches)
               (chain-history root-branch chain binding-versions item-versions))
           rows (records/materialize-chain chain field names)]
-      (or (historical-close root-branch chain field names old-edges old-items batches)
+      (or (replaced-empty-list root-branch chain rows old-edges old-items batches)
+          (historical-close root-branch chain field names old-edges old-items batches)
           (let [edges (records/replay-binding-versions chain rows old-edges)
                 items (records/replay-item-versions chain rows old-items)]
             (concat rows
@@ -301,10 +389,10 @@
 
 (defn- replay-chains
   [appends ports items authored-context contracts]
-  (let [read-one (fn [{:keys [id fn-id] :as binding}]
+  (let [read-one (fn [{:keys [id] :as binding}]
                    (attempt id
-                            #(let [resolved (ports fn-id)
-                                   raw (items id)
+                            #(let [raw (items id)
+                                   resolved (list-ports ports authored-context binding raw)
                                    local (fragment resolved raw binding)]
                                {:fragment (retain-reference-types authored-context local binding raw)
                                 :chains (keep (comp not-empty vec :list-binding-ids) resolved)})))
@@ -353,7 +441,8 @@
                                        (assoc :fn-id (ids/fn-id ns-label name))))))
           versioned (into #{} (map :fn-id) (concat (:fn-version source) (:fn-slot-version source)
                                                    (:binding-version source)))
-          authored-context {:identity-owners (into #{} (remove versioned) (keys (:fn-map graph)))
+          authored-context {:visible (delay (root-ports source))
+                            :identity-owners (into #{} (remove versioned) (keys (:fn-map graph)))
                             :definitions (into {} (map (juxt :fn-id identity)) (:declarations contracts))
                             :prepared prepared :graph graph :namespaces (ns-path/path-map (:ns source))
                             :item-versions item-versions :binding-versions binding-versions

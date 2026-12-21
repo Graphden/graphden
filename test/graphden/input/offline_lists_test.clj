@@ -221,3 +221,63 @@
                    [(assoc early :change-revision 10) late]
                    [(assoc early :change-revision 9) late]]]
       (is (thrown? clojure.lang.ExceptionInfo (replay x y))))))
+
+
+(deftest resolving-a-stale-lambda-keeps-the-original-operand-and-every-edit
+  (let [[root owner edge slot item old new] (repeatedly 7 random-uuid)
+        writer {:id edge :fn-id owner :slot-id slot :list-append true}
+        operand {:id item :binding-id edge :position 0 :ref-fn-id old}
+        current (assoc operand :ref-fn-id new)
+        start (assoc writer :branch-id root :binding-id edge :id (random-uuid) :created-at #inst "2026-01-01")
+        birth (assoc operand :branch-id root :item-id item :id (random-uuid) :created-at #inst "2026-01-02")
+        edit (assoc birth :id (random-uuid) :ref-fn-id new :created-at #inst "2026-01-03")
+        history {:root-branch root :binding-versions {edge [start]} :item-versions {item [edit birth]}}
+        resolved {:list-binding-ids [edge] :items [current]}
+        snapshot {:bindings {edge writer} :items {edge [current]} :resolve-ports (constantly [resolved])}
+        attempt (fn [issue ctx view]
+                  (#'lists/list-ports (fn [_] (throw (ex-info "Cannot resolve" {:type issue})))
+                                      (assoc ctx :visible (delay view)) writer [operand]))
+        run #(attempt :compile/invalid-lambda-params %1 %2)
+        ports (run history snapshot)
+        fragment (#'lists/fragment ports [operand] writer)
+        field {:id slot :type [:list :text] :type-id (types/resolve-type-ref [:list :text] {})}
+        rows (#'lists/lower-chain (assoc history :fields {slot field} :names {} :fragments {edge fragment}) [edge])
+        versions (filter #(= item (:input-binding-id %)) rows)]
+    (is (= old (get-in ports [0 :items 0 :ref-fn-id])))
+    (is (= (mapv (juxt :id :ref-fn-id :created-at) [birth edit])
+           (mapv (juxt :id :ref-fn-id :created-at) (sort-by :created-at versions))))
+    (is (thrown? clojure.lang.ExceptionInfo (attempt :compile/other history snapshot)))
+    (doseq [changed [(assoc-in history [:item-versions item 0 :position] 1)
+                     (assoc-in history [:item-versions item 0 :branch-id] (random-uuid))
+                     (assoc-in history [:item-versions item 1 :ref-fn-id] new)
+                     (assoc-in history [:item-versions item 0 :deleted-at] #inst "2026-01-04")
+                     (update-in history [:binding-versions edge] conj start)]]
+      (is (thrown? clojure.lang.ExceptionInfo (run changed snapshot))))
+    (doseq [changed [(assoc-in snapshot [:bindings edge :slot-id] (random-uuid))
+                     (assoc-in snapshot [:items edge 0 :ref-fn-id] old)
+                     (assoc snapshot :resolve-ports (constantly [resolved resolved]))
+                     nil]]
+      (is (thrown? clojure.lang.ExceptionInfo (run history changed))))))
+
+
+(deftest replacing-an-empty-append-preserves-both-writers
+  (let [{:keys [fragments binding-versions] :as ctx} (fixture)
+        [[edge fragment]] (seq fragments)
+        birth (first (binding-versions edge))
+        reference (random-uuid)
+        edit (assoc (dissoc birth :list-append :list-closed) :id (random-uuid)
+                    :created-at #inst "2026-01-03" :ref-fn-id reference :value-present false)
+        empty-chain (-> ctx
+                        (assoc-in [:fragments edge :items] [])
+                        (assoc-in [:binding-versions edge] [edit birth])
+                        (assoc :item-versions {}))
+        rows (#'lists/lower-chain empty-chain [edge])
+        versions (sort-by :created-at (filter #(= edge (:input-binding-id %)) rows))]
+    (is (= [(:id birth) (:id edit)] (mapv :id versions)))
+    (is (= [(:builder-id fragment) reference] (mapv :ref-fn-id versions)))
+    (is (= [[] []] (mapv :scope-path versions)))
+    (is (= [(:created-at birth) (:created-at edit)] (mapv :created-at versions)))
+    (is (not-any? #(and (= :fn-version (:kind %)) (= (:created-at edit) (:created-at %))) rows))
+    (doseq [[key bad] [[:slot-id (random-uuid)] [:fn-id (random-uuid)] [:value false] [:deleted-at #inst "2026-01-04"]]]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (doall (#'lists/lower-chain (assoc-in empty-chain [:binding-versions edge 0 key] bad) [edge])))))))

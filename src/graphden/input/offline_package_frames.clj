@@ -765,6 +765,26 @@
           {:member member :stamp stamp})))))
 
 
+(defn- current-operand
+  "A reader can cross an operand retargeted inside a nested list. Resolve
+   its installed owner through the list binding, not the generated builder."
+  [{:keys [histories root target installed original current-projections?] :as ctx} routes id]
+  (let [events (get-in histories [:item id])
+        edge (:binding-id (first events))
+        binding (revisions/single-root-event root (get-in histories [:binding edge]))
+        owner (:fn-id binding)
+        frame (installed owner)
+        item (some #(when (= id (:id %)) %) (nth frame 4 nil))
+        builder (get-in target [:by-id edge :ref-fn-id])
+        uses (filter #(some #{id} (:scope-path %)) routes)]
+    (when (and current-projections? binding item (uuid? builder) (= edge (:binding-id item))
+               (= builder (get-in target [:by-id id :fn-id]))
+               (migration/same-edn? frame (original owner))
+               (seq uses) (every? #(some #{[edge id]} (partition 2 1 (:scope-path %))) uses))
+      (when-let [event (latest-label-reference ctx :item item events uses)]
+        (when (= builder (:fn-id event)) event)))))
+
+
 (defn- current-step
   "Use a retargeted step only if its owner still matches the pinned
    declaration and every writer version survived the conversion."
@@ -772,8 +792,10 @@
   (let [owner (:fn-id (first (projected id)))
         frame (installed owner)
         binding (some #(when (= id (:id %)) %) (nth frame 3 nil))]
-    (when (and binding (migration/same-edn? frame (original owner)))
-      (latest-label-reference ctx :binding binding (get-in histories [:binding id]) routes))))
+    (if binding
+      (when (migration/same-edn? frame (original owner))
+        (latest-label-reference ctx :binding binding (get-in histories [:binding id]) routes))
+      (current-operand ctx routes id))))
 
 
 (defn- current-births

@@ -1067,3 +1067,30 @@
     (is (= [member edit] (check ctx)))
     (is (nil? (check (assoc-in ctx [:target :fields slot :required] true))))
     (is (nil? (check (assoc-in ctx [:target :fields slot :source-slot-id] (random-uuid)))))))
+
+
+(deftest nested-operand-requires-the-installed-list-and-both-reference-versions
+  (let [[root owner edge builder item reader field] (repeatedly 7 random-uuid)
+        birth {:id (random-uuid) :branch-id root :binding-id edge :fn-id owner :created-at #inst "2026-01-01"}
+        before {:id (random-uuid) :branch-id root :item-id item :binding-id edge
+                :created-at #inst "2026-01-02" :ref-fn-id (random-uuid)}
+        after (assoc before :id (random-uuid) :created-at #inst "2026-01-03" :ref-fn-id (random-uuid))
+        emit #(-> % (dissoc :item-id :binding-id)
+                  (assoc :fn-id builder :input-binding-id item :expression-kind "ref" :scope-path [] :target-path [field]))
+        current {:id item :binding-id edge :ref-fn-id (:ref-fn-id after)}
+        frame [{:id owner} [] [] [{:id edge :fn-id owner}] [current]]
+        ctx {:root root :target {:by-id {item (assoc current :fn-id builder) edge {:ref-fn-id builder}}}
+             :histories {:binding {edge [birth]} :item {item [after before]}}
+             :projected {item [(emit before) (emit after)]} :current-projections? true
+             :installed {owner frame} :original {owner frame}}
+        route {:id (random-uuid) :fn-id reader :scope-path [edge item] :target-path [field] :value-present false
+               :expression-kind "projection" :projection-scope-path [] :projection-path [(random-uuid)]}
+        check #(#'frames/current-step %1 [%2] item)]
+    (is (= (emit after) (check ctx route)))
+    (is (nil? (check ctx (assoc route :scope-path [item]))))
+    (doseq [changed [(dissoc ctx :current-projections?)
+                     (assoc-in ctx [:original owner 4 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected item 0 :created-at] #inst "2025-01-01")
+                     (update-in ctx [:histories :binding edge] conj birth)]]
+      (is (nil? (check changed route))))))

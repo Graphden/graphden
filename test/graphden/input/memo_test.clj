@@ -1,6 +1,7 @@
 (ns graphden.input.memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile-eager :as eager]
     [graphden.executor.runtime :as runtime]
     [graphden.input.capture :as capture]
     [graphden.input.frame :as frames]
@@ -453,3 +454,39 @@
     (is (thrown? clojure.lang.ExceptionInfo (memo/scope-keys (assoc-in call [:supplied address] [item (delay 1)]))))
     (is (thrown? clojure.lang.ExceptionInfo (memo/scope-keys (assoc-in call [:ir :expressions address :type] :any))))
     (is (false? (realized? item)))))
+
+
+(deftest extra-projection-of-one-computed-scalar-retains-the-invocation-key
+  (let [id (random-uuid)
+        root [id []]
+        left [id [:left]]
+        right [id [:right]]
+        source [root [:name]]
+        other [root [:version]]
+        via [[id [:middle]] [:name]]
+        writer {:op :invoke :type :text :target-id (random-uuid) :scope [id [:call]]}
+        read-name {:op :read :type :text :source source}
+        f (frame {source writer other writer via read-name
+                  [left [:value]] read-name [right [:value]] (assoc read-name :source via)}
+                 {left {:value [:value]} right {:value [:value]}})
+        same? (fn [model]
+                (let [field-keys (memo/scope-keys model)]
+                  (= (field-keys left) (field-keys right))))]
+    (is (same? f))
+    (let [field-keys (memo/scope-keys f)
+          reads (atom 0)
+          query (fn [ctx scope]
+                  (eager/invoke-compiled {:target-id id :effects #{:db} :input-key (field-keys scope)}
+                                         (fn [_] (swap! reads inc)) ctx))
+          run (fn [] (mapv (partial query (eager/invocation-context {})) [left right]))]
+      (is (= [1 1] (run)))
+      (is (= [2 2] (run))))
+    (doseq [changed [(assoc-in f [:ir :expressions via :source] other)
+                     (assoc-in f [:ir :expressions via :type] :any)
+                     (assoc-in f [:ir :expressions via :nil-when-absent?] true)
+                     (assoc-in f [:ir :expressions via :memo-read-checks] [:text])
+                     (assoc-in f [:ir :value-obligations via] [:text])
+                     (assoc-in f [:ir :container-obligations via] [:text])
+                     (assoc-in f [:present via] false)]]
+      (is (not (same? changed))))
+    (is (not-any? realized? (vals (:cells f))))))

@@ -530,6 +530,16 @@
                                                  (#{::host-input ::host-read} (first source-key))
                                                  [::host-read type source-key (get-in ir [:value-obligations address])
                                                   (get-in ir [:container-obligations address])]
+                                                 ;; An unchecked hop to the same external invocation cell
+                                                 ;; cannot distinguish two reads of one computed scalar.
+                                                 (and (= :cell (first source-key))
+                                                      (#{:invoke :read} (get-in ir [:expressions source :op]))
+                                                      (= type (second source-key) (get-in ir [:expressions source :type]))
+                                                      (#{:text :int :bool :keyword :uuid} type)
+                                                      (not (:nil-when-absent? expression))
+                                                      (not (seq (get-in ir [:value-obligations address])))
+                                                      (not (seq (get-in ir [:container-obligations address]))))
+                                                 source-key
                                                  ;; A projection of the same cell adds no new read contract.
                                                  (and (= ::writer-cell (first source-key)) (= type (second source-key))
                                                       (not (get-in ir [:container-obligations address]))

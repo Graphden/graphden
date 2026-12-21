@@ -86,9 +86,42 @@
                                       {:check-expression check/check-input-binding})))
 
 
+(defn- checked-producer?
+  "A reference can return a callable instead of closing over its arguments.
+   Require the compiled child at this occurrence and the exact callable
+   contract, including any check deferred to the field read."
+  [{:keys [fn-id scopes]} {:keys [from to target-fn-id binding-id]}]
+  (let [[[owner via] path] from
+        caller (get scopes via)
+        child (get scopes (second to))
+        binding (get-in caller [:bindings from])
+        proof (get-in caller [:proofs from])
+        expected (:expected-type binding)
+        {:keys [mode actual-type callable-type]} (:reference binding)]
+    (and (uuid? owner) (= fn-id owner) (vector? via) (seq path)
+         (uuid? binding-id) (= binding-id (:binding-id binding))
+         (= from (:address binding)) (= to [owner (conj via binding-id)])
+         (= :checked (:status caller) (:status child))
+         (uuid? target-fn-id) (= target-fn-id (:fn-id child))
+         (= {:kind :ref :fn-id target-fn-id} (:expression binding))
+         (= :callable-producer mode) (some? callable-type)
+         (= expected actual-type callable-type (types/callable-signature expected)
+            (get-in child [:signature :return]))
+         (or (= :checked (:status proof))
+             (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))
+                  (some #(and (= [from :value-type :field-read] (:id %))
+                              (= from (:address %)) (= expected (:expected-type %))
+                              (= :field-read (:trigger %)) (= :value-type (:kind %)))
+                        (:obligations caller)))))))
+
+
 (defn verified-callable-reference?
-  [{:keys [compiled-input? closures]} {:keys [from mode]}]
-  (and compiled-input? (= :graph-callable mode) (contains? closures from)))
+  [{:keys [compiled-input? closures] :as graph} {:keys [from mode] :as dependency}]
+  (and compiled-input?
+       (case mode
+         :graph-callable (contains? closures from)
+         :callable-producer (checked-producer? graph dependency)
+         false)))
 
 
 (defn- checked-surface?

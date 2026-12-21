@@ -244,3 +244,38 @@
       (is (= view (project (assoc-in graph [:scopes [] :declaration-order] [base (random-uuid) owner])))))
     (with-redefs [descriptor/resolve-contract (constantly (assoc-in parent [:fields 0 :type] [:secret :any]))]
       (is (= view (project graph))))))
+
+
+(deftest compiled-callable-producer-exposes-only-the-checked-occurrence
+  (let [[owner target edge slot] (repeatedly 4 random-uuid)
+        from [[owner []] [slot]]
+        domain [:fn {:arg :any} :any :any :unknown]
+        reference {:mode :callable-producer :actual-type domain :callable-type domain}
+        dependency {:from from :to [owner [edge]] :target-fn-id target :binding-id edge :mode :callable-producer}
+        field {:kind :input-field :name :input :type :text :whole-bindable? true}
+        caller {:status :checked :bindings {from {:address from :binding-id edge :expected-type domain
+                                                  :expression {:kind :ref :fn-id target} :reference reference}}
+                :proofs {from {:status :deferred :reason :runtime-type-obligation}}
+                :obligations [{:id [from :value-type :field-read] :address from :kind :value-type
+                               :trigger :field-read :expected-type domain}]}
+        graph {:fn-id owner :compiled-input? true :status :checked :coverage {:recursive-availability true}
+               :scopes {[] caller [edge] {:status :checked :fn-id target :signature {:return domain}}}
+               :dependencies [dependency]
+               :public-input {:root {:kind :input-record :fields [field]} :routes {[:input] field}}}
+        project #(structured/project-analysis % true)
+        result (project graph)]
+    (is (= :available (:status result)))
+    (is (= [[:input] [:input]] (mapv (first (:fields result)) [:bind-path :rename-path])))
+    (is (= result (project (assoc-in graph [:scopes [] :proofs from] {:status :checked}))))
+    (doseq [unsafe [(dissoc graph :compiled-input?)
+                    (assoc-in graph [:dependencies 0 :to] [owner []])
+                    (assoc-in graph [:dependencies 0 :target-fn-id] (random-uuid))
+                    (assoc-in graph [:scopes [edge] :signature :return] :any)
+                    (assoc-in graph [:scopes [edge] :status] :unresolved)
+                    (assoc-in graph [:scopes [] :bindings from :reference :actual-type] :any)
+                    (assoc-in graph [:scopes [] :bindings from :expected-type] :any)
+                    (assoc-in graph [:scopes [] :bindings from :binding-id] (random-uuid))
+                    (assoc-in graph [:scopes [] :obligations] [])
+                    (assoc-in graph [:scopes [] :obligations 0 :trigger] :call)
+                    (assoc-in graph [:scopes [] :obligations 0 :expected-type] :any)]]
+      (is (= {:status :unavailable} (project unsafe))))))

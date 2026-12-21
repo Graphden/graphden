@@ -9,6 +9,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-native-returns :as native-returns]
+    [graphden.input.offline-optional-routes :as optional-routes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
@@ -1721,7 +1722,7 @@
 
 
 (defn- install
-  [plan {:keys [members routes events steps slots births retirement]}]
+  [plan {:keys [members routes events steps slots births retirement adapter-stamps]}]
   (let [member-stamp (fn [row] (or (get births (:slot-id row)) (some #(when (= (:slot-id row) (:slot-id %)) %) events) (first events)))]
     (-> plan
         (cond-> (seq slots) (update-in [:additions :slot] into (ordered (vals slots))))
@@ -1733,7 +1734,10 @@
                             :deleted-at (get-in retirement [:stamp :created-at]))))
         (update-in [:additions :input-binding] into routes)
         (update-in [:additions :input-binding-version] into
-                   (map #(ordinary/projection-version (route-stamp events steps births %) %) routes))
+                   (map (fn [route]
+                          (let [stamp (or (get adapter-stamps (:id route)) (route-stamp events steps births route))]
+                            (ordinary/projection-version stamp route)))
+                        routes))
         (update-in [:mapping :binding-origins] into
                    (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) routes))))
 
@@ -2313,6 +2317,51 @@
         roots))
 
 
+(defn- optional-call
+  [{:keys [installed original target stock] :as ctx} id]
+  (let [rows (get-in stock [:bindings id])
+        supplied (group-by #(contains? (:by-id target) (:id %)) rows)
+        missing (ordered (supplied false))]
+    (when (and (some :ref-fn-id missing) (installed id)
+               (migration/same-edn? (installed id) (original id)))
+      (when-let [{:keys [routes stamps]} (optional-routes/adapters ctx id missing)]
+        ;; Prove all other frame changes independently of the generated
+        ;; rows, then compare the complete result to the original pin.
+        (let [base (assoc-in ctx [:stock :bindings id] (supplied true))
+              {:keys [defaults events] :as frame} (candidate (assoc base :check-outputs? true) id)
+              stamp (first (vals stamps))]
+          (when (and (seq defaults) (empty? (:routes frame)) (seq events)
+                     (not-any? (comp (:births frame) :slot-id) (:members frame))
+                     (apply = (map #(select-keys % [:branch-id :change-id :change-revision :created-at]) (vals stamps)))
+                     (every? #(not (pos? (compare (:created-at %) (:created-at stamp)))) events))
+            (-> frame
+                (assoc :routes routes :adapter-stamps stamps)
+                (update :births merge (zipmap (map :slot-id (:members frame)) (repeat stamp))))))))))
+
+
+(defn- optional-revision
+  [{:keys [target stock installed original] :as ctx} id]
+  (when-let [{:keys [constraint] :as frame} (optional-routes/revision ctx id)]
+    (when (and (installed id) (migration/same-edn? (installed id) (original id))
+               (original-events ctx (installed id) nil)
+               ;; The approved constraint is extended only with disjoint
+               ;; original receipts. No local field loses its type.
+               (migration/same-edn? (assoc-in (contract stock id) [1 :constraint] constraint)
+                                    (contract (add-frame target frame) id)))
+      (assoc frame :local-revision? true))))
+
+
+(defn- optional-support
+  [{:keys [target] :as ctx} frames roots]
+  (let [calls (into {} (keep (fn [id]
+                               (when-let [frame (optional-call ctx id)] [id frame])))
+                    (remove frames roots))
+        dependencies (into #{} (mapcat #(matched-closure target (constantly true) %)) (keys calls))]
+    (into calls (keep (fn [id]
+                        (when-let [frame (optional-revision ctx id)] [id frame])))
+          (remove #(or (frames %) (calls %)) dependencies))))
+
+
 (defn- replay-frames
   [{:keys [target stock] :as ctx} plan graph trusted]
   (let [frames (candidate-frames ctx graph trusted)
@@ -2322,12 +2371,12 @@
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
                                   nil))) (:exceptions plan))
-        optional (optional-proposals ctx frames roots)
+        optional (merge (optional-proposals ctx frames roots) (optional-support ctx frames roots))
         frames (merge frames optional)
         trial (reduce add-frame target (vals frames))
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
-                                    (or (:local-delegate? (frames id))
+                                    (or (:local-delegate? (frames id)) (:local-revision? (optional id))
                                         (migration/same-edn? (contract stock id) (contract trial id))))))
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)

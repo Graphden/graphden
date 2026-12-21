@@ -1235,3 +1235,37 @@
     (is (not (check source (assoc-in binding [:expected-type 3] #{}))))
     (is (not (check source (assoc-in binding [:expression :kind] :ref))))
     (is (not (check source (assoc-in binding [:expression :scope] [owner [(random-uuid)]]))))))
+
+
+(deftest direct-unary-call-needs-an-unchanged-public-argument
+  (let [id (ids/fn-id "core.system" :call)
+        root (random-uuid)
+        scope [root []]
+        paths {:arg [(ids/slot-id id :arg)] :func [(ids/slot-id id :func)]}
+        func [scope (:func paths)]
+        argument [scope (:arg paths)]
+        supplied [scope [(random-uuid)]]
+        a 'a b 'b
+        expected [:fn {:arg a} b :any :unknown]
+        native {:base-fn-id id :argument-paths paths
+                :root-entry {:fn-id id :namespace "core.system" :name :call :effects #{}
+                             :args {:func expected :arg a} :return b}}
+        analysis {:fn-id root :substitution {}
+                  :scopes {[] {:signature-source native :signature {:return b}}}}
+        expressions {argument {:op :read :source supplied :type a} supplied {:op :supplied :type a}}
+        domain (fn [model plan contract]
+                 (#'ir/supplied-unary-call model plan {supplied a} func contract))]
+    (is (= [:fn {:arg :any} :any :any :unknown] (domain analysis expressions expected)))
+    (doseq [changed [(assoc-in analysis [:substitution a] :int)
+                     (assoc-in analysis [:substitution b] :text)
+                     (assoc-in analysis [:scopes [] :signature :return] a)
+                     (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db})
+                     (assoc analysis :fn-id (random-uuid))]]
+      (is (nil? (domain changed expressions expected))))
+    (doseq [changed [(assoc-in expressions [argument :nil-when-absent?] true)
+                     (assoc-in expressions [argument :type] :int)
+                     (assoc-in expressions [supplied :optional-native-read?] true)
+                     (assoc-in expressions [supplied :op] :value)]]
+      (is (nil? (domain analysis changed expected))))
+    (is (nil? (domain analysis expressions [:fn {:arg a} a :any :unknown])))
+    (is (nil? (domain analysis expressions [:fn {:arg a} b #{} :unknown])))))

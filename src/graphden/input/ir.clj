@@ -2227,6 +2227,30 @@
                           [at [root type]])))))) checks)))
 
 
+(defn- supplied-unary-call
+  "For a direct call of a supplied function, its sole parameter receives
+   the public argument unchanged. Keep both static binders independent.
+   The host boundary still checks the callable and its arity."
+  [analysis expressions public [scope :as address] expected]
+  (when (and (= [(:fn-id analysis) []] scope)
+             (native-argument? analysis address "core.system" :call :func))
+    (let [node (get-in analysis [:scopes []])
+          native (:signature-source node)
+          arg [scope (get-in native [:argument-paths :arg])]
+          {:keys [source op type nil-when-absent?]} (expressions arg)
+          input (expressions source)]
+      (when (and (list-domain/native-source? native (:base-fn-id native)
+                                             '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+                 (native-argument? analysis arg "core.system" :call :arg)
+                 (= :read op) (not nil-when-absent?) (= scope (first source))
+                 (= :supplied (:op input)) (not (:optional-native-read? input))
+                 (= type (:type input) (public source))
+                 (= {:arg type} (types/fn-args expected))
+                 (= (types/fn-ret expected) (get-in node [:signature :return]))
+                 (= expected (types/resolve (:substitution analysis) expected)))
+        (host/independent-unary-domain expected)))))
+
+
 (defn- projected-host-domain
   "Keep the callable wrapper at the supplied field. A mapped argument
    comes from the checked collection, and a nullary call has no argument
@@ -2237,6 +2261,9 @@
           args (types/fn-args expected)
           ret (types/fn-ret expected)]
       (cond
+        (native-argument? analysis address "core.system" :call :func)
+        (supplied-unary-call analysis expressions public address expected)
+
         (and (native-argument? analysis address "core.collections" :assoc :value)
              (= #{} (get-in native [:root-entry :effects])))
         (host/independent-unary-domain expected)

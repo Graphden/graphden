@@ -2,7 +2,8 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-package-frames :as frames]))
+    [graphden.input.offline-package-frames :as frames]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest reference-pins-are-independent-of-the-local-plan
@@ -168,6 +169,11 @@
         frame {:members [member] :routes [route] :events [{:id owner :created-at #inst "2025-01-01"}]
                :births {field (:event port)} :slots {field (:field port)} :projected {}}
         additions (:additions (#'frames/install {:mapping {:binding-origins {}}} frame))]
+    (let [nested (assoc route :scope-path [(random-uuid)])]
+      (is (= event (:event (proposed ctx nested))))
+      (is (nil? (proposed (assoc-in ctx [:target :members input] [{:slot-id physical}]) nested)))
+      (is (nil? (proposed ctx (assoc nested :projection-scope-path [(random-uuid)]))))
+      (is (nil? (proposed ctx (assoc nested :target-path [(random-uuid)])))))
     (is (= event (:event port)))
     (is (= domain (:type-fn-id (first (:slot additions)))))
     (is (= (:created-at writer) (:created-at (first (:fn-slot-version additions)))))
@@ -177,3 +183,76 @@
     (is (nil? (proposed (assoc-in ctx [:target :fields field] {}) route)))
     (is (nil? (proposed (assoc-in ctx [:projected id 0 :ref-fn-id] (random-uuid)) route)))
     (is (nil? (proposed (assoc-in ctx [:origins [[owner []] [field]]] id) route)))))
+
+
+(deftest inherited-aliases-need-a-parent-read-and-a-child-membership
+  (let [[parent child input alias-id slot root] (repeatedly 6 random-uuid)
+        event {:branch-id root :created-at #inst "2026-01-01"}
+        definitions {child [{:id child :parent-ids [parent]} [] [] [] []]
+                     parent [{:id parent} [] [{:id alias-id :source-slot-id slot}] [] []]}
+        ctx {:root root :installed definitions :original definitions
+             :histories {:fn {parent [(assoc event :fn-id parent :id (random-uuid))]
+                              child [(assoc event :fn-id child :id (random-uuid))]}}}
+        trial {:fns {child {:input-type-fn-id input :parent-ids [parent]} parent {:id parent}}
+               :members {input [{:slot-id alias-id}]}
+               :bindings {parent [{:expression-kind "projection" :projection-scope-path []
+                                   :projection-path [alias-id] :target-path [slot]}]}}
+        check #(#'frames/inherited-aliases? %1 %2 {} child)]
+    (is (check ctx trial))
+    (is (not (check (assoc-in ctx [:installed parent 0 :name] "edited") trial)))
+    (is (not (check (assoc-in ctx [:histories :fn child 0 :branch-id] (random-uuid)) trial)))
+    (is (not (check ctx (assoc-in trial [:members input] []))))
+    (is (not (check ctx (assoc-in trial [:bindings parent 0 :target-path] [alias-id]))))
+    (is (not (check ctx (assoc-in trial [:bindings parent 0 :projection-scope-path] [(random-uuid)]))))))
+
+
+(deftest nil-default-requires-the-published-field-and-unchanged-copied-event
+  (let [[owner root original] (repeatedly 3 random-uuid)
+        parent (ids/fn-id "app.common" :route)
+        slot (ids/slot-id parent :method)
+        domain (ids/fn-id "core.refinements" :keyword-or-text)
+        field {:id slot :type-fn-id domain :required true
+               :source-slot-id (ids/slot-id (ids/fn-id "app.common" :method-map) :method)}
+        source {:branch-id root :fn-id parent :fn-slot-id original :slot-id slot :position 1
+                :id (random-uuid) :created-at #inst "2026-01-01"}
+        input (migration/derived-id :input-type owner)
+        member (migration/derived-id :membership owner original)
+        row {:id member :fn-id input :slot-id slot :position 1}
+        event (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                     :fn-slot-id member :fn-id input)
+        ctx {:root root :target {:fields {slot field}} :member-events {member [event]}
+             :histories {:fn-slot {original [source]}} :memberships {member {:id original :fn-id parent}}}
+        entry [(str slot) (str domain) (str member) 1 [:graphden.input/field-abi-revision-v1 (str slot)]]
+        declared {:constraint [:graphden.input/field-types-v1 [entry]]}
+        edit {:input-default {:value nil}}
+        check #(#'frames/omitted-nil %1 owner declared row (assoc row :input-default %2))]
+    (is (= [member edit] (check ctx {:value nil})))
+    (is (nil? (check ctx {:value false})))
+    (doseq [changed [(assoc-in ctx [:target :fields slot :source-slot-id] (random-uuid))
+                     (assoc-in ctx [:target :fields slot :required] false)
+                     (assoc-in ctx [:member-events member 0 :position] 2)
+                     (assoc-in ctx [:histories :fn-slot original 0 :input-default] {:value nil})
+                     (update-in ctx [:histories :fn-slot original] conj source)]]
+      (is (nil? (check changed {:value nil}))))))
+
+
+(deftest nested-names-can-follow-a-previously-converted-typed-alias
+  (let [[owner root id narrow physical field slot] (repeatedly 7 random-uuid)
+        row {:id id :fn-id owner :slot-id slot :type-override-fn-id narrow :value-present false}
+        approved (assoc row :type-override-fn-id physical)
+        fields [{:id field :type-fn-id narrow :source-slot-id slot}]
+        local [{:id owner} [] fields [row] []]
+        stock (assoc local 3 [approved])
+        event (assoc row :binding-id id :id (random-uuid) :branch-id root :created-at #inst "2026-01-01")
+        aliases {id {:alias-id field}}
+        ctx {:root root :histories {:binding {id [event]}}
+             :target {:by-id {id (migration/path-binding aliases approved false)}}
+             :projected {id [(migration/path-binding aliases (assoc event :type-override-fn-id physical) true)]}}
+        routes [{:public-name "headers"}]
+        check #(#'frames/same-definition? % local stock routes)]
+    (is (check ctx))
+    (is (not (#'frames/same-definition? ctx local stock [{:expression-kind "projection"}])))
+    (is (not (#'frames/same-definition? ctx local (assoc-in stock [0 :name] "edited") routes)))
+    (is (not (check (assoc-in ctx [:projected id 0 :type-override-fn-id] narrow))))
+    (is (not (check (assoc-in ctx [:target :by-id id :projection-path] [slot]))))
+    (is (not (check (assoc-in ctx [:histories :binding id 0 :value-present] true))))))

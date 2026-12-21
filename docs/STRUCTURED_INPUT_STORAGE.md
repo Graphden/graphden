@@ -177,7 +177,12 @@ a projection back to its physical address. The planner moves the address
 mapping with the writer and keeps the local ID, payload and version stamp.
 Nested reads introduced with new parameters must follow writers born in
 the same change. A generated input with a stable history may gain precise
-type information if all prior receipt entries remain in order.
+type information if all prior receipt entries remain in order. Only a
+published field revision that explicitly allows omission can give a
+previously required copied field a nil default. The original membership
+and its copied version must agree. For inherited aliases, the planner
+checks the parent projection and the child's membership. A nested reader
+can use a lexical field when it still targets the same physical port.
 
 The planner takes timestamps and authors from local events. It checks the
 resulting contracts through all references,

@@ -909,3 +909,37 @@
                          (assoc-in [:stock :by-id direct] {:id direct :ref-fn-id owner})
                          (assoc-in [:stock :by-id edge :scope-path] [direct]))]]
       (is (nil? (check changed))))))
+
+
+(deftest new-projection-group-waits-for-the-current-reference
+  (let [[root owner input edge slot alias-id field child] (repeatedly 8 random-uuid)
+        before {:id (random-uuid) :branch-id root :binding-id edge :fn-id owner :slot-id slot
+                :created-at #inst "2026-01-02" :ref-fn-id (random-uuid)}
+        after (assoc before :id (random-uuid) :created-at #inst "2026-01-04" :ref-fn-id child)
+        emit #(migration/path-binding {} % true)
+        current (assoc (dissoc after :binding-id :branch-id :created-at) :id edge)
+        frame [{:id owner} [] [] [current]]
+        ctx {:root root :target {:by-id {edge current}} :projected {edge [(emit after) (emit before)]}
+             :histories {:binding {edge [before after]}} :current-projections? true
+             :installed {owner frame} :original {owner frame}}
+        route {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [field] :value-present false
+               :expression-kind "projection" :projection-scope-path [] :projection-path [alias-id]}
+        member {:id (random-uuid) :fn-id input :slot-id alias-id :position 0}
+        check #(#'frames/current-step %1 [%2] edge)
+        latest (check ctx route)
+        births (#'frames/current-births [member] [route] [latest before])
+        result (#'frames/install {:additions {:fn-slot-version [] :input-binding-version []}}
+                                 {:members [member] :routes [route] :events [before]
+                                  :steps {edge latest} :births births})]
+    (is (= (emit after) latest))
+    (is (= {alias-id latest} births))
+    (is (= (:created-at after)
+           (get-in result [:additions :fn-slot-version 0 :created-at])
+           (get-in result [:additions :input-binding-version 0 :created-at])))
+    (doseq [changed [(dissoc ctx :current-projections?)
+                     (assoc-in ctx [:original owner 3 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected edge 0 :target-path] [(random-uuid)])
+                     (assoc-in ctx [:projected edge 1 :deleted-at] (:created-at after))]]
+      (is (nil? (check changed route))))
+    (is (nil? (check ctx (assoc route :projection-scope-path [edge]))))
+    (is (nil? (check ctx (assoc route :type-override-fn-id (random-uuid)))))))

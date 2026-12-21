@@ -163,9 +163,14 @@
 (defn- latest-label-reference
   "Labels and nested readers belong to the current reference. Require
    an exact copy of every event and date each read from the latest target."
-  [{:keys [root projected target]} kind {:keys [id ref-fn-id]} events routes]
+  [{:keys [root projected target current-projections?]} kind {:keys [id ref-fn-id]} events routes]
   (when (and (#{:binding :item} kind) (next events) (seq routes)
              (or (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
+                 (and (= kind :binding) current-projections?
+                      (every? #(and (= "projection" (:expression-kind %))
+                                    (= [] (:projection-scope-path %)) (route? %)) routes)
+                      (migration/same-edn? (sort-by :id (map #(migration/path-binding {} % true) events))
+                                           (sort-by :id (projected id))))
                  (and (= kind :item) (some #{id} (mapcat :scope-path routes))
                       (every? #(and (= "projection" (:expression-kind %))
                                     (= [] (:projection-scope-path %)) (route? %)) routes))))
@@ -726,6 +731,25 @@
           {:member member :stamp stamp})))))
 
 
+(defn- current-step
+  "Use a retargeted step only if its owner still matches the pinned
+   declaration and every writer version survived the conversion."
+  [{:keys [projected installed original histories] :as ctx} routes id]
+  (let [owner (:fn-id (first (projected id)))
+        frame (installed owner)
+        binding (some #(when (= id (:id %)) %) (nth frame 3 nil))]
+    (when (and binding (migration/same-edn? frame (original owner)))
+      (latest-label-reference ctx :binding binding (get-in histories [:binding id]) routes))))
+
+
+(defn- current-births
+  "An additive projection group must not become visible before its last
+   changed reference, even if the change was on a sibling branch."
+  [members routes stamps]
+  (let [latest (last (sort-by (juxt :created-at :id) stamps))]
+    (zipmap (concat (map :slot-id members) (mapcat :projection-path routes)) (repeat latest))))
+
+
 (defn- candidate
   [{:keys [target stock original installed root projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -777,7 +801,12 @@
                                    (and desired (not= (:target-path row) (:target-path desired)))
                                    (native-port ctx input row desired)
                                    (:type-override-fn-id desired)
-                                   (reference-type ctx row desired))))) rows)]
+                                   (reference-type ctx row desired))))) rows)
+        additive? (and (seq routes) (empty? edits) (empty? defaults) (empty? slots)
+                       (not (or constraint retirement request))
+                       (every? #(and (route? %) (= "projection" (:expression-kind %))
+                                     (= [] (:projection-scope-path %))) routes))
+        proof (cond-> ctx additive? (assoc :current-projections? true))]
     (when (and input (not (:org-id owner)) (not (:branch-local? owner))
                (or constraint (seq defaults) (seq added) (seq routes) (seq edits))
                (installed id) (original id)
@@ -794,21 +823,25 @@
                (or request (every? member? added))
                (every? #(or (readers (:id %)) (route? %) (parameter-read? ctx owner input %)) routes)
                (not-any? (comp projected :id) routes))
-      (when-let [events (original-events ctx (installed id)
-                                         (when (and (empty? added) (empty? edits)
+      (when-let [events (original-events proof (installed id)
+                                         (when (and (or additive? (empty? added)) (empty? edits)
                                                     (or (and (empty? defaults) (nil? constraint))
                                                         (every? #(= "projection" (:expression-kind %)) routes)))
                                            routes))]
         (let [references (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
               latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)
-              steps (into {} (map (fn [id] [id (or (latest id) (revisions/single-root-event root (projected id)))])) references)
+              steps (into {} (map (fn [id]
+                                    [id (or (latest id) (revisions/single-root-event root (projected id))
+                                            (when additive? (current-step proof routes id)))])) references)
               stamps (concat events (vals steps))]
           (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
                      (apply = (map (comp class :created-at) stamps)))
             {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
              :events events :steps steps :edits edits :slots slots :request request :retirement retirement
              :births (cond-> (into {} (map (juxt (comp :id :field) :event)) ports)
-                       (:parameter request) (assoc (:parameter request) (:event request)))}))))))
+                       (:parameter request) (assoc (:parameter request) (:event request))
+                       (and additive? (some #(next (projected (:input-binding-id %))) stamps))
+                       (merge (current-births added routes stamps)))}))))))
 
 
 (defn- add-frame

@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-forwarded-defaults :as forwarded]
+    [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
@@ -2185,7 +2186,21 @@
                                :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
                                :binding (group-by :binding-id (:binding-version source))
                                :item (group-by :item-id (:binding-list-item-version source))}}
-              patched (replay-frames (comparison-context ctx source) plan graph trusted)]
+              verify (fn [id row]
+                       (let [trial (-> target
+                                       (assoc-in [:fns (:id row)] row)
+                                       (assoc-in [:fns id :return-type-fn-id] (:id row)))]
+                         (and (migration/same-edn? (payload row) (payload (get-in ctx [:stock :fns (:id row)])))
+                              (migration/same-edn? (contract (:stock ctx) id) (contract trial id))
+                              (= :ordered (input-match graph trial trusted id)))))
+              restored (native-returns/replay source ctx plan trusted verify)
+              ctx (if (identical? plan restored)
+                    ctx
+                    (assoc ctx :target (ordinary/index-target (revisions/structured-root source restored root) {})))
+              patched (replay-frames (comparison-context ctx source)
+                                     (cond-> restored
+                                       (not (identical? plan restored)) (assoc-in [:mapping :package-reference] (:pins *reference*)))
+                                     graph trusted)]
           ;; Only committed parent repairs may supply defaults to their copies.
           (if-let [after (revisions/structured-root source patched root)]
             (restore-inherited-defaults

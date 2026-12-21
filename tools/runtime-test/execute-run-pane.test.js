@@ -182,6 +182,33 @@ function boot({ effects = false } = {}) {
     area.value = '["set", []]';
     assert(tags.read(true).value[0] === 'set', 'empty set supplied');
   }
+  {
+    const t = boot();
+    const host = t.doc.createElement('div');
+    const methods = t.ctx.structuredRunLeaf({name: 'methods', type: ['union', 'null', ['list', 'keyword']],
+      'tagged-input-kind': 'list'}, host, ['methods']);
+    const area = host.querySelector('textarea');
+    area.value = '[":get",":api/post"]';
+    const sent = {'tagged-list': ['vector', [['keyword', null, 'get'], ['keyword', 'api', 'post']]]};
+    assert(JSON.stringify(methods.read(true).value) === JSON.stringify(sent), 'Run preserves typed list members');
+    methods.fill(true, sent)();
+    assert(area.value === '[":get",":api/post"]', 'Repeat restores a list without carrier syntax');
+    area.value = '[42]';
+    assert(methods.read(true).error.includes('keyword'), 'invalid element refused');
+    methods.fill(true, null)();
+    assert(methods.read(true).value === null, 'nullable list restored');
+    assert(methods.fill(true, {'tagged-list': ['set', []]}) === null, 'wrong list envelope refused');
+    const raw = t.doc.createElement('div');
+    const list = t.ctx.structuredRunLeaf({name: 'items', type: ['list', 'any'], 'tagged-input-kind': 'list'}, raw, ['items']);
+    for (const value of [[], ['vector', []], ['nil']]) {
+      list.fill(true, value)();
+      assert(JSON.stringify(list.read(true).value) === JSON.stringify(value), 'ordinary arrays remain untagged');
+    }
+    const opaque = {'tagged-list': ['vector', [['keyword', null, 'ok']]]};
+    list.fill(true, opaque)();
+    assert(raw.querySelector('select').value === 'tagged', 'opaque list keeps explicit wire format');
+    assert(JSON.stringify(list.read(true).value) === JSON.stringify(opaque), 'opaque list round trips');
+  }
   console.log(' nullable booleans and numbers preserve omission, null and a typed draft');
   for (const [type, value] of [['bool', false], ['int', 0], ['numeric', 1.5]]) {
     const t = boot();

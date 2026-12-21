@@ -76,6 +76,7 @@
     (when (seq present)
       (cond
         (every? #{:uuid} present) :uuid
+        (every? types/list-type? present) :list
         (every? types/set-type? present) :set))))
 
 
@@ -94,12 +95,22 @@
   [formats args]
   (reduce-kv (fn [value path bound-format]
                (let [literal (get-in value path)]
-                 (if (vector? literal)
+                 (cond
+                   ;; Every vector, even ["vector" ...], can be ordinary list data.
+                   ;; Only a list-only contract reserves this object for Run.
+                   (and (= :list bound-format) (map? literal) (= #{:tagged-list} (set (keys literal))))
+                   (let [decoded (decode-typed-literal (:tagged-list literal))]
+                     (when-not (vector? decoded)
+                       (throw (ex-info "Invalid structured list" {:type :input/invalid-wire-value})))
+                     (assoc-in value path decoded))
+
+                   (or (= :list bound-format) (not (vector? literal))) value
+
+                   :else
                    (case bound-format
                      :keyword (assoc-in value path (decode-literal [:keyword] literal))
                      (:map :uuid :set)
                      (if (or (= "nil" (first literal)) (= (name bound-format) (first literal)))
                        (assoc-in value path (decode-typed-literal literal))
-                       value))
-                   value)))
+                       value)))))
              args formats))

@@ -625,6 +625,15 @@ to distinguish them. For example, `["map", [[["string", "name"], ["int", 1]]]]`
 contains a single text key. To use a keyword instead, replace
 `["string", "name"]` with `["keyword", null, "name"]`.
 
+For `[:list :keyword]`, enter `[":get", ":api/post", ":get"]`. Run keeps
+the order and repeated values. Repeat restores the same array. For a list
+of records, enter an array of objects like the one above.
+
+When list elements need tags, Run wraps the encoded vector in an object
+with a single `tagged-list` key. The server recognizes this object only
+when every non-null alternative is a list. A bare array such as
+`["vector", []]` always remains ordinary list data.
+
 For a field of type `[:set :keyword]`, choose **Set (JSON array)** and
 enter `[":red", ":theme/blue"]`. Bind, Edit and Run encode the array as
 a set of keywords. Repeat restores the array. Use `[]` for the empty set.

@@ -1885,7 +1885,9 @@
      :say "A UUID and a string look alike in JSON. A request header also needs a text
            key where a record would use a keyword. Follow the declared types down the
            draft to see when the editor encodes the whole value. Bind, Edit and Run
-           use the same conversion for dictionaries. For a declared set, enter a JSON
+           use the same conversion for dictionaries and lists. Repeat a run with a
+           list of records and check that each UUID reopens as a string in the
+           JSON draft and returns to a UUID on submission. For a set, enter a JSON
            array. The editor tags the set and checks for repeated members after
            converting the elements."
      :see [[:editor "structuredJsonDraft"] [:editor "openStructuredInputPopover"]]}

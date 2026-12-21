@@ -468,6 +468,22 @@ function luminance(color) {
     assert.deepEqual(repeated.draft, [':a', ':ns/b']);
     assert.deepEqual(repeated.value, await page.evaluate(() => fixture.updated.value));
     assert.match(repeated.rejected, /Duplicate set member/);
+    const rows = await page.evaluate(() => {
+      const host = document.createElement('div');
+      const leaf = structuredRunLeaf({name: 'rows', type: ['list', {id: 'uuid'}], 'tagged-input-kind': 'list'}, host, ['rows']);
+      const area = host.querySelector('textarea');
+      area.value = '[{"id":"1c60852a-f25e-4e50-a599-078ede2f0de3"}]';
+      const sent = leaf.read(true).value;
+      area.value = '';
+      leaf.fill(true, sent)();
+      return {sent, draft: JSON.parse(area.value), repeated: leaf.read(true).value};
+    });
+    assert.deepEqual(rows.draft, [{id: '1c60852a-f25e-4e50-a599-078ede2f0de3'}]);
+    assert.deepEqual(rows.sent, {'tagged-list': ['vector', [
+      ['map', [[['keyword', null, 'id'], ['uuid', rows.draft[0].id]]]],
+    ]]});
+    assert.deepEqual(rows.repeated, rows.sent);
+    console.log('PASS Run and Repeat for a list of records with UUIDs');
     console.log('PASS set edit, reopen, Run and duplicate member validation');
     await panel.evaluate(host => {
       disposeInlineTypeBodies(host);

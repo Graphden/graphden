@@ -438,10 +438,10 @@ Uses the shared inline popover to bind, edit, remove or rename an input confirme
 :CUSTOM_ID: editor/structuredJsonCommand
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
 :LINE: 52
-:MINS: 3.8
+:MINS: 4.0
 :END:
 
-A UUID and a string look alike in JSON. A request header also needs a text key where a record would use a keyword. Follow the declared types down the draft to see when the editor encodes the whole value. Bind, Edit and Run use the same conversion for dictionaries. For a declared set, enter a JSON array. The editor tags the set and checks for repeated members after converting the elements.
+A UUID and a string look alike in JSON. A request header also needs a text key where a record would use a keyword. Follow the declared types down the draft to see when the editor encodes the whole value. Bind, Edit and Run use the same conversion for dictionaries and lists. Repeat a run with a list of records and check that each UUID reopens as a string in the JSON draft and returns to a UUID on submission. For a set, enter a JSON array. The editor tags the set and checks for repeated members after converting the elements.
 
 - source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:52]]
 - see also :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
@@ -580,13 +580,13 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 431
+:LINE: 454
 :MINS: 3.8
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. In a text field Enter runs the function and Shift+Enter inserts a line break. Repeat preserves the original line endings until the text changes. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:431]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:454]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
 - same file :: [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
@@ -595,13 +595,13 @@ The Run pane builds named record inputs from the authorized residual descriptor 
 :PROPERTIES:
 :CUSTOM_ID: editor/makeStructuredRepeat
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 503
+:LINE: 526
 :MINS: 2.0
 :END:
 
 Fetches a saved execution and a fresh subtree in parallel. Before restoring the inputs, compare the branch, graph hash and field IDs. A newer Repeat request, a change of selection or typing into the form can supersede the pending response.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:503]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:526]]
 - see also :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]]
 - same file :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 

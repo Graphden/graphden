@@ -142,3 +142,24 @@
       (#'run/check-input-contract! {:method type})))
   (doseq [type [[:set :any] [:set [:set :text]] [:union [:set :text] [:list :text]]]]
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:method type})))))
+
+
+(deftest list-run-distinguishes-explicit-typed-elements-from-ordinary-json-arrays
+  (let [type [:union :null [:list :keyword]]
+        {:keys [owner context]} (typed-field type)
+        graph (structured/analyze context owner)
+        formats (wire/argument-formats (:public-input graph))
+        expected [:get :api/post]
+        encoded (:edit-value (wire/edit-literal nil expected))
+        envelope {:tagged-list encoded}
+        received (request/read-json-body {:body (json/generate-string {:method envelope})})]
+    (is (= "list" (get-in (structured/project-analysis graph true) [:fields 0 :tagged-input-kind])))
+    (is (= {:method expected} (wire/decode-arguments formats received)))
+    (#'run/check-input-contract! {:method type})
+    (doseq [raw [nil [] encoded ["nil"] (assoc envelope :extra true)]]
+      (is (= {:method raw} (wire/decode-arguments formats {:method raw}))))
+    (doseq [t [:any [:union [:list :keyword] [:map :keyword :any]]]]
+      (let [surface {:routes {[:method] {:kind :input-field :type t}}}]
+        (is (= received (wire/decode-arguments (wire/argument-formats surface) received)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured list"
+          (wire/decode-arguments formats {:method {:tagged-list ["nil"]}})))))

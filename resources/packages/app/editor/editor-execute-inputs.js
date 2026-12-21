@@ -186,8 +186,9 @@ function structuredRunLeaf(field, host, path) {
     };
   }
 
-  const format = field['tagged-map-input?'] || setShape ? structuredRunFormat(host, label, path, setShape) : null;
-  const wireTag = setShape ? 'set' : 'map';
+  const listShape = tagged === 'list';
+  const format = field['tagged-map-input?'] || setShape || listShape ? structuredRunFormat(host, label, path, setShape) : null;
+  const wireTag = listShape ? 'vector' : setShape ? 'set' : 'map';
   const encoded = value => Array.isArray(value) && (value[0] === wireTag || value[0] === 'nil');
   const placeholder = () => {
     if (setShape) control.placeholder = format.value === 'json' ? '[]' : '["set", []]';
@@ -232,7 +233,15 @@ function structuredRunLeaf(field, host, path) {
     fill(present, value) {
       let raw = '';
       const useNull = present && value === null && !!nullOption;
-      const taggedValue = format && encoded(value);
+      // Even ["vector", []] can be a plain list. Only unwrap the explicit
+      // Run envelope, which cannot itself be an ordinary list argument.
+      const wrapped = listShape && present && value !== null && !Array.isArray(value);
+      if (wrapped) {
+        if (typeof value !== 'object' || Object.keys(value).length !== 1
+            || !Array.isArray(value['tagged-list']) || value['tagged-list'][0] !== 'vector') return null;
+        value = value['tagged-list'];
+      }
+      const taggedValue = format && (!listShape || wrapped) && encoded(value);
       const plain = taggedValue ? structuredJsonDraft(value, type) : undefined;
       if (present && !useNull) {
         if (kind === 'json') raw = JSON.stringify(plain === undefined ? value : plain);
@@ -278,6 +287,20 @@ function structuredRunLeaf(field, host, path) {
       if (tagged === 'set' && format?.value !== 'json' && value !== null
           && !(Array.isArray(value) && value.length === 2 && value[0] === 'set' && Array.isArray(value[1]))) {
         return fail('Enter a tagged set or null.');
+      }
+      if (listShape) {
+        if (value === null) return {value};
+        if (!Array.isArray(value)) return fail('Enter a JSON array or null.');
+        if (format.value === 'tagged') {
+          if (value.length !== 2 || value[0] !== 'vector' || !Array.isArray(value[1])) return fail('Enter a tagged vector.');
+          return {value: {'tagged-list': value}};
+        }
+        try {
+          const command = structuredJsonCommand(value, type);
+          return {value: command['value-format'] ? {'tagged-list': command.value} : value};
+        } catch (problem) {
+          return fail(problem.message);
+        }
       }
       if (!setShape && format?.value === 'tagged' && !encoded(value)) return fail('Enter a tagged map or nil.');
       if (format?.value === 'json' && value !== null) {

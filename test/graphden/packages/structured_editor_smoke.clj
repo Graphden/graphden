@@ -23,6 +23,7 @@
     [graphden.system.init.packages]
     [graphden.test-infra.browser-loopback :as browser]
     [graphden.test-infra.example-contracts :as examples]
+    [graphden.test-infra.installed-stock :as stock]
     [graphden.test-infra.public-inputs :as public]
     [graphden.test-infra.route-effects :as route-effects]
     [graphden.test-infra.schemas :as schemas]
@@ -137,6 +138,7 @@
     (public/exercise! packages)
     (public/exercise-responses! ctx)
     (public/exercise-callback-inputs! ctx)
+    (public/exercise-shared-inputs! (partial stock/prepare ctx))
     (route-effects/check-linked! packages)
     (examples/exercise! ctx)
     (check-router! ctx token)))

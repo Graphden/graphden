@@ -123,6 +123,30 @@
     (is (= expected (runtime/execute (installed/prepare ctx root) root args)) (str n))))
 
 
+(defn exercise-shared-inputs!
+  "A public input can feed several nested readers. Omission of an optional
+   record and explicit nil both reach the fallback. The old execute endpoint
+   also accepted incomplete records and omitted required entries. Explicit
+   calls now check the declared fields before evaluating those readers."
+  [prepare]
+  (let [inspector (ids/fn-id "app.ui-inspector" :_inspector-diff-arg-label)
+        canvas (ids/fn-id "app.ui-canvas-values" :_canvas-values-entry-title)
+        diff (partial runtime/execute (prepare inspector) inspector)
+        title (partial runtime/execute (prepare canvas) canvas)
+        rejection (fn [run args]
+                    (try (run args) nil
+                         (catch clojure.lang.ExceptionInfo error
+                           (let [{:keys [code type]} (ex-data error)] (or code type)))))]
+    (is (= "arg ?" (diff {}) (diff {:diff nil})))
+    (is (= "arg title" (diff {:diff {:change "added" :branch "main" :effects "" :local false
+                                     :entity "arg" :slot "title" :position "2" :preview "" :fields []}})))
+    (is (= "Inherited type at parent" (title {:entry {:label "value" :source-label "parent" :kind "slot"}})))
+    (is (= :execution-error/type-mismatch (rejection diff {:diff {}})))
+    (is (= :missing-required-input (rejection title {})))
+    (is (= :record-input-required (rejection title {:entry nil})))
+    (is (= :missing-required-input (rejection title {:entry {}})))))
+
+
 (defn exercise!
   "Only use a native declaration when the function has no composition
    signature. Missing and ambiguous signatures must fail even for no inputs."

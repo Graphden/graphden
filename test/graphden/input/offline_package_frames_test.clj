@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-scoped :as scoped]
@@ -870,3 +871,41 @@
     (is (not (classify frame (assoc-in accepted [:frame :routes 0 :expression-kind] "projection"))))
     (is (not (classify (assoc-in frame [:defaults member :slot-id] (random-uuid)) accepted)))
     (is (not (classify (assoc frame :edits {(random-uuid) {:target-path [(random-uuid)]}}) accepted)))))
+
+
+(deftest unary-delegate-requires-an-existing-callback-and-whole-calls
+  (let [[owner alias-id input result root type-id reader direct edge] (repeatedly 9 random-uuid)
+        invoke (ids/fn-id "core.system" :invoke)
+        func (ids/slot-id invoke :func)
+        arg (ids/slot-id invoke :arg)
+        declaration {:id owner :name "delegate" :namespace-id "example"}
+        parameter {:id alias-id :name "next" :required false}
+        field {:name "request" :type-fn-id input}
+        exposed (assoc field :required true)
+        callback [:fn {:arg [:graphden.input/nominal (str input)]} [:graphden.input/nominal (str result)]]
+        blank {:id direct :fn-id owner :slot-id func :value-present false}
+        reference {:id edge :fn-id owner :slot-id arg :value-present false :ref-fn-id reader}
+        holder [{:id reader :parent-ids [(ids/fn-id "core.logic" :const)]} [] [field] [] []]
+        local [(assoc declaration :parent-ids [invoke]) [{:slot-id alias-id}]
+               [(assoc parameter :source-slot-id func)] [blank reference] []]
+        current [(assoc declaration :parent-ids [] :return-type-fn-id result) [] [parameter exposed] [] []]
+        stamp {:id (random-uuid) :branch-id root :created-at #inst "2026-01-02"}
+        event (assoc (merge reference stamp) :binding-id edge)
+        index {:fns {type-id {:constraint callback}} :by-id {edge (migration/path-binding {} reference false)}}
+        ctx {:root root :target index :stock index :projected {edge [(migration/path-binding {} event true)]}
+             :histories {:fn {type-id [(assoc stamp :id (random-uuid))]}
+                         :binding {direct [(assoc stamp :id (random-uuid))] edge [event]}}
+             :installed {owner local reader holder} :original {owner current reader holder}}
+        trusted {owner {:signature {:namespace "example" :name :delegate :args {:next :any :request {:name :text}}}}}
+        check #(delegates/evidence % owner trusted)]
+    (is (= {:writer direct :parameter alias-id :type-id type-id} (check ctx)))
+    (doseq [changed [(assoc-in ctx [:target :fns (random-uuid) :constraint] callback)
+                     (assoc-in ctx [:histories :fn type-id 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:installed reader 0 :parent-ids] [])
+                     (assoc-in ctx [:installed owner 3 0 :value] false)
+                     (assoc-in ctx [:stock :fns type-id :constraint] :any)
+                     (assoc-in ctx [:projected edge 0 :ref-fn-id] (random-uuid))
+                     (-> ctx
+                         (assoc-in [:stock :by-id direct] {:id direct :ref-fn-id owner})
+                         (assoc-in [:stock :by-id edge :scope-path] [direct]))]]
+      (is (nil? (check changed))))))

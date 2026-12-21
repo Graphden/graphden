@@ -6,6 +6,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
@@ -1172,9 +1173,29 @@
                    #(into (mapv (partial project immediate :input-binding-id) %) transitions)))))
 
 
+(defn- local-delegate
+  [{:keys [target installed] :as ctx} graph trusted owner]
+  (when-let [{:keys [writer parameter type-id]} (delegates/evidence ctx owner trusted)]
+    (let [row (get-in target [:by-id writer])
+          projection (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [parameter])
+          [_ edit] (direct-route ctx row projection)
+          events (original-events ctx (installed owner) nil)
+          input (get-in target [:fns owner :input-type-fn-id])]
+      (when (and edit events input)
+        (let [frame {:owner owner :input input :events events :edits {writer (assoc edit :type-override-fn-id type-id)}}
+              trial (add-frame target frame)
+              checked (restore-input-names ctx graph trial trusted owner frame)]
+          (when (= :ordered (:match checked))
+            (assoc (:frame checked) :local-delegate? true)))))))
+
+
 (defn- replay-frames
   [{:keys [target stock installed] :as ctx} plan graph trusted]
-  (let [direct (into {} (keep (fn [id] (when-let [frame (candidate ctx id)] [id frame]))) (keys installed))
+  (let [direct (into {} (keep (fn [id]
+                                (when-let [frame (or (candidate ctx id)
+                                                     (when (contains? trusted id)
+                                                       (local-delegate ctx graph trusted id)))]
+                                  [id frame]))) (keys installed))
         frames (into direct (keep (fn [id]
                                     (when-let [frame (or (query-argument ctx direct id)
                                                          (inherited-request ctx direct id)
@@ -1184,7 +1205,8 @@
         trial (reduce add-frame target (vals frames))
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
-                                    (migration/same-edn? (contract stock id) (contract trial id)))))
+                                    (or (:local-delegate? (frames id))
+                                        (migration/same-edn? (contract stock id) (contract trial id))))))
         bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
         roots (into #{} (keep (fn [{:keys [id code]}]
                                 (case code

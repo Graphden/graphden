@@ -303,6 +303,22 @@
           (materialized-record/->RecordChoice plain deferred))))))
 
 
+(defn- delegated-record?
+  "The projected callable independently validates this exact record
+   at invocation. Keep the same check on its producing argument read."
+  [analysis [scope :as address] expected]
+  (when (and (types/record-type? expected)
+             (native-argument? analysis address "core.system" :invoke :arg))
+    (let [node (get-in analysis [:scopes (second scope)])
+          path (get-in node [:signature-source :argument-paths :func])
+          {:keys [expression expected-type]} (get-in node [:bindings [scope path]])]
+      (and (native-argument? analysis [scope path] "core.system" :invoke :func)
+           (= :projection (:kind expression)) (= scope (:scope expression))
+           (host/read-type expected-type)
+           (= {:arg expected} (types/fn-args expected-type))
+           (validatable-record? expected)))))
+
+
 (defn- shallow-invocation-read
   [analysis expressions scopes [scope path :as address] expected]
   (when (= :invoke (get-in expressions [address :op]))
@@ -315,6 +331,9 @@
       (when (and source (= expected (get-in expressions [address :type]))
                  (= actual (get-in analysis [:scopes (second source) :signature :return])))
         (cond
+          (and (= expected actual (:expected-type binding))
+               (delegated-record? analysis address expected)) expected
+
           (and (= expected actual) (types/union-type? expected)
                (or (validator/shallow-type? expected)
                    (and (= expected (:expected-type binding))

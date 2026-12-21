@@ -1213,3 +1213,25 @@
            (try (invoke callable {:callback {:mark "wrong"}} {}) nil
                 (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
     (is (empty? @observed))))
+
+
+(deftest delegated-record-checks-the-actual-argument-of-the-host-callable
+  (let [[owner alias-id] (repeatedly 2 random-uuid)
+        native (ids/fn-id "core.system" :invoke)
+        scope [owner []]
+        field (ids/slot-id native :func)
+        arg (ids/slot-id native :arg)
+        record {:name :text}
+        source {:base-fn-id native :root-entry {:fn-id native :namespace "core.system" :name :invoke}
+                :argument-paths {:arg [arg] :func [field]}}
+        binding {:expected-type [:fn {:arg record} :text :any :unknown]
+                 :expression {:kind :projection :scope scope :path [alias-id]}}
+        check (fn [signature row]
+                (#'ir/delegated-record? {:scopes {[] {:signature-source signature :bindings {[scope [field]] row}}}}
+                                        [scope [arg]] record))]
+    (is (check source binding))
+    (is (not (check (assoc source :base-fn-id (random-uuid)) binding)))
+    (is (not (check source (assoc-in binding [:expected-type 1 :arg] {:name :int}))))
+    (is (not (check source (assoc-in binding [:expected-type 3] #{}))))
+    (is (not (check source (assoc-in binding [:expression :kind] :ref))))
+    (is (not (check source (assoc-in binding [:expression :scope] [owner [(random-uuid)]]))))))

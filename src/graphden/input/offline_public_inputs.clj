@@ -61,6 +61,33 @@
             (sort-by key by-slot)))))
 
 
+(defn- projected-port
+  [links ports {:keys [address path]}]
+  (loop [todo [address] visited #{} matches #{}]
+    (if-let [[_ [id] :as at] (peek todo)]
+      (if (visited at)
+        (recur (pop todo) visited matches)
+        (recur (into (pop todo) (links at)) (conj visited at)
+               (cond-> matches (ports id) (conj id))))
+      (when (and (= 1 (count matches)) (= (ports (first matches)) (peek path)))
+        [(first (second address)) (peek path)]))))
+
+
+(defn projected-labels
+  "Follow the compiled reads of each exported input to its original
+   field identity. Multiple uses must agree on one original port."
+  [owner entries analysis]
+  (when-let [ports (index-ports entries)]
+    (let [whole? (fn [[[root _] path]] (and (= owner root) (= 1 (count path))))
+          links (reduce (fn [m {:keys [from source]}]
+                          (if (and (whole? from) (whole? source))
+                            (update m source (fnil conj []) from)
+                            m)) {} (:projections analysis))
+          exposed (into {} (keep (partial projected-port links ports)) (fields analysis))]
+      (when (= (set (vals ports)) (set (vals exposed)))
+        (labels owner exposed analysis)))))
+
+
 (defn- captured-targets
   "Resolve optional reads inside one checked callback. A dependency
    input can forward to another occurrence of the same optional field.

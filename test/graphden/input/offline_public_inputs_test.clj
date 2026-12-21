@@ -179,3 +179,29 @@
                    [[(assoc ambient :callbacks [])] [direct]]
                    [[ambient] [(assoc direct :item-id edge)]]]]
       (is (thrown? clojure.lang.ExceptionInfo (verify a b))))))
+
+
+(deftest projected-labels-require-the-original-identity-behind-each-reader
+  (let [[owner edge nested field shared source separate] (repeatedly 7 random-uuid)
+        route [[owner [edge]] [shared]]
+        via [[owner [edge nested]] [field]]
+        reader [[owner [edge nested]] [source]]
+        entries [{:slot-id source :ext-name :request}]
+        analysis {:status :checked
+                  :public-input {:routes {[:body :request] {:kind :input-field :address route :whole-bindable? true}}}
+                  :projections [{:source route :from via} {:source via :from reader}]}
+        recover #(inputs/projected-labels owner entries %)
+        [label & more] (recover analysis)]
+    (is (empty? more))
+    (is (= ["request" true [edge] [shared]]
+           (mapv label [:public-name :public-root :scope-path :target-path])))
+    (doseq [changed [(assoc analysis :projections [])
+                     (assoc-in analysis [:projections 1 :from] route)
+                     (assoc-in analysis [:projections 1 :from] [[edge [nested]] [source]])
+                     (assoc-in analysis [:projections 1 :from] [[owner [edge]] [source field]])
+                     (assoc-in analysis [:projections 1 :from] [[owner [edge]] [separate]])
+                     (assoc-in analysis [:public-input :routes [:body :request] :whole-bindable?] false)
+                     (update-in analysis [:public-input :routes] #(assoc {} [:body :other] (first (vals %))))]]
+      (is (nil? (recover changed))))
+    (is (nil? (inputs/projected-labels owner (assoc-in entries [0 :captured?] true) analysis)))
+    (is (nil? (inputs/projected-labels owner (conj entries {:slot-id field :ext-name :other}) analysis)))))

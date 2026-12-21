@@ -200,6 +200,11 @@ of unresolved bindings is empty. It first selects the changes required by
 independently verified callers. It can then restore a name if the function
 and its dependencies need no further changes and the compiled public inputs
 match the original names in order.
+When the compiler groups an inherited field under a reference, the
+planner follows whole-field projections back to the original input.
+Every visible name must correspond to one original field. Ambiguous
+paths, duplicate uses and occupied destinations block recovery. The
+planner recompiles the resulting frame before accepting its names.
 
 When a local reference changed targets before revision tracking began,
 the planner compares every original binding or list item version with

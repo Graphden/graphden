@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -662,12 +663,19 @@
          (every? (partial projected-capture? target owner by-name) captures))))
 
 
+(defn- checked-analysis
+  [target trusted id]
+  (try
+    (:analysis (compile/compile-stored (view/collect-frozen id target) id trusted))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error)))))
+
+
 (defn- input-match
   [graph target trusted id]
-  (try
-    (let [result (compile/compile-stored (view/collect-frozen id target) id trusted)
-          analysis (:analysis result)
-          fields (get-in analysis [:public-input :root :fields])
+  (when-let [analysis (checked-analysis target trusted id)]
+    (let [fields (get-in analysis [:public-input :root :fields])
           names (mapv :name fields)
           before (surface/surface-names id graph)]
       (when (= :checked (:status analysis))
@@ -678,10 +686,7 @@
           (and (> (count names) (count (:names before)))
                (nil? (get-in graph [:fn-map id :lambda-params]))
                (captured-inputs? target id before (surface/public-free-entries id graph) fields))
-          :captured)))
-    (catch clojure.lang.ExceptionInfo error
-      (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
-        (throw error)))))
+          :captured)))))
 
 
 (defn- checked-inputs
@@ -694,6 +699,29 @@
                         (= match (input-match graph version trusted id))))
                     earlier)
         match))))
+
+
+(defn- restore-input-names
+  "An inherited reader can expose a group instead of the original names.
+   Add only unoccupied public names, then compile the exact amended frame."
+  [{:keys [root projected installed] :as ctx} graph trial trusted id frame]
+  (when (and frame (get-in graph [:fn-map id]) (nil? (get-in graph [:fn-map id :lambda-params]))
+             (not-any? :public-name (get-in trial [:bindings id])))
+    (let [entries (surface/public-free-entries id graph)]
+      (when (and (seq entries) (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph))))
+        (let [analysis (checked-analysis trial trusted id)
+              labels (public/projected-labels id entries analysis)
+              occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
+              steps (into {} (map (fn [edge] [edge (revisions/single-root-event root (projected edge))]))
+                          (mapcat :scope-path labels))]
+          (when (and (seq labels) (original-events ctx (installed id) nil)
+                     (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
+                                    (occupied [(:scope-path %) (:target-path %)])) labels)
+                     (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                     (apply = (map (comp class :created-at) (concat (:events frame) (vals steps)))))
+            (let [named (add-frame trial {:owner id :routes labels :input (:input frame)})]
+              (when-let [match (checked-inputs ctx graph named trusted id)]
+                {:match match :frame (-> frame (update :routes into labels) (update :steps merge steps))}))))))))
 
 
 (defn- member-version
@@ -772,7 +800,11 @@
                                                (compatible? id)
                                                (inherited-aliases? ctx trial frames id))
                                       id))) (:exceptions plan))
-        inputs (memoize (partial checked-inputs ctx graph trial trusted))
+        tested (memoize (fn [id]
+                          (if-let [match (checked-inputs ctx graph trial trusted id)]
+                            {:match match :frame (frames id)}
+                            (restore-input-names ctx graph trial trusted id (frames id)))))
+        inputs (comp :match tested)
         checked (into {} (keep (fn [id]
                                  (when-let [deps (and (or (frames id) (inherited id)) (matched-closure trial compatible? id))]
                                    ;; Nested helpers may use a different display order.
@@ -786,7 +818,7 @@
         selected (set (mapcat checked owners))
         remaining (apply dissoc frames selected)
         labels (public-owners trial remaining roots compatible? inputs)
-        support (keep frames (sort (into labels selected)))
+        support (keep #(when (frames %) (:frame (tested %))) (sort (into labels selected)))
         edits (into {} (mapcat :edits) support)
         defaults (into {} (mapcat :defaults) support)
         constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)

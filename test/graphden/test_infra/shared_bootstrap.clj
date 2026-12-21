@@ -149,7 +149,13 @@
         (binding [registry/*registry-override* nil
                   registry-core/*rich-types-override* (atom (registry-core/snapshot-for-isolation))
                   sp-config/*max-batch-size* 100]
-          (installed/install! storage packages release))
+          (let [bootstrap (installed/install! storage packages release)]
+            ;; CREATE DATABASE copies planner statistics from the template.
+            ;; Autoanalyze in a clone never sees the original bulk insert.
+            (jdbc/execute! (:pool storage)
+                           ["ANALYZE fn, fn_version, fn_parent_ids, slot, fn_slot, fn_slot_version,
+                                     input_binding, input_binding_version"])
+            bootstrap))
         (do
           (sp/upsert-entities storage :fn
                               (mapv #(dissoc % :kind)

@@ -6,6 +6,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -1794,3 +1795,33 @@
                      (assoc-in frame [:constraint 1 0 4] [:list :text])
                      (assoc-in frame [:constraint 1 0 0] (str (random-uuid)))]]
       (is (not (check ctx trusted id changed))))))
+
+
+(deftest receiver-proof-uses-the-installed-versions-and-addresses
+  (let [[owner root id edge slot input member] (repeatedly 7 random-uuid)
+        row {:id id :fn-id owner :scope-path [] :target-path [slot]}
+        issue {:id id :code :cross-reference-input}
+        address [[owner []] [slot]]
+        path [[owner [edge]] [slot]]
+        origins {address id}
+        event {:input-binding-id id :scope-path []}
+        birth {:fn-id input :constraint :restored}
+        port {:fn-slot-id member :input-default {:value nil}}
+        plan {:exceptions [issue] :mapping {:binding-origins origins}
+              :additions {:fn-version [birth] :fn-slot-version [port]
+                          :input-binding [row] :input-binding-version [event]}}
+        resolved {:input-binding [row] :fn [{:id input :constraint :restored}]}
+        proof (fn [ctx _ writer]
+                (when (and (= id writer) (= origins (:origins ctx))
+                           (= :restored (get-in ctx [:target :fns input :constraint]))
+                           (= [event] (get-in ctx [:projected id]))
+                           (= [birth] (get-in ctx [:input-events input]))
+                           (= [port] (get-in ctx [:member-events member])))
+                  {:owner owner :input input :edits {id {:scope-path [edge]}}}))
+        result (with-redefs-fn {#'revisions/structured-root (fn [_ current branch] (when (and (= root branch) (= plan current)) resolved))
+                                #'frames/receiver-move proof}
+                 #(#'frames/replay-receivers {:root root :target {} :origins {}} {} plan {}))]
+    (is (empty? (:exceptions result)))
+    (is (= {path id} (get-in result [:mapping :binding-origins])))
+    (is (= [edge] (get-in result [:additions :input-binding 0 :scope-path])))
+    (is (= [edge] (get-in result [:additions :input-binding-version 0 :scope-path])))))

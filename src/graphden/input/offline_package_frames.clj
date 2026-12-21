@@ -2135,23 +2135,25 @@
                (receipt/entries constraint))))
 
 
-(defn- independent-reference?
-  "For a single lexical reference, prove the complete original reader
-   history and the actual installed destination. No other candidate may
-   participate in the call tree used to check this rewrite."
-  [ctx trial trusted frames owner id]
-  (let [{:keys [events steps births] :as frame} (frames owner)]
+(defn- lexical-receiver
+  "Check a single lexical reference against the installed graph, after
+   inheritance and public names have been resolved."
+  [{:keys [target stock graph] :as ctx} trusted id]
+  (let [owner (get-in target [:by-id id :fn-id])
+        {:keys [events steps births] :as frame} (when owner (candidate ctx owner))]
     (when-let [{:keys [source field route]} (reader-history/single-reference ctx frame id)]
-      (when (matched-closure trial #(or (= owner %) (not (frames %))) owner)
-        (let [analysis (checked-analysis trial trusted owner)
-              active (:created-at (route-stamp events steps births route))]
-          (and (= :checked (:status analysis))
-               (= #{(select-keys route [:scope-path :target-path])}
-                  (set (projection-leaves owner [field] (:projections analysis))))
-               (some #(and (= [[owner []] [field]] (:from %)) (= id (:binding-id %))
-                           (= (:ref-fn-id source) (:target-fn-id %))
-                           (#{:value :graph-callable} (:mode %))) (:dependencies analysis))
-               (reader-history/stable? ctx source route active)))))))
+      (let [trial (add-frame target frame)
+            active (:created-at (route-stamp events steps births route))]
+        (when (and (migration/same-edn? (contract stock owner) (contract trial owner))
+                   (= :ordered (checked-inputs ctx graph trial trusted owner)))
+          (let [analysis (checked-analysis trial trusted owner)]
+            (when (and (= #{(select-keys route [:scope-path :target-path])}
+                          (set (projection-leaves owner [field] (:projections analysis))))
+                       (some #(and (= [[owner []] [field]] (:from %)) (= id (:binding-id %))
+                                   (= (:ref-fn-id source) (:target-fn-id %))
+                                   (#{:value :graph-callable} (:mode %))) (:dependencies analysis))
+                       (reader-history/stable? ctx source route active))
+              frame)))))))
 
 
 (defn- receiver-move
@@ -2181,12 +2183,43 @@
   [ctx trusted issues]
   (let [proposals (into {} (keep (fn [{:keys [code id] :as issue}]
                                    (when (= :cross-reference-input code)
-                                     (when-let [frame (receiver-move ctx trusted id)]
+                                     (when-let [frame (or (receiver-move ctx trusted id)
+                                                          (lexical-receiver ctx trusted id))]
                                        [issue frame])))) issues)
         owners (set (map :owner (vals proposals)))]
     (into {} (filter (fn [[_ {:keys [owner]}]]
                        (matched-closure (:target ctx) #(or (= owner %) (not (owners %))) owner)))
           proposals)))
+
+
+(defn- install-support
+  [target plan support lifted]
+  (let [request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
+        edits (into {} (mapcat :edits) support)
+        revisions (keep :input-revision support)
+        transitions (keep :transition support)
+        defaults (into {} (mapcat :defaults) support)
+        constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)
+        address (juxt (juxt :fn-id :scope-path) :target-path)
+        moves (keep (fn [[id edit]]
+                      (when (or (:target-path edit) (:scope-path edit))
+                        (let [row (get-in target [:by-id id])]
+                          [(address row) (address (merge row edit)) id]))) edits)]
+    (if (seq support)
+      (-> plan
+          (update-in [:mapping :binding-origins] move-origins moves)
+          (cond-> request (query/install-request-type (:type request) (:event request)))
+          (as-> moved (reduce install moved support))
+          (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))
+          (update-in [:additions :fn-slot-version] #(mapv (partial project defaults :fn-slot-id) %))
+          (update-in [:additions :fn] #(mapv (partial project constraints :id) %))
+          (update-in [:additions :fn-version]
+                     #(into (mapv (partial project (apply dissoc constraints (map :fn-id revisions)) :fn-id) %)
+                            revisions))
+          (apply-writer-edits edits transitions)
+          (assoc-in [:mapping :package-reference] (:pins *reference*))
+          (update :exceptions #(filterv (complement (set lifted)) %)))
+      plan)))
 
 
 (defn- replay-frames
@@ -2242,15 +2275,6 @@
                                    ;; Their accepted names and callable parameters must be unchanged.
                                    (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames deps)))
                                      [id deps])))) roots)
-        independent (into {} (keep (fn [{:keys [code id]}]
-                                     (let [owner (:fn-id (bindings id))]
-                                       (when (and (= :cross-reference-input code) (not (checked owner))
-                                                  (get-in frames [owner :edits id]) (compatible? owner)
-                                                  (= :ordered (inputs owner))
-                                                  (= (frames owner) (:frame (tested owner)))
-                                                  (independent-reference? ctx trial trusted frames owner id))
-                                         [owner #{owner}])))) (:exceptions plan))
-        checked (merge checked independent)
         verified (into frames (keep (fn [id] (when-let [frame (:frame (tested id))] [id frame]))) (keys checked))
         lifted (filter #(covered? (if (= :cross-reference-input (:code %)) verified frames)
                                   checked inherited (fn [row]
@@ -2269,37 +2293,22 @@
                                    (= :ordered (checked-inputs ctx graph trial trusted id)))
                           id)) remaining)
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
-                      (sort (into (into (into labels selected) shared) natives)))
-        receivers (receiver-moves (assoc ctx :target (reduce add-frame target support)) trusted
-                                  (remove (set lifted) (:exceptions plan)))
-        support (into (vec support) (sort-by :owner (vals receivers)))
-        lifted (into (set lifted) (keys receivers))
-        request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
-        edits (into {} (mapcat :edits) support)
-        revisions (keep :input-revision support)
-        transitions (keep :transition support)
-        defaults (into {} (mapcat :defaults) support)
-        constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)
-        address (juxt (juxt :fn-id :scope-path) :target-path)
-        moves (keep (fn [[id edit]]
-                      (when (or (:target-path edit) (:scope-path edit))
-                        (let [row (get-in target [:by-id id])]
-                          [(address row) (address (merge row edit)) id]))) edits)]
-    (if (seq support)
-      (-> plan
-          (update-in [:mapping :binding-origins] move-origins moves)
-          (cond-> request (query/install-request-type (:type request) (:event request)))
-          (as-> moved (reduce install moved support))
-          (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))
-          (update-in [:additions :fn-slot-version] #(mapv (partial project defaults :fn-slot-id) %))
-          (update-in [:additions :fn] #(mapv (partial project constraints :id) %))
-          (update-in [:additions :fn-version]
-                     #(into (mapv (partial project (apply dissoc constraints (map :fn-id revisions)) :fn-id) %)
-                            revisions))
-          (apply-writer-edits edits transitions)
-          (assoc-in [:mapping :package-reference] (:pins *reference*))
-          (update :exceptions #(filterv (complement (set lifted)) %)))
-      plan)))
+                      (sort (into (into (into labels selected) shared) natives)))]
+    (install-support target plan support lifted)))
+
+
+(defn- replay-receivers
+  [ctx source plan trusted]
+  (if-let [resolved (revisions/structured-root source plan (:root ctx))]
+    (let [target (ordinary/index-target resolved {})
+          updated (assoc ctx :target target
+                         :origins (get-in plan [:mapping :binding-origins])
+                         :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
+                         :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
+                         :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
+          receivers (receiver-moves updated trusted (:exceptions plan))]
+      (install-support target plan (sort-by :owner (vals receivers)) (keys receivers)))
+    plan))
 
 
 (defn replay
@@ -2342,17 +2351,18 @@
               ctx (if (identical? plan restored)
                     ctx
                     (assoc ctx :target (ordinary/index-target (revisions/structured-root source restored root) {})))
-              patched (replay-frames (comparison-context ctx source)
+              aligned (comparison-context ctx source)
+              patched (replay-frames aligned
                                      (cond-> restored
                                        (not (identical? plan restored)) (assoc-in [:mapping :package-reference] (:pins *reference*)))
                                      graph trusted)]
           ;; Only committed parent repairs may supply defaults to their copies.
           (if-let [after (revisions/structured-root source patched root)]
-            (restore-inherited-defaults
-              (assoc ctx :target (ordinary/index-target after {})
-                     :member-events (group-by :fn-slot-id (get-in patched [:additions :fn-slot-version]))
-                     :input-events (group-by :fn-id (get-in patched [:additions :fn-version])))
-              patched)
+            (let [current (assoc ctx :target (ordinary/index-target after {})
+                                 :member-events (group-by :fn-slot-id (get-in patched [:additions :fn-slot-version]))
+                                 :input-events (group-by :fn-id (get-in patched [:additions :fn-version])))
+                  inherited (restore-inherited-defaults current patched)]
+              (replay-receivers aligned source inherited trusted))
             patched))
         plan))
     plan))

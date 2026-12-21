@@ -93,6 +93,75 @@
            false))))
 
 
+(defn- retained-reference
+  "Prove the two legacy slot IDs name the same converted call. Both
+   packages must already agree on the complete structured destination."
+  [{:keys [installed original graph histories projected root origins]} local pinned]
+  (let [{:keys [fn-id target-path id ref-fn-id]} local
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (get projected id))
+        find-row (fn [frames edge] (some #(when (= edge (:id %)) %) (get-in frames [fn-id 3])))
+        before (find-row installed id)
+        expected (find-row original (:id pinned))
+        slot (:slot-id before)
+        other (:slot-id expected)
+        label (get-in graph [:slot-map slot :name])]
+    (when (and source event (uuid? ref-fn-id) (uuid? slot) (uuid? other)
+               (string? label) (= label (get-in graph [:slot-map other :name]))
+               (or (= [slot] target-path) (= [other] target-path))
+               (= id (:binding-id source) (ids/binding-id fn-id slot) (get origins [[fn-id []] target-path]))
+               (= (:id pinned) (ids/binding-id fn-id other))
+               (= ref-fn-id (:ref-fn-id before)) (not (:value-present before))
+               (migration/same-edn? before (assoc expected :id id :slot-id slot))
+               (migration/same-edn? (installed fn-id)
+                                    (update (original fn-id) 3
+                                            #(ordered (replace {expected before} %))))
+               (migration/same-edn? before (-> (payload source)
+                                               (dissoc :binding-id :branch-id :created-at :change-id :change-revision)
+                                               (assoc :id id)))
+               (migration/same-edn? event (assoc (migration/path-binding {} source true) :target-path target-path))
+               (migration/same-edn? (payload local) (assoc (payload pinned) :id id))
+               (not (get projected (:id pinned)))
+               (not (get-in histories [:binding (:id pinned)]))
+               (not (get-in histories [:item (:id pinned)])))
+      [(:id pinned) id])))
+
+
+(defn- align-references
+  "Only translate the comparison index. Keep authored writers, versions
+   and their addresses in the local plan untouched."
+  [{:keys [target stock] :as ctx}]
+  (let [missing (fn [from to]
+                  (group-by #(dissoc (payload %) :id)
+                            (filter #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %))
+                                          (nil? (:org-id %)) (nil? (:resolver-fn-id %))
+                                          (not (get-in to [:by-id (:id %)])))
+                                    (vals (:by-id from)))))
+        local (missing target stock)
+        ids (into {} (keep (fn [[shape [row & duplicates]]]
+                             (let [[candidate & extra] (local shape)]
+                               (when (and candidate (empty? duplicates) (empty? extra))
+                                 (retained-reference ctx candidate row)))))
+                  (missing stock target))
+        translate #(get ids % %)
+        steps #(mapv translate %)
+        align (fn [row]
+                (cond-> row
+                  (ids (:id row)) (update :id translate)
+                  (some ids (:scope-path row)) (update :scope-path steps)
+                  (some ids (:projection-scope-path row)) (update :projection-scope-path steps)))]
+    (if (empty? ids)
+      ctx
+      (let [rows (mapv align (vals (:by-id stock)))]
+        (assoc ctx
+               :original (reduce (fn [frames id]
+                                   (let [owner (get-in target [:by-id id :fn-id])]
+                                     (assoc frames owner (get-in ctx [:installed owner]))))
+                                 (:original ctx) (vals ids))
+               :stock (assoc stock :bindings (group-by :fn-id rows)
+                             :by-id (into {} (map (juxt :id identity)) rows)))))))
+
+
 (defn- aligned-stock
   "Compare a synthetic projection at its local ID only when both plans
    have exactly one identical route and neither ID was ever authored."
@@ -437,7 +506,7 @@
 (defn- comparison-context
   "Keep local map keys when matching generated projections."
   [ctx source]
-  (let [local (local-map-writers ctx source)]
+  (let [local (align-references (local-map-writers ctx source))]
     (assoc local :stock (aligned-stock local))))
 
 

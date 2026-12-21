@@ -1285,3 +1285,38 @@
                      (assoc-in projections [1 :from 0 0] (random-uuid))
                      (assoc-in projections [1 :from 1] [property port])]]
       (is (nil? (read-ports changed))))))
+
+
+(deftest retained-call-ids-follow-both-scopes-only-with-unchanged-history
+  (let [[owner root ref-id slot other reader] (repeatedly 6 random-uuid)
+        id (ids/binding-id owner slot)
+        pinned (ids/binding-id owner other)
+        binding {:id id :slot-id slot :fn-id owner :ref-fn-id ref-id :value-present false}
+        approved (assoc binding :id pinned :slot-id other)
+        writer (assoc (migration/path-binding {} binding false) :target-path [other])
+        source (assoc binding :binding-id id :id (random-uuid) :branch-id root :created-at #inst "2026-01-02")
+        event (assoc (migration/path-binding {} source true) :target-path [other])
+        route {:id reader :fn-id owner :scope-path [reader pinned] :projection-scope-path [pinned]}
+        ctx {:root root :origins {[[owner []] [other]] id}
+             :graph {:slot-map {slot {:name "xs"} other {:name "xs"}}}
+             :installed {owner [{} [] [] [binding] []]} :original {owner [{} [] [] [approved] []]}
+             :histories {:binding {id [source]}} :projected {id [event]}
+             :stock {:by-id {pinned (assoc writer :id pinned) reader route}}
+             :target {:by-id {id writer}}}
+        aligned (#'frames/align-references ctx)]
+    (is (= (:target ctx) (:target aligned)))
+    (is (= (:projected ctx) (:projected aligned)))
+    (is (= writer (get-in aligned [:stock :by-id id])))
+    (is (= (assoc route :scope-path [reader id] :projection-scope-path [id])
+           (get-in aligned [:stock :by-id reader])))
+    (is (nil? (get-in aligned [:stock :by-id pinned])))
+    (doseq [bad [(assoc-in ctx [:histories :binding pinned] [source])
+                 (assoc-in ctx [:histories :binding id] [source source])
+                 (assoc-in ctx [:projected id 0 :created-at] #inst "2026-02-01")
+                 (assoc-in ctx [:graph :slot-map other :name] "items")
+                 (assoc-in ctx [:original owner 0 :description-changed] true)
+                 (assoc-in ctx [:target :by-id id :ref-fn-id] (random-uuid))
+                 (assoc ctx :origins {})
+                 (let [extra (random-uuid)]
+                   (assoc-in ctx [:stock :by-id extra] (assoc writer :id extra)))]]
+      (is (= bad (#'frames/align-references bad))))))

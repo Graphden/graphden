@@ -408,8 +408,8 @@
 (defn- lexical-port
   "Keep the original physical port or prove every distinct reader of
    a non-local writer against the fixed installation."
-  [{:keys [root target projected histories origins] :as ctx} input added routes
-   {:keys [id fn-id target-path type-override-fn-id] :as row}]
+  [{:keys [root target projected histories origins retired-edge] :as ctx} input added routes
+   {:keys [id fn-id target-path scope-path type-override-fn-id] :as row}]
   (let [field (migration/derived-id :lexical-field id)
         member (migration/derived-id :lexical-member id)
         event (revisions/single-root-event root (projected id))
@@ -420,19 +420,28 @@
         reader (first readers)
         nested (filter #(= [field] (:projection-path %)) routes)
         [local & other-local] (filter #(= [] (:scope-path %)) nested)
+        [step & more] scope-path
+        through (when step (revisions/single-root-event root (projected step)))
         local? (and local (empty? other-local)
                     (= (payload local) {:id (:id local) :fn-id fn-id :target-path (:target-path local) :scope-path []
                                         :projection-path [field] :projection-scope-path [] :expression-kind "projection"
                                         :value-present false}))]
-    (when (and event original (uuid? domain) (= 1 (count target-path)) (= [] (:scope-path row))
-               (= id (:binding-id original) (:input-binding-id event) (get origins [[fn-id []] target-path]))
+    (when (and event original (uuid? domain) (= 1 (count target-path)) (vector? scope-path)
+               (= id (:binding-id original) (:input-binding-id event) (get origins [[fn-id scope-path] target-path]))
                (= fn-id (:fn-id original) (:fn-id event))
                (not-any? :org-id [row physical])
                (nil? (get-in target [:fields field])) (not (contains? origins [[fn-id []] [field]]))
                (some #(and (= member (:id %)) (= field (:slot-id %)) (= input (:fn-id %))) added)
-               (migration/same-edn? (assoc (migration/path-binding {} original true) :target-path target-path) event)
-               (or (and (= 1 (count readers)) local? (= reader local))
-                   (and (empty? readers) (seq nested) (= [(:slot-id original)] target-path)
+               (migration/same-edn? (assoc (migration/path-binding {} original true)
+                                           :target-path target-path :scope-path scope-path) event)
+               (or (and (empty? scope-path) (= 1 (count readers)) local? (= reader local))
+                   (and through (= retired-edge step) (empty? more) (= "ref" (:expression-kind through))
+                        (= (class (:created-at through)) (class (:created-at event)))
+                        (not (pos? (compare (:created-at through) (:created-at event))))
+                        (= [(:slot-id original)] target-path) (= 1 (count nested))
+                        (= scope-path (:scope-path (first nested))) (= target-path (:target-path (first nested)))
+                        (route? (first nested)) (= [] (:projection-scope-path (first nested))))
+                   (and (empty? scope-path) (empty? readers) (seq nested) (= [(:slot-id original)] target-path)
                         (not-any? #(= target-path [(:slot-id %)]) (get-in target [:members input]))
                         (every? #(and (or (route? %) (and local? (= local %)))
                                       (= fn-id (:fn-id %)) (= [] (:projection-scope-path %))) nested)
@@ -648,6 +657,50 @@
         {:field field :type type :event event :parameter (:slot-id (second members))}))))
 
 
+(defn- occupied-alias
+  "An alias can become redundant when its source is occupied by a
+   reference exposing the same name. Preserve the earlier membership
+   and retire only its generated copy when that reference was written."
+  [{:keys [root target histories projected memberships member-events origins]} owner input member [label & more]]
+  (let [{:keys [id slot-id]} member
+        field (get-in target [:fields slot-id])
+        physical (:source-slot-id field)
+        [edge] (:scope-path label)
+        [nested] (:target-path label)
+        reader (get-in target [:fields nested])
+        row (get-in target [:by-id edge])
+        original (memberships id)]
+    (when (and (empty? more) (true? (:public-root label)) (route? label)
+               (= owner (:fn-id original) (:fn-id row) (:fn-id label))
+               (= [edge] (:scope-path label)) (= [nested] (:target-path label))
+               (uuid? physical) (not= slot-id nested) (= physical (:source-slot-id reader))
+               (= (:name field) (:name reader) (:public-name label))
+               (member? member) (not-any? :org-id [reader field row])
+               (= "ref" (:expression-kind row)) (= [] (:scope-path row)) (= [physical] (:target-path row))
+               (= edge (get origins [[owner []] [physical]]))
+               (not-any? #(= slot-id (:source-slot-id %)) (vals (:fields target)))
+               (not-any? #(= slot-id (:slot-id %)) (mapcat identity (vals (:binding histories))))
+               (not-any? #(some #{slot-id} (concat (:projection-path %) (:target-path %)))
+                         (mapcat identity (vals projected))))
+      (let [source (revisions/single-root-event root (get-in histories [:fn-slot (:id original)]))
+            birth (revisions/single-root-event root (member-events id))
+            writer (revisions/single-root-event root (get-in histories [:binding edge]))
+            stamp (revisions/single-root-event root (projected edge))]
+        (when (and source birth writer stamp
+                   (= slot-id (:slot-id source)) (= owner (:fn-id source)) (= (:position member) (:position source))
+                   (= (:id original) (:fn-slot-id source)) (nil? (:input-default source))
+                   (= edge (:binding-id writer)) (not-any? :org-id [source writer])
+                   (= id (migration/derived-id :membership owner (:id original)))
+                   (= input (:fn-id member) (migration/derived-id :input-type owner))
+                   (= (:ref-fn-id row) (:ref-fn-id writer)) (= owner (:fn-id writer)) (= physical (:slot-id writer))
+                   (migration/same-edn? (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                                               :fn-slot-id id :fn-id input) birth)
+                   (migration/same-edn? (migration/path-binding {} writer true) stamp)
+                   (= (class (:created-at birth)) (class (:created-at stamp)))
+                   (neg? (compare (:created-at birth) (:created-at stamp))))
+          {:member member :stamp stamp})))))
+
+
 (defn- candidate
   [{:keys [target stock original installed root projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -667,6 +720,10 @@
                                       (omitted-nil ctx id approved row desired))))) existing)
         expected (get-in stock [:bindings id])
         routes (remove (comp (:by-id target) :id) expected)
+        [missing & more] (remove (comp by-member :id) existing)
+        retirement (when (and missing (empty? more) (empty? added))
+                     (occupied-alias ctx id input missing routes))
+        retained (if retirement (remove #{missing} existing) existing)
         rows (get-in target [:bindings id])
         shared (into {} (keep (fn [row]
                                 (let [key (:id row) dest (get-in stock [:by-id key :target-path])]
@@ -687,9 +744,11 @@
                                  (cond
                                    (and (nil? (:expression-kind row)) (= "projection" (:expression-kind desired)))
                                    (direct-route ctx row desired)
+                                   (shared (:id row))
+                                   [(:id row) (cond-> {:target-path (:target-path desired)}
+                                                (seq (:scope-path row)) (assoc :scope-path []))]
                                    (and desired (not= (:scope-path row) (:scope-path desired)))
                                    (nested-literal ctx input row desired)
-                                   (shared (:id row)) [(:id row) {:target-path (:target-path desired)}]
                                    (and desired (not= (:target-path row) (:target-path desired)))
                                    (native-port ctx input row desired)
                                    (:type-override-fn-id desired)
@@ -701,7 +760,7 @@
                (migration/same-edn? (dissoc (payload owner) :namespace-id)
                                     (dissoc (payload (get-in stock [:fns id])) :namespace-id))
                (or identical-input? constraint)
-               (same-rows? fields (map (partial project defaults :id) existing))
+               (same-rows? fields (map (partial project defaults :id) retained))
                (same-rows? expected (map (partial project edits :id) rows))
                (every? (fn [{:keys [slot-id]}]
                          (when-let [local-field (or (slots slot-id) (get-in target [:fields slot-id]))]
@@ -722,19 +781,19 @@
           (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
                      (apply = (map (comp class :created-at) stamps)))
             {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
-             :events events :steps steps :edits edits :slots slots :request request
+             :events events :steps steps :edits edits :slots slots :request request :retirement retirement
              :births (cond-> (into {} (map (juxt (comp :id :field) :event)) ports)
                        (:parameter request) (assoc (:parameter request) (:event request)))}))))))
 
 
 (defn- add-frame
-  [target {:keys [owner input constraint defaults members routes edits slots request]}]
+  [target {:keys [owner input constraint defaults members routes edits slots request retirement]}]
   (let [rows (into (mapv (partial project edits :id) (get-in target [:bindings owner])) routes)]
     (-> target
         (cond-> constraint (assoc-in [:fns input :constraint] constraint)
                 request (assoc-in [:fns (get-in request [:type :id])] (:type request)))
         (update :fields merge slots)
-        (update-in [:members input] #(into (mapv (partial project defaults :id) %) members))
+        (update-in [:members input] #(into (mapv (partial project defaults :id) (remove #{(:member retirement)} %)) members))
         (assoc-in [:bindings owner] rows)
         (update :by-id into (map (juxt :id identity) rows)))))
 
@@ -906,6 +965,32 @@
           :fn-slot-id (:id row)}))
 
 
+(defn- inherited-retirement
+  "When a parent retires an alias, verify the child's independent copy
+   against the same source version. Keep its original event intact."
+  [{:keys [root histories target memberships member-events] :as ctx} frames owner]
+  (let [[parent & other] (get-in target [:fns owner :parent-ids])
+        {:keys [member stamp]} (get-in frames [parent :retirement])]
+    (when (and member (empty? other))
+      (let [input (get-in target [:fns owner :input-type-fn-id])
+            origin (memberships (:id member))
+            id (migration/derived-id :membership owner (:id origin))
+            ports (get-in target [:members input])
+            copy (some #(when (= id (:id %)) %) ports)
+            saved (revisions/single-root-event root (get-in histories [:fn-slot (:id origin)]))
+            event (revisions/single-root-event root (member-events id))]
+        (when (and saved event (= origin (memberships id)) (member? copy)
+                   (= (payload copy) (assoc (payload member) :id id :fn-id input))
+                   (migration/same-edn? (assoc saved :id (migration/derived-id :membership-version owner (:id saved))
+                                               :fn-slot-id id :fn-id input) event))
+          (let [local (-> ctx
+                          (assoc :retired-edge (:input-binding-id stamp))
+                          (assoc-in [:target :members input] (remove #{copy} ports)))
+                frame (candidate local owner)]
+            (when (and frame (not (:retirement frame)))
+              (assoc frame :retirement {:member copy :stamp stamp}))))))))
+
+
 (defn- query-argument
   "The child already writes to the exact name port. Accept a literal
    introduced with that port or in a later local change."
@@ -970,12 +1055,16 @@
 
 
 (defn- install
-  [plan {:keys [members routes events steps slots births]}]
+  [plan {:keys [members routes events steps slots births retirement]}]
   (let [member-stamp (fn [row] (or (get births (:slot-id row)) (some #(when (= (:slot-id row) (:slot-id %)) %) events) (first events)))]
     (-> plan
         (cond-> (seq slots) (update-in [:additions :slot] into (ordered (vals slots))))
         (update-in [:additions :fn-slot] into members)
         (update-in [:additions :fn-slot-version] into (map #(member-version (member-stamp %) %) members))
+        (cond-> retirement
+          (update-in [:additions :fn-slot-version] conj
+                     (assoc (member-version (:stamp retirement) (:member retirement))
+                            :deleted-at (get-in retirement [:stamp :created-at]))))
         (update-in [:additions :input-binding] into routes)
         (update-in [:additions :input-binding-version] into
                    (map #(ordinary/projection-version (route-stamp events steps births %) %) routes))
@@ -1003,8 +1092,8 @@
 (defn- label-frame?
   "Public names apply only at the root of a call. Restoring one must not
    require changing the implementation of the owner or any of its helpers."
-  [{:keys [routes members edits defaults slots constraint]}]
-  (and (seq routes) (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
+  [{:keys [routes members edits defaults slots constraint retirement]}]
+  (and (nil? retirement) (seq routes) (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
        (not-any? seq [members edits defaults slots]) (nil? constraint)))
 
 
@@ -1034,7 +1123,8 @@
   (let [direct (into {} (keep (fn [id] (when-let [frame (candidate ctx id)] [id frame]))) (keys installed))
         frames (into direct (keep (fn [id]
                                     (when-let [frame (or (query-argument ctx direct id)
-                                                         (inherited-request ctx direct id))]
+                                                         (inherited-request ctx direct id)
+                                                         (inherited-retirement ctx direct id))]
                                       [id frame])))
                      (remove direct (keys installed)))
         trial (reduce add-frame target (vals frames))

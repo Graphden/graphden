@@ -177,6 +177,18 @@
       (is (nil? (proposed (assoc-in ctx [:target :members input] [{:slot-id physical}]) nested)))
       (is (nil? (proposed ctx (assoc nested :projection-scope-path [(random-uuid)]))))
       (is (nil? (proposed ctx (assoc nested :target-path [(random-uuid)])))))
+    (let [step (random-uuid)
+          reference {:id (random-uuid) :branch-id root :input-binding-id step :expression-kind "ref"
+                     :ref-fn-id child :created-at #inst "2026-01-02"}
+          nested (assoc route :scope-path [step])
+          local (assoc event :scope-path [step])
+          context (assoc ctx :retired-edge step :origins {[[owner [step]] [physical]] id}
+                         :projected {id [local] step [reference]})
+          check #(#'frames/lexical-port % input [member] [nested] (assoc row :scope-path [step]))]
+      (is (= local (:event (check context))))
+      (is (nil? (check (dissoc context :retired-edge))))
+      (is (nil? (check (assoc-in context [:projected step 0 :created-at] #inst "2026-01-04"))))
+      (is (nil? (check (assoc-in context [:projected id 0 :scope-path] [])))))
     (is (= event (:event port)))
     (is (= domain (:type-fn-id (first (:slot additions)))))
     (is (= (:created-at writer) (:created-at (first (:fn-slot-version additions)))))
@@ -765,3 +777,44 @@
     (is (nil? (check (assoc-in ctx [:histories :binding id] [source source]))))
     (is (nil? (check (assoc-in ctx [:target :fields field :type-fn-id] (random-uuid)))))
     (is (nil? (#'frames/reference-type ctx desired desired)))))
+
+
+(deftest occupied-reference-retires-only-the-generated-membership
+  (let [[owner alias-id source nested child edge root key] (repeatedly 8 random-uuid)
+        input (migration/derived-id :input-type owner)
+        member-id (migration/derived-id :membership owner key)
+        member {:id member-id :fn-id input :slot-id alias-id :position 0}
+        born {:id (random-uuid) :branch-id root :fn-slot-id key :fn-id owner :slot-id alias-id
+              :position 0 :created-at #inst "2026-01-01"}
+        copy (assoc born :fn-id input :fn-slot-id member-id :id (migration/derived-id :membership-version owner (:id born)))
+        writer {:id (random-uuid) :branch-id root :created-at #inst "2026-01-02" :binding-id edge
+                :fn-id owner :slot-id source :ref-fn-id child :value-present false}
+        event (migration/path-binding {} writer true)
+        row (migration/path-binding {} {:id edge :fn-id owner :slot-id source :ref-fn-id child :value-present false} false)
+        label {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [nested]
+               :public-name "handler" :public-root true :value-present false}
+        ctx {:root root :target {:fields {alias-id {:id alias-id :name "handler" :source-slot-id source}
+                                          nested {:id nested :name "handler" :source-slot-id source}}
+                                 :by-id {edge row}}
+             :histories {:fn-slot {key [born]} :binding {edge [writer]}}
+             :origins {[[owner []] [source]] edge} :memberships {member-id {:id key :fn-id owner}}
+             :projected {edge [event]} :member-events {member-id [copy]}}
+        check #(#'frames/occupied-alias % owner input member [label])
+        retirement (check ctx)
+        plan (#'frames/install {:additions {:fn-slot [member] :fn-slot-version [copy]}} {:retirement retirement})
+        [earlier retired] (get-in plan [:additions :fn-slot-version])]
+    (is (= {:member member :stamp event} retirement))
+    (is (= copy earlier))
+    (is (= (:created-at writer) (:deleted-at retired) (:created-at retired)))
+    (is (= member-id (:fn-slot-id retired)))
+    (is (= [member] (get-in plan [:additions :fn-slot])))
+    (doseq [changed [(assoc-in ctx [:target :fields nested :name] "other")
+                     (assoc-in ctx [:target :fields nested :source-slot-id] alias-id)
+                     (assoc-in ctx [:member-events member-id] [copy copy])
+                     (assoc-in ctx [:histories :binding (random-uuid)] [{:slot-id alias-id}])
+                     (assoc-in ctx [:projected (random-uuid)] [{:projection-path [alias-id]}])
+                     (assoc-in ctx [:projected edge 0 :ref-fn-id] (random-uuid))
+                     (-> ctx
+                         (assoc-in [:histories :binding edge 0 :created-at] (:created-at born))
+                         (assoc-in [:projected edge 0 :created-at] (:created-at born)))]]
+      (is (nil? (check changed))))))

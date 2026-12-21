@@ -138,6 +138,44 @@ v1 rows and removes only the added rows. Additive SQL columns and tables remain.
 Snapshot capture itself assumes the database copy is stopped; apply detects a
 different snapshot rather than treating it as approval to continue.
 
+### Reusing verified package input routes
+
+An older installation with unmerged branches can reuse input routes from
+an approved conversion of the same package set. Verify the release first.
+Keep the original package snapshot, its converted image and both approved
+fingerprints together for planning, application and recovery. Obtain the
+source fingerprint from the approved capture and the image fingerprint
+from its verified release. Never take either pin from the local database or
+from the migration artifact being checked.
+
+```clojure
+(require '[graphden.input.offline-package-frames :as frames])
+
+(defn with-package-reference [f]
+  (frames/with-reference (:source package-capture) image
+                         {:source-fingerprint approved-source-pin
+                          :image-fingerprint approved-image-pin}
+                         f))
+
+(def candidate
+  (with-package-reference
+    #(offline/artifact local-snapshot {:package-names local-package-names})))
+```
+
+Wrap each later call to `offline/apply!` or `offline/restore!` in the same
+`with-package-reference` function. Both operations regenerate the plan.
+The fingerprints in the plan record which pair was used. They grant no
+authority to select files or load a package.
+
+The planner compares namespace paths, original definitions and their stored
+fields, bindings and list items. It can add input memberships, projections
+and public names for matching definitions. It takes timestamps and authors
+from local events. It checks the resulting contracts through all references,
+parents and resolvers, then compiles the affected roots and checks their
+public inputs. A changed input contract or an unresolved exception keeps
+the affected root out of the verified set. Any remaining exception blocks
+application of the entire migration.
+
 ## Restarting an installed stock graph
 
 For a successful migration of the public main branch, prepare the installation

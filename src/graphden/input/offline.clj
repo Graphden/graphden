@@ -74,6 +74,7 @@
     [graphden.input.offline-nested-aliases :as nested-aliases]
     [graphden.input.offline-operand-domains :as operand-domains]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
+    [graphden.input.offline-package-frames :as package-frames]
     [graphden.input.offline-paired-lists :as paired-lists]
     [graphden.input.offline-parsed-writes :as parsed-writes]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
@@ -399,8 +400,9 @@
           #(let [trusted (native-links/stored-native-roots packages)
                  reserved (conj (into inline-secret/guarded-writers reserved-writers) theme-create/parent-writer)
                  writers (ordinary-captures/replay-immutable source inherited reserved trusted)
-                 aliases (alias-families/replay source writers trusted)]
-             (installed-forms/replay source (public-inputs/replay-literal-labels source aliases trusted) trusted)))
+                 aliases (alias-families/replay source writers trusted)
+                 labels (public-inputs/replay-literal-labels source aliases trusted)]
+             (installed-forms/replay source labels trusted)))
         inherited))))
 
 
@@ -582,6 +584,9 @@
                   #(let [trusted (native-links/stored-native-roots packages)
                          projected (public-inputs/replay source plan @reader-history trusted)]
                      (registry-install/replay-shared-installs source projected trusted)))
+                 plan)
+          plan (if (and packages (seq (:exceptions plan)) (package-frames/enabled?))
+                 (with-schema #(package-frames/replay source plan (native-links/stored-native-roots packages)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

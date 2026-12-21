@@ -227,6 +227,18 @@
         expected '[:fn {:item item} :any :any :unknown]
         domain #(@#'ir/projected-host-domain {:scopes {[] %1}} %2 {source [:list :text]} address %3)]
     (is (= [:fn {:item :text} :any :any :unknown] (domain node expressions expected)))
+    (let [items '[:union :null [:list item]]
+          model {:fn-id (first scope) :substitution {}
+                 :scopes {[] (assoc node :signature {:return '[:list result]})}}
+          plan (assoc-in expressions [source :type] items)
+          contract (assoc expected 2 'result)
+          check #(@#'ir/projected-host-domain %1 %2 {source items} address %3)]
+      (is (= [:fn {:item :any} :any :any :unknown] (check model plan contract)))
+      (is (nil? (check (assoc model :fn-id (random-uuid)) plan contract)))
+      (is (nil? (check (assoc model :substitution {'result :int}) plan contract)))
+      (is (nil? (check (assoc-in model [:scopes [] :signature :return] [:list :int]) plan contract)))
+      (is (nil? (check (assoc-in model [:scopes [] :signature :return] '[:list item]) plan (assoc contract 2 'item))))
+      (is (nil? (check model (assoc-in plan [source :type] [:list :int]) contract))))
     (is (nil? (domain node (assoc-in expressions [source :type] [:list :int]) expected)))
     (is (nil? (domain node (assoc-in expressions [source :op] :invoke) expected)))
     (is (nil? (domain node expressions (assoc expected 2 'item))))

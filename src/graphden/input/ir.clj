@@ -2443,7 +2443,7 @@
         [:fn {} :any :any :unknown]
 
         (and (native-argument? analysis address "core.hof" :map :func)
-             (= [:item] (keys args)) (types/type-var? (:item args)) (= :any ret)
+             (= [:item] (keys args)) (types/type-var? (:item args))
              (list-domain/native-source? native (:base-fn-id native)
                                          '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
                                          '[:list b] #{}))
@@ -2456,7 +2456,18 @@
                      (= domain (get-in expressions [source :type]))
                      (= expected-coll (get-in expressions [coll :type]))
                      (types/list-type? items))
-            (host/read-type [:fn {:item (types/list-elem items)} :any :any :unknown])))))))
+            (cond
+              (= :any ret)
+              (host/read-type [:fn {:item (types/list-elem items)} :any :any :unknown])
+
+              ;; A root map can expose both binders unchanged. Its callback
+              ;; consumes exactly the supplied items and produces the result
+              ;; elements, with no concrete type promised for either.
+              (and (= scope [(:fn-id analysis) []])
+                   (= expected-coll domain)
+                   (= [:list ret] (get-in analysis [:scopes [] :signature :return]))
+                   (= expected (types/resolve (:substitution analysis) expected)))
+              (host/independent-unary-domain expected))))))))
 
 
 (defn- projected-host-inputs

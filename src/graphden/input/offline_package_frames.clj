@@ -1016,6 +1016,45 @@
                        (merge (current-births added routes stamps)))}))))))
 
 
+(defn- shared-port
+  "Reconstruct one shared argument when one physical reader fixes its
+   type and the remaining uses accept any value. Match every occurrence
+   against the installed graph, including list constructor paths."
+  [{:keys [graph stock target member-events list-paths] :as ctx} owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        ports (get-in target [:members input])
+        [member & more] (remove (comp (:fields target) :slot-id) (get-in stock [:members input]))
+        slot (:slot-id member)
+        field (payload (get-in stock [:fields slot]))
+        label (keyword (:name field))]
+    (when (and input member (empty? more) (simple-keyword? label) list-paths
+               (= slot (ids/slot-id owner label))
+               (= {:fn-id input :slot-id slot :id (ids/fn-slot-id input slot)
+                   :position (inc (reduce max -1 (keep :position ports)))} (payload member))
+               (not (member-events (:id member)))
+               (not-any? #(= (:name field) (get-in target [:fields (:slot-id %) :name])) ports)
+               (= {:names [label] :accepted #{label}} (surface/surface-names owner graph)))
+      (let [sites (:readers (routes/supplied-reader-ownership graph owner label))
+            fields (map #(get-in target [:fields (:slot-id %)]) sites)
+            types (disj (set (map :type-fn-id fields)) (ids/primitive-fn-id :any))
+            type-id (first types)
+            expected (set (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]]) sites))]
+        (when (and (next sites) (= 1 (count types)) (get-in target [:fns type-id])
+                   (= {:id slot :name (name label) :required false :type-fn-id type-id} field)
+                   (every? #(and (= (:name field) (:name %)) (false? (:required %)) (nil? (:org-id %))) fields)
+                   (every? #(and (empty? (:callbacks %)) (nil? (:item-id %)) (seq (:uses %))) sites))
+          (when-let [{:keys [members routes steps events edits] :as frame}
+                     (candidate (assoc-in ctx [:target :fields slot] field) owner)]
+            (when (and (= [(payload member)] members) (empty? edits)
+                       (= (count routes) (count expected) (count sites))
+                       (= expected (set (map (juxt :scope-path :target-path) routes)))
+                       (every? #(and (= "projection" (:expression-kind %))
+                                     (= [] (:projection-scope-path %)) (= [slot] (:projection-path %))) routes))
+              (-> frame
+                  (assoc-in [:slots slot] field)
+                  (assoc-in [:births slot] (last (sort-by (juxt :created-at :id) (concat events (vals steps)))))))))))))
+
+
 (defn- request-reader
   "Forward the only request through a local call to an already proved
    query wrapper. A shared field belongs to that wrapper. A private relay
@@ -1203,6 +1242,71 @@
          (every? (partial projected-capture? target owner by-name) captures))))
 
 
+(defn- direct-capture?
+  [owner analysis via field {:keys [fn-id callbacks slot-id uses item-id]}]
+  (let [[caller port target edge] (first callbacks)
+        scope (when (seq uses) (pop uses))
+        parent (get-in analysis [:scopes scope])
+        binding (get-in parent [:bindings [[owner scope] [port]]])]
+    (and (uuid? caller) (uuid? port) (uuid? edge) (= 1 (count callbacks)) (nil? item-id) (seq uses) (= edge (peek uses))
+         (= field slot-id) (= via fn-id target (get-in analysis [:scopes uses :fn-id]))
+         (= caller (:fn-id parent)) (= edge (:binding-id binding))
+         (= {:kind :ref :fn-id via} (:expression binding))
+         (= :graph-callable (get-in binding [:reference :mode]))
+         (true? (get-in binding [:reference :capture-resolved?])))))
+
+
+(defn- captured-port
+  "Match a required callback argument by every original call path. The
+   compiled capture must read the same physical field from its caller.
+   After naming a shared input, every other read must point to it."
+  [graph owner [entry & more] analysis]
+  (let [{:keys [ext-name captured? via slot-id optional?]} entry]
+    (when (and captured? (empty? more) (false? optional?) (uuid? via) (uuid? slot-id)
+               (= :checked (:status analysis))
+               (= {:names [] :accepted #{}} (surface/surface-names owner graph)))
+      (let [sites (routes/captured-readers graph owner ext-name)
+            reads (filter #(and (= :capture (:role %)) (= [slot-id] (second (:from %)))) (:input-routes analysis))
+            addresses (set (map (fn [{:keys [uses]}] [[owner uses] [slot-id]]) sites))
+            fields (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
+            exposed (set (map :address fields))
+            sources (set (map :source reads))
+            links (filter #(sources (:from %)) (:projections analysis))
+            domain (:type (first fields))]
+        (when (and (seq sites) (seq fields) domain
+                   (= (count sites) (count addresses) (count reads))
+                   (= addresses (set (map :from reads)))
+                   (every? (partial direct-capture? owner analysis via slot-id) sites)
+                   (every? #(and (:whole-bindable? %) (:required %) (= domain (:type %))) fields)
+                   (every? (fn [{:keys [from source required? actual-type]}]
+                             (and required? (= domain actual-type)
+                                  (= source [[owner (pop (second (first from)))] [slot-id]])))
+                           reads)
+                   (= (count sources) (+ (count fields) (count links)))
+                   (= sources (into exposed (map :from links)))
+                   (every? #(and (= domain (:actual-type %)) (exposed (:source %))) links))
+          {slot-id ext-name})))))
+
+
+(defn- captured-labels
+  [owner ports analysis]
+  (let [[field label] (first ports)
+        [leader & others :as entries] (sort-by key (filter #(= :input-field (:kind (val %)))
+                                                           (get-in analysis [:public-input :routes])))
+        [[_ source] _] (:address (val leader))]
+    (when (every? (fn [[path {[[root via] target] :address}]]
+                    (and (= owner root) (= [field] target) (seq via)
+                         (= label (peek path)) (= (inc (count via)) (count path)))) entries)
+      (when-let [labels (public/labels owner ports (update-in analysis [:public-input :routes] select-keys [(key leader)]))]
+        (into labels
+              (map (fn [[_ {[[_ via] target] :address}]]
+                     {:id (migration/derived-id :public-reader owner via target)
+                      :fn-id owner :scope-path via :target-path target
+                      :public-root true :value-present false :expression-kind "projection"
+                      :projection-scope-path source :projection-path [field]}))
+              others)))))
+
+
 (defn- checked-analysis
   [target trusted id]
   (try
@@ -1225,7 +1329,11 @@
 
           (and (> (count names) (count (:names before)))
                (nil? (get-in graph [:fn-map id :lambda-params]))
-               (captured-inputs? target id before (surface/public-free-entries id graph) fields))
+               (let [entries (surface/public-free-entries id graph)]
+                 (or (captured-inputs? target id before entries fields)
+                     (and (= 1 (count names))
+                          (= names (mapv :ext-name entries))
+                          (captured-port graph id entries analysis)))))
           :captured)))))
 
 
@@ -1306,13 +1414,16 @@
   (when (and frame (get-in graph [:fn-map id]) (nil? (get-in graph [:fn-map id :lambda-params]))
              (not-any? :public-name (get-in trial [:bindings id])))
     (let [entries (surface/public-free-entries id graph)]
-      (when (and (seq entries) (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph))))
+      (when (and (seq entries) (or (and (= 1 (count entries)) (:captured? (first entries)))
+                                   (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph)))))
         (let [analysis (checked-analysis trial trusted id)
               readers (ordered (mapcat #(shared-reference-readers ctx trial id analysis (:slot-id %)) (:members frame)))
               exposed (if (seq readers)
                         (checked-analysis (add-frame trial {:owner id :routes readers :input (:input frame)}) trusted id)
                         analysis)
-              labels (into readers (or (public/projected-labels id entries exposed)
+              labels (into readers (or (when-let [ports (captured-port graph id entries exposed)]
+                                         (captured-labels id ports exposed))
+                                       (public/projected-labels id entries exposed)
                                        (when-let [uses (:list-paths ctx)]
                                          (public/supplied-labels id entries exposed graph @uses))))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
@@ -1526,6 +1637,22 @@
         leaves))))
 
 
+(defn- captured-annotation?
+  [{:keys [root histories projected origins graph]} trial trusted {:keys [fn-id id slot-id type-override-fn-id] :as row}]
+  (when (and (uuid? type-override-fn-id) (= id (origins [[fn-id []] [slot-id]]))
+             (= #{:id :fn-id :slot-id :value-present :type-override-fn-id} (set (keys (payload row))))
+             (false? (:value-present row)))
+    (let [source (revisions/single-root-event root (get-in histories [:binding id]))
+          event (revisions/single-root-event root (projected id))]
+      (and source event (= id (:binding-id source)) (= fn-id (:fn-id source)) (= slot-id (:slot-id source))
+           (= type-override-fn-id (:type-override-fn-id source))
+           (migration/same-edn? (migration/path-binding {} source true) event)
+           (migration/same-edn? (payload (migration/path-binding {} row false)) (payload (get-in trial [:by-id id])))
+           (when-let [analysis (checked-analysis trial trusted fn-id)]
+             (and (= [[fn-id []] [slot-id]] (get-in analysis [:public-input :root :fields 0 :address]))
+                  (get (captured-port graph fn-id (surface/public-free-entries fn-id graph) analysis) slot-id)))))))
+
+
 (defn- inherited-reads?
   [{:keys [root histories projected origins fixed] :as ctx} trial trusted {:keys [fn-id id slot-id ref-fn-id]}]
   (let [source (revisions/single-root-event root (get-in histories [:binding id]))
@@ -1701,6 +1828,7 @@
                                   [id frame]))) (keys installed))
         frames (into direct (keep (fn [id]
                                     (when-let [frame (or (request-reader ctx direct id)
+                                                         (shared-port ctx id)
                                                          (query-argument ctx direct id)
                                                          (inherited-request ctx direct id)
                                                          (inherited-retirement ctx direct id))]
@@ -1758,7 +1886,10 @@
                                      [id deps])))) roots)
         verified (into frames (keep (fn [id] (when-let [frame (:frame (tested id))] [id frame]))) (keys checked))
         lifted (filter #(covered? (if (= :cross-reference-input (:code %)) verified frames)
-                                  checked inherited (partial inherited-reads? ctx trial trusted) bindings %) (:exceptions plan))
+                                  checked inherited (fn [row]
+                                                      (or (inherited-reads? ctx trial trusted row)
+                                                          (captured-annotation? ctx trial trusted row)))
+                                  bindings %) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
         ;; Dependencies already selected for an independently checked root
         ;; need no further edits to support a public name on another owner.

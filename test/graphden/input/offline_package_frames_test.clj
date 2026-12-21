@@ -1390,3 +1390,127 @@
                      (assoc-in ctx [:input-events input 0 :constraint] [:existing])
                      (update-in ctx [:input-events input] conj birth)]]
       (is (nil? (revision changed))))))
+
+
+(deftest direct-capture-requires-the-archived-callback-and-physical-address
+  (let [[owner callback port edge slot] (repeatedly 5 random-uuid)
+        source [[owner []] [slot]]
+        destination [[owner [edge]] [slot]]
+        binding [[owner []] [port]]
+        capture {:ext-name :name :via callback :slot-id slot :captured? true :optional? false}
+        site {:fn-id callback :slot-id slot :uses [edge] :callbacks [[owner port callback edge]]}
+        analysis {:status :checked
+                  :public-input {:routes {[:name] {:kind :input-field :address source :type :text :required true :whole-bindable? true}}}
+                  :scopes {[] {:fn-id owner
+                               :bindings {binding {:binding-id edge :expression {:kind :ref :fn-id callback}
+                                                   :reference {:mode :graph-callable :capture-resolved? true}}}}
+                           [edge] {:fn-id callback}}
+                  :input-routes [{:from destination :source source :role :capture :actual-type :text :required? true}]}
+        check (fn [a readers]
+                (with-redefs [routes/captured-readers (fn [_ _ _] readers)
+                              surface/surface-names (fn [_ _] {:names [] :accepted #{}})]
+                  (#'frames/captured-port {} owner [capture] a)))]
+    (is (= {slot :name} (check analysis [site])))
+    (doseq [changed [(assoc-in analysis [:input-routes 0 :actual-type] :int)
+                     (assoc-in analysis [:input-routes 0 :role] :dependency-input)
+                     (assoc-in analysis [:input-routes 0 :required?] false)
+                     (assoc-in analysis [:input-routes 0 :from] [[owner [(random-uuid)]] [slot]])
+                     (assoc-in analysis [:input-routes 0 :source] [[owner []] [(random-uuid)]])
+                     (assoc-in analysis [:scopes [] :bindings binding :reference :capture-resolved?] false)
+                     (assoc-in analysis [:public-input :routes [:name] :required] false)]]
+      (is (nil? (check changed [site]))))
+    (doseq [readers [[] [site site] [(assoc-in site [:callbacks 0 1] (random-uuid))]
+                     [(assoc site :fn-id (random-uuid))] [(assoc site :uses [])]]]
+      (is (nil? (check analysis readers))))))
+
+
+(deftest shared-port-proves-every-use-and-derives-the-type-from-local-readers
+  (let [[owner input a b edge other] (repeatedly 6 random-uuid)
+        id (ids/slot-id owner :rows)
+        t (ids/primitive-fn-id :sequence)
+        field {:id id :name "rows" :required false :type-fn-id t}
+        member {:fn-id input :slot-id id :id (ids/fn-slot-id input id) :position 0}
+        sites [{:uses [edge] :slot-id a} {:uses [other] :slot-id b}]
+        ctx {:graph {} :member-events {} :list-paths (delay {})
+             :stock {:members {input [member]} :fields {id field}}
+             :target {:fns {owner {:input-type-fn-id input} t {:id t}}
+                      :fields {a (assoc field :id a) b (assoc field :id b :type-fn-id (ids/primitive-fn-id :any))}}}
+        event {:id edge :created-at #inst "2026-02-01"}
+        latest {:id other :created-at #inst "2026-02-02"}
+        frame {:members [member] :steps {other latest} :events [event]
+               :routes (mapv (fn [{:keys [uses slot-id]}]
+                               {:scope-path uses :target-path [slot-id] :expression-kind "projection"
+                                :projection-path [id] :projection-scope-path []}) sites)}
+        check (fn [context candidate readers]
+                (with-redefs [routes/supplied-reader-ownership (fn [_ _ _] {:readers readers})
+                              surface/surface-names (fn [_ _] {:names [:rows] :accepted #{:rows}})
+                              frames/candidate (fn [augmented _]
+                                                 (when (= field (get-in augmented [:target :fields id])) candidate))]
+                  (#'frames/shared-port context owner)))]
+    (is (= (assoc frame :slots {id field} :births {id latest}) (check ctx frame sites)))
+    (doseq [changed [(assoc-in ctx [:target :fields b :type-fn-id] (ids/primitive-fn-id :int))
+                     (assoc-in ctx [:target :fields b :required] true)
+                     (assoc-in ctx [:target :fields id] field)
+                     (assoc-in ctx [:member-events (:id member)] [event])
+                     (assoc-in ctx [:stock :fields id :type-fn-id] (ids/primitive-fn-id :int))]]
+      (is (nil? (check changed frame sites))))
+    (is (nil? (check ctx (assoc-in frame [:routes 0 :target-path] [b]) sites)))
+    (is (nil? (check ctx frame (assoc-in sites [1 :callbacks] [[owner b other edge]]))))
+    (is (nil? (check ctx frame (conj sites (first sites)))))))
+
+
+(deftest repeated-captures-share-one-public-field-only-through-checked-projections
+  (let [[owner callback port edge slot left right caller] (repeatedly 8 random-uuid)
+        source (fn [id] [[owner [id]] [slot]])
+        site (fn [id] {:fn-id callback :slot-id slot :uses [id edge] :callbacks [[caller port callback edge]]})
+        entry {:ext-name :name :via callback :slot-id slot :captured? true :optional? false}
+        field (fn [id] {:kind :input-field :address (source id) :type :text :required true :whole-bindable? true})
+        scopes (into {} (mapcat (fn [id]
+                                  [[[id] {:fn-id caller
+                                          :bindings {[[owner [id]] [port]]
+                                                     {:binding-id edge :expression {:kind :ref :fn-id callback}
+                                                      :reference {:mode :graph-callable :capture-resolved? true}}}}]
+                                   [[id edge] {:fn-id callback}]])) [left right])
+        analysis {:status :checked :scopes scopes
+                  :public-input {:routes {[:left :name] (field left) [:right :name] (field right)}}
+                  :input-routes (mapv (fn [id]
+                                        {:from [[owner [id edge]] [slot]] :source (source id)
+                                         :role :capture :required? true :actual-type :text}) [left right])}
+        check (fn [a]
+                (with-redefs [routes/captured-readers (fn [_ _ _] [(site left) (site right)])
+                              surface/surface-names (fn [_ _] {:names [] :accepted #{}})]
+                  (#'frames/captured-port {} owner [entry] a)))
+        [label projection] (#'frames/captured-labels owner (check analysis) analysis)
+        named (assoc analysis :public-input {:routes {[:name] (field left)}}
+                     :projections [{:from (source right) :source (source left) :actual-type :text}])]
+    (is (= {slot :name} (check analysis) (check named)))
+    (is (= ["name" [left] [slot]] ((juxt :public-name :scope-path :target-path) label)))
+    (is (= ["projection" [right] [slot] [left] [slot]]
+           ((juxt :expression-kind :scope-path :target-path :projection-scope-path :projection-path) projection)))
+    (is (nil? (check (dissoc named :projections))))
+    (is (nil? (check (assoc-in named [:projections 0 :source] (source right)))))
+    (is (nil? (check (assoc-in named [:projections 0 :actual-type] :int))))
+    (is (nil? (check (assoc-in analysis [:public-input :routes [:right :name] :type] :int))))))
+
+
+(deftest captured-annotations-need-the-original-writer-version
+  (let [[owner slot id root type-id] (repeatedly 5 random-uuid)
+        row {:id id :slot-id slot :fn-id owner :value-present false :type-override-fn-id type-id}
+        source (assoc row :binding-id id :id (random-uuid) :branch-id root :created-at #inst "2026-03-01")
+        address [[owner []] [slot]]
+        ctx {:root root :histories {:binding {id [source]}} :origins {address id}
+             :projected {id [(migration/path-binding {} source true)]}}
+        trial {:by-id {id (migration/path-binding {} row false)}}
+        check (fn [c t]
+                (with-redefs [frames/checked-analysis (fn [& _] {:public-input {:root {:fields [{:address address}]}}})
+                              frames/captured-port (fn [& _] {slot :name})
+                              surface/public-free-entries (fn [& _] [])]
+                  (#'frames/captured-annotation? c t {} row)))]
+    (is (check ctx trial))
+    (doseq [changed [(assoc-in ctx [:origins address] (random-uuid))
+                     (assoc-in ctx [:histories :binding id 0 :binding-id] (random-uuid))
+                     (assoc-in ctx [:histories :binding id 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:projected id 0 :created-at] #inst "2026-03-02")
+                     (assoc-in ctx [:projected id 0 :type-override-fn-id] (random-uuid))]]
+      (is (not (check changed trial))))
+    (is (not (check ctx (assoc-in trial [:by-id id :type-override-fn-id] (random-uuid)))))))

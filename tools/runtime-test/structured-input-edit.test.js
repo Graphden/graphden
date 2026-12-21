@@ -218,11 +218,14 @@ async function run() {
   const integer = editValue('int', 0);
   assert.equal(integer.type, 'number');
   assert.equal(integer.step, '1');
-  for (const raw of ['9007199254740993', '0.5', '1e500']) {
+  for (const raw of ['9007199254740993', '0.5', '1e500', '1e-500', '1.0000000000000001', '9007199254740990.1']) {
     integer.value = raw;
     assert.equal((await popover.doSave(integer, dialog)).ok, false);
   }
   assert.equal(requests.length, 0);
+  for (const [raw, value] of [['1.000', 1], ['-1.20e1', -12], ['.5E+1', 5], ['1200e-2', 12], ['0e-500', 0]]) {
+    assert.equal(ctx.readStructuredValue({value: raw}, 'int').value, value);
+  }
   integer.value = '0';
   await popover.doSave(integer, dialog);
   assert.equal(requests[1][1].value, 0);

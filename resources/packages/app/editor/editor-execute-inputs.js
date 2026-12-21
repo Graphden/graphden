@@ -44,6 +44,19 @@ function structuredTextValue(control) {
   return draft && draft.displayed === control.value ? draft.text : control.value;
 }
 
+// Number() can round a fraction to an integer, including underflow to zero.
+// Check the decimal places in the draft before accepting the converted value.
+function exactStructuredInteger(raw, value) {
+  if (!Number.isSafeInteger(value)) return false;
+  const match = /^[+-]?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(raw.trim());
+  if (!match) return false;
+  const [, whole, fraction = '', exponent = '0'] = match;
+  const digits = whole + fraction;
+  if (!digits) return false;
+  const places = fraction.length - Number(exponent);
+  return places <= 0 || !/[1-9]/.test(digits.slice(-places));
+}
+
 // Bind, Edit and Run must agree before the value is serialized for Preview.
 // In particular JSON.stringify would silently turn an infinite number into null.
 function readStructuredValue(control, kind) {
@@ -61,7 +74,7 @@ function readStructuredValue(control, kind) {
   if (kind === 'json' && !control.value.trim()) return {error: 'Enter a JSON value.'};
   const result = readFieldValue(control, kind === 'int' ? 'number' : kind);
   if (result.error) return result;
-  if (kind === 'int' && !Number.isSafeInteger(result.value)) return {error: 'Enter an integer within the supported range.'};
+  if (kind === 'int' && !exactStructuredInteger(control.value, result.value)) return {error: 'Enter an integer within the supported range.'};
   if (kind === 'number' && !Number.isFinite(result.value)) return {error: 'Enter a finite number.'};
   if (kind === 'json' || kind === 'any') {
     const pending = [result.value];

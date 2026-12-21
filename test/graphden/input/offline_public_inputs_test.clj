@@ -225,6 +225,14 @@
     (is (= [true "projection" [left] [a] [right] [b]]
            (mapv reader [:public-root :expression-kind :scope-path :target-path :projection-scope-path :projection-path])))
     (is (= [marker reader] (recover routes (reverse sites))))
+    (let [domain [:map :keyword :any]
+          typed (-> routes
+                    (assoc-in [[:left :key] :type] [:union :null domain])
+                    (assoc-in [[:right :key] :type] domain))]
+      (is (= [marker reader] (recover typed sites)))
+      (is (nil? (recover (assoc-in typed [[:right :key] :type] :any) sites)))
+      (is (nil? (recover (assoc-in typed [[:right :key] :type] [:map :text :int]) sites)))
+      (is (nil? (recover (assoc-in typed [[:left :key] :required-now?] true) sites))))
     (doseq [changed [(pop sites) (assoc-in sites [0 :callbacks] [[left]])
                      (assoc-in sites [0 :slot-id] b) (assoc-in sites [1 :uses] [left])]]
       (is (nil? (recover routes changed))))

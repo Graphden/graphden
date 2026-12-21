@@ -1346,8 +1346,9 @@
                                       id))) (:exceptions plan))
         exposed (into {} (keep (fn [{:keys [id code]}]
                                  (when (and (= code :rename-projection-required)
-                                            (not (or (frames id) (inherited id)))
-                                            (matched-closure trial compatible? id))
+                                            (not (frames id))
+                                            (matched-closure trial compatible? id)
+                                            (not (checked-inputs ctx graph trial trusted id)))
                                    (when-let [result (public-only ctx graph trial trusted id)]
                                      [id result])))) (:exceptions plan))
         frames (into frames (map (fn [[id result]] [id (:frame result)])) exposed)

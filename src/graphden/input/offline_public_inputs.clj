@@ -16,7 +16,8 @@
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.source-env-routes :as env]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (defn- fields
@@ -65,8 +66,8 @@
   [owner original uses links routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
         targets (set (map (partial aliases/terminal links uses owner) sites))
-        [leader & others] (sort-by (fn [{:keys [address type path]}]
-                                     [(= type :any) (not= [slot-id] (second address)) path]) routes)
+        [leader & others] (sort-by (fn [{:keys [address type path required]}]
+                                     [(= type :any) (not required) (not= [slot-id] (second address)) path]) routes)
         [[_ source] path] (:address leader)]
     (paths/prove!
       (and (seq sites) (every? #(empty? (:callbacks %)) sites)
@@ -78,8 +79,10 @@
            (every? (fn [{[[_ via] _] :address :as route}]
                      (and (seq via) (not= source via)
                           (or (= (dissoc leader :address :path) (dissoc route :address :path))
-                              (and (= :any (:type route)) (false? (:required route))
-                                   (false? (:required-now? route)))))) others)))
+                              (and (false? (:required route)) (false? (:required-now? route))
+                                   (or (= :any (:type route))
+                                       (and (not= :any (:type leader))
+                                            (types/subtype? (:type leader) (:type route)))))))) others)))
     {:leader leader
      :readers (for [{[[_ via] target] :address} others]
                 {:id (migration/derived-id :public-reader owner via target)
@@ -91,7 +94,7 @@
 (defn supplied-labels
   "Recover a single public argument read by several distinct nested fields.
    Require exact addresses from the archived call. A typed reader can supply
-   optional untyped consumers, never the reverse."
+   optional consumers whose domains include the supplied type."
   [owner entries analysis original uses]
   (let [routes (fields analysis)
         groups (group-by (comp peek :path) routes)

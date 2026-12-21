@@ -997,3 +997,27 @@
                      (assoc-in ctx [:target :fields physical :type-fn-id] (random-uuid))
                      (assoc-in ctx [:stock :members input] [copy port])]]
       (is (nil? (check changed))))))
+
+
+(deftest inherited-aliases-can-still-require-public-reader-projections
+  (let [[owner root a b field donor] (repeatedly 6 random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        label {:id (random-uuid) :fn-id owner :scope-path [a] :target-path [donor]
+               :public-name "key" :public-root true :value-present false}
+        reader {:id (random-uuid) :fn-id owner :scope-path [b] :target-path [field]
+                :projection-scope-path [a] :projection-path [donor] :public-root true
+                :expression-kind "projection" :value-present false}
+        target {:fns {owner {:id owner}} :bindings {} :members {} :fields {}}
+        ctx {:target target :stock target :installed {}}
+        issue {:id owner :code :rename-projection-required}
+        proposal {:match :ordered :frame {:owner owner :routes [label reader] :events [event] :steps {a event b event}}}
+        replay (fn [match result]
+                 (with-redefs-fn {#'frames/inherited-aliases? (constantly true)
+                                  #'frames/checked-inputs (constantly match)
+                                  #'frames/public-only (constantly result)}
+                   #(#'frames/replay-frames ctx {:exceptions [issue] :additions {:input-binding []}} {} {})))
+        restored (replay nil proposal)]
+    (is (empty? (:exceptions restored)))
+    (is (= [label reader] (get-in restored [:additions :input-binding])))
+    (is (= [issue] (:exceptions (replay nil nil))))
+    (is (= {:input-binding []} (:additions (replay :ordered proposal))))))

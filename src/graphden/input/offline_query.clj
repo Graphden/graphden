@@ -408,21 +408,38 @@
       plan)))
 
 
+(defn request-port
+  "Derive the nullable request port and its reader from the local query writer."
+  [owner input ports writer]
+  (let [field (request-field-id owner)
+        type-id (migration/derived-id :query-request-type request-type)]
+    {:type {:id type-id :constraint [:union :null [nominal/tag (str request-type)]] :parent-ids []}
+     :field {:id field :name "request" :type-fn-id type-id :required false}
+     :membership {:id (migration/derived-id :query-request-membership input field)
+                  :fn-id input :slot-id field :position (inc (reduce max -1 (keep :position ports)))
+                  :input-default {:value nil}}
+     :projection (projection owner [[] field] [[writer] [request-slot]])}))
+
+
+(defn install-request-type
+  "Stamp the shared nullable type once, at the earliest verified request."
+  [plan type version]
+  (-> plan
+      (update-in [:additions :fn] conj (assoc type :parent-ids []))
+      (update-in [:additions :fn-version] conj (stamped (dissoc type :parent-ids) :fn-id version))))
+
+
 (defn- query-rows
   [{:keys [addresses members fields template?]} {:keys [fn-id id]}
    {:keys [port requests labels owners bound-requests writer-version]}]
-  (let [field (request-field-id fn-id)
-        input-id (migration/derived-id :query-request-type request-type)
-        slot {:id field :name "request" :type-fn-id input-id :required false}
-        memberships (mapv (fn [owner]
-                            (let [type-id (:id (migration/input-type-record {:id owner}))]
-                              {:id (migration/derived-id :query-request-membership type-id field)
-                               :fn-id type-id :slot-id field
-                               :position (inc (reduce max -1 (keep :position (members type-id))))
-                               :input-default {:value nil}}))
-                          (sort owners))
+  (let [port-for (fn [owner]
+                   (let [input (:id (migration/input-type-record {:id owner}))]
+                     (request-port fn-id input (members input) id)))
+        {slot :field :keys [type] :as request} (port-for fn-id)
+        field (:id slot)
+        memberships (mapv (comp :membership port-for) (sort owners))
         rows (if template?
-               [(projection fn-id [[] field] [[id] [request-slot]])]
+               [(:projection request)]
                (into (mapv (partial projection fn-id [[] field]) (sort requests))
                      (map (partial projection fn-id [[id] name-slot])) (sort labels)))
         available? (fn [row]
@@ -433,7 +450,7 @@
                          (mapcat #(members (:fn-id %)) memberships))
                (every? available? rows)
                (= (count rows) (count (set (map (juxt :scope-path :target-path) rows)))))
-      {:input-type {:id input-id :constraint [:union :null [nominal/tag (str request-type)]]}
+      {:input-type (dissoc type :parent-ids)
        :writer-version writer-version :relocations (assoc (zipmap bound-requests (repeat [field])) id [port])
        :rows {:slot [slot] :fn-slot memberships :input-binding rows
               :fn-slot-version (mapv #(stamped % :fn-slot-id writer-version) memberships)
@@ -512,8 +529,7 @@
                                                     (not (and (= :cross-reference-input code) (relocations id)))) %))
                     (update-in [:additions :input-binding] #(mapv (partial relocate :id) %))
                     (update-in [:additions :input-binding-version] #(mapv (partial relocate :input-binding-id) %))
-                    (update-in [:additions :fn] conj (assoc input-type :parent-ids []))
-                    (update-in [:additions :fn-version] conj (stamped input-type :fn-id writer-version))
+                    (install-request-type input-type writer-version)
                     (update :additions #(merge-with into % additions))
                     (update-in [:mapping :binding-origins]
                                #(into {} (map (fn [[[scope _ :as address] id]]

@@ -194,6 +194,20 @@ The resulting addresses must match the entire set of proposed readers.
 A change to the original dependencies or an ambiguous list history blocks
 that reconstruction.
 
+Two conversions may generate different IDs for the same projection.
+The planner compares them under the local ID only when each side has
+one matching route, neither ID appears in authored history or a scope
+path, and a single local event confirms the route. The stored ID stays
+unchanged.
+
+For a stored query lookup, the planner derives the nullable request type,
+the optional field and the projection from the local call. All three
+must match the approved package. The first verified call establishes the
+shared type. A child receives the inherited field once both the child and
+the parent reader exist. If the child wrote to the original address
+earlier, that version keeps its address. A new version records the move
+at the parent change with the same writer ID and reference.
+
 A function can lose a public name even when every binding already has a
 valid destination. The planner also checks these functions when the list
 of unresolved bindings is empty. It first selects the changes required by

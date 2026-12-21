@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-package-frames :as frames]
+    [graphden.input.offline-query :as query]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -565,3 +566,87 @@
                        (assoc-in ctx [:original owner 3 0 :value] {"other" "value"})]]
         (is (= changed (check changed source))))
       (is (= ctx (check ctx (assoc-in source [:binding-version 0 :value] {:header "other"})))))))
+
+
+(deftest generated-projections-compare-at-their-local-identity
+  (let [[root owner local approved] (repeatedly 4 random-uuid)
+        row {:id local :fn-id owner :expression-kind "projection" :value-present false
+             :scope-path [(random-uuid)] :target-path [(random-uuid)]
+             :projection-scope-path [] :projection-path [(random-uuid)]}
+        other (assoc row :id approved)
+        version (assoc row :id (random-uuid) :branch-id root :created-at #inst "2026-01-01" :input-binding-id local)
+        index (fn [edge] {:bindings {owner [edge]} :by-id {(:id edge) edge}})
+        ctx {:root root :target (index row) :stock (index other) :projected {local [version]}}
+        extra (assoc row :id (random-uuid))]
+    (is (= (:target ctx) (#'frames/aligned-stock ctx)))
+    (doseq [changed [(assoc-in ctx [:histories :binding local] [version])
+                     (assoc-in ctx [:histories :item approved] [version])
+                     (assoc-in ctx [:projected approved] [version])
+                     (assoc-in ctx [:projected local 0 :value] false)
+                     (assoc-in ctx [:projected local 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:target :by-id (:id extra)] extra)
+                     (assoc-in ctx [:target :by-id (:id extra)] (assoc extra :scope-path [approved]))
+                     (assoc-in ctx [:stock :by-id approved :projection-path] [(random-uuid)])]]
+      (is (= (:stock changed) (#'frames/aligned-stock changed))))))
+
+
+(deftest optional-request-is-derived-from-the-local-call
+  (let [[root owner input edge child old dest] (repeatedly 7 random-uuid)
+        member {:id (random-uuid) :fn-id input :slot-id dest :position 2}
+        {:keys [field type projection membership]} (query/request-port owner input [member] edge)
+        ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        request (first (:target-path projection))
+        stamp {:id (random-uuid) :branch-id root :created-at #inst "2026-01-02"}
+        raw (assoc stamp :binding-id edge :fn-id owner :slot-id old :ref-fn-id child :value-present false)
+        event (migration/path-binding {} raw true)
+        writer (migration/path-binding {} {:id edge :fn-id owner :slot-id old :ref-fn-id child :value-present false} false)
+        ctx {:root root :projected {edge [event]} :histories {:binding {edge [raw]}}
+             :member-events {(:id member) [(merge member stamp)]} :origins {[[owner []] [old]] edge}
+             :target {:fns {ring {:id ring} child {:parent-ids [(ids/fn-id "web.crud" :query-param)]}}
+                      :fields {old {:name "text"} dest {:name "text"} request {:name "request" :type-fn-id ring}}
+                      :by-id {edge writer} :members {input [member]}}
+             :stock {:fns {(:id type) type} :by-id {edge (assoc writer :target-path [dest])}}}
+        check #(#'frames/request-port % owner input [membership] [projection])
+        installed (query/install-request-type {:additions {:fn [] :fn-version []}} type event)]
+    (is (= {:field field :type type :event event} (check ctx)))
+    (is (= 3 (:position membership)))
+    (is (= [type] (get-in installed [:additions :fn])))
+    (is (= (:created-at stamp) (get-in installed [:additions :fn-version 0 :created-at])))
+    (doseq [changed [(assoc-in ctx [:target :fns child :parent-ids] [])
+                     (assoc-in ctx [:stock :fns (:id type) :constraint] :any)
+                     (assoc-in ctx [:target :fields (:id field)] field)
+                     (assoc-in ctx [:member-events (:id membership)] [stamp])
+                     (assoc-in ctx [:projected edge] [event event])
+                     (assoc-in ctx [:target :fields request :type-fn-id] (random-uuid))]]
+      (is (nil? (check changed))))))
+
+
+(deftest inherited-request-keeps-the-write-before-the-parent-reader
+  (let [[parent child input id old root] (repeatedly 6 random-uuid)
+        {:keys [field membership]} (query/request-port parent input [] id)
+        new-path [(:id field)]
+        edge {:id id :fn-id child :expression-kind "ref" :target-path [old] :ref-fn-id (random-uuid)}
+        birth {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01" :fn-id child}
+        early (assoc birth :id (random-uuid) :created-at #inst "2026-02-01" :binding-id id)
+        late (assoc birth :id (random-uuid) :created-at #inst "2026-03-01" :fn-id parent)
+        version (merge edge (dissoc early :binding-id) {:input-binding-id id})
+        ctx {:root root :target {:fns {child {:input-type-fn-id input :parent-ids [parent]}} :by-id {id edge}}
+             :histories {:fn {child [birth]} :binding {id [early]}} :member-events {}
+             :stock {:members {input [membership]}}}
+        parent-frame {:routes [{:target-path [old]}] :request {:field field :event late}}
+        edits {id {:target-path new-path}}
+        check (fn [parent-frame]
+                (with-redefs-fn {#'frames/candidate (constantly {:edits edits})}
+                  #(#'frames/inherited-request ctx {parent parent-frame} child)))
+        frame (check parent-frame)
+        transition (:transition frame)
+        result (#'frames/apply-writer-edits {:additions {:input-binding [edge] :input-binding-version [version]}}
+                                            edits [transition])]
+    (is (= [version transition] (get-in result [:additions :input-binding-version])))
+    (is (= new-path (get-in result [:additions :input-binding 0 :target-path])))
+    (is (= (:created-at late) (:created-at transition)))
+    (is (= late (get-in frame [:births (:id field)])))
+    (is (= (:ref-fn-id edge) (:ref-fn-id transition)))
+    (is (= new-path (:target-path transition)))
+    (is (nil? (check (assoc-in parent-frame [:routes 0 :target-path] [(random-uuid)]))))
+    (is (nil? (:transition (check (assoc-in parent-frame [:request :event :created-at] #inst "2026-01-02")))))))

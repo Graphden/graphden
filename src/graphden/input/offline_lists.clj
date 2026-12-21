@@ -333,8 +333,34 @@
                            (migration/path-binding {} edit true))))))))
 
 
+(defn- annotated-versions
+  "An explicit type on a later marker is redundant only when the owned
+   field already had that exact published type before the first read."
+  [{:keys [fields member-events root-branch]} owner {:keys [source-id source-marker]} versions]
+  (let [{:keys [canonical? type type-id row membership]} (get fields source-id)
+        event (revisions/single-root-event root-branch (get member-events (:id membership)))
+        marker (:as source-marker)
+        columns [:fn-id :slot-id :position :input-default]]
+    (if (and canonical? event (simple-keyword? marker) (= source-marker {:as marker})
+             (= source-id (ids/slot-id owner marker) (:id row) (:slot-id membership))
+             (= owner (:fn-id membership)) (= (name marker) (:name row))
+             (false? (:required row)) (nil? (:source-slot-id row))
+             (= (mapv membership columns) (mapv event columns))
+             (simple-keyword? type) (uuid? type-id) (= type-id (:type-fn-id row))
+             (nil? (:change-id event)) (nil? (:change-revision event))
+             (= source-marker (:value (earliest versions)))
+             (every? #(and (= root-branch (:branch-id %))
+                           (not-any? % [:change-id :change-revision])
+                           (instance? (class (:created-at event)) (:created-at %))
+                           (neg? (compare (:created-at event) (:created-at %)))
+                           (or (= source-marker (:value %))
+                               (= (assoc source-marker :type type) (:value %)))) versions))
+      (mapv #(assoc % :value source-marker) versions)
+      versions)))
+
+
 (defn- lower-chain
-  [{:keys [fields names fragments binding-versions item-versions root-branch identity-owners]} ids]
+  [{:keys [fields names fragments binding-versions item-versions root-branch identity-owners] :as ctx} ids]
   (let [chain (mapv fragments ids)
         field (fields (:target-id (first chain)))]
     (when-not (and field (every? some? chain))
@@ -343,7 +369,13 @@
     ;; and operands must remain on that branch, including an atomic birth.
     (let [branch (:branch-id (first (binding-versions (first ids))))
           old-edges (mapcat binding-versions ids)
-          old-items (mapcat item-versions (mapcat #(map :id (:items %)) chain))
+          old-items (for [{:keys [owner-id items]} chain
+                          item items
+                          :let [versions (item-versions (:id item))]
+                          version (if (and (= :projection (:kind item)) (next versions))
+                                    (annotated-versions ctx owner-id item versions)
+                                    versions)]
+                      version)
           ;; An identity-only graph contributes no versions. Keep that
           ;; visibility for the constructor. References and reads need
           ;; independent evidence of their domain at the original call.
@@ -397,7 +429,7 @@
                                {:fragment (retain-reference-types authored-context local binding raw)
                                 :chains (keep (comp not-empty vec :list-binding-ids) resolved)})))
         sources (into {} (map (juxt :id read-one)) appends)
-        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch :identity-owners])
+        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch :identity-owners :member-events])
                        {:fragments (update-vals sources :fragment)})
         chains (into (sorted-set) (mapcat :chains) (vals sources))
         results (mapv (fn [ids] (attempt (peek ids) #(hash-map :ids ids :rows (vec (lower-chain context ids))))) chains)
@@ -441,7 +473,8 @@
                                        (assoc :fn-id (ids/fn-id ns-label name))))))
           versioned (into #{} (map :fn-id) (concat (:fn-version source) (:fn-slot-version source)
                                                    (:binding-version source)))
-          authored-context {:visible (delay (root-ports source))
+          authored-context {:member-events (group-by :fn-slot-id (:fn-slot-version source))
+                            :visible (delay (root-ports source))
                             :identity-owners (into #{} (remove versioned) (keys (:fn-map graph)))
                             :definitions (into {} (map (juxt :fn-id identity)) (:declarations contracts))
                             :prepared prepared :graph graph :namespaces (ns-path/path-map (:ns source))

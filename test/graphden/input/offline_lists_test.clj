@@ -5,6 +5,7 @@
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as records]
     [graphden.input.offline-lists :as lists]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]))
 
 
@@ -281,3 +282,29 @@
     (doseq [[key bad] [[:slot-id (random-uuid)] [:fn-id (random-uuid)] [:value false] [:deleted-at #inst "2026-01-04"]]]
       (is (thrown? clojure.lang.ExceptionInfo
             (doall (#'lists/lower-chain (assoc-in empty-chain [:binding-versions edge 0 key] bad) [edge])))))))
+
+
+(deftest redundant-marker-type-needs-an-older-owned-domain
+  (let [[owner root member] (repeatedly 3 random-uuid)
+        field (ids/slot-id owner :path)
+        text (types/resolve-type-ref :text {})
+        membership {:id member :slot-id field :fn-id owner :position 0}
+        event (assoc membership :id (random-uuid) :branch-id root :fn-slot-id member :created-at #inst "2026-01-01")
+        ctx {:root-branch root :member-events {member [event]}
+             :fields {field {:row {:id field :name "path" :required false :type-fn-id text}
+                             :membership membership :canonical? true :type :text :type-id text}}}
+        item {:source-id field :source-marker {:as :path}}
+        birth {:id (random-uuid) :branch-id root :value {:as :path} :created-at #inst "2026-01-02"}
+        edit (assoc birth :id (random-uuid) :value {:as :path :type :text} :created-at #inst "2026-01-03")
+        history [edit birth]
+        replay (fn [ctx history] (#'lists/annotated-versions ctx owner item history))]
+    (is (= [(assoc edit :value (:value birth)) birth] (replay ctx history)))
+    (doseq [[path value] [[[:member-events member 0 :created-at] (:created-at birth)]
+                          [[:member-events member 0 :branch-id] (random-uuid)]
+                          [[:member-events member] [event event]]
+                          [[:fields field :canonical?] false]
+                          [[:fields field :row :type-fn-id] (random-uuid)]]]
+      (is (= history (replay (assoc-in ctx path value) history))))
+    (doseq [marker [{:as :other :type :text} {:as :path :type :int} {:as :path :type :text :required false}]]
+      (let [changed [(assoc edit :value marker) birth]]
+        (is (= changed (replay ctx changed)))))))

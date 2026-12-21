@@ -131,3 +131,32 @@
                      (assoc-in index [:graph :slot-map local :type-fn-id] (random-uuid))
                      (update-in index [:members owner] conj (version install owner local))]]
       (is (nil? (claim changed))))))
+
+
+(deftest historical-native-readers-check-intermediate-siblings
+  (let [[root owner base slot field sibling other foreign] (repeatedly 8 random-uuid)
+        row {:id (random-uuid) :fn-id owner :slot-id slot :ref-fn-id (random-uuid)}
+        edge {:id (random-uuid) :fn-id owner :slot-id other :ref-fn-id sibling}
+        member {:id (random-uuid) :fn-id base :slot-id field :position 0}
+        start #inst "2026-01-01"
+        middle #inst "2026-02-01"
+        end #inst "2026-03-01"
+        version (fn [id-key r at]
+                  (assoc r id-key (:id r) :id (random-uuid) :branch-id root :created-at at))
+        birth (version :binding-id row start)
+        fns [{:id owner :parent-ids [base]} {:id base} {:id sibling :name "ok"}]
+        source {:branch [{:id root} {:id foreign :base-branch-id root}]
+                :fn fns :fn-version (into (mapv #(version :fn-id % start) fns)
+                                          [(version :fn-id {:id sibling :name "edit"} middle)
+                                           (version :fn-id {:id sibling :name "ok"} end)])
+                :fn-slot [member] :fn-slot-version [(version :fn-slot-id member start)]
+                :binding [row edge] :binding-version [birth (version :binding-id edge start)]}
+        check (fn [s reader]
+                (let [timeline (:timeline (#'links/local-reader-history s))]
+                  (with-redefs-fn {#'links/direct-native-reader reader}
+                    #(#'links/historical-native-reader? timeline birth row base field))))]
+    (is (check source (constantly field)))
+    (is (not (check source (fn [g _ _] (when (= "ok" (get-in g [:fn-map sibling :name])) field)))))
+    (is (not (check (assoc-in source [:fn-version 3 :branch-id] foreign) (constantly field))))
+    (is (not (check (assoc-in source [:fn-version 3 :deleted-at] middle) (constantly field))))
+    (is (not (check (assoc-in source [:fn-version 3 :change-revision] 4) (constantly field))))))

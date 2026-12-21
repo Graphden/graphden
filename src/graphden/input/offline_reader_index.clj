@@ -5,9 +5,9 @@
 
 
 (defn- changes
-  [histories kind]
+  [histories kind cut-of]
   (reduce-kv (fn [out id events]
-               (reduce #(update %1 (:change-revision %2) (fnil conj #{}) id) out events))
+               (reduce #(update %1 (cut-of %2) (fnil conj #{}) id) out events))
              {} (histories kind)))
 
 
@@ -67,7 +67,7 @@
 
 
 (defn- group-index
-  [source histories kind resolve-at]
+  [source histories kind resolve-at cut-of]
   (let [rows (source kind)
         order (zipmap (map :id rows) (range))
         fixed (remove (comp (histories kind) :id) rows)
@@ -82,8 +82,8 @@
                 (let [subset (keep #(when-let [pos (order %)] (nth rows pos)) ids)
                       next-state (step state kind ids (resolve-at kind subset cut) order)]
                   [next-state (assoc timeline cut (:graph next-state))]))
-              [initial (sorted-map 0 (:graph initial))]
-              (sort-by key (changes histories kind))))))
+              [initial (sorted-map nil (:graph initial))]
+              (sort-by key (changes histories kind cut-of))))))
 
 
 (defn- at
@@ -95,12 +95,14 @@
   "Index the historical graphs only. The latest graph has no archived rows.
    Memberships affect name, rename and first-owner lookups together, so rebuild
    their small index at membership changes using the standard compiler."
-  [source histories resolve-at]
-  (let [groups (mapv #(group-index source histories % resolve-at) [:fn :binding :binding-list-item])
-        memberships (into (sorted-set 0) (keys (changes histories :fn-slot)))
+  [source histories resolve-at cut-of]
+  (let [groups (mapv #(group-index source histories % resolve-at cut-of) [:fn :binding :binding-list-item])
+        memberships (into (sorted-set) (keys (changes histories :fn-slot cut-of)))
         slots (memoize (fn [cut]
                          (lookups/build-lookups {:slots (:slot source)
-                                                 :fn-slots (resolve-at :fn-slot (:fn-slot source) cut)})))]
+                                                 :fn-slots (if cut
+                                                             (resolve-at :fn-slot (:fn-slot source) cut)
+                                                             (remove (comp (:fn-slot histories) :id) (:fn-slot source)))})))]
     (fn [cut]
       (let [members (slots (first (rsubseq memberships <= cut)))]
         ;; Never share mutable traversal caches between two revisions.

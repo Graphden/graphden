@@ -277,8 +277,8 @@
                              (event 5 {:fn-id child :name "latest"})]
                 :slot [{:id slot :name "value"}]
                 :fn-slot [{:id member}]
-                :fn-slot-version [(event 1 (assoc address :fn-slot-id member :position 0))
-                                  (event 2 (assoc address :fn-slot-id member :position 1 :fn-id child))]
+                :fn-slot-version [(event 2 (assoc address :fn-slot-id member :position 0))
+                                  (event 3 (assoc address :fn-slot-id member :position 1 :fn-id child))]
                 :binding [{:id a} (assoc address :id b)]
                 :binding-version [(event 1 (assoc address :binding-id a :value 1))
                                   (event 2 (assoc address :binding-id a :fn-id child :value 2))

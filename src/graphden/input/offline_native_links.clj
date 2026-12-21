@@ -318,6 +318,7 @@
       (when-let [live (revisions/live-root source)]
         {:root (:id root) :current (source-graph (assoc live :ns (:ns source)))
          :versions (group-by :binding-id (:binding-version source))
+         :timeline (delay (revisions/root-reader-timeline source (:id root)))
          :fixed? (revisions/fixed-frames source (:id root))}))))
 
 
@@ -341,19 +342,43 @@
       true)))
 
 
+(defn- historical-native-reader?
+  "Later edits to siblings need not change a native destination. Check
+   the complete reader trace at every root timestamp during this single
+   writer's lifetime, including intermediate edits that were reverted."
+  [timeline birth {:keys [fn-id slot-id id ref-fn-id]} base field]
+  (when-let [{:keys [graph cuts root-only?]} (and timeline @timeline)]
+    (let [start (:created-at birth)
+          isolated? (fn [owner _] (root-only? owner))]
+      (and (contains? cuts start)
+           (every? (fn [cut]
+                     (let [g (graph cut)
+                           writer (get-in g [:binding-by-fn-slot [fn-id slot-id]])]
+                       (and (= [id ref-fn-id] ((juxt :id :ref-fn-id) writer))
+                            (= [base] (get-in g [:fn-map fn-id :parent-ids]))
+                            (empty? (get-in g [:bindings-by-fn base]))
+                            (some #(= field (:slot-id %)) (get-in g [:fn-slots-by-fn base]))
+                            (fixed-consumers? g isolated? birth fn-id id)
+                            (= field (direct-native-reader g fn-id writer)))))
+                   (subseq cuts >= start))))))
+
+
 (defn- fixed-native-reader?
   "Preserve the writer and check the same physical port on the original
    and live graphs once every possible consumer has a fixed history."
-  [graph {:keys [root versions current fixed?]} {:keys [id fn-id slot-id] :as binding} field]
+  [graph {:keys [root versions current fixed? timeline]} {:keys [id fn-id slot-id] :as binding} field]
   (when-let [birth (revisions/single-root-event root (get versions id))]
     (let [[base] (get-in graph [:fn-map fn-id :parent-ids])
           effective (get-in current [:binding-by-fn-slot [fn-id slot-id]])]
       (and (= id (:id effective))
            (empty? (get-in graph [:fn-map base :parent-ids]))
            (empty? (get-in graph [:bindings-by-fn base]))
-           (fixed-consumers? graph fixed? birth fn-id id)
            (= field (direct-native-reader graph fn-id binding)
-              (direct-native-reader current fn-id effective))))))
+              (direct-native-reader current fn-id effective))
+           (or (fixed-consumers? graph fixed? birth fn-id id)
+               (and (nil? (:change-id birth))
+                    (fixed? fn-id birth) (fixed? base birth)
+                    (historical-native-reader? timeline birth binding base field)))))))
 
 
 (defn- direct-writer-target

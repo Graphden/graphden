@@ -294,6 +294,37 @@
             kinds))))
 
 
+(defn root-reader-timeline
+  "Read the unmerged root at original timestamps after live-root has checked
+   topology and ties. No revision or change ID is inferred. Consumers must
+   reject families touched on another branch."
+  [source root]
+  (let [histories (version-index source kinds)
+        events (filter #(= root (:branch-id %)) (mapcat identity (mapcat vals (vals histories))))
+        ordered (sort-by :created-at events)
+        numbered (keep :change-revision ordered)]
+    (when (and (seq events) (every? (comp inst? :created-at) events)
+               (= 1 (count (set (map (comp class :created-at) events))))
+               (every? pos-int? numbered)
+               (or (empty? numbered) (apply <= numbered))
+               (not-any? (comp nil? :change-revision) (drop-while (comp nil? :change-revision) ordered)))
+      (let [paths (ns-path/path-map (:ns source))
+            cuts (into (sorted-set) (map :created-at) events)
+            root-only (frame-index source
+                                   (fn [_ row _ versions]
+                                     (boolean (and row (nil? (:org-id row)) (seq versions)
+                                                   (every? #(= root (:branch-id %)) versions))))
+                                   (fnil #(and %1 %2) true))
+            resolve-at (fn [kind rows cut]
+                         (visible-rows {kind rows} kind (histories kind)
+                                       #(and (= root (:branch-id %))
+                                             (not (pos? (compare (:created-at %) cut))))))
+            index (delay (reader-index/build (update-vals (select-keys source (conj kinds :slot)) vec)
+                                             histories resolve-at :created-at))]
+        {:cuts cuts :root-only? root-only
+         :graph (fn [cut] (assoc (@index cut) :namespace-paths paths))}))))
+
+
 (defn- structured-history
   [source plan]
   (let [entities [:fn :fn-slot :input-binding]
@@ -391,7 +422,8 @@
                                           (conj kinds :slot))]
                            (reader-index/build rows histories
                                                (fn [kind subset cut]
-                                                 (rows-at {kind subset} kind (histories kind) cut)))))
+                                                 (rows-at {kind subset} kind (histories kind) cut))
+                                               :change-revision)))
             graph (memoize (fn [revision]
                              (if (< revision latest)
                                (assoc (@historical revision) :namespace-paths paths)

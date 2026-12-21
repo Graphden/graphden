@@ -7,6 +7,7 @@
     [graphden.input.callback-input :as callback-input]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.captures :as captures]
+    [graphden.input.closed-sequence :as closed-sequence]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
@@ -1714,6 +1715,8 @@
                       (when (and (empty? additional-types) (types/union-type? expected-type))
                         (or (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type)
                             (zipmap/direct-lookup-read-type analysis expressions scopes address expected-type)))
+                      (when (empty? additional-types)
+                        (closed-sequence/closed-callable-sequence analysis expressions scopes closures address expected-type))
                       (produced-vector-read-type analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (when (untyped-sentinel-operand? analysis expressions scopes address expected-type) :any)

@@ -331,12 +331,12 @@
          (= [] (:projection-scope-path row)) (= [slot-id] (:projection-path row)))))
 
 
-(defn- traced-ports?
+(defn- matching-ports?
   "One lexical value can feed different physical fields. Require the exact
    original reader set after expanding immutable list occurrences."
-  [{:keys [graph fixed list-paths] :as ctx} {:keys [fn-id binding-id slot-id] :as event} nested]
+  [{:keys [graph list-paths] :as ctx} {:keys [fn-id binding-id slot-id]} nested]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
-    (when (and writer (= binding-id (:id writer)) (@fixed fn-id event))
+    (when (and writer (= binding-id (:id writer)))
       (let [trace (if (:value-present writer)
                     (routes/literal-reader-index graph fn-id writer)
                     (routes/reference-reader-index graph fn-id writer {}))
@@ -346,6 +346,11 @@
              (every? #(and (empty? (:callbacks %)) (or (nil? (:item-id %)) (original-item? ctx %))) readers)
              (= (count nested) (count expected))
              (= expected (into #{} (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
+
+
+(defn- traced-ports?
+  [{:keys [fixed] :as ctx} event nested]
+  (and fixed (@fixed (:fn-id event) event) (matching-ports? ctx event nested)))
 
 
 (defn- nested-literal
@@ -435,6 +440,26 @@
     (assoc local :stock (aligned-stock local))))
 
 
+(defn- installed-reader?
+  "A reference already scoped through a list can acquire a lexical port
+   without moving its consumer. Every step must predate the writer and
+   the original trace must end at this exact use."
+  [{:keys [root list-paths projected histories]} {:keys [created-at]} via]
+  (when (and list-paths (next via))
+    (let [[edge item] via
+          birth (revisions/historical-event root (get-in histories [:item item]))
+          occurrence (first (projected item))]
+      (and birth (= edge (:binding-id birth)) (= [edge item] (get-in @list-paths [item :path]))
+           (= item (:item-id birth)) (= (:ref-fn-id birth) (:ref-fn-id occurrence))
+           (= (:created-at birth) (:created-at occurrence))
+           (every? (fn [id]
+                     (let [step (revisions/historical-event root (projected id))]
+                       (and step (= id (:input-binding-id step)) (= "ref" (:expression-kind step))
+                            (uuid? (:ref-fn-id step)) (= (class created-at) (class (:created-at step)))
+                            (not (pos? (compare (:created-at step) created-at))))))
+                   via)))))
+
+
 (defn- lexical-port
   "Keep the original physical port or prove every distinct reader of
    a non-local writer against the fixed installation."
@@ -471,6 +496,12 @@
                         (= [(:slot-id original)] target-path) (= 1 (count nested))
                         (= scope-path (:scope-path (first nested))) (= target-path (:target-path (first nested)))
                         (route? (first nested)) (= [] (:projection-scope-path (first nested))))
+                   (and (= "ref" (:expression-kind event)) (nil? (:change-id event))
+                        (= [(:slot-id original)] target-path) (= 1 (count nested))
+                        (= scope-path (:scope-path (first nested))) (= target-path (:target-path (first nested)))
+                        (route? (first nested)) (= [] (:projection-scope-path (first nested)))
+                        (installed-reader? ctx event scope-path)
+                        (matching-ports? ctx original nested))
                    (and (empty? scope-path) (empty? readers) (seq nested) (= [(:slot-id original)] target-path)
                         (not-any? #(= target-path [(:slot-id %)]) (get-in target [:members input]))
                         (every? #(and (or (route? %) (and local? (= local %)))
@@ -536,9 +567,12 @@
                (not= slot-id (:slot-id expected)) (assoc :slot-id (:slot-id expected)))]
     (when (and source event (= slot-id (:slot-id source)) (= position (:position source))
                (or (and (:default-nil? revision)
-                        (true? (:before-required revision)) (false? (:after-required revision))
-                        (true? (:required field)) (= slot-id (:slot-id expected) (:field-id entry)
-                                                     (:id revision) (history/revision-id field))
+                        (= (:required field) (:before-required revision))
+                        (or (and (true? (:required field)) (false? (:after-required revision)))
+                            (and (false? (:required field)) (:restore-from-original? revision)
+                                 (not (contains? revision :after-required))))
+                        (= slot-id (:slot-id expected) (:field-id entry)
+                           (:id revision) (history/revision-id field))
                         (= (:type-fn-id field) (:before-id revision) (:type-id entry))
                         (= position (:position entry)))
                    (and (nil? entry) (= owner (:fn-id origin)) (forwarded-alias? ctx owner field expected)))

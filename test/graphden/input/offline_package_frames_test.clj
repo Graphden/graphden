@@ -1021,3 +1021,49 @@
     (is (= [label reader] (get-in restored [:additions :input-binding])))
     (is (= [issue] (:exceptions (replay nil nil))))
     (is (= {:input-binding []} (:additions (replay :ordered proposal))))))
+
+
+(deftest installed-reader-requires-the-unchanged-list-and-earlier-reference-chain
+  (let [[root edge item next-edge target] (repeatedly 5 random-uuid)
+        via [edge item next-edge]
+        step (fn [id]
+               {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"
+                :input-binding-id id :expression-kind "ref" :ref-fn-id target})
+        projected (into {} (map #(vector % [(step %)])) via)
+        birth (assoc (first (projected item)) :binding-id edge :item-id item)
+        ctx {:root root :list-paths (delay {item {:path [edge item]}})
+             :projected projected :histories {:item {item [birth]}}}
+        check #(#'frames/installed-reader? % {:created-at #inst "2026-01-02"} via)]
+    (is (check ctx))
+    (doseq [changed [(assoc ctx :list-paths (delay {item {:path [next-edge item]}}))
+                     (assoc-in ctx [:histories :item item 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:histories :item item 0 :binding-id] next-edge)
+                     (assoc-in ctx [:projected next-edge 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:projected item 0 :branch-id] (random-uuid))
+                     (update-in ctx [:projected edge] conj (step edge))]]
+      (is (not (check changed))))))
+
+
+(deftest unchanged-optional-field-needs-a-published-restoration
+  (let [[root original] (repeatedly 2 random-uuid)
+        owner (ids/fn-id "app.common.tests" :_anon-a2bb56dac96e0ebf)
+        slot (ids/slot-id owner :route)
+        domain (ids/primitive-fn-id :sequence)
+        field {:id slot :type-fn-id domain :required false
+               :source-slot-id (ids/slot-id (ids/fn-id "core.collections" :rest) :coll)}
+        source {:branch-id root :fn-id owner :fn-slot-id original :slot-id slot :position 1
+                :id (random-uuid) :created-at #inst "2026-01-01"}
+        input (migration/derived-id :input-type owner)
+        member (migration/derived-id :membership owner original)
+        row {:id member :fn-id input :slot-id slot :position 1}
+        event (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                     :fn-slot-id member :fn-id input)
+        ctx {:root root :target {:fields {slot field}} :member-events {member [event]}
+             :histories {:fn-slot {original [source]}} :memberships {member {:id original :fn-id owner}}}
+        entry [(str slot) (str domain) (str member) 1 [:graphden.input/field-abi-revision-v1 (str slot)]]
+        declared {:constraint [:graphden.input/field-types-v1 [entry]]}
+        edit {:input-default {:value nil}}
+        check #(#'frames/omitted-nil % owner declared row (merge row edit))]
+    (is (= [member edit] (check ctx)))
+    (is (nil? (check (assoc-in ctx [:target :fields slot :required] true))))
+    (is (nil? (check (assoc-in ctx [:target :fields slot :source-slot-id] (random-uuid)))))))

@@ -568,6 +568,21 @@
                               (constantly {:complete? true :readers-by-origin {{:binding-id writer} [{:slot-id slot :uses [edge]}]}})]
                   (#'frames/comparison-context ctx history)))]
     (with-redefs [scoped/immutable-literal-readers (constantly (constantly true))]
+      (let [routed (-> ctx
+                       (assoc-in [:target :by-id writer :scope-path] [edge])
+                       (update-in [:projected writer] #(mapv (fn [e] (assoc e :scope-path [edge])) %)))
+            result (check routed source)]
+        (is (= (:value stored) (get-in result [:stock :by-id writer :value])))
+        (is (= (:histories routed) (:histories result)))
+        (is (= (:projected routed) (:projected result)))
+        (is (= (:stock ctx) (:stock (check (assoc-in routed [:projected writer 0 :scope-path] []) source)))))
+      (let [direct (-> ctx
+                       (assoc-in [:stock :by-id writer :scope-path] [])
+                       (assoc-in [:stock :bindings owner 0 :scope-path] []))
+            result (check direct source)]
+        (is (= local (get-in result [:stock :by-id writer])))
+        (is (= (:histories direct) (:histories result)))
+        (is (= (:projected direct) (:projected result))))
       (let [proof (check ctx source)]
         (is (= (:value stored) (get-in proof [:stock :by-id writer :value])))
         (is (= (:value stored) (get-in proof [:stock :bindings owner 0 :value])))

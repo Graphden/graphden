@@ -384,6 +384,7 @@
         original-row (some #(when (= id (:id %)) %) (get-in original [owner 3]))
         installed-row (some #(when (= id (:id %)) %) (get-in installed [owner 3]))
         align #(if (= id (:id %)) (assoc % :value current) %)
+        already-routed? (migration/same-edn? (payload local) (payload (align route)))
         input (get-in target [:fns owner :input-type-fn-id])]
     (when (and (map? current) (seq current) (map? expected)
                (every? string? (keys expected)) (every? simple-keyword? (keys current))
@@ -393,7 +394,9 @@
                (migration/same-edn? (align original-row) installed-row)
                (migration/same-edn? current (:value birth))
                (= (count versions) (count emitted))
-               (every? true? (map #(migration/same-edn? (migration/path-binding {} %1 true) %2)
+               (every? true? (map #(migration/same-edn? (cond-> (migration/path-binding {} %1 true)
+                                                          already-routed? (assoc :scope-path (:scope-path local)))
+                                                        %2)
                                   (sort-by :created-at versions) (sort-by :created-at emitted))))
       ;; Only the proof index uses a single event. The plan retains every
       ;; version and applies the same address change to all of them.
@@ -404,7 +407,10 @@
                       (update-in [:stock :by-id id] align)
                       (update-in [:stock :bindings owner] #(mapv align %))
                       (assoc-in [:literal-readers id] fixed))]
-        (when (nested-literal proof input local (align route))
+        (cond
+          already-routed? (assoc ctx :stock (:stock proof))
+
+          (nested-literal proof input local (align route))
           proof)))))
 
 

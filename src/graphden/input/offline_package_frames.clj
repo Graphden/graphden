@@ -1035,13 +1035,82 @@
           :fn-slot-id (:id row)}))
 
 
+(defn- copied-port-event
+  [{:keys [root histories member-events memberships]} owner member]
+  (let [{:keys [id fn-id slot-id position]} member
+        origin (memberships id)
+        stored (revisions/historical-event root (get-in histories [:fn-slot (:id origin)]))
+        event (revisions/historical-event root (member-events id))]
+    (when (and stored event (member? member) (not (:org-id stored))
+               (= fn-id (migration/derived-id :input-type owner))
+               (= id (migration/derived-id :membership owner (:id origin)))
+               (= (:id origin) (:fn-slot-id stored)) (= (:fn-id origin) (:fn-id stored))
+               (= [slot-id position nil] (mapv stored [:slot-id :position :input-default]))
+               (migration/same-edn? (assoc stored :id (migration/derived-id :membership-version owner (:id stored))
+                                           :fn-slot-id id :fn-id fn-id) event))
+      event)))
+
+
+(defn- replaced-native-port
+  "A later local declaration can replace an inherited argument in place.
+   Retire the redundant generated membership only at that declaration.
+   Keep the native field and both original memberships intact."
+  [{:keys [target stock memberships installed original histories] :as ctx} trusted owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        ports (get-in target [:members input])
+        retained (set (map :id (get-in stock [:members input])))
+        [physical & others] (remove (comp retained :id) ports)
+        slot (:slot-id physical)
+        native (get-in memberships [(:id physical) :fn-id])]
+    (when (and physical (empty? others) (get trusted native) (string? (get-in target [:fields slot :name])))
+      (let [[local & more] (filter #(= slot (get-in target [:fields (:slot-id %) :source-slot-id])) ports)
+            declaring (get-in memberships [(:id local) :fn-id])
+            field (get-in target [:fields slot])
+            replacement (get-in target [:fields (:slot-id local)])
+            label (keyword (:name field))
+            argument (get-in trusted [native :signature :physical-abi :arguments label])
+            early (copied-port-event ctx owner physical)
+            stamp (copied-port-event ctx owner local)
+            lineage (distinct [owner declaring native])
+            born (fn [id deadline]
+                   (let [event (revisions/historical-event (:root ctx) (get-in histories [:fn id]))]
+                     (and (= id (:fn-id event))
+                          (= (class (:created-at event)) (class (:created-at deadline)))
+                          (not (pos? (compare (:created-at event) (:created-at deadline)))))))
+            events (original-events ctx (installed owner) nil)]
+        (when (and local (empty? more) early stamp events
+                   (born native early) (born declaring stamp) (born owner stamp)
+                   (= 1 (count (filter #(get-in target [:fields (:slot-id %) :source-slot-id]) ports)))
+                   (not-any? #(get-in target [:fns % :org-id]) lineage)
+                   (= [native] (get-in target [:fns declaring :parent-ids]))
+                   (or (= owner declaring) (= [declaring] (get-in target [:fns owner :parent-ids])))
+                   (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) lineage)
+                   (not-any? :org-id [field replacement])
+                   (uuid? (:type-id argument)) (boolean? (:required argument))
+                   (every? #(= (:slot-id %) (get-in target [:fields (:slot-id %) :id])) [physical local])
+                   (= slot (:field-id argument) (ids/slot-id native label))
+                   (= (:type-id argument) (:type-fn-id field))
+                   (= (:name field) (:name replacement))
+                   (= (:required field) (:required replacement) (:required argument))
+                   (= (:slot-id local) (ids/slot-id declaring label))
+                   (= (:position physical) (:position local))
+                   (= (class (:created-at early)) (class (:created-at stamp)))
+                   (neg? (compare (:created-at early) (:created-at stamp)))
+                   (not-any? #(and (= slot (:slot-id %)) (some #{(:fn-id %)} lineage))
+                             (mapcat val (:binding histories))))
+          (let [frame {:owner owner :input input :events events
+                       :retirement {:member physical :stamp stamp :replacement (:slot-id local)}}]
+            (when (migration/same-edn? (contract stock owner) (contract (add-frame target frame) owner))
+              frame)))))))
+
+
 (defn- inherited-retirement
   "When a parent retires an alias, verify the child's independent copy
    against the same source version. Keep its original event intact."
   [{:keys [root histories target memberships member-events] :as ctx} frames owner]
   (let [[parent & other] (get-in target [:fns owner :parent-ids])
         {:keys [member stamp]} (get-in frames [parent :retirement])]
-    (when (and member (empty? other))
+    (when (and member (:input-binding-id stamp) (empty? other))
       (let [input (get-in target [:fns owner :input-type-fn-id])
             origin (memberships (:id member))
             id (migration/derived-id :membership owner (:id origin))
@@ -1146,7 +1215,7 @@
   [frames checked inherited bindings {:keys [id code]}]
   (case code
     :rename-projection-required (and (checked id)
-                                     (or (inherited id) (seq (:routes (frames id)))
+                                     (or (inherited id) (get-in frames [id :retirement :replacement]) (seq (:routes (frames id)))
                                          (some :projection-path (vals (:edits (frames id))))))
     :cross-reference-input
     (let [{:keys [fn-id slot-id]} (bindings id)
@@ -1226,6 +1295,7 @@
   [{:keys [target stock installed] :as ctx} plan graph trusted]
   (let [direct (into {} (keep (fn [id]
                                 (when-let [frame (or (candidate ctx id)
+                                                     (replaced-native-port ctx trusted id)
                                                      (when (contains? trusted id)
                                                        (local-delegate ctx graph trusted id)))]
                                   [id frame]))) (keys installed))

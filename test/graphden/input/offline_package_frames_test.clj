@@ -943,3 +943,57 @@
       (is (nil? (check changed route))))
     (is (nil? (check ctx (assoc route :projection-scope-path [edge]))))
     (is (nil? (check ctx (assoc route :type-override-fn-id (random-uuid)))))))
+
+
+(deftest native-port-retirement-preserves-the-inherited-version-until-replacement
+  (let [[owner parent root type-id] (repeatedly 4 random-uuid)
+        input (migration/derived-id :input-type owner)
+        physical (ids/slot-id parent :method)
+        local (ids/slot-id owner :method)
+        field {:id physical :name "method" :type-fn-id type-id :required true}
+        alias-field (assoc field :id local :source-slot-id physical :type-fn-id (random-uuid))
+        original (fn [id slot] {:id (ids/fn-slot-id id slot) :fn-id id :slot-id slot :position 0})
+        native (original parent physical)
+        alias-member (original owner local)
+        f {:id owner :parent-ids [parent] :input-type-fn-id input}
+        copy (migration/input-membership-record f native)
+        port (migration/input-membership-record f alias-member)
+        stamp (fn [member at]
+                (assoc member :id (random-uuid) :branch-id root :fn-slot-id (:id member) :created-at at))
+        early (stamp native #inst "2026-01-01")
+        later (stamp alias-member #inst "2026-01-03")
+        emitted (fn [event member]
+                  (assoc event :fn-id input :fn-slot-id (:id member)
+                         :id (migration/derived-id :membership-version owner (:id event))))
+        parent-frame [{:id parent} [native] [field] [] []]
+        installed {owner [f [alias-member] [alias-field] [] []] parent parent-frame}
+        target {:bindings {} :fns {owner f input {:id input}} :fields {physical field local alias-field}
+                :members {input [copy port]}}
+        ctx {:root root :target target :stock (assoc-in target [:members input] [port])
+             :original installed :installed installed
+             :memberships {(:id copy) native (:id port) alias-member}
+             :member-events {(:id copy) [(emitted early copy)] (:id port) [(emitted later port)]}
+             :histories {:fn {owner [{:fn-id owner :id (random-uuid) :branch-id root :created-at #inst "2026-01-02"}]
+                              parent [{:fn-id parent :id (random-uuid) :branch-id root :created-at #inst "2025-12-31"}]}
+                         :fn-slot {(:id native) [early] (:id alias-member) [later]}}}
+        trusted {parent {:signature {:physical-abi {:arguments {:method {:field-id physical :type-id type-id :required true}}}}}}
+        check #(#'frames/replaced-native-port % trusted owner)
+        frame (check ctx)
+        before (emitted early copy)
+        result (#'frames/install {:additions {:fn-slot-version [before]}} frame)
+        [saved retired] (get-in result [:additions :fn-slot-version])]
+    (is (= local (get-in frame [:retirement :replacement])))
+    (is (= before saved))
+    (is (= (:id copy) (:fn-slot-id retired)))
+    (is (= (:created-at later) (:created-at retired) (:deleted-at retired)))
+    (is (= [port] (get-in (#'frames/add-frame target frame) [:members input])))
+    (doseq [changed [(assoc-in ctx [:member-events (:id port) 0 :position] 1)
+                     (assoc-in ctx [:histories :binding (random-uuid)] [{:fn-id owner :slot-id physical}])
+                     (assoc-in ctx [:histories :fn-slot (:id native) 0 :deleted-at] (:created-at later))
+                     (assoc-in ctx [:histories :fn owner 0 :created-at] #inst "2026-01-04")
+                     (assoc-in ctx [:histories :fn parent 0 :created-at] #inst "2026-01-02")
+                     (assoc-in ctx [:original parent 0 :name] "other")
+                     (assoc-in ctx [:target :fields local :source-slot-id] (random-uuid))
+                     (assoc-in ctx [:target :fields physical :type-fn-id] (random-uuid))
+                     (assoc-in ctx [:stock :members input] [copy port])]]
+      (is (nil? (check changed))))))

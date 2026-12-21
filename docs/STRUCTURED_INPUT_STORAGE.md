@@ -209,6 +209,13 @@ metadata may vary across versions. A public name on that path starts
 no earlier than the last change of target. Earlier references remain
 untouched. This rule cannot introduce a projection or a new value.
 
+A literal can move from a caller to a single nested reader when every
+reference on that path was present at the original write. Repeated
+imports of an identical map can store string keys as keywords. The
+planner compares the two key sets only for matching the route. It
+requires a one-to-one match, checks every projected version against
+the original, and preserves the local keys and values in every version.
+
 For callback captures, the comparison includes the original Run form's
 free arguments. Each captured input must feed its original field through
 the same callback and retain its required or optional status. The planner

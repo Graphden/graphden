@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-package-frames :as frames]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -501,3 +502,38 @@
       (is (nil? (check changed expected trace))))
     (is (nil? (check ctx (assoc expected :value nil) trace)))
     (is (nil? (check ctx expected (update-in trace [:readers-by-origin {:binding-id writer}] conj {:slot-id slot :uses []}))))))
+
+
+(deftest repeated-map-writers-use-local-keys-and-keep-their-original-events
+  (let [[owner root writer slot edge] (repeatedly 5 random-uuid)
+        birth {:id (random-uuid) :branch-id root :binding-id writer :fn-id owner :slot-id slot
+               :value-present true :value {:header "value"} :created-at #inst "2026-01-03"}
+        late (assoc birth :id (random-uuid) :change-id (random-uuid) :created-at #inst "2026-01-04")
+        stored (-> birth (dissoc :binding-id :branch-id :created-at) (assoc :id writer))
+        declared (assoc stored :value {"header" "value"})
+        local (migration/path-binding {} stored false)
+        route (assoc (migration/path-binding {} declared false) :scope-path [edge])
+        source {:binding [stored] :binding-version [late birth]}
+        step {:id (random-uuid) :input-binding-id edge :branch-id root :created-at #inst "2026-01-01"
+              :expression-kind "ref" :ref-fn-id (random-uuid)}
+        emitted (mapv #(migration/path-binding {} % true) [birth late])
+        ctx {:root root :histories {:binding {writer [late birth]}} :projected {writer emitted edge [step]}
+             :origins {[[owner []] [slot]] writer} :target {:bindings {owner [local]} :by-id {writer local}}
+             :stock {:bindings {owner [route]} :by-id {writer route}}
+             :installed {owner [{} [] [] [stored]]} :original {owner [{} [] [] [declared]]}
+             :list-paths (delay {}) :graph {:binding-by-fn-slot {[owner slot] stored}}}
+        check (fn [ctx history]
+                (with-redefs [routes/literal-reader-index
+                              (constantly {:complete? true :readers-by-origin {{:binding-id writer} [{:slot-id slot :uses [edge]}]}})]
+                  (#'frames/local-map-writers ctx history)))]
+    (with-redefs [scoped/immutable-literal-readers (constantly (constantly true))]
+      (let [proof (check ctx source)]
+        (is (= (:value stored) (get-in proof [:stock :by-id writer :value])))
+        (is (= [birth] (get-in proof [:histories :binding writer])))
+        (is (= emitted (get-in ctx [:projected writer]))))
+      (doseq [changed [(assoc-in ctx [:projected writer 1 :value] {:header "changed"})
+                       (assoc-in ctx [:stock :by-id writer :value] {"header" "other"})
+                       (assoc-in ctx [:stock :by-id writer :value] {"header" "value" :header "value"})
+                       (assoc-in ctx [:original owner 3 0 :value] {"other" "value"})]]
+        (is (= changed (check changed source))))
+      (is (= ctx (check ctx (assoc-in source [:binding-version 0 :value] {:header "other"})))))))

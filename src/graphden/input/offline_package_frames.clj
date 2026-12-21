@@ -308,8 +308,54 @@
                                 (= edge (:input-binding-id step)) (not= edge id)
                                 (= (class (:created-at step)) (class (:created-at event)))
                                 (not (pos? (compare (:created-at step) (:created-at event))))))) scope)
-               (traced-ports? ctx source [expected]))
+               (traced-ports? (assoc ctx :fixed (get-in ctx [:literal-readers id] (:fixed ctx))) source [expected]))
       [id edit])))
+
+
+(defn- local-map-writer
+  "Older JSONB imports returned keyword keys. Match an unambiguous string
+   key map for routing only. The local value remains the only payload."
+  [{:keys [histories projected installed original target stock] :as ctx} id birth fixed]
+  (let [owner (:fn-id birth)
+        local (get-in target [:by-id id])
+        route (get-in stock [:by-id id])
+        expected (:value route)
+        current (:value local)
+        versions (get-in histories [:binding id])
+        emitted (projected id)
+        original-row (some #(when (= id (:id %)) %) (get-in original [owner 3]))
+        installed-row (some #(when (= id (:id %)) %) (get-in installed [owner 3]))
+        align #(if (= id (:id %)) (assoc % :value current) %)
+        input (get-in target [:fns owner :input-type-fn-id])]
+    (when (and (map? current) (seq current) (map? expected)
+               (every? string? (keys expected)) (every? simple-keyword? (keys current))
+               (migration/same-edn? (update-keys current name) expected)
+               (= id (:binding-id birth) (:id original-row) (:id installed-row))
+               (migration/same-edn? expected (:value original-row))
+               (migration/same-edn? (align original-row) installed-row)
+               (migration/same-edn? current (:value birth))
+               (= (count versions) (count emitted))
+               (every? true? (map #(migration/same-edn? (migration/path-binding {} %1 true) %2)
+                                  (sort-by :created-at versions) (sort-by :created-at emitted))))
+      ;; Only the proof index uses a single event. The plan retains every
+      ;; version and applies the same address change to all of them.
+      (let [proof (-> ctx
+                      (assoc-in [:histories :binding id] [birth])
+                      (assoc-in [:projected id] [(migration/path-binding {} birth true)])
+                      (update-in [:original owner 3] #(mapv align %))
+                      (update-in [:stock :by-id id] align)
+                      (update-in [:stock :bindings owner] #(mapv align %))
+                      (assoc-in [:literal-readers id] fixed))]
+        (when (nested-literal proof input local (align route))
+          proof)))))
+
+
+(defn- local-map-writers
+  [{:keys [root] :as ctx} source]
+  (let [births (scoped/reasserted-writers source root)
+        fixed (delay (let [unchanged? (scoped/immutable-literal-readers source root births)]
+                       (fn [id event] (unchanged? id (:created-at event)))))]
+    (reduce-kv (fn [index id birth] (or (local-map-writer index id birth fixed) index)) ctx births)))
 
 
 (defn- lexical-port
@@ -779,19 +825,19 @@
         (let [target (ordinary/index-target resolved {})
               lists (delay (let [ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
                              (merge (scoped/list-uses source (:by-id target) ids root)
-                                    (scoped/historical-list-uses source (:by-id target) ids root))))]
-          (replay-frames {:graph graph :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
-                          :target target :stock (ordinary/index-target image {})
-                          :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))
-                          :memberships (get-in plan [:mapping :memberships])
-                          :origins (get-in plan [:mapping :binding-origins])
-                          :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
-                          :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
-                          :root root :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
-                          :histories {:fn (group-by :fn-id (:fn-version source))
-                                      :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
-                                      :binding (group-by :binding-id (:binding-version source))
-                                      :item (group-by :item-id (:binding-list-item-version source))}}
-                         plan graph trusted))
+                                    (scoped/historical-list-uses source (:by-id target) ids root))))
+              ctx {:graph graph :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
+                   :target target :stock (ordinary/index-target image {})
+                   :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))
+                   :memberships (get-in plan [:mapping :memberships])
+                   :origins (get-in plan [:mapping :binding-origins])
+                   :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
+                   :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
+                   :root root :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+                   :histories {:fn (group-by :fn-id (:fn-version source))
+                               :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
+                               :binding (group-by :binding-id (:binding-version source))
+                               :item (group-by :item-id (:binding-list-item-version source))}}]
+          (replay-frames (local-map-writers ctx source) plan graph trusted))
         plan))
     plan))

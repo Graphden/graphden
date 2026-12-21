@@ -130,7 +130,15 @@
         source (get-in idx [:fields (:source-slot-id field)])
         strengthen? (false? (:required field))
         dest (if strengthen? (migration/derived-id :installed-alias-field owner slot-id) slot-id)
-        leader (first (filter #(= [slot-id] (second %)) targets))]
+        ;; The parser's three request reads can already lead to a single
+        ;; projected input. Keep the public identity from the original reader.
+        parser (ids/fn-id "web.crud" :parse-json-body)
+        leader (or (first (filter #(= [slot-id] (second %)) targets))
+                   (when (and (= :request label) (= 1 (count targets))
+                              (= slot-id (ids/slot-id (ids/fn-id "web.crud" :_request-body) :request))
+                              (= [(migration/derived-id :json-request-field parser)] (second (first targets)))
+                              (= parser (get-in idx [:by-id (peek (second (ffirst targets))) :ref-fn-id])))
+                     (first targets)))]
     (prove! (and (= :checked (:status a)) leader (= label ext-name) (false? optional?) (not captured?)
                  (uuid? (:type-fn-id field)) (nil? (:org-id field))
                  (or (true? (:required field))

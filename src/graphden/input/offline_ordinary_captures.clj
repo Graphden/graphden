@@ -105,6 +105,22 @@
      :bindings (group-by :fn-id (:input-binding target)) :by-id (index :input-binding)}))
 
 
+(defn- capture-ports
+  "When a literal supplies all three JSON reads, address the parser's
+   shared request once. Never replace a partial set of reader paths."
+  [history list-uses writer physical]
+  (let [parser (::parser history)
+        routed (when (and parser (:value-present writer) (= 3 (count physical))
+                          (not-any? ::default-source? physical))
+                 (mapv (:reader parser) physical))
+        [port & more] (distinct routed)]
+    (if (and port (empty? more))
+      (let [[uses path owner] port]
+        #{(conj (scoped/replay-address list-uses [uses path]) owner nil)})
+      (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
+                       (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical))))
+
+
 (defn- recovered
   [{:keys [fns fields members by-id]} history original stamps-context list-uses occupied trace-readers
    {:keys [id fn-id slot-id ref-fn-id value-present value type-override-fn-id] :as writer} & [initializer-proof?]]
@@ -134,8 +150,7 @@
                        (if (:fixed? stamps-context)
                          (= id (:id effective))
                          (revisions/same-readers? history fn-id writer physical trace-readers)))
-              (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
-                                           (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical)]
+              (let [ports (capture-ports history list-uses writer physical)]
                 (when (every? (fn [[scope path reader]]
                                 (and (= reader (:ref-fn-id (by-id (peek scope))))
                                      (not (occupied [fn-id scope path])))) ports)
@@ -656,7 +671,9 @@
             uses ((if (:fixed? history) scoped/historical-list-uses scoped/list-uses) source (:by-id target) lists branch)
             previous (set (map address (vals (:by-id target))))
             trace-readers (partial readers reader-shape)
-            claims (into [] (keep (partial recovered target history original provenance uses previous trace-readers)) candidates)
+            evidence (cond-> history
+                       (:fixed? history) (assoc ::parser (scoped/parser-transport source original (:by-id target) uses plan)))
+            claims (into [] (keep (partial recovered target evidence original provenance uses previous trace-readers)) candidates)
             supplied (keep (partial attach-public target history provenance uses previous trusted)
                            (group-by :owner claims))]
         (loop [claims (independent-claims source plan (into claims supplied))]

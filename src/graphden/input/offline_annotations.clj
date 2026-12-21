@@ -7,6 +7,7 @@
     [graphden.input.legacy-lookup-reads :as legacy-lookups]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as paths]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as offline-types]
     [graphden.input.source-annotations :as annotations]
@@ -359,7 +360,9 @@
                   prior (by-type input-id)]
               (when-let [versions (when-not (some #(and (not (replaced (:id %)))
                                                         (= "request" (:name (fields (:slot-id %))))) prior)
-                                    (published-owner-stamps ctx owner))]
+                                    (if (:installed? ctx)
+                                      ((:fn-versions ctx) owner)
+                                      (published-owner-stamps ctx owner)))]
                 (let [position (or (some #(when (replaced (:id %)) (:position %)) prior)
                                    (inc (reduce max -1 (keep :position prior))))
                       member {:id (migration/derived-id :json-request-member owner)
@@ -370,7 +373,7 @@
 
 
 (defn- install-json-request
-  [{:keys [graph] :as ctx} plan {:keys [owners trails pins]} stamps]
+  [{:keys [graph] :as ctx} plan {:keys [owners trails pins reader-stamps adaptations]} stamps]
   (let [field (migration/derived-id :json-request-field json-parser)
         lineages (into #{} (mapcat #(lookups/inheritance-chain* % graph)) owners)
         projections (mapv (fn [[reader steps]]
@@ -383,7 +386,7 @@
                           (sort-by (fn [[reader trail]] [(mapv :id trail) reader]) trails))
         rows (mapv :row projections)
         addresses (into #{} (map (juxt :scope-path :target-path)) rows)
-        adaptations (json-request-adaptations plan pins addresses)]
+        adaptations (or adaptations (json-request-adaptations plan pins addresses))]
     (if (every? some? adaptations)
       (let [moved (into #{} (map :pin) adaptations)
             typed (into {} (keep (fn [{:keys [pin type]}] (when type [pin type]))) adaptations)
@@ -418,7 +421,7 @@
               (assoc-in [:additions :input-binding] stored)
               (update-in [:additions :input-binding-version]
                          #(into (revise :input-binding-id %)
-                                (for [row rows stamp stamps] (projection-version row :input-binding-id stamp))))
+                                (for [row rows stamp (if reader-stamps [(reader-stamps (:scope-path row))] stamps)] (projection-version row :input-binding-id stamp))))
               (update-in [:mapping :binding-origins]
                          #(into (into {} (remove (comp (into copies moved) val)) %)
                                 (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id]))
@@ -890,6 +893,129 @@
                              (migration/same-edn? (mapv row shape) (mapv % shape))) stable)
                (some #(= [(:id edge) id] (:scope-path %)) projections))
       [id text])))
+
+
+(defn- request-sites
+  [graph owner pin]
+  (let [bound (:ref-fn-id pin)
+        api (surface/surface-names owner graph)
+        entries (surface/surface-entries owner graph)
+        observe (fn [args]
+                  (let [trace (routes/origin-cell-index graph owner (surface/translate-arguments entries args))
+                        sites (filter (fn [{:keys [reader origin]}]
+                                        (or (request-reader-fields (:slot-id reader))
+                                            (= :supplied (:kind origin))
+                                            (and bound (= (:id pin) (:binding-id origin))))) (:reads trace))]
+                    (when (and (:complete? trace) (= 3 (count sites))
+                               (every? (fn [{:keys [reader origin]}]
+                                         (and (seq (:uses reader)) (empty? (:callbacks reader)) (nil? (:item-id reader))
+                                              (seq (routes/native-reader-slots graph reader))
+                                              (cond
+                                                bound (and (= :writer (:kind origin)) (= (:id pin) (:binding-id origin)))
+                                                (seq args) (and (= :supplied (:kind origin))
+                                                                (identical? (:request args) (:value origin)))
+                                                :else (= :absent (:kind origin))))) sites))
+                      (set (map :reader sites)))))
+        empty-sites (observe {})]
+    (when (and (= 3 (count empty-sites))
+               (= request-reader-fields (set (map :slot-id empty-sites)))
+               (if bound
+                 (= {:names [] :accepted #{}} api)
+                 (and (= {:names [:request] :accepted #{:request}} api)
+                      (= empty-sites (observe {:request nil}) (observe {:request (Object.)})))))
+      empty-sites)))
+
+
+(defn- parser-step-stamp
+  [{:keys [root projected]} step]
+  (let [event (revisions/historical-event root (projected (:id step)))
+        fields [:fn-id :ref-fn-id :scope-path :target-path :expression-kind]]
+    (when (and event (= "ref" (:expression-kind step)) (uuid? (:ref-fn-id step))
+               (= [] (:scope-path step)) (= (mapv step fields) (mapv event fields)))
+      event)))
+
+
+(defn- installed-pin
+  [{:keys [root versions projected emitted]} {:keys [id fn-id slot-id type-override-fn-id ref-fn-id] :as pin}]
+  (let [raw (revisions/single-root-event root (versions id))
+        event (revisions/single-root-event root (projected id))
+        stamp (juxt :id :created-at :branch-id :change-id :change-revision :author-id :author-label)
+        fields (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id)]
+    (when (and raw event (nil? (:org-id pin)) (= request-body-field slot-id)
+               (= id (:binding-id raw) (ids/binding-id fn-id slot-id))
+               (= (stamp raw) (stamp event)) (migration/same-edn? (mapv raw shape) (mapv pin shape))
+               (= [fn-id [] [slot-id] (when ref-fn-id "ref") ref-fn-id type-override-fn-id]
+                  (fields (emitted id)) (fields event))
+               (false? (:value-present pin))
+               (not-any? some? (map pin [:value :required :resolver-fn-id :terminal :list-append :list-closed]))
+               (or (nil? type-override-fn-id)
+                   (and (nil? ref-fn-id)
+                        (= type-override-fn-id (ids/fn-id "web.ring-adapter" :ring-request-shape)))))
+      raw)))
+
+
+(defn- installed-owner?
+  [{:keys [graph live fn-versions root frames sites] :as ctx} owner]
+  (let [birth (revisions/single-root-event root (fn-versions owner))
+        [pin & others] (when (not= owner json-parser) (get-in graph [:bindings-by-fn owner]))
+        stamp (if pin (installed-pin ctx pin) birth)]
+    (and birth stamp (empty? others) (or (= owner json-parser) (frames owner stamp))
+         (empty? (get-in graph [:fn-slots-by-fn owner]))
+         (or (= owner json-parser) (= [json-parser] (get-in graph [:fn-map owner :parent-ids])))
+         (= sites (request-sites graph owner pin) (request-sites live owner pin)))))
+
+
+(defn- installed-parser-plan
+  [{:keys [graph sites emitted list-uses versions] :as ctx} plan owners]
+  (let [trails (mapv (fn [{:keys [slot-id uses]}]
+                       [slot-id (mapv emitted (first (scoped/replay-address list-uses [uses []])))]) sites)
+        stamps (into {} (for [[_ steps] trails
+                              :let [events (mapv (partial parser-step-stamp ctx) steps)]
+                              :when (every? some? events)]
+                          [(mapv :id steps) (last (sort-by :created-at events))]))
+        pins (keep #(get-in graph [:binding-by-fn-slot [% request-body-field]]) owners)
+        typed (filter :type-override-fn-id pins)
+        [read-id text] (json-text-pin ctx json-parser (map #(hash-map :scope-path %) (keys stamps)))
+        project (fn [key row] (cond-> row (= read-id (key row)) (assoc :type-override-fn-id text)))]
+    (when (and (= 3 (count stamps)) (= 1 (count typed)) read-id
+               (every? #(installed-owner? ctx %) owners)
+               ((force (:fixed ctx)) json-parser (last (sort-by :created-at (vals stamps)))))
+      (let [claims {:owners owners :trails trails :pins pins :reader-stamps stamps
+                    :adaptations (mapv #(hash-map :pin (:id %) :type (:type-override-fn-id %)) pins)}
+            result (install-json-request ctx plan claims (versions (:id (first typed))))]
+        (when (installed-json-request? result)
+          (-> result
+              (update-in [:additions :input-binding] #(mapv (partial project :id) %))
+              (update-in [:additions :input-binding-version] #(mapv (partial project :input-binding-id) %))))))))
+
+
+(defn replay-installed-parser
+  "In an unmerged installation the parser references and list operands
+   can arrive in separate batches. Stamp each read when its full path exists."
+  [source plan with-schema]
+  (if-let [live (when (and (next (:branch source)) (not (installed-json-request? plan))
+                           (some #(= json-parser (:id %)) (:fn source)))
+                  (revisions/live-root source))]
+    (let [root (:id (first (remove :base-branch-id (:branch source))))
+          view (fn [s]
+                 (lookups/build-lookups {:fns (:fn s) :slots (:slot s) :fn-slots (:fn-slot s)
+                                         :bindings (:binding s) :list-items (:binding-list-item s)}))
+          graph (view source)
+          owners (into #{} (filter #(some #{json-parser} (lookups/inheritance-chain* % graph))) (keys (:fn-map graph)))
+          emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
+          lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+          ctx {:graph graph :live (view live) :root root :emitted emitted :installed? true
+               :reference-users (group-by :ref-fn-id (:binding source))
+               :list-targets (set (keep :ref-fn-id (:binding-list-item source)))
+               :fn-versions (group-by :fn-id (:fn-version source))
+               :versions (group-by :binding-id (:binding-version source))
+               :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+               :list-uses (scoped/historical-list-uses source emitted lists root)
+               :frames (revisions/fixed-frames source root)
+               :fixed (delay (revisions/fixed-reader-family source root))}]
+      (or (with-schema #(when-let [sites (request-sites graph json-parser nil)]
+                          (installed-parser-plan (assoc ctx :sites sites) plan owners))) plan))
+    plan))
 
 
 (defn- install-root-record

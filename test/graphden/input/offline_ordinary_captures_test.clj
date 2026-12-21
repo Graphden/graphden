@@ -64,3 +64,19 @@
     (is (nil? (inspect forms #(assoc % :ref-fn-id (random-uuid)))))
     (is (nil? (inspect (assoc-in forms [2 :args :value] {:as :other}) identity)))
     (is (nil? (inspect (assoc-in forms [2 :args :value] {:value nil}) identity)))))
+
+
+(deftest only-a-complete-literal-request-may-use-the-shared-parser-port
+  (let [[edge field parser a b c] (repeatedly 6 random-uuid)
+        physical (mapv #(hash-map :fn-id % :slot-id % :uses [edge %]) [a b c])
+        port [[edge] [field] parser #{field}]
+        history {::ordinary/parser {:reader (constantly port)}}
+        literal {:value-present true}
+        ports #(#'ordinary/capture-ports %1 {} %2 %3)]
+    (is (= #{[[edge] [field] parser nil]} (ports history literal physical)))
+    (is (= 2 (count (ports history literal (pop physical)))))
+    (is (= 3 (count (ports history {:ref-fn-id a} physical))))
+    (is (= 3 (count (ports history literal (assoc-in physical [0 ::ordinary/default-source?] true)))))
+    (doseq [alternate [nil [[b] [field] parser #{field}]]]
+      (let [changed (assoc-in history [::ordinary/parser :reader] #(if (= a (:fn-id %)) alternate port))]
+        (is (= 3 (count (ports changed literal physical))))))))

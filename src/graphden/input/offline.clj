@@ -263,6 +263,7 @@
         ;; Query bindings can be dependencies of the scoped callback writers.
         plan (query/replay source plan with-schema history)
         plan (annotations/replay source plan field-domains with-schema history)
+        plan (annotations/replay-installed-parser source plan with-schema)
         scoped-writers #(install-scoped-writers source % packages with-schema history field-domains forwards reader-history reserved-writers)
         verified (forward/verify-addresses (scoped-writers plan) forwards)
         annotated (annotations/replay source verified field-domains with-schema history)

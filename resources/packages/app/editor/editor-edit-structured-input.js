@@ -47,6 +47,12 @@ function structuredJsonKeyTag(shape) {
   return 'keyword';
 }
 
+// JSON preserves finite fractions as doubles. Integral doubles, signed
+// zero and float32 need their original tag to survive a second edit.
+function structuredJsonFraction(value, shape) {
+  return (shape === 'float' || shape === 'numeric') && Number.isFinite(value) && !Number.isInteger(value);
+}
+
 // Plain API objects turn into keyword maps. Encode the entire literal when
 // the declared shape needs string keys or UUIDs, including inside lists.
 function structuredJsonCommand(value, type) {
@@ -80,6 +86,7 @@ function structuredJsonCommand(value, type) {
     if (typeof item === 'boolean') return ['bool', item];
     if (typeof item === 'string') return ['string', item];
     if (typeof item === 'number') {
+      if (structuredJsonFraction(item, shape)) return ['float', String(item)];
       if (!Number.isSafeInteger(item)) unsupported = true;
       return ['int', item];
     }
@@ -127,6 +134,10 @@ function structuredJsonDraft(node, type) {
   if (shape === 'uuid') return kind === 'uuid' && typeof data === 'string' ? data : undefined;
   if ((kind === 'string' && typeof data === 'string') || (kind === 'bool' && typeof data === 'boolean')
       || (kind === 'int' && Number.isSafeInteger(data))) return data;
+  if (kind === 'float' && typeof data === 'string') {
+    const value = Number(data);
+    return structuredJsonFraction(value, shape) ? value : undefined;
+  }
   if (!Array.isArray(data)) return undefined;
   const setShape = Array.isArray(shape) && shape[0] === 'set';
   if ((kind === 'set') !== setShape) return undefined;

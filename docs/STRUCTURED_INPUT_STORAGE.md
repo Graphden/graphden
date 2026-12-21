@@ -641,6 +641,13 @@ For `[:list :keyword]`, enter `[":get", ":api/post", ":get"]`. Run keeps
 the order and repeated values. Repeat restores the same array. For a list
 of records, enter an array of objects like the one above.
 
+For a list of records with a UUID and a `:float` or `:numeric` field,
+enter the fraction as a JSON number, for example
+`[{"id":"6a028374-0382-44f7-90fd-837a5635b820","ratio":1.25}]`.
+When reopening stored values, the editor keeps **Tagged JSON** for
+single-precision floats, integral doubles and negative zero so that
+editing another field preserves the original number type and sign.
+
 When list elements need tags, Run wraps the encoded vector in an object
 with a single `tagged-list` key. The server recognizes this object only
 when every non-null alternative is a list. A bare array such as

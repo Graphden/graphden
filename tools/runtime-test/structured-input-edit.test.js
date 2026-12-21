@@ -213,11 +213,11 @@ async function run() {
   requests.length = 0;
   // Nested UUIDs and text-keyed headers stay ordinary JSON in the editor.
   // Preview and apply must both receive the same lossless typed value.
-  const rowType = {rows: ['list', {id: ['union', 'null', 'uuid']}], headers: ['map', 'text', 'text']};
-  const json = {rows: [{id}, {id: null}], headers: {'Content-Type': 'text/plain', 'x/y': 'a'}};
+  const rowType = {rows: ['list', {id: ['union', 'null', 'uuid'], ratio: 'float'}], headers: ['map', 'text', 'text']};
+  const json = {rows: [{id, ratio: 1.25}, {id: null}], headers: {'Content-Type': 'text/plain', 'x/y': 'a'}};
   const wire = ['map', [
     [['keyword', null, 'rows'], ['vector', [
-      ['map', [[['keyword', null, 'id'], ['uuid', id]]]],
+      ['map', [[['keyword', null, 'id'], ['uuid', id]], [['keyword', null, 'ratio'], ['float', '1.25']]]],
       ['map', [[['keyword', null, 'id'], ['nil']]]],
     ]]],
     [['keyword', null, 'headers'], ['map', [
@@ -249,6 +249,12 @@ async function run() {
   requests.length = 0;
   assert.equal(ctx.structuredJsonDraft(wire, {rows: 'any', headers: ['map', 'text', 'text']}), undefined);
   assert.equal(ctx.structuredJsonDraft(record, ['map', 'text', 'any']), undefined);
+  for (const tag of [['float', '1.0'], ['float', '-0.0'], ['float32', '0.5'], ['float', 'Infinity']]) {
+    assert.equal(ctx.structuredJsonDraft(tag, 'float'), undefined);
+  }
+  assert.equal(ctx.structuredJsonDraft(['float', '1.25'], 'any'), undefined);
+  assert.equal(ctx.structuredJsonDraft(['float', '2.5E-5'], ['union', 'null', 'numeric']), 0.000025);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.structuredJsonCommand([0.75], ['list', 'float']))), {value: [0.75]});
   assert.throws(() => ctx.structuredJsonCommand({id, ratio: 1.25}, {id: 'uuid'}), /Tagged JSON/);
   assert.deepEqual(Object.keys(ctx.structuredJsonCommand({id}, {id: ['union', 'text', 'uuid']})), ['value']);
   const idMap = ['map', 'uuid', ['list', 'text']];

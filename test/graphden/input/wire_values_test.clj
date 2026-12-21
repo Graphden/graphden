@@ -163,3 +163,16 @@
         (is (= received (wire/decode-arguments (wire/argument-formats surface) received)))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured list"
           (wire/decode-arguments formats {:method {:tagged-list ["nil"]}})))))
+
+
+(deftest typed-record-lists-retain-fractions-with-uuid-fields
+  (let [id (random-uuid)
+        type [:list {:id :uuid :ratio :float}]
+        formats (wire/argument-formats {:routes {[:rows] {:kind :input-field :type type}}})
+        record [["map" [[["keyword" nil "id"] ["uuid" (str id)]] [["keyword" nil "ratio"] ["float" "-0.125"]]]]]
+        body {:rows {:tagged-list ["vector" record]}}
+        decoded (wire/decode-arguments formats (request/read-json-body {:body (json/generate-string body)}))]
+    (#'run/check-input-contract! {:rows type})
+    (is (= {:rows [{:id id :ratio -0.125}]} decoded))
+    (is (double? (get-in decoded [:rows 0 :ratio])))
+    (is (= (:rows decoded) (wire/decode-typed-literal (:edit-value (wire/edit-literal nil (:rows decoded))))))))

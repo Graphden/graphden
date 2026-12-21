@@ -288,3 +288,36 @@
     (doseq [t '[[:fn {:arg b} b] [:fn {:other b} c] [:fn {:arg :text} c] [:fn {:arg b} c #{}]]]
       (let [row (type-row t)]
         (is (not (proof row [start (assoc end :type-override-fn-id (:id row))])))))))
+
+
+(deftest a-later-root-edit-can-bind-an-existing-input-without-backdating-it
+  (let [raw (fixture)
+        [writer] (:binding-version raw)
+        [member] (:fn-slot-version raw)
+        root (:branch-id writer)
+        owner (:fn-id writer)
+        first-edit {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-08-01"}
+        next-edit (merge first-edit (select-keys writer [:change-id :change-revision])
+                         {:id (random-uuid) :created-at #inst "2026-11-20" :description "updated"})
+        field (assoc member :change-id nil :change-revision nil :created-at #inst "2026-08-02")
+        moved (assoc member :id (random-uuid) :position 2 :created-at #inst "2026-11-20T01:00:00")
+        base (assoc raw :branch [{:id root}] :fn-version [next-edit first-edit] :fn-slot-version [field])
+        changed (update base :fn-slot-version conj moved)]
+    (doseq [snapshot [base changed]]
+      (let [plan (migration/plan snapshot)
+            projection (first (get-in plan [:additions :input-binding-version]))]
+        (is (empty? (:exceptions plan)))
+        (is (= (:id writer) (:id projection)))
+        (is (= (:created-at writer) (:created-at projection)))
+        (is (= [(ids/slot-id owner :body)] (:projection-path projection)))
+        (is (= (set (map (juxt :created-at :position) (:fn-slot-version snapshot)))
+               (set (map (juxt :created-at :position) (get-in plan [:additions :fn-slot-version])))))))
+    (doseq [snapshot [(assoc-in base [:fn-version 0 :lambda-params] ["body"])
+                      (assoc-in base [:fn-version 0 :change-id] (random-uuid))
+                      (assoc-in base [:fn-version 0 :created-at] (:created-at writer))
+                      (assoc-in base [:fn-slot-version 0 :created-at] #inst "2026-12-01")
+                      (assoc-in base [:fn-slot-version 0 :deleted-at] #inst "2026-11-19")
+                      (assoc-in base [:binding-version 0 :author-label] "other")
+                      (assoc-in base [:fn-slot-version 0 :branch-id] (random-uuid))
+                      (assoc base :branch-merge [{:target-branch-id root}])]]
+      (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions (migration/plan snapshot)))))))

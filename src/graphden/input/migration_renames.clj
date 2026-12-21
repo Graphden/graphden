@@ -91,6 +91,42 @@
                                   (uuid? (:return-type-fn-id %)))) later))))))
 
 
+(defn- staged-rename?
+  "A root alias may be declared before a later edit introduces its
+   projection, or change position after it. Keep each event at its own
+   stamp. Require every membership and writer to follow its owner edit."
+  [{:keys [branches merge-branches fn-versions]} memberships [writer & more]]
+  (let [versions (fn-versions (:fn-id writer))
+        root (:branch-id writer)
+        events (concat versions memberships [writer])
+        stamp (juxt :change-id :change-revision :author-id :author-label)
+        valid? #(and (= root (:branch-id %)) (uuid? (:id %)) (inst? (:created-at %))
+                     (not-any? % [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id])
+                     (or (and (nil? (:change-id %)) (nil? (:change-revision %)))
+                         (and (uuid? (:change-id %)) (pos-int? (:change-revision %)))))]
+    (when (and writer (empty? more) (seq memberships) (next versions)
+               (uuid? root) (contains? branches root) (nil? (branches root)) (empty? merge-branches)
+               (every? valid? events) (apply = (map (comp class :created-at) events))
+               (= (count events) (count (set (map :id events))) (count (set (map :created-at events))))
+               (every? (comp nat-int? :position) memberships))
+      (let [owners (sort-by :created-at versions)
+            fields (sort-by :created-at memberships)
+            ordered? #(neg? (compare (:created-at %1) (:created-at %2)))
+            prior (fn [event] (last (take-while #(ordered? % event) owners)))
+            shape (juxt :name :parent-ids :base-fn-id :input-type-fn-id :element-fn-id :lambda-params
+                        :constraint :expects-effects :return-type-fn-id)]
+        (and (apply = (map shape owners))
+             (ordered? (first owners) (first fields))
+             (ordered? (first fields) writer)
+             (every? (fn [[a b]]
+                       (or (nil? (:change-revision a))
+                           (and (:change-revision b) (not= (:change-id a) (:change-id b))
+                                (< (:change-revision a) (:change-revision b)))))
+                     (partition 2 1 owners))
+             (every? #(= (stamp %) (stamp (prior %))) (conj (vec fields) writer))
+             (= (count fields) (count (set (map prior fields)))))))))
+
+
 (defn- history-issue
   [type-id membership binding membership-versions binding-versions topology]
   (let [memberships (get membership-versions (:id membership))
@@ -104,6 +140,7 @@
       (= (frequencies (map #(select-keys % stamp-fields) memberships))
          (frequencies (map #(select-keys % stamp-fields) bindings))) nil
       (unrevisioned-rename? topology memberships bindings) nil
+      (staged-rename? topology memberships bindings) nil
       :else (position-history-issue topology memberships bindings))))
 
 

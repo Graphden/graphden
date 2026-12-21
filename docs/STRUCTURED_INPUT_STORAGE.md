@@ -741,6 +741,8 @@ node tools/browser-test/fixtures/structured-installed-editor.js \
 
 The test opens the real editor, removes the three nested bindings, renames
 two fields, binds the whole record and edits it twice across a reload.
+The second edit uses the inspector's Bindings tab. The test checks that
+focus returns to the Edit button after the inspector refreshes.
 It checks binding identity, version changes, the inline result and persisted
 execution history. The printed binding and execution UUIDs allow independent
 storage checks. Set `GD_BROWSER_TRACE=1` for HTTP status and path logging.

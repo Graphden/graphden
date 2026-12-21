@@ -123,9 +123,9 @@ async function main() {
     await revealInputs(page, 'Structured inputs');
     const binding = () => page.evaluate(id =>
       window.gdStructuredInputFor(id)?.occupied?.find(field => field.path.join('.') === 'profile'), owner);
-    const edit = async (before, replacements, bindingId) => {
-      await revealInputs(page, 'Structured inputs');
-      await page.getByRole('button', {name: 'Edit profile', exact: true}).press('Enter');
+    const edit = async (before, replacements, bindingId, panel = page) => {
+      if (panel === page) await revealInputs(page, 'Structured inputs');
+      await panel.getByRole('button', {name: 'Edit profile', exact: true}).press('Enter');
       const dialog = page.getByRole('dialog', {name: 'Edit profile', exact: true});
       const textarea = dialog.getByRole('textbox', {name: 'New value for profile'});
       const draft = JSON.parse(await textarea.inputValue());
@@ -177,10 +177,15 @@ async function main() {
     assert.equal(await installedRoot(), rootId);
     assert.equal(page.url(), bookmark);
     assert.equal((await binding())['version-id'], first['version-id']);
+    await page.waitForFunction(() => window.gdGraphEditsReady());
+    await page.locator('#gd-insp-tab-bindings').click();
+    const inspector = page.locator(`#gd-inspector [data-inspector-inputs="${owner}"]`);
     await edit({...alias, 'display-name': 'First browser edit'},
-      {'display-name': expected.name, 'contact-email': expected.email}, boundId);
+      {'display-name': expected.name, 'contact-email': expected.email}, boundId, inspector);
     await page.waitForFunction(({id, version}) => window.gdStructuredInputFor(id)?.occupied?.some(field =>
       field.path.join('.') === 'profile' && field['version-id'] !== version), {id: owner, version: first['version-id']});
+    await page.waitForFunction(id => document.activeElement?.closest('[data-inspector-inputs]')?.dataset.inspectorInputs === id
+      && document.activeElement.getAttribute('aria-label') === 'Edit profile', owner, {timeout: 10000});
     const after = await binding();
     assert.equal(after['binding-id'], boundId);
     assert.notEqual(after['version-id'], before['version-id']);

@@ -1606,3 +1606,33 @@
                      (assoc-in ctx [:member-events member 0 :branch-id] (random-uuid))
                      (update-in ctx [:histories :fn-slot origin] conj (assoc source :id (random-uuid)))]]
       (is (nil? (check changed))))))
+
+
+(deftest projected-list-read-preserves-the-history-of-sibling-literals
+  (let [[root owner edge builder port item ref-id author] (repeatedly 8 random-uuid)
+        before {:id (random-uuid) :branch-id root :item-id item :binding-id edge :position 0
+                :created-at (java.util.Date. 1) :author-id author :value :old}
+        after (assoc before :id (random-uuid) :created-at (java.util.Date. 2) :value :new)
+        operand {:id item :binding-id edge :position 0 :value :new}
+        row {:id item :fn-id builder :scope-path [] :target-path [port]
+             :expression-kind "value" :value-present true :value :new}
+        emit #(merge (dissoc row :id) (dissoc % :item-id :binding-id :position) {:input-binding-id item})
+        ctx {:root root :current-projections? true :stock {:by-id {item row}}
+             :target {:by-id {item row edge {:ref-fn-id builder}}}
+             :projected {item [(emit before) (emit after)]}}
+        route {:fn-id owner :scope-path [edge ref-id] :projection-scope-path []}
+        check #(#'frames/literal-item-event %1 operand %2 [%3])]
+    (is (= after (check ctx [after before] route)))
+    (doseq [changed [(dissoc ctx :current-projections?)
+                     (assoc-in ctx [:stock :by-id item :value] :other)
+                     (assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected item 0 :author-id] (random-uuid))
+                     (assoc-in ctx [:projected item 0 :value] :new)
+                     (assoc-in ctx [:projected item 0 :target-path] [(random-uuid)])
+                     (update-in ctx [:projected item] pop)]]
+      (is (nil? (check changed [before after] route))))
+    (doseq [changed [(assoc before :position 1) (assoc before :binding-id (random-uuid))
+                     (assoc before :ref-fn-id ref-id) (assoc before :value "old")
+                     (assoc before :created-at (:created-at after)) (assoc before :deleted-at (:created-at before))]]
+      (is (nil? (check (assoc-in ctx [:projected item 0] (emit changed)) [changed after] route))))
+    (is (nil? (check ctx [before after] (assoc route :scope-path [edge item]))))))

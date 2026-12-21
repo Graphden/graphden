@@ -280,12 +280,42 @@
         (first (sort-by :created-at versions))))))
 
 
+(defn- literal-item-event
+  "A list literal beside a projected operand can change between versions.
+   Require a lossless history at the same position and the pinned current
+   value. No route can traverse the literal itself."
+  [{:keys [root projected target stock current-projections?]} {:keys [id binding-id position value]} events routes]
+  (when (and current-projections? (next events) (seq routes) (nat-int? position)
+             (or (keyword? value) (string? value))
+             (not-any? #{id} (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
+             (every? #(and (= id (:item-id %)) (= binding-id (:binding-id %)) (= position (:position %))
+                           (nil? (:ref-fn-id %)) (nil? (:literal %)) (= (class value) (class (:value %)))
+                           (revisions/single-root-event root [%])) events)
+             (= (count events) (count (set (map :created-at events))) (count (set (map :id events))))
+             (apply = (map (comp class :created-at) events)))
+    (let [builder (get-in target [:by-id binding-id :ref-fn-id])
+          row (get-in target [:by-id id])
+          path (:target-path row)
+          emit #(-> (dissoc % :item-id :binding-id :position :literal :ref-fn-id)
+                    (assoc :input-binding-id id :fn-id builder :scope-path [] :target-path path
+                           :expression-kind "value" :value-present true))
+          latest (last (sort-by :created-at events))]
+      (when (and (uuid? builder) (= 1 (count path)) (uuid? (first path))
+                 (= {:id id :fn-id builder :scope-path [] :target-path path
+                     :expression-kind "value" :value-present true :value value}
+                    (payload row) (payload (get-in stock [:by-id id])))
+                 (= value (:value latest))
+                 (migration/same-edn? (sort-by :id (map emit events)) (sort-by :id (projected id))))
+        latest))))
+
+
 (defn- original-events
   [{:keys [root histories] :as ctx} [owner members _ bindings items :as frame] routes]
   (let [events (into [] (mapcat (fn [[kind rows]]
                                   (map #(let [events (get-in histories [kind (:id %)])]
                                           (or (revisions/single-root-event root events)
                                               (latest-label-reference ctx kind % events routes)
+                                              (when (= :item kind) (literal-item-event ctx % events routes))
                                               (when (= :binding kind) (sealed-reference ctx % events items))
                                               (when (= :fn kind)
                                                 (or (revisions/historical-function root events)

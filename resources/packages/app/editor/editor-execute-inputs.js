@@ -221,8 +221,10 @@ function structuredRunLeaf(field, host, path) {
     fill(present, value) {
       let raw = '';
       const useNull = present && value === null && !!nullOption;
+      const taggedMap = format && isTaggedRunMap(value);
+      const plain = taggedMap ? structuredJsonDraft(value, type) : undefined;
       if (present && !useNull) {
-        if (kind === 'json') raw = JSON.stringify(value);
+        if (kind === 'json') raw = JSON.stringify(plain === undefined ? value : plain);
         else if (kind === 'uuid') {
           if (!Array.isArray(value) || value.length !== 2 || value[0] !== 'uuid'
               || typeof value[1] !== 'string' || readStructuredValue({value: value[1]}, kind).error) return null;
@@ -242,7 +244,7 @@ function structuredRunLeaf(field, host, path) {
           nullOption.checked = useNull;
           setStructuredNull(control, useNull);
         }
-        if (format) format.value = isTaggedRunMap(value) ? 'tagged' : 'json';
+        if (format) format.value = taggedMap && plain === undefined ? 'tagged' : 'json';
         control.removeAttribute('aria-invalid');
         edited = present;
         if (include) {
@@ -264,8 +266,13 @@ function structuredRunLeaf(field, host, path) {
         return fail('Enter a tagged set or null.');
       }
       if (format?.value === 'tagged' && !isTaggedRunMap(value)) return fail('Enter a tagged map or nil.');
-      if (format?.value === 'json' && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
-        return fail('Enter a JSON object or null.');
+      if (format?.value === 'json' && value !== null) {
+        if (typeof value !== 'object' || Array.isArray(value)) return fail('Enter a JSON object or null.');
+        try {
+          return {value: structuredJsonCommand(value, type).value};
+        } catch (problem) {
+          return fail(problem.message);
+        }
       }
       return {value};
     },

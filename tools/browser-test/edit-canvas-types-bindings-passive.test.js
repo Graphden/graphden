@@ -418,6 +418,26 @@ function luminance(color) {
     await editRow.press('Enter');
     assert.deepEqual(JSON.parse(await draft.inputValue()), changed);
     await page.keyboard.press('Escape');
+    const runRecord = await page.evaluate(() => {
+      const host = document.createElement('div');
+      const leaf = structuredRunLeaf({...fixture.structuredInput.occupied[0], name: 'row', 'tagged-map-input?': true}, host, ['row']);
+      const input = host.querySelector('textarea');
+      const format = host.querySelector('select');
+      leaf.fill(true, fixture.updated.value)();
+      const restored = {value: JSON.parse(input.value), format: format.value};
+      input.value = '{"id":"bad"}';
+      const rejected = leaf.read(true).error;
+      input.value = JSON.stringify(restored.value);
+      const same = JSON.stringify(leaf.read(true).value) === JSON.stringify(fixture.updated.value);
+      const opaque = ['map', [[['string', 'id'], ['string', 'unknown']]]];
+      leaf.fill(true, opaque)();
+      return {restored, rejected, same, opaque: format.value === 'tagged'
+        && JSON.stringify(leaf.read(true).value) === JSON.stringify(opaque)};
+    });
+    assert.deepEqual(runRecord.restored, {value: changed, format: 'json'});
+    assert.match(runRecord.rejected, /UUID/);
+    assert.equal(runRecord.same, true);
+    assert.equal(runRecord.opaque, true);
     console.log('PASS nested UUID and text map keys survive inspector save and reopen');
     await panel.evaluate(host => {
       disposeInlineTypeBodies(host);

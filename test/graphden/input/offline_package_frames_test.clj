@@ -274,3 +274,29 @@
     (doseq [delta [{:routes [{:expression-kind "projection"}]} {:edits {owner {}}} {:members [{}]}
                    {:constraint [:other]} {:defaults {owner {}}} {:slots {helper {}}}]]
       (is (empty? (check (update frames helper merge delta) #{} compatible inputs))))))
+
+
+(deftest inherited-name-can-feed-the-local-typed-alias
+  (let [[owner root id alias-id native member inherited input type-id] (repeatedly 9 random-uuid)
+        row {:id id :fn-id owner :target-path [native] :scope-path [] :value-present false :type-override-fn-id type-id}
+        route {:expression-kind "projection" :target-path [alias-id] :projection-scope-path [] :projection-path [native]}
+        birth {:fn-id owner :slot-id alias-id :fn-slot-id member :id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        writer {:id (random-uuid) :fn-id owner :slot-id native :binding-id id :value-present false
+                :type-override-fn-id type-id :branch-id root :created-at #inst "2026-01-02"}
+        event (migration/path-binding {} writer true)
+        ctx {:root root :target {:fields {alias-id {:id alias-id :source-slot-id native :type-fn-id type-id}}
+                                 :fns {owner {:input-type-fn-id input}}
+                                 :members {input [{:id inherited :slot-id native}]}}
+             :histories {:fn-slot {member [birth]} :binding {id [writer]}}
+             :installed {owner [{} [{:id member :slot-id alias-id}]]} :projected {id [event]}
+             :member-events {inherited [(assoc birth :fn-id input :slot-id native :fn-slot-id inherited :id (random-uuid))]}
+             :origins {[[owner []] [native]] id}}
+        check #(#'frames/direct-route % row (merge row route))]
+    (is (= [id route] (check ctx)))
+    (doseq [changed [(assoc-in ctx [:member-events inherited 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:member-events inherited 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:origins [[owner []] [alias-id]]] (random-uuid))
+                     (assoc-in ctx [:target :bindings owner] [{:scope-path [] :target-path [alias-id]}])
+                     (assoc-in ctx [:target :fields alias-id :type-fn-id] (random-uuid))
+                     (dissoc ctx :origins)]]
+      (is (nil? (check changed))))))

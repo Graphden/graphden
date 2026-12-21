@@ -171,7 +171,10 @@ The planner compares namespace paths, original definitions and their stored
 fields, bindings and list items. It can add input memberships, projections
 and public names for matching definitions. It can connect an empty native
 port to an existing public alias when the membership already existed at the
-writer's original event. A writer can move to a unique same-name native
+writer's original event. When the inherited name remains public, a typed
+alias can instead read from that inherited field if both memberships
+are present at that event and the destination is free. A writer can move
+to a unique same-name native
 field already present at that event, or to a generated lexical field with
 a projection back to its physical address. The planner moves the address
 mapping with the writer and keeps the local ID, payload and version stamp.

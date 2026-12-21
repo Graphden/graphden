@@ -140,22 +140,44 @@
     (last (sort-by (juxt :created-at :id) (cons (or (get births field) source (first events)) (map (comp first projected) path))))))
 
 
+(defn- inherited-source?
+  "An inherited field can remain public while the local alias receives
+   its value. Check the inherited membership and both addresses before
+   moving the original annotation onto that alias."
+  [{:keys [origins target root member-events]} {:keys [fn-id target-path id]} field event]
+  (let [input (get-in target [:fns fn-id :input-type-fn-id])
+        [member & others] (filter #(= target-path [(:slot-id %)]) (get-in target [:members input]))
+        source (revisions/single-root-event root (get member-events (:id member)))]
+    (and source (empty? others) (uuid? input)
+         (= input (:fn-id source)) (= target-path [(:slot-id source)])
+         (= (class (:created-at source)) (class (:created-at event)))
+         (not (pos? (compare (:created-at source) (:created-at event))))
+         (= id (get origins [[fn-id []] target-path]))
+         (not (contains? origins [[fn-id []] [field]]))
+         (not-any? #(and (= [] (:scope-path %)) (= [field] (:target-path %))) (get-in target [:bindings fn-id])))))
+
+
 (defn- direct-route
-  "A previously open native port now reads its public alias. Both must
+  "A previously open port and its typed alias share one value. Both must
    already exist at the exact event where this local declaration was born."
-  [{:keys [target root histories projected installed]} {:keys [id fn-id target-path] :as row} expected]
-  (let [[field & more] (:projection-path expected)
+  [{:keys [target root histories projected installed] :as ctx} {:keys [id fn-id target-path] :as row} expected]
+  (let [inherited? (= target-path (:projection-path expected))
+        [field & more] (if inherited? (:target-path expected) (:projection-path expected))
         port (get-in target [:fields field])
         [member & others] (filter #(= field (:slot-id %)) (second (installed fn-id)))
         birth (revisions/single-root-event root (get-in histories [:fn-slot (:id member)]))
         event (revisions/single-root-event root (projected id))
         original (revisions/single-root-event root (get-in histories [:binding id]))
-        projection {:expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
+        projection (cond-> {:expression-kind "projection" :projection-scope-path [] :projection-path [field]}
+                     inherited? (assoc :target-path [field] :projection-path target-path))]
     (when (and field (empty? more) member (empty? others) birth event original
                (= [(:source-slot-id port)] target-path [(:slot-id original)])
                (= id (:binding-id original) (:input-binding-id event))
                (= fn-id (:fn-id original) (:fn-id birth) (:fn-id event))
                (= field (:slot-id birth))
+               (or (not inherited?)
+                   (and (uuid? (:type-override-fn-id row))
+                        (inherited-source? ctx row field event)))
                (= (class (:created-at birth)) (class (:created-at event)))
                (not (pos? (compare (:created-at birth) (:created-at event))))
                (= [] (:scope-path row)) (false? (:value-present row))

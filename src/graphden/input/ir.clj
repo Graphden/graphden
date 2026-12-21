@@ -1393,6 +1393,32 @@
     [:union [:list :any] [:set :any]]))
 
 
+(defn- empty-dictionary-list-read
+  "An empty dictionary has no element evidence. Check the result of get
+   against its declared nullable list when the fallback is an empty vector."
+  [analysis expressions scopes address expected]
+  (when (types/union-members expected)
+    (when-let [producer (list-domain/value-scope analysis expressions address)]
+      (let [paths (get-in scopes [producer :argument-paths])
+            coll [producer (:coll paths)]
+            dictionary (get-in expressions [coll :type])
+            fallback (get expressions [producer (:default paths)])]
+        (when (and (types/map-type? dictionary)
+                   (types/list-type? (types/map-val dictionary))
+                   (= #{:null (types/map-val dictionary)} (set (types/union-members expected)))
+                   (= expected (get-in expressions [address :type]))
+                   (= :read (get-in expressions [coll :op]))
+                   (= (get-in expressions [coll :source])
+                      (get-in analysis [:scopes (second producer) :bindings coll :reference :source]))
+                   (projected-empty-map? analysis coll dictionary)
+                   (= {:op :literal :value {}} (select-keys (expressions (get-in expressions [coll :source])) [:op :value]))
+                   (= [:literal []] ((juxt :op :value) fallback)) (vector? (:value fallback))
+                   (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :get)
+                                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+                   (validatable-type? expected))
+          expected)))))
+
+
 (defn- lookup-list-read
   [analysis expressions scopes [scope path :as address] expected]
   (let [get-id (ids/fn-id "core.collections" :get)
@@ -1772,7 +1798,8 @@
                                                       #(when-let [source (generated-list-source analysis address :operand)]
                                                          (native-argument? analysis source "core.collections" :zipmap :vals))))
                       (when (empty? additional-types)
-                        (collection-results/lookup-map-result analysis expressions scopes address expected-type))
+                        (or (collection-results/lookup-map-result analysis expressions scopes address expected-type)
+                            (empty-dictionary-list-read analysis expressions scopes address expected-type)))
                       (when (empty? additional-types)
                         (collection-results/approval-id-read-type analysis expressions scopes address expected-type))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
@@ -1913,20 +1940,23 @@
    the declared validator at the read, including for an empty list."
   [analysis expressions [[owner] :as address] expected]
   (when (and (= :read (:op (expressions address)))
-             (or (types/record-type? expected) (types/list-type? expected))
+             (or (types/record-type? expected) (types/list-type? expected)
+                 (types/map-type? expected) (nullable-record-member expected))
              (validatable-type? expected))
     (loop [[[root scope] path :as at] address seen #{} actual nil]
       (let [{:keys [op source type value nil-when-absent?]} (expressions at)
             {:keys [binding-id origin-fn-id expected-type expression reference]}
             (get-in analysis [:scopes scope :bindings at])
             inferred (:actual-type reference)]
-        (when (and (= root owner) (not (seen at)) (= expected type expected-type)
+        (when (and (= root owner) (not (seen at)) (= type expected-type)
+                   (or (= expected type)
+                       (and (= :literal op) (some? type) (= type (nullable-record-member expected))))
                    inferred (or (nil? actual) (= actual inferred)))
           (case op
             :read (when (and (not nil-when-absent?) source
                              (= :projection (:mode reference) (:kind expression))
                              (= source (:source reference) ((juxt :scope :path) expression)))
-                    (recur source (conj seen at) inferred))
+                    (recur source (conj seen at) (when-not (= inferred expected) inferred)))
             :literal (let [row (get (::input-bindings analysis) binding-id)]
                        (and (uuid? binding-id) (= binding-id (:id row))
                             (= owner origin-fn-id (:fn-id row))
@@ -1936,7 +1966,14 @@
                             (= :literal (:mode reference))
                             (or (vector? value) (and (map? value) (not (record? value))))
                             (= inferred (literals/classify-input-literal value))
-                            (types/subtype? inferred expected)))
+                            (or (types/subtype? inferred type)
+                                (try
+                                  (validator/validate! type value)
+                                  true
+                                  (catch clojure.lang.ExceptionInfo error
+                                    (when-not (= :execution-error/type-mismatch (:type (ex-data error)))
+                                      (throw error))
+                                    false)))))
             nil))))))
 
 

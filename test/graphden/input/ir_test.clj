@@ -3032,6 +3032,18 @@
         uuid (random-uuid)
         record (partial check {:id uuid} {:id :uuid} {:id [:union :null :uuid]})]
     (is (record identity))
+    (let [response {:status [:refine :int [:and [:>= 100] [:<= 599]]]}
+          declared #(assoc-in % [0 :scopes scope :bindings consumer :reference :actual-type] response)]
+      (is (check {:status 201} {:status :int} response declared))
+      (is (not (check {:status 600} {:status :int} response declared))))
+    (is (check {} :empty-map [:map :uuid [:list [:map :keyword :any]]] identity))
+    (let [required {:id :uuid}
+          nullable [:union :null required]
+          narrow #(-> %
+                      (assoc-in [0 :scopes scope :bindings source :expected-type] required)
+                      (assoc-in [1 source :type] required))]
+      (is (check {:id uuid} required nullable narrow))
+      (is (not (check {:id "bad"} {:id :text} nullable narrow))))
     (is (check [] [:list :never] [:list [:map :keyword :any]] identity))
     (is (not (check [1] [:list :int] [:list :text] identity)))
     (is (not (check [1] [:list :never] [:list :text] identity)))
@@ -3044,3 +3056,37 @@
                           [[1 consumer :nil-when-absent?] true]
                           [[1 source :op] :supplied]]]
       (is (not (record #(assoc-in % path value))) (str path)))))
+
+
+(deftest empty-dictionary-lookup-preserves-its-list-result-check
+  (let [owner (random-uuid)
+        edge (random-uuid)
+        child [owner [edge]]
+        call [[owner []] [(random-uuid)]]
+        lookup (ids/fn-id "core.collections" :get)
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        paths (into {} (map #(vector % [(ids/slot-id lookup %)])) (keys args))
+        native {:base-fn-id lookup :argument-paths paths
+                :root-entry {:fn-id lookup :namespace "core.collections" :name :get :args args :return :any :effects #{}}}
+        coll [child (:coll paths)]
+        fallback [child (:default paths)]
+        source [child [(random-uuid)]]
+        items [:list {:name :text}]
+        dictionary [:map :text items]
+        result [:union :null items]
+        projection {:expected-type dictionary :expression {:kind :projection :scope child :path (second source)}
+                    :reference {:mode :projection :source source :actual-type :empty-map}}
+        literal {:expected-type dictionary :expression {:kind :value :value {}}
+                 :reference {:mode :literal :actual-type :empty-map}}
+        invoke {:binding-id edge :expression {:kind :ref :fn-id lookup} :reference {:mode :value}}
+        analysis {:scopes {[] {:bindings {call invoke}}
+                           [edge] {:fn-id lookup :signature-source native :bindings {coll projection source literal}}}}
+        expressions {call {:op :invoke :type result :scope child :target-id lookup :binding-id edge}
+                     coll {:op :read :type dictionary :source source}
+                     source {:op :literal :value {} :type dictionary}
+                     fallback {:op :literal :value []}}
+        check #(#'ir/empty-dictionary-list-read analysis % {child native} call result)]
+    (is (= result (check expressions)))
+    (doseq [[path value] [[[source :value] {"a" []}] [[fallback :value] [1]] [[coll :source] fallback]
+                          [[call :binding-id] (random-uuid)] [[coll :type] [:map :text [:list :int]]]]]
+      (is (nil? (check (assoc-in expressions path value)))))))

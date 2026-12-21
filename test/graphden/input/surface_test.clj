@@ -167,3 +167,41 @@
     (is (= :reference-inputs (get-in public [:routes [:nickname] :kind])))
     (is (= [[owner [edge writer]] [input-name]] (get-in public [:routes [:nickname :name] :address])))
     (is (not (contains? (:routes public) [:user])))))
+
+
+(deftest public-names-keep-the-declaration-order-of-their-reference
+  (let [{:keys [owner edge input-name context]} (ref-fixture)
+        [marker first-field last-field] (repeatedly 3 random-uuid)
+        root (get-in context [:fns owner :input-type-fn-id])
+        port (get-in context [:fields input-name])
+        ctx (-> context
+                (assoc-in [:fields first-field] (assoc port :id first-field :name "before"))
+                (assoc-in [:fields last-field] (assoc port :id last-field :name "after"))
+                (assoc-in [:members root 0 :position] 1)
+                (update-in [:members root] into [{:slot-id last-field :position 2}
+                                                 {:slot-id first-field :position 0}])
+                (assoc-in [:bindings marker]
+                          {:id marker :fn-id owner :scope-path [edge] :target-path [input-name]
+                           :public-root true :public-name "nickname" :value-present false}))
+        public (:public-input (analysis/analyze-effective-input ctx owner))
+        bound (surface/bind-input ctx public {:after "A" :nickname "B" :before "C"} options)]
+    (is (= [:before :nickname :after] (mapv :name (get-in public [:root :fields]))))
+    (is (= "B" (get-in bound [[[owner [edge]] [input-name]] :expression :value])))
+    (is (= "C" (get-in bound [[[owner []] [first-field]] :expression :value])))
+    (is (= "A" (get-in bound [[[owner []] [last-field]] :expression :value])))))
+
+
+(deftest projections-keep-the-earliest-reader-in-place
+  (let [[owner physical edge local-field shared] (repeatedly 5 random-uuid)
+        root [owner []]
+        local {:address [root [local-field]]}
+        extra {:address [[owner [edge]] [shared]]}
+        graph {:scopes {[] {:remaining-contract {:fields [{:id physical} {:id shared} {:id local-field}]}}}
+               :dependencies [{:from [root [shared]] :to [owner [edge]]}]}
+        order #(#'surface/public-field-order % [local] [extra])]
+    (is (= [extra local] (order graph)))
+    (let [callback (assoc local :type [:fn {:arg :text} :text])]
+      (is (= [callback extra] (#'surface/public-field-order graph [callback] [extra]))))
+    (is (= [local extra] (order (assoc graph :projections [{:source (:address local) :from [root [physical]]}]))))
+    (is (= [local extra] (order (dissoc graph :dependencies))))
+    (is (= [local extra] (order (assoc graph :projections [{:source (:address local) :from (:address extra)}]))))))

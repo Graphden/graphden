@@ -92,6 +92,34 @@
     (walk root [])))
 
 
+(defn- public-field-order
+  "Interleave exported inputs at their first use in the root declaration.
+   A projection can read an alias before its declaration. Keep the order
+   within both groups, including ties at a shared reference. Preserve the
+   declaration-first presentation for callable inputs."
+  [{:keys [scopes dependencies projections]} declared exports]
+  (let [positions (zipmap (map :id (get-in scopes [[] :remaining-contract :fields])) (range))
+        references (into {} (keep (fn [{:keys [from to]}]
+                                    (when (= 1 (count (second to)))
+                                      [(first (second to)) (first (second from))]))) dependencies)
+        position (fn [[[_ via] [field]]] (positions (if (seq via) (references (first via)) field)))
+        earliest (reduce (fn [order {:keys [source from]}]
+                           (let [[[_ via] [field]] source
+                                 read-at (position from)]
+                             (if (and (empty? via) (positions field) read-at)
+                               (update order field min read-at)
+                               order)))
+                         positions projections)
+        address #(or (:address %) (:result-address %))
+        local (mapv #(earliest (first (second (address %)))) declared)
+        nested (mapv #(position (address %)) exports)
+        ordered? #(and (seq %) (every? some? %) (apply <= %))
+        fields (into declared exports)]
+    (if (and (ordered? local) (ordered? nested) (not-any? (comp types/callable-signature :type) fields))
+      (mapv second (sort-by first (map vector (concat local nested) fields)))
+      fields)))
+
+
 (defn project
   "Produce a nested typed surface with authored names and explicit route kinds.
    A bound ref at :left exposes a :reference-inputs group, never a reopened
@@ -105,7 +133,7 @@
             ;; A declaration can expose a particular use at the root. Keep
             ;; the original address for binding, invocation and diagnostics.
             root (if (seq @exports)
-                   (let [fields (named-fields (into (:fields root) @exports))]
+                   (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
                    root)]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root

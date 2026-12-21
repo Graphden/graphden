@@ -457,7 +457,7 @@
                                  :required :description :terminal :public-name]))))
 
 
-(defn- open-template-trail
+(defn open-template-trail
   [at-path lineage [receiver original]]
   (let [field [receiver]]
     (loop [steps original]
@@ -476,7 +476,7 @@
           :else nil)))))
 
 
-(defn- existing-template-relay
+(defn existing-template-relay
   [at-path {:keys [owner field]} [reader steps]]
   (when-let [index (first (keep-indexed #(when (= owner (:ref-fn-id %2)) %1) steps))]
     (let [scope (mapv :id (subvec steps (inc index)))
@@ -1220,7 +1220,7 @@
       plan)))
 
 
-(def ^:private form-parser-readers
+(def form-parser-readers
   [[:parse-ns-from-form 6] [:parse-fn-from-form 35] [:parse-slot-from-form 8]
    [:parse-fn-slot-from-form 6] [:parse-binding-from-form 22] [:parse-binding-list-item-from-form 11]
    [:parse-service-from-form 12] [:parse-service-create-from-form 14]])

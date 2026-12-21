@@ -293,10 +293,7 @@
             kinds))))
 
 
-(defn structured-target-at
-  "Resolve the structured target's versioned rows at a single-branch cutoff.
-   The migration snapshot also includes identity rows whose current payload
-   can differ from the selected version."
+(defn- structured-history
   [source plan]
   (let [entities [:fn :fn-slot :input-binding]
         tables (into (conj entities :slot)
@@ -304,6 +301,30 @@
         target (migration/target-snapshot (select-keys source tables)
                                           (update-vals (select-keys plan [:changes :additions]) #(select-keys % tables)))
         histories (version-index target entities)]
+    [entities target histories]))
+
+
+(defn structured-root
+  "Resolve projected rows on the unmerged root already checked by live-root.
+   Reject ambiguous projected events even if the original history was unique."
+  [source plan root]
+  (let [[entities target histories] (structured-history source plan)
+        visible? #(= root (:branch-id %))]
+    (when (every? (fn [events]
+                    (let [times (map :created-at (filter visible? events))]
+                      (and (every? inst? times) (= (count times) (count (set times))))))
+                  (mapcat vals (vals histories)))
+      (reduce (fn [resolved kind]
+                (assoc resolved kind (visible-rows target kind (histories kind) visible?)))
+              (select-keys target [:slot]) entities))))
+
+
+(defn structured-target-at
+  "Resolve the structured target's versioned rows at a single-branch cutoff.
+   The migration snapshot also includes identity rows whose current payload
+   can differ from the selected version."
+  [source plan]
+  (let [[entities target histories] (structured-history source plan)]
     (fn [cut]
       (reduce (fn [current entity]
                 (assoc current entity (rows-at target entity (histories entity) cut)))

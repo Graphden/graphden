@@ -246,3 +246,17 @@
                                                {:additions {:input-binding-version events}})]
         (is (= [(assoc link :id id)] (:input-binding (at 1))))
         (is (= [(assoc literal :id id)] (:input-binding (at 2))))))))
+
+
+(deftest structured-root-keeps-branch-payloads-separate
+  (let [[root child id ref-id] (repeatedly 4 random-uuid)
+        base {:id id :expression-kind "ref" :ref-fn-id ref-id}
+        event {:id (random-uuid) :branch-id root :input-binding-id id :created-at #inst "2026-01-01"
+               :expression-kind "value" :value-present true :value false}
+        other (assoc event :id (random-uuid) :branch-id child :value true)
+        resolve-rows #(revisions/structured-root {:input-binding [base]} {:additions {:input-binding-version %}} root)]
+    (is (= [{:id id :expression-kind "value" :value-present true :value false}]
+           (:input-binding (resolve-rows [event other]))))
+    (is (empty? (:input-binding (resolve-rows [other]))))
+    (is (nil? (resolve-rows [event (assoc other :branch-id root)])))
+    (is (empty? (:input-binding (resolve-rows [(assoc event :deleted-at #inst "2026-01-02")]))))))

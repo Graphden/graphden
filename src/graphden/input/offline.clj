@@ -55,6 +55,7 @@
     [graphden.input.offline-inspector-lint-store :as inspector-lint-store]
     [graphden.input.offline-inspector-return :as inspector-return]
     [graphden.input.offline-install-step :as install-step]
+    [graphden.input.offline-installed-forms :as installed-forms]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-layout-pipeline :as layout-pipeline]
@@ -397,8 +398,9 @@
         (with-schema
           #(let [trusted (native-links/stored-native-roots packages)
                  reserved (conj (into inline-secret/guarded-writers reserved-writers) theme-create/parent-writer)
-                 writers (ordinary-captures/replay-immutable source inherited reserved trusted)]
-             (public-inputs/replay-literal-labels source (alias-families/replay source writers trusted) trusted)))
+                 writers (ordinary-captures/replay-immutable source inherited reserved trusted)
+                 aliases (alias-families/replay source writers trusted)]
+             (installed-forms/replay source (public-inputs/replay-literal-labels source aliases trusted) trusted)))
         inherited))))
 
 

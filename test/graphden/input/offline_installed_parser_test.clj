@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-annotations :as annotations]
+    [graphden.input.offline-installed-forms :as forms]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -39,3 +40,25 @@
                      (assoc-in ctx [:emitted id :target-path] [(random-uuid)])
                      (assoc-in ctx [:emitted id :expression-kind] "value")]]
       (is (nil? (proof changed))))))
+
+
+(deftest form-reader-uses-the-last-reference-at-its-original-address
+  (let [[owner root id target slot field] (repeatedly 6 random-uuid)
+        row {:id id :fn-id owner :ref-fn-id target :expression-kind "ref" :scope-path [] :target-path [slot]}
+        edit (assoc row :id (random-uuid) :branch-id root :input-binding-id id :created-at #inst "2026-01-03")
+        prior (assoc edit :id (random-uuid) :created-at #inst "2026-01-01" :ref-fn-id (random-uuid))
+        birth {:id (random-uuid) :branch-id root :created-at #inst "2026-01-02"}
+        ctx {:root root :versions {id [edit prior]}}
+        check #(#'forms/step-event (assoc-in ctx [:versions id] %) row)
+        [project event] (#'forms/projection ctx owner field birth [slot [row]])]
+    (is (= edit (check [edit])))
+    (is (= edit (check [prior edit])))
+    (is (nil? (check [prior])))
+    (is (= (:created-at edit) (:created-at event)))
+    (is (= (:id project) (:input-binding-id event)))
+    (is (= [[id] [slot] [field]] (mapv project [:scope-path :target-path :projection-path])))
+    (doseq [[k v] [[:change-revision 1] [:branch-id (random-uuid)] [:id (:id edit)]
+                   [:created-at (:created-at edit)] [:fn-id (random-uuid)] [:scope-path [id]]
+                   [:input-binding-id (random-uuid)] [:target-path [field]] [:deleted-at #inst "2026-01-02"]
+                   [:expression-kind "value"] [:ref-fn-id nil]]]
+      (is (nil? (check [edit (assoc prior k v)])) k))))

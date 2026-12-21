@@ -183,6 +183,31 @@ function luminance(color) {
     await remaining.press('Enter');
     assert.equal(await projected.isVisible(), false);
     console.log('PASS authorized graph card renders read-only residual input and fences stale disclosures');
+    const exposed = await page.evaluate(input => {
+      const host = document.createElement('div');
+      document.getElementById('canvas').appendChild(host);
+      fixture.structuredInput = input;
+      window.gdMountInspectorInputs(host, 'structured');
+      const labels = Array.from(host.querySelectorAll('.type-inline-label'), el => el.textContent);
+      const actions = [];
+      const open = window.openStructuredInputPopover;
+      window.openStructuredInputPopover = (_button, _target, action, field) => actions.push([action, field.path]);
+      try {
+        host.querySelector('[aria-label="Bind nickname"]').click();
+        host.querySelector('[aria-label="Rename nickname"]').click();
+      } finally {
+        window.openStructuredInputPopover = open;
+        fixture.structuredInput = null;
+        disposeInlineTypeBodies(host);
+        host.remove();
+      }
+      return {labels, actions};
+    }, {status: 'available', kind: 'input-record', fields: ['before', 'nickname', 'after'].map(name => ({
+      name, kind: 'input-field', type: 'text', required: true, 'bind-path': [name], 'rename-path': [name],
+    }))});
+    assert.deepEqual(exposed.labels, ['before', 'nickname', 'after']);
+    assert.deepEqual(exposed.actions, [['bind', ['nickname']], ['rename', ['nickname']]]);
+    console.log('PASS inspector preserves exported field order and addresses both actions by public name');
     await page.evaluate(() => {
       fixture.structuredInput = {status: 'unavailable', 'direct-inputs': [
         {label: 'handler', kind: 'ref', 'bind-path': ['handler']}, {label: 'port', kind: 'value'},

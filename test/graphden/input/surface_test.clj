@@ -183,9 +183,13 @@
                 (assoc-in [:bindings marker]
                           {:id marker :fn-id owner :scope-path [edge] :target-path [input-name]
                            :public-root true :public-name "nickname" :value-present false}))
-        public (:public-input (analysis/analyze-effective-input ctx owner))
+        graph (analysis/analyze-effective-input ctx owner {:check-expression check/check-input-binding})
+        public (:public-input graph)
+        fields (:fields (structured/project-analysis graph true))
         bound (surface/bind-input ctx public {:after "A" :nickname "B" :before "C"} options)]
     (is (= [:before :nickname :after] (mapv :name (get-in public [:root :fields]))))
+    (is (= [:before :nickname :after] (mapv :name fields)))
+    (is (= [[:before] [:nickname] [:after]] (mapv :bind-path fields) (mapv :rename-path fields)))
     (is (= "B" (get-in bound [[[owner [edge]] [input-name]] :expression :value])))
     (is (= "C" (get-in bound [[[owner []] [first-field]] :expression :value])))
     (is (= "A" (get-in bound [[[owner []] [last-field]] :expression :value])))))

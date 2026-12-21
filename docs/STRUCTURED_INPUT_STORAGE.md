@@ -264,6 +264,12 @@ planner checks for earlier writes and dependent aliases. It retains the
 original field and membership. A tombstone ends the generated membership
 at the reference event. Inherited copies are checked separately.
 
+When all remaining controls come from a single record parent, the
+inspector keeps that record's field order. Binding a field removes its
+control without reordering the others by the order of internal reads.
+For example, the remaining inputs of `resolve-fn-rows` are `identities`
+followed by `branch-chain`. Bind and Rename use those same names.
+
 The inspector can expose inputs from different operands of one generated
 list. When every visible field can be traced through that list, the
 inspector uses the first read of each field in operand order. This keeps

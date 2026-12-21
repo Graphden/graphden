@@ -300,3 +300,26 @@
     (is (= [exported other local] (order (update graph :projections #(vec (remove (comp #{(:address local)} :source) %))))))
     (is (nil? (#'surface/declared-input-order graph [local exported (field child (random-uuid))])))
     (is (nil? (#'surface/declared-input-order graph [local (assoc other :kind :reference-inputs)])))))
+
+
+(deftest record-parent-fields-stay-in-declaration-order-after-partial-binding
+  (let [[owner parent input sink a b c projection value] (repeatedly 9 random-uuid)
+        text (:text (ids/primitive-fn-ids))
+        columns [a b c]
+        members (mapv (fn [slot n] {:slot-id slot :position n}) columns (range))
+        rows {:fns {parent {:id parent} owner {:id owner :parent-ids [parent] :input-type-fn-id input}}
+              :members {parent (vec (reverse members)) input (into [{:slot-id sink :position 0}] members)}
+              :fields (into {} (map (fn [id label] [id {:id id :name label :required true :type-fn-id text}])
+                                    [sink a b c] ["sink" "a" "b" "c"]))
+              :bindings {projection {:id projection :fn-id owner :scope-path [] :target-path [a]
+                                     :expression-kind "projection" :projection-scope-path [] :projection-path [c]}
+                         value {:id value :fn-id owner :scope-path [] :target-path [sink]
+                                :expression-kind "value" :value-present true :value "fixed"}}}
+        ctx (context/build-context rows)
+        graph (analysis/analyze-effective-input ctx owner {:check-expression check/check-input-binding})
+        fields (:fields (structured/project-analysis graph true))
+        bound (surface/bind-input ctx (:public-input graph) {:b "B" :c "C"} options)]
+    (is (= [:b :c] (mapv :name fields)))
+    (is (= [[:b] [:c]] (mapv :bind-path fields) (mapv :rename-path fields)))
+    (is (= "B" (get-in bound [[[owner []] [b]] :expression :value])))
+    (is (= "C" (get-in bound [[[owner []] [c]] :expression :value])))))

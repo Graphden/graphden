@@ -126,6 +126,23 @@
             (mapv inputs order)))))))
 
 
+(defn- record-inputs?
+  "A record parent already declares the order of its fields. When only
+   those inputs remain, a consumer reading them in a different order
+   must not move controls during a partial edit."
+  [{:keys [fns members]} {:keys [fn-id scopes]} fields]
+  (when (and (next fields)
+             (every? #(and (= :input-field (:kind %)) (= [fn-id []] (first (:address %)))
+                           (= 1 (count (second (:address %))))) fields))
+    (some (fn [id]
+            (let [row (get fns id)]
+              (when (and row (not= id fn-id) (empty? (:parent-ids row))
+                         (not-any? row [:input-type-fn-id :base-fn-id :return-type-fn-id]))
+                (let [slots (set (map :slot-id (get members id)))]
+                  (every? (comp slots first second :address) fields)))))
+          (get-in scopes [[] :declaration-order]))))
+
+
 (defn- declared-input-order
   "Order declared and exported fields by their first use. Follow aliases
    to the supplied input. A projection of a computed result does not move
@@ -201,7 +218,8 @@
             root (if (seq @exports)
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
-                   (if-let [fields (declared-input-order graph (:fields root))]
+                   (if-let [fields (when-not (record-inputs? ctx graph (:fields root))
+                                     (declared-input-order graph (:fields root)))]
                      (assoc root :fields fields)
                      root))]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root

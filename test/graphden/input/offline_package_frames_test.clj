@@ -1656,3 +1656,17 @@
                      (assoc before :created-at (:created-at after)) (assoc before :deleted-at (:created-at before))]]
       (is (nil? (check (assoc-in ctx [:projected item 0] (emit changed)) [changed after] route))))
     (is (nil? (check ctx [before after] (assoc route :scope-path [edge item]))))))
+
+
+(deftest moving-scoped-writers-preserves-each-origin-in-any-order
+  (let [[owner scope field a b c] (repeatedly 6 random-uuid)
+        root [[owner []] [field]]
+        nested [[owner [scope]] [field]]
+        deeper [[owner [scope field]] [field]]
+        unrelated [[owner []] [scope]]
+        before {root a nested b unrelated c}]
+    (doseq [[destination expected] [[deeper {nested a deeper b unrelated c}]
+                                    [root {nested a root b unrelated c}]]
+            :let [moves [[root nested a] [nested destination b]]]]
+      (is (= expected (#'frames/move-origins before moves)))
+      (is (= expected (#'frames/move-origins before (reverse moves)))))))

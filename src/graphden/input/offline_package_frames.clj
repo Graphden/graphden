@@ -2008,6 +2008,14 @@
           (remove direct owners))))
 
 
+(defn- move-origins
+  "Retire old addresses together. A scope move can reuse another writer's
+   original address, including in a swap."
+  [origins moves]
+  (let [vacated (reduce dissoc origins (map first moves))]
+    (reduce (fn [m [_ destination id]] (assoc m destination id)) vacated moves)))
+
+
 (defn- replay-frames
   [{:keys [target stock] :as ctx} plan graph trusted]
   (let [frames (candidate-frames ctx graph trusted)
@@ -2087,8 +2095,7 @@
                           [(address row) (address (merge row edit)) id]))) edits)]
     (if (seq support)
       (-> plan
-          (update-in [:mapping :binding-origins]
-                     #(reduce (fn [m [old dest id]] (assoc (dissoc m old) dest id)) % moves))
+          (update-in [:mapping :binding-origins] move-origins moves)
           (cond-> request (query/install-request-type (:type request) (:event request)))
           (as-> moved (reduce install moved support))
           (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))

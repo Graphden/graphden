@@ -128,7 +128,7 @@
                  :value-present true :value 200}
         target {:fns {child definition} :members {input [{:slot-id status}]}
                 :bindings {parent [{:id edge :ref-fn-id (random-uuid)}] child [literal]}}
-        propose #(#'inputs/candidate % {} 5 event)]
+        propose #(:ports (#'inputs/candidate % {} 5 event))]
     (with-redefs [surface/public-free-entries (fn [_ _] [{:slot-id headers :ext-name :headers}])
                   surface/surface-names (fn [_ _] {:accepted #{:headers}})]
       (is (= {headers :headers} (propose target)))
@@ -139,3 +139,43 @@
                        (assoc-in target [:fns child :lambda-params] ["headers"])
                        (assoc-in target [:members input] [{:slot-id headers}])]]
         (is (nil? (propose changed)))))))
+
+
+(deftest optional-callback-read-requires-one-resolved-scope
+  (let [[owner callback edge field left right] (repeatedly 6 random-uuid)
+        capture {:via callback :slot-id field :ext-name :default :captured? true :optional? true}
+        address [[owner [edge left]] [field]]
+        forwarded [[owner [edge right]] [field]]
+        binding {:binding-id edge :address [[owner []] [field]] :expression {:kind :ref :fn-id callback}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        analysis {:scopes {[] {:fn-id owner :bindings {:step binding}} [edge] {:fn-id callback}}
+                  :input-routes [{:from forwarded :source address :role :dependency-input :required? false}]}
+        route {:address address :type :any :required false :required-now? false}
+        sites (mapv (fn [id] {:uses [edge id] :slot-id field :callbacks [[owner field callback edge]]}) [left right])
+        recover (fn [a r readers]
+                  (#'inputs/captured-targets owner a {} {} (assoc capture :sites readers) [r]))]
+    (is (= #{address} (recover analysis route sites)))
+    (doseq [changed [(assoc-in analysis [:scopes [left]] {:fn-id callback})
+                     (assoc-in analysis [:scopes [] :bindings :step :reference :capture-resolved?] false)
+                     (assoc-in analysis [:input-routes 0 :source] [[owner [left]] [field]])
+                     (assoc-in analysis [:input-routes 0 :source] forwarded)]]
+      (is (thrown? clojure.lang.ExceptionInfo (recover changed route sites))))
+    (is (thrown? clojure.lang.ExceptionInfo (recover analysis (assoc route :required true) sites)))
+    (is (thrown? clojure.lang.ExceptionInfo (recover analysis route (assoc-in sites [0 :callbacks] [edge]))))))
+
+
+(deftest public-capture-and-required-argument-must-have-distinct-readers
+  (let [[owner callback edge field primary] (repeatedly 5 random-uuid)
+        capture {:via callback :slot-id field :ext-name :default :captured? true :optional? true}
+        ambient {:slot-id field :callbacks [[owner field callback edge]] :uses [edge]}
+        direct {:slot-id primary :callbacks [] :uses [(random-uuid)]}
+        verify (fn [a b]
+                 (with-redefs [env/captured-readers (fn [_ id label] (when (= [owner :default] [id label]) a))
+                               env/supplied-reader-ownership (fn [_ id label]
+                                                               (when (= [owner :input] [id label]) {:readers b}))]
+                   (#'inputs/capture-evidence owner {field :default primary :input} {:capture capture :original {}})))]
+    (is (= [ambient] (get-in (verify [ambient] [direct]) [:capture :sites])))
+    (doseq [[a b] [[[] [direct]] [[ambient] []] [[ambient] [ambient]]
+                   [[(assoc ambient :callbacks [])] [direct]]
+                   [[ambient] [(assoc direct :item-id edge)]]]]
+      (is (thrown? clojure.lang.ExceptionInfo (verify a b))))))

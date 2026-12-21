@@ -61,22 +61,53 @@
             (sort-by key by-slot)))))
 
 
+(defn- captured-targets
+  "Resolve optional reads inside one checked callback. A dependency
+   input can forward to another occurrence of the same optional field.
+   Every original read must end at one exposed address in that callback."
+  [owner analysis uses links {:keys [via slot-id sites]} routes]
+  (let [scope (paths/one (for [[path node] (:scopes analysis) :when (= via (:fn-id node))] path))
+        _ (paths/prove! (seq scope))
+        binding (paths/one (filter #(= (peek scope) (:binding-id %))
+                                   (vals (get-in analysis [:scopes (pop scope) :bindings]))))
+        caller (get-in analysis [:scopes (pop scope) :fn-id])
+        port (paths/one (second (:address binding)))
+        under? (fn [[[root path] field]]
+                 (and (= owner root) (= [slot-id] field) (= scope (take (count scope) path))))
+        forwarded (for [{:keys [from source role required?]} (:input-routes analysis)
+                        :when (and (= :dependency-input role) (false? required?) (under? from))]
+                    (do (paths/prove! (and (under? source) (not (links from)))) [from source]))
+        redirects (into links forwarded)]
+    (paths/prove! (and (= {:kind :ref :fn-id via} (:expression binding))
+                       (= :graph-callable (get-in binding [:reference :mode]))
+                       (true? (get-in binding [:reference :capture-resolved?]))
+                       (= (count redirects) (+ (count links) (count forwarded)))
+                       (seq sites) (uuid? caller) (uuid? port)
+                       (every? #(and (= slot-id (:slot-id %))
+                                     (= [[caller port via (peek scope)]] (:callbacks %))) sites)
+                       (every? #(and (under? (:address %)) (= :any (:type %))
+                                     (false? (:required %)) (false? (:required-now? %))) routes)))
+    (set (map (partial aliases/terminal redirects uses owner) sites))))
+
+
 (defn- shared-readers
   "Only the original compiler can establish whether distinct occurrences
    were supplied by one argument. Lower that evidence to explicit projections
    whose scope is the public call, leaving nested callers independent."
-  [owner ports analysis {:keys [original uses]}]
+  [owner ports analysis {:keys [original uses capture supplied]}]
   (let [groups (group-by (comp first second :address) (fields analysis))
         links (into {} (map (juxt :from :source)) (:projections analysis))]
     (when (and original (= :checked (:status analysis))
-               (= (set (keys groups)) (set (keys ports))) (some next (vals groups)))
+               (= (set (keys groups)) (set (keys ports))) (or capture (some next (vals groups))))
       (into []
             (mapcat
               (fn [[slot routes]]
                 (let [[leader & readers] (sort-by :path routes)
                       [[_ source] path] (:address leader)
-                      sites (:readers (env/supplied-reader-ownership original owner (ports slot)))
-                      targets (set (map (partial aliases/terminal links uses owner) sites))]
+                      targets (if (= slot (:slot-id capture))
+                                (captured-targets owner analysis uses links capture routes)
+                                (let [sites (or supplied (:readers (env/supplied-reader-ownership original owner (ports slot))))]
+                                  (set (map (partial aliases/terminal links uses owner) sites))))]
                   (paths/prove! (and (= targets (set (map :address routes)))
                                      (= (count routes) (count targets))
                                      (every? :whole-bindable? routes)
@@ -89,7 +120,7 @@
                      :fn-id owner :scope-path via :target-path target
                      :public-root true :value-present false :expression-kind "projection"
                      :projection-scope-path source :projection-path path}))))
-            (sort-by key (filter (comp next val) groups))))))
+            (sort-by key (if capture groups (filter (comp next val) groups)))))))
 
 
 (defn- list-frame?
@@ -191,10 +222,28 @@
                         (remove #{leader} routes))}))))
 
 
+(defn- capture-evidence
+  "Before compiling a callback graph, prove that its required input
+   and optional capture reach separate sets of original readers."
+  [owner ports {:keys [capture original] :as evidence}]
+  (if capture
+    (let [{:keys [slot-id via ext-name]} capture
+          [_ label] (paths/one (dissoc ports slot-id))
+          captured (env/captured-readers original owner ext-name)
+          supplied (:readers (env/supplied-reader-ownership original owner label))]
+      (paths/prove! (and (seq captured) (seq supplied)
+                         (every? #(and (= slot-id (:slot-id %)) (= 1 (count (:callbacks %)))
+                                       (= via (get-in % [:callbacks 0 2]))) captured)
+                         (every? #(and (empty? (:callbacks %)) (nil? (:item-id %)) (seq (:uses %))) supplied)))
+      (assoc evidence :capture (assoc capture :sites captured) :supplied supplied))
+    evidence))
+
+
 (defn- propose
   [target owner trusted ports evidence]
   (try
-    (let [frozen (view/collect-frozen owner target)
+    (let [evidence (capture-evidence owner ports evidence)
+          frozen (view/collect-frozen owner target)
           analyze #(:analysis (compile/analyze-stored % owner trusted))
           before (when (every? (:fields frozen) (keys ports)) (analyze frozen))
           inherited? (empty? (get-in target [:bindings owner]))
@@ -205,6 +254,7 @@
                      (standalone-readers owner ports before evidence))
           readers (or (:readers shared) (shared-readers owner ports before evidence))
           ports (:ports shared ports)
+          _ (when (:capture evidence) (paths/prove! (some? readers)))
           frame (if (seq readers) (update frozen :bindings into (map (juxt :id identity)) readers) frozen)
           projected (if (seq readers) (analyze frame) before)
           markers (labels owner ports projected)
@@ -213,7 +263,8 @@
       (when (and (seq additions)
                  (not-any? #(or (get-in target [:by-id (:id %)])
                                 (existing [(:scope-path %) (:target-path %)])) additions))
-        (let [after (analyze (update frozen :bindings into (map (juxt :id identity)) additions))
+        (let [result (update frozen :bindings into (map (juxt :id identity)) additions)
+              after (if (:capture evidence) (:analysis (compile/compile-stored result owner trusted)) (analyze result))
               expected (set (map (fn [{[_ [id]] :address :as route}]
                                    (assoc route :path [(ports id)])) (fields projected)))]
           (when (and (= :checked (:status after)) (= expected (set (fields after)))
@@ -247,11 +298,19 @@
                    (and (empty? bindings) (= 1 (count (:parent-ids definition)))
                         (some #(some :ref-fn-id (get-in target [:bindings %])) (:parent-ids definition))))
                (not-any? :public-name bindings))
-      (let [ports (index-ports (surface/public-free-entries owner original))
+      (let [entries (surface/public-free-entries owner original)
+            [capture & others] (filter :captured? entries)
+            ports (index-ports (remove :captured? entries))
             local (set (map :slot-id members))]
         (when (and (seq ports) (not-every? local (keys ports))
                    (= (set (vals ports)) (:accepted (surface/surface-names owner original))))
-          ports)))))
+          (if capture
+            (when (and (empty? others) (= 2 (count entries)) (false? (:optional? (first (remove :captured? entries))))
+                       (true? (:optional? capture)) (uuid? (:via capture))
+                       (some :ref-fn-id bindings) (nil? (:lambda-params definition)))
+              (when-let [all (index-ports (map #(dissoc % :captured?) entries))]
+                {:ports all :capture capture}))
+            {:ports ports}))))))
 
 
 (defn- request-scopes
@@ -338,8 +397,8 @@
                                           (get-in source [:branch 0 :id]))}]
     (reduce
       (fn [plan [owner [stamp & older]]]
-        (if-let [ports (when-not older (candidate target original latest stamp))]
-          (let [additions (propose target owner trusted ports evidence)
+        (if-let [{:keys [ports capture]} (when-not older (candidate target original latest stamp))]
+          (let [additions (propose target owner trusted ports (assoc evidence :capture capture))
                 inherited? (inherited-bindings? target (get-in target [:fns owner]) (get-in target [:bindings owner]))]
             ;; A scoped binding can leave a sibling input exposed by the parent.
             ;; Restore labels only, without introducing new readers or expressions.

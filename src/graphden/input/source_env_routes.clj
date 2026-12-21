@@ -858,6 +858,16 @@
       (reader-ownership* graph owner nil value supplied))))
 
 
+(defn captured-readers
+  "Follow a named ambient argument from the outer boundary, including
+   aliases and positional shadowing before the callback is entered."
+  [graph owner field]
+  (when (some #(and (:captured? %) (= field (:ext-name %))) (surface/public-free-entries owner graph))
+    (let [value (Object.)
+          supplied (surface/translate-arguments (surface/surface-entries owner graph) {field value})]
+      (:readers (reader-ownership* graph owner nil value supplied)))))
+
+
 (defn competing-input-readers
   "Compare two independently supplied names through actual named translation.
    Opaque, distinct markers distinguish precedence from equal data values."

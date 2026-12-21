@@ -160,19 +160,22 @@
 
 
 (defn- latest-label-reference
-  "A root label belongs to the current reference. Require an exact copy
-   of every local event and never carry the label across a retargeting."
+  "Labels and nested readers belong to the current reference. Require
+   an exact copy of every event and date each read from the latest target."
   [{:keys [root projected target]} kind {:keys [id ref-fn-id]} events routes]
   (when (and (#{:binding :item} kind) (next events) (seq routes)
-             (every? #(and (:public-root %) (nil? (:expression-kind %))) routes))
+             (or (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
+                 (and (= kind :item) (some #{id} (mapcat :scope-path routes))
+                      (every? #(and (= "projection" (:expression-kind %))
+                                    (= [] (:projection-scope-path %)) (route? %)) routes))))
     (let [versions (projected id)
           key-field (if (= kind :item) :item-id :binding-id)
-          stamp (juxt :id :created-at :author-id :author-label :ref-fn-id)
-          stable? (fn [rows]
-                    (apply = (map #(dissoc % :id :created-at :author-id :author-label :ref-fn-id) rows)))]
+          varying [:id :created-at :author-id :author-label :ref-fn-id :change-id :change-revision]
+          stamp (apply juxt varying)
+          stable? (fn [rows] (apply = (map #(apply dissoc % varying) rows)))]
       (when (and (= (count events) (count versions) (count (set (map :id events)))
                     (count (set (map :created-at events))))
-                 (every? #(and (revisions/historical-event root [%]) (uuid? (:ref-fn-id %))) (concat events versions))
+                 (every? #(and (revisions/single-root-event root [%]) (uuid? (:ref-fn-id %))) (concat events versions))
                  (apply = (map (comp class :created-at) events))
                  (every? #(= id (key-field %)) events)
                  (every? #(and (= id (:input-binding-id %)) (= "ref" (:expression-kind %))) versions)
@@ -629,7 +632,11 @@
                (or request (every? member? added))
                (every? #(or (readers (:id %)) (route? %)) routes)
                (not-any? (comp projected :id) routes))
-      (when-let [events (original-events ctx (installed id) (when-not (or (seq added) (seq edits) (seq defaults) constraint) routes))]
+      (when-let [events (original-events ctx (installed id)
+                                         (when (and (empty? added) (empty? edits)
+                                                    (or (and (empty? defaults) (nil? constraint))
+                                                        (every? #(= "projection" (:expression-kind %)) routes)))
+                                           routes))]
         (let [references (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
               latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)
               steps (into {} (map (fn [id] [id (or (latest id) (revisions/single-root-event root (projected id)))])) references)

@@ -651,3 +651,25 @@
     (is (= new-path (:target-path transition)))
     (is (nil? (check (assoc-in parent-frame [:routes 0 :target-path] [(random-uuid)]))))
     (is (nil? (:transition (check (assoc-in parent-frame [:request :event :created-at] #inst "2026-01-02")))))))
+
+
+(deftest retargeted-list-reader-starts-with-the-new-reference
+  (let [[root owner item binding field] (repeatedly 5 random-uuid)
+        before {:id (random-uuid) :branch-id root :item-id item :binding-id binding
+                :created-at #inst "2026-01-02" :ref-fn-id (random-uuid)}
+        after (assoc before :id (random-uuid) :created-at #inst "2026-01-03" :ref-fn-id (random-uuid)
+                     :change-id (random-uuid) :change-revision 7)
+        emit #(-> % (dissoc :item-id :binding-id)
+                  (assoc :fn-id owner :input-binding-id item :expression-kind "ref" :scope-path [] :target-path [field]))
+        current {:id item :ref-fn-id (:ref-fn-id after)}
+        ctx {:root root :target {:by-id {item current}} :projected {item [(emit before) (emit after)]}}
+        route {:id (random-uuid) :fn-id owner :scope-path [item] :target-path [field] :value-present false
+               :expression-kind "projection" :projection-scope-path [] :projection-path [(random-uuid)]}
+        check #(#'frames/latest-label-reference %1 :item current [after before] [%2])
+        stamp (check ctx route)]
+    (is (= (emit after) stamp))
+    (is (= stamp (#'frames/route-stamp [before] {item stamp} {} route)))
+    (is (nil? (check (assoc-in ctx [:projected item 1 :change-revision] 8) route)))
+    (is (nil? (check (assoc-in ctx [:projected item 1 :change-id] (random-uuid)) route)))
+    (is (nil? (check ctx (assoc route :scope-path [binding]))))
+    (is (nil? (check ctx (assoc route :projection-scope-path [binding]))))))

@@ -39,13 +39,13 @@ Checks the approved source fingerprint and builds the migration plan and install
 :PROPERTIES:
 :CUSTOM_ID: storage/install-stock!
 :FILE: src/graphden/input/offline.clj
-:LINE: 716
+:LINE: 751
 :MINS: 1.2
 :END:
 
 Builds the approved installation and applies its plan in one pass. The writer compares the stopped database with the approved source under lock. A retry against the exact target leaves the graph unchanged. Keep the receipt and pin its digest independently for restart. Save the original artifact for recovery.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn install-stock!][src/graphden/input/offline.clj:716]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn install-stock!][src/graphden/input/offline.clj:751]]
 - see also :: [[file:storage.org::#storage/prepare-installation][prepare-installation]], [[file:packages.org::#packages/register-linked-types!][register-linked-types!]]
 - same file :: [[file:storage.org::#storage/apply!][apply!]]
 - referenced from :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]]
@@ -54,13 +54,13 @@ Builds the approved installation and applies its plan in one pass. The writer co
 :PROPERTIES:
 :CUSTOM_ID: storage/apply!
 :FILE: src/graphden/input/offline.clj
-:LINE: 708
+:LINE: 743
 :MINS: 1.4
 :END:
 
 Rehearses an additive migration on a stopped database copy. The artifact preserves raw history, shared binding origins and exact timestamps. Apply verifies its plan and source fingerprint under the graph writer lock, checks every branch, and commits atomically. Nested callbacks certify the original parameter readers at each invocation path, including the history of the physical types and bindings. When a full reader trace exceeds its limit, the literal writer can use a bounded transfer graph that reconstructs every original reference path. Unsupported semantic forms block the complete artifact. Restore refuses to erase changes made after the rehearsal.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:708]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:743]]
 - see also :: [[file:storage.org::#storage/validate-view!][validate-view!]]
 - same file :: [[file:storage.org::#storage/install-stock!][install-stock!]]
 - referenced from :: [[file:storage.org::#storage/prepare-installation][prepare-installation]], [[file:storage.org::#storage/plan][plan]], [[file:storage.org::#storage/evidence][evidence]]
@@ -69,13 +69,13 @@ Rehearses an additive migration on a stopped database copy. The artifact preserv
 :PROPERTIES:
 :CUSTOM_ID: storage/plan
 :FILE: src/graphden/input/offline_lists.clj
-:LINE: 368
+:LINE: 490
 :MINS: 1.5
 :END:
 
 Rebuilds list constructors from the original append and operand records. An empty list can exist before its first item arrives. Each new prefix needs its own historical layout. An operand keeps the identity and timestamp of the edit that introduced it.
 
-- source :: [[file:../../../src/graphden/input/offline_lists.clj::(defn plan][src/graphden/input/offline_lists.clj:368]]
+- source :: [[file:../../../src/graphden/input/offline_lists.clj::(defn plan][src/graphden/input/offline_lists.clj:490]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]], [[file:storage.org::#storage/replay][replay]]
 - referenced from :: [[file:executor.org::#executor/execute][execute]]
 
@@ -83,13 +83,13 @@ Rebuilds list constructors from the original append and operand records. An empt
 :PROPERTIES:
 :CUSTOM_ID: storage/replay
 :FILE: src/graphden/input/offline_scoped.clj
-:LINE: 1092
+:LINE: 1103
 :MINS: 3.9
 :END:
 
 Finds the input paths that read a value from an enclosing function. A shared expression stays in its original scope so multiple readers use one evaluation. When its initializer needs a caller input, trace that input separately. A later edit to a dependency can invalidate the original path.
 
-- source :: [[file:../../../src/graphden/input/offline_scoped.clj::(defn replay][src/graphden/input/offline_scoped.clj:1092]]
+- source :: [[file:../../../src/graphden/input/offline_scoped.clj::(defn replay][src/graphden/input/offline_scoped.clj:1103]]
 - see also :: [[file:storage.org::#storage/validate-view!][validate-view!]], [[file:types.org::#types/remaining-input][remaining-input]]
 - referenced from :: [[file:storage.org::#storage/plan][plan]]
 
@@ -97,13 +97,13 @@ Finds the input paths that read a value from an enclosing function. A shared exp
 :PROPERTIES:
 :CUSTOM_ID: storage/evidence
 :FILE: src/graphden/input/migration_renames.clj
-:LINE: 288
+:LINE: 325
 :MINS: 6.4
 :END:
 
 Matches an expression-free rename to its native field, alias membership and original binding ID. The planner also checks composed parents that reach one unshadowed native field, including an inherited callable type pin. The membership keeps its position history and the projection keeps its binding history, including its description. A direct sequence rename uses the native argument's binders when its original package declaration leaves the type unchanged.
 
-- source :: [[file:../../../src/graphden/input/migration_renames.clj::(defn evidence][src/graphden/input/migration_renames.clj:288]]
+- source :: [[file:../../../src/graphden/input/migration_renames.clj::(defn evidence][src/graphden/input/migration_renames.clj:325]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]]
 
 * 8. validate-view!

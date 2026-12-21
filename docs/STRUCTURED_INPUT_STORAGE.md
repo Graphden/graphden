@@ -588,6 +588,26 @@ accept the remaining inputs and return the result after each change.
    values for all remaining required fields. Optional fields can stay absent.
    An explicit null is a supplied value and must satisfy the field type.
 
+For a record with a UUID field `id`, a keyword field `method` and a
+`[:map :text :text]` field `headers`, choose **JSON** and enter the
+record as an object.
+
+```json
+{
+  "id": "6a028374-0382-44f7-90fd-837a5635b820",
+  "method": ":get",
+  "headers": {"Content-Type": "text/plain"}
+}
+```
+
+The editor keeps `id` as a UUID, `method` as a keyword and `Content-Type`
+as a text key. Editing a stored value and repeating a run use the field
+type to reconstruct the draft. If a dictionary accepts arbitrary keys,
+the same spelling can identify a keyword and a string. Keep **Tagged JSON**
+to distinguish them. For example, `["map", [[["string", "name"], ["int", 1]]]]`
+contains a single text key. To use a keyword instead, replace
+`["string", "name"]` with `["keyword", null, "name"]`.
+
 A reference can expose its own fields below the bound path. **Has
 configured inputs** means other bindings depend on that particular use
 of the reference. Remove those nested bindings before replacing or

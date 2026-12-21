@@ -1875,11 +1875,25 @@
     {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn openStructuredInputPopover
      :say "Uses the shared inline popover to bind, edit, remove or rename an input confirmed
            by the current subtree. Edit preloads the stored literal or function reference.
-           Tagged JSON preserves keyword and text values inside records. Edit and removal
+           The field type determines which JSON values need wire tags. Edit and removal
            compare the displayed version with the preview. The editor repeats the command
            with its preview basis, then reloads the graph. A refused proposal keeps the draft
            in the popover."
      :see [[:editor "appendStructuredInputStrip"] [:crud "with-plan"] [:editor "loadGraphData"]]}
+
+    {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn structuredJsonCommand
+     :say "A UUID and a string look alike in JSON. A request header also needs a text
+           key where a record would use a keyword. Follow the declared types down the
+           draft to see when the editor encodes the whole value. Bind, Edit and Run
+           use the same conversion for dictionaries."
+     :see [[:editor "structuredJsonDraft"] [:editor "openStructuredInputPopover"]]}
+
+    {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn structuredJsonDraft
+     :say "Reopen a saved record with a UUID and a map of text headers. The editor
+           displays ordinary JSON only when the declared type lets it recover every
+           tag. When a map accepts arbitrary keys, a text key and a keyword may
+           share a spelling. The editor keeps Tagged JSON in that case."
+     :see [[:editor "structuredJsonCommand"] [:editor "mountStructuredRunInputs"]]}
 
     {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn structuredScalarControl
      :say "The value selector distinguishes text from a keyword with the same spelling.

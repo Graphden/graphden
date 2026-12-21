@@ -1,0 +1,53 @@
+(ns graphden.input.offline-reader-history-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-reader-history :as history]
+    [graphden.input.source-env-routes :as routes]))
+
+
+(deftest a-reverted-reader-change-still-invalidates-the-proof
+  (let [[owner slot id ref-id edge item parent] (repeatedly 7 random-uuid)
+        [birth active middle end] [#inst "2026-01-01" #inst "2026-01-02" #inst "2026-01-03" #inst "2026-01-04"]
+        source {:fn-id owner :slot-id slot :binding-id id :ref-fn-id ref-id :created-at birth}
+        route {:scope-path [edge item] :target-path [slot]}
+        use-site {:uses [item] :slot-id slot}
+        visible {:fn-map {owner {:id owner :parent-ids [parent]} parent {:id parent :parent-ids []}}
+                 :binding-by-fn-slot {[owner slot] {:id id :ref-fn-id ref-id}}
+                 :trace {:complete? true :frame-fn-ids #{owner} :readers-by-origin {{:binding-id id} [use-site]}}}
+        hidden (assoc-in visible [:trace :readers-by-origin] {})
+        timeline {:cuts (sorted-set birth active middle end) :root-only? #{owner parent}
+                  :graph {birth hidden active visible middle visible end visible}}
+        check #(history/stable? {:timeline (delay %) :list-paths (delay {item {:path [edge item]}})} source route active)]
+    (with-redefs [routes/reference-reader-index (fn [g _ _ _] (:trace g))]
+      (is (check timeline))
+      (doseq [changed [(assoc-in timeline [:graph birth] visible)
+                       (assoc-in timeline [:graph middle] hidden)
+                       (assoc-in timeline [:graph middle :trace :complete?] false)
+                       (assoc-in timeline [:graph middle :binding-by-fn-slot [owner slot] :ref-fn-id] (random-uuid))
+                       (assoc-in timeline [:graph middle :trace :readers-by-origin {:binding-id id} 0 :uses] [edge])
+                       (update timeline :cuts disj active)
+                       (update timeline :root-only? disj parent)]]
+        (is (not (check changed)))))))
+
+
+(deftest only-an-isolated-lexical-write-can-use-a-local-proof
+  (let [[owner root id edge ref-id slot] (repeatedly 6 random-uuid)
+        field (migration/derived-id :lexical-field id)
+        source {:id (random-uuid) :branch-id root :binding-id id :fn-id owner :ref-fn-id ref-id
+                :slot-id slot :created-at #inst "2026-01-01"}
+        step {:id (random-uuid) :branch-id root :input-binding-id edge :expression-kind "ref" :ref-fn-id ref-id
+              :created-at #inst "2026-01-01"}
+        ctx {:root root :histories {:binding {id [source]}} :projected {edge [step]}
+             :target {:by-id {id {:scope-path []} edge step}} :stock {:by-id {edge step}}}
+        frame {:owner owner :members [{:slot-id field}] :slots {field {}} :steps {edge step}
+               :routes [{:scope-path [edge] :target-path [slot] :projection-scope-path [] :projection-path [field]}]
+               :edits {id {:target-path [field]}}}
+        check #(history/single-reference %1 %2 id)]
+    (is (= field (:field (check ctx frame))))
+    (doseq [changed [(assoc frame :transition {}) (assoc frame :request {}) (assoc frame :defaults {slot {}})
+                     (assoc-in frame [:routes 0 :target-path] [field]) (update frame :routes conj {})
+                     (assoc-in frame [:edits id :scope-path] [edge])]]
+      (is (nil? (check ctx changed))))
+    (is (nil? (check (update-in ctx [:projected edge] conj step) frame)))
+    (is (nil? (check (assoc-in ctx [:stock :by-id edge :ref-fn-id] (random-uuid)) frame)))))

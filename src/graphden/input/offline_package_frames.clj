@@ -12,6 +12,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-reader-history :as reader-history]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -2134,6 +2135,25 @@
                (receipt/entries constraint))))
 
 
+(defn- independent-reference?
+  "For a single lexical reference, prove the complete original reader
+   history and the actual installed destination. No other candidate may
+   participate in the call tree used to check this rewrite."
+  [ctx trial trusted frames owner id]
+  (let [{:keys [events steps births] :as frame} (frames owner)]
+    (when-let [{:keys [source field route]} (reader-history/single-reference ctx frame id)]
+      (when (matched-closure trial #(or (= owner %) (not (frames %))) owner)
+        (let [analysis (checked-analysis trial trusted owner)
+              active (:created-at (route-stamp events steps births route))]
+          (and (= :checked (:status analysis))
+               (= #{(select-keys route [:scope-path :target-path])}
+                  (set (projection-leaves owner [field] (:projections analysis))))
+               (some #(and (= [[owner []] [field]] (:from %)) (= id (:binding-id %))
+                           (= (:ref-fn-id source) (:target-fn-id %))
+                           (#{:value :graph-callable} (:mode %))) (:dependencies analysis))
+               (reader-history/stable? ctx source route active)))))))
+
+
 (defn- replay-frames
   [{:keys [target stock] :as ctx} plan graph trusted]
   (let [frames (candidate-frames ctx graph trusted)
@@ -2187,6 +2207,15 @@
                                    ;; Their accepted names and callable parameters must be unchanged.
                                    (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames deps)))
                                      [id deps])))) roots)
+        independent (into {} (keep (fn [{:keys [code id]}]
+                                     (let [owner (:fn-id (bindings id))]
+                                       (when (and (= :cross-reference-input code) (not (checked owner))
+                                                  (get-in frames [owner :edits id]) (compatible? owner)
+                                                  (= :ordered (inputs owner))
+                                                  (= (frames owner) (:frame (tested owner)))
+                                                  (independent-reference? ctx trial trusted frames owner id))
+                                         [owner #{owner}])))) (:exceptions plan))
+        checked (merge checked independent)
         verified (into frames (keep (fn [id] (when-let [frame (:frame (tested id))] [id frame]))) (keys checked))
         lifted (filter #(covered? (if (= :cross-reference-input (:code %)) verified frames)
                                   checked inherited (fn [row]
@@ -2249,7 +2278,8 @@
               lists (delay (let [ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
                              (merge (scoped/list-uses source (:by-id target) ids root)
                                     (scoped/historical-list-uses source (:by-id target) ids root))))
-              ctx {:graph graph :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
+              ctx {:graph graph :timeline (delay (revisions/root-reader-timeline source root))
+                   :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
                    :versioned (set (map :fn-id (concat (:fn-version source) (:binding-version source) (:fn-slot-version source))))
                    :target target :stock (ordinary/index-target image {})
                    :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))

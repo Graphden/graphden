@@ -7,11 +7,14 @@
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
     [graphden.input.host-callable :as host]
+    [graphden.input.ir :as ir]
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input-runtime]
+    [graphden.input.signatures :as signatures]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as records]
     [graphden.types.validator :as validator]))
 
 
@@ -135,3 +138,68 @@
                (error-data #(invoke 42))))
         (is (= {:type :execution-error/type-mismatch :errors [{:path [0 :key] :code :type-mismatch}]}
                (error-data #(invoke {42 false}))))))))
+
+
+(deftest opaque-delegate-inference-requires-a-local-checked-function-read
+  (let [base (ids/fn-id "core.system" :invoke)
+        scope [(random-uuid) []]
+        path [(ids/slot-id base :func)]
+        address [scope path]
+        source [scope [(random-uuid)]]
+        contract [:fn {:arg :text} :int :any :unknown]
+        facts {:bindings-info {:func {:address address :type :any}}}
+        entry {:expression {:kind :projection :scope scope :path (second source)}
+               :reference {:mode :projection :source source :actual-type :any}
+               :expected-type contract :dispatch-type contract}
+        node {:bindings {address entry}}
+        infer (fn [n id] (get-in (#'signatures/guarded-invoke-facts n scope id facts) [:bindings-info :func :type]))
+        native {:base-fn-id base :argument-paths {:func path}
+                :root-entry {:fn-id base :namespace "core.system" :name :invoke}}
+        analysis {:scopes {[] {:signature-source native}}}
+        expressions {source {:op :supplied :type :any}
+                     address {:op :read :source source :type contract}}
+        guarded (fn [es checks]
+                  (#'ir/guarded-host-inputs analysis es {:value-obligations {address checks}}))]
+    (is (= contract (infer node base)))
+    (is (= :any (infer node (random-uuid))))
+    (doseq [changed [(assoc-in node [:bindings source] {:kind :literal})
+                     (assoc-in node [:bindings address :reference :actual-type] :text)
+                     (assoc-in node [:bindings address :expression :scope] [(random-uuid) []])
+                     (assoc-in node [:bindings address :dispatch-type] :any)
+                     (assoc-in node [:bindings address :expected-type] [:fn {:arg :text} :int #{} :unknown])]]
+      (is (= :any (infer changed base))))
+    (is (= #{source} (guarded expressions [contract])))
+    (is (empty? (guarded expressions [])))
+    (is (empty? (guarded expressions [contract :any])))
+    (is (empty? (guarded (assoc-in expressions [address :nil-when-absent?] true) [contract])))
+    (is (empty? (guarded (assoc-in expressions [source :op] :literal) [contract])))))
+
+
+(deftest stored-opaque-projection-checks-the-host-before-returning-its-result
+  (let [source [{:name :invoke :namespace "core.system" :args {:func '[:fn {:arg a} b] :arg 'a} :return-type 'b}
+                {:name :open :namespace "core.system" :parent :invoke :args {:func {:as :next}}}]
+        base (ids/fn-id "core.system" :invoke)
+        root (ids/fn-id "core.system" :open)
+        impl (fn [args _] ((runtime/resolve-arg args :func) (runtime/resolve-arg args :arg)))
+        _ (registry/record-rich-types! base :invoke (assoc (first source) :impl impl))
+        signatures (:by-id @registry/*rich-types-override*)
+        package (snapshot/package-index (parse/prepare-module source {} {}) source)
+        rows (select-keys (:context (snapshot/freeze-invocation package root signatures)) [:fns :fields :members :bindings])
+        token [:fn {:arg :int} :text]
+        type-id (records/resolve-type-ref token {})
+        projection (ids/binding-id root (ids/slot-id base :func))
+        prepared (-> rows
+                     (assoc-in [:fns type-id] {:id type-id :constraint token})
+                     (assoc-in [:bindings projection :type-override-fn-id] type-id)
+                     (assoc-in [:fields (ids/slot-id root :next) :type-fn-id] (ids/primitive-fn-id :any)))
+        program (input/compile-stored (context/build-context prepared) root {base {:signature (get signatures base) :impl impl}})
+        run (fn [f v] (executor/with-fresh-call-cache #((:invoke program) {:next f :arg v} {})))]
+    (is (= :text (get-in program [:analysis :scopes [] :signature :return])))
+    (is (= "42" (run str 42)))
+    (let [seen (atom [])
+          callback (fn [value] (swap! seen conj value) value)]
+      (is (= :execution-error/type-mismatch (:type (error-data #(run callback "bad")))))
+      (is (empty? @seen))
+      (is (= :execution-error/type-mismatch (:type (error-data #(run callback 42)))))
+      (is (= [42] @seen))
+      (is (= :execution-error/type-mismatch (:type (error-data #(run :invalid 42))))))))

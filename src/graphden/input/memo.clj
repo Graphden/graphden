@@ -616,6 +616,8 @@
                                              (and (types/map-type? type) (map? known))))
                                     (and (= :supplied op) (contains? supplied address) (get cells address)
                                          (types/list-type? type) (deferred-items? known))
+                                    (and (= :supplied op) (= :any type) (fn? known) (get cells address)
+                                         (contains? (:guarded-host-inputs ir) address))
                                     ;; Pure native walks can visit route values
                                     ;; containing callables or lazy collections.
                                     (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)

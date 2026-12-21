@@ -8,6 +8,7 @@
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.host-callable :as host]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.lookup-abi :as lookup-abi]
@@ -555,6 +556,29 @@
          (= :null (:type else)) (true? (:value-present else)) (nil? (:value else)))))
 
 
+(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
+
+
+(defn- guarded-invoke-facts
+  "Infer the native result from the closed contract checked at the function
+   read. The supplied value remains opaque until that read succeeds."
+  [node scope base-fn-id facts]
+  (if (= invoke-id base-fn-id)
+    (let [address [scope [(ids/slot-id invoke-id :func)]]
+          {:keys [expression reference expected-type dispatch-type]} (get-in node [:bindings address])
+          [origin path :as source] (:source reference)]
+      (if (and (= address (get-in facts [:bindings-info :func :address]))
+               (= :projection (:mode reference) (:kind expression))
+               (= source [scope (:path expression)]) (= origin (:scope expression))
+               (= 1 (count path)) (not (get-in node [:bindings source]))
+               (= :any (:actual-type reference) (get-in facts [:bindings-info :func :type]))
+               (= expected-type dispatch-type) (host/read-type expected-type)
+               (= [:arg] (keys (types/fn-args expected-type))))
+        (assoc-in facts [:bindings-info :func :type] expected-type)
+        facts))
+    facts))
+
+
 (defn infer-use
   "Infer one use from resolved dependency signatures through the supplied
    existing-engine callback. The implementation descriptor is shared with the
@@ -577,7 +601,7 @@
                       (some? (:expects-effects declaration)) (assoc :expects-effects (declared-effects declaration))
                       (and stored-return (not (:infer-return? generated-list)))
                       (assoc :return-type (types/resolve renaming (variables/type-in-scope implementation-scope stored-return))))
-        facts (binding-facts graph scope argument-paths)
+        facts (guarded-invoke-facts node scope base-fn-id (binding-facts graph scope argument-paths))
         declaration (if (and (= :any stored-return) (nullable-conditional? implementation facts))
                       (dissoc declaration :return-type)
                       declaration)

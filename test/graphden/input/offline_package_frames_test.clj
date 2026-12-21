@@ -8,7 +8,9 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as records]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (deftest reference-pins-are-independent-of-the-local-plan
@@ -1351,3 +1353,40 @@
                      (assoc-in trial [:members input] [{:slot-id slot}])
                      (assoc-in trial [:fns child :parent-ids] [(random-uuid)])]]
       (is (not (check ctx changed))))))
+
+
+(deftest opaque-delegate-domain-starts-at-the-guarded-writer
+  (let [owner (ids/fn-id "web.reitit" :proceed)
+        input (migration/derived-id :input-type owner)
+        parameter (ids/slot-id owner :next-handler)
+        func (ids/slot-id (ids/fn-id "core.system" :invoke) :func)
+        writer (ids/binding-id owner func)
+        root (random-uuid)
+        field {:id parameter :source-slot-id func :required false
+               :type-fn-id (records/resolve-type-ref '[:fn {:arg a} b] {})}
+        original (ids/fn-slot-id owner parameter)
+        copy (migration/derived-id :membership owner original)
+        member {:id copy :fn-id input :slot-id parameter :position 0}
+        birth {:id (random-uuid) :branch-id root :fn-id input :created-at #inst "2026-01-01"}
+        source {:id (random-uuid) :branch-id root :fn-slot-id original :fn-id owner
+                :slot-id parameter :position 0 :created-at #inst "2026-01-02"}
+        event (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                     :fn-slot-id copy :fn-id input)
+        call {:id (random-uuid) :branch-id root :fn-id owner :input-binding-id writer :created-at #inst "2026-01-03"}
+        ctx {:root root :target {:fields {parameter field} :members {input [member]}}
+             :histories {:fn-slot {original [source]}} :memberships {copy {:id original :fn-id owner}}
+             :input-events {input [birth]} :member-events {copy [event]} :projected {writer [call]}}
+        revision #(#'frames/delegate-revision % owner input writer parameter)
+        result (revision ctx)]
+    (is (= (:created-at call) (:created-at result)))
+    (is (= input (:fn-id result)))
+    (is (= result (revision ctx)))
+    (is (= copy (:membership-id (first (receipt/entries (:constraint result))))))
+    (doseq [changed [(assoc-in ctx [:target :fields parameter :source-slot-id] (random-uuid))
+                     (assoc-in ctx [:target :fields parameter :type-fn-id] (random-uuid))
+                     (assoc-in ctx [:member-events copy 0 :position] 1)
+                     (assoc-in ctx [:projected writer 0 :created-at] #inst "2026-01-01")
+                     (assoc-in ctx [:projected writer 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:input-events input 0 :constraint] [:existing])
+                     (update-in ctx [:input-events input] conj birth)]]
+      (is (nil? (revision changed))))))

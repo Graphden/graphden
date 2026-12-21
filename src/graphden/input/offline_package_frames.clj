@@ -17,6 +17,7 @@
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]
     [graphden.util.ns-path :as path]))
@@ -1629,6 +1630,33 @@
                    #(into (mapv (partial project immediate :input-binding-id) %) transitions)))))
 
 
+(defn- delegate-revision
+  "Keep the original generic slot. Publish its opaque callback domain on
+   the generated input only when the guarded invoke writer becomes live."
+  [{:keys [target root input-events projected] :as ctx} owner input writer parameter]
+  (let [field (get-in target [:fields parameter])
+        revision (history/revision field)
+        [member & more] (filter #(= parameter (:slot-id %)) (get-in target [:members input]))
+        birth (revisions/single-root-event root (input-events input))
+        call (revisions/single-root-event root (projected writer))
+        port (when member (copied-port-event ctx owner member))]
+    (when (and birth port call (empty? more) (nil? (:constraint birth))
+               (nil? (get-in target [:fns input :constraint]))
+               (= :any (:after revision)) (= '[:fn {:arg a} b] (:before revision))
+               (= (:type-fn-id field) (records/resolve-type-ref (:before revision) {}))
+               (= false (:before-required revision) (:required field))
+               (= parameter (history/revision-id field)) (= owner (:fn-id call))
+               (= writer (:input-binding-id call))
+               (= (class (:created-at birth)) (class (:created-at port)) (class (:created-at call)))
+               (neg? (compare (:created-at birth) (:created-at call)))
+               (not (pos? (compare (:created-at port) (:created-at call)))))
+      (let [token (history/token (with-meta field {::history/logical-type :any}))
+            entry [(str parameter) (str (:type-fn-id field)) (str (:id member)) (:position member) token]]
+        (merge birth (select-keys call [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+               {:id (migration/derived-id :delegate-input-version input (:id call))
+                :constraint [receipt/tag [entry]]})))))
+
+
 (defn- local-delegate
   [{:keys [target installed] :as ctx} graph trusted owner]
   (when-let [{:keys [writer parameter type-id]} (delegates/evidence ctx owner trusted)]
@@ -1638,7 +1666,9 @@
           events (original-events ctx (installed owner) nil)
           input (get-in target [:fns owner :input-type-fn-id])]
       (when (and edit events input)
-        (let [frame {:owner owner :input input :events events :edits {writer (assoc edit :type-override-fn-id type-id)}}
+        (let [revision (delegate-revision ctx owner input writer parameter)
+              frame (cond-> {:owner owner :input input :events events :edits {writer (assoc edit :type-override-fn-id type-id)}}
+                      revision (assoc :constraint (:constraint revision) :input-revision revision))
               trial (add-frame target frame)
               checked (restore-input-names ctx graph trial trusted owner frame)]
           (when (= :ordered (:match checked))
@@ -1738,6 +1768,7 @@
         support (keep #(when (frames %) (:frame (tested %))) (sort (into labels selected)))
         request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
         edits (into {} (mapcat :edits) support)
+        revisions (keep :input-revision support)
         transitions (keep :transition support)
         defaults (into {} (mapcat :defaults) support)
         constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)
@@ -1755,7 +1786,9 @@
           (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))
           (update-in [:additions :fn-slot-version] #(mapv (partial project defaults :fn-slot-id) %))
           (update-in [:additions :fn] #(mapv (partial project constraints :id) %))
-          (update-in [:additions :fn-version] #(mapv (partial project constraints :fn-id) %))
+          (update-in [:additions :fn-version]
+                     #(into (mapv (partial project (apply dissoc constraints (map :fn-id revisions)) :fn-id) %)
+                            revisions))
           (apply-writer-edits edits transitions)
           (assoc-in [:mapping :package-reference] (:pins *reference*))
           (update :exceptions #(filterv (complement (set lifted)) %)))

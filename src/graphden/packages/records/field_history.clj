@@ -145,6 +145,9 @@
    {:before '[:list a] :after '[:union [:list a] [:set a]]}
    (field "web.crud" :_types-candidates-parsed-shape :allowed-effects)
    {:before [:union :null [:list [:union :keyword :null]]] :after [:union :null [:set [:union :keyword :null]]]}
+   (field "web.reitit" :proceed :next-handler)
+   {:before '[:fn {:arg a} b] :after :any :before-required false
+    :source (field "core.system" :invoke :func)}
    present-names
    {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}
    (field "web.ring-adapter" :ring-request-shape :query-string)

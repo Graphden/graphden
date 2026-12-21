@@ -4031,6 +4031,22 @@
     records))
 
 
+(defn- guarded-host-inputs
+  "An opaque parameter may carry a host function into a checked invoke.
+   Its memo key stays local to the supplying cell, even across projections."
+  [analysis expressions checks]
+  (into #{}
+        (keep (fn [[address [expected & more]]]
+                (let [{:keys [op source type nil-when-absent?]} (expressions address)
+                      input (expressions source)]
+                  (when (and (= :read op) (= :supplied (:op input)) (= :any (:type input))
+                             (= (first address) (first source)) (not nil-when-absent?)
+                             (= type expected) (empty? more) (host/read-type expected)
+                             (native-argument? analysis address "core.system" :invoke :func))
+                    source))))
+        (:value-obligations checks)))
+
+
 (defn lower-checked
   "Lower supported checked scopes. :implementations maps target UUIDs to an
    explicitly resolved {:base-fn-id :impl :root-entry frozen-rich-signature
@@ -4143,6 +4159,7 @@
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
               :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
+              :guarded-host-inputs (guarded-host-inputs analysis expressions checks)
               :opaque-walk-arguments (into #{} (mapcat :opaque-arguments) (vals closures))
               ::callback-input/primary-reads (::callback-input/primary-reads analysis)
               :required-addresses (get-in layouts [root :required-addresses])

@@ -205,6 +205,18 @@ one matching route, neither ID appears in authored history or a scope
 path, and a single local event confirms the route. The stored ID stays
 unchanged.
 
+An installed delegate can pass a host callback through an opaque input.
+The planner retains the local invocation and its argument reader. It
+requires a matching published field revision, the original membership
+and a closed callback type already present when the writer was created.
+The generated input records its new domain at that writer's timestamp.
+Earlier versions and the physical field keep their original types.
+
+On the JVM, the invocation checks that the supplied value is a function,
+validates the argument before calling it and checks the result before
+returning it. Only this guarded read supplies the inferred result type.
+The cache key for the opaque function stays local to the supplying cell.
+
 For a stored query lookup, the planner derives the nullable request type,
 the optional field and the projection from the local call. All three
 must match the approved package. The first verified call establishes the

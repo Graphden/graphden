@@ -1120,3 +1120,53 @@
                      (assoc row :value-present true)
                      (assoc row :scope-path [(random-uuid)])]]
       (is (empty? (check (assoc-in trial [:by-id binding] changed) frame))))))
+
+
+(deftest shared-reference-requires-every-original-reader-and-an-existing-hidden-route
+  (let [[owner target writer slot alias-id left right list-id] (repeatedly 8 random-uuid)
+        source [[owner []] [slot]]
+        hidden [[owner [left]] [slot]]
+        visible [[owner [list-id right]] [alias-id]]
+        path [:clauses :parsed]
+        row {:id writer :target-path [slot] :scope-path [] :expression-kind "ref" :ref-fn-id target}
+        trial {:fields {slot {:name "parsed"}} :bindings {owner [row]}}
+        ctx {:graph {:binding-by-fn-slot {[owner slot] row}} :list-paths (delay {right {:path [list-id right]}})}
+        analysis {:status :checked :hidden-input-addresses #{hidden}
+                  :input-routes [{:from hidden :source source :role :dependency-input}]
+                  :public-input {:routes {path {:kind :input-field :address visible :whole-bindable? true}}}}
+        trace {:complete? true :readers-by-origin {{:binding-id writer} [{:uses [left] :slot-id slot}
+                                                                         {:uses [right] :slot-id alias-id}]}}
+        check (fn [a t]
+                (with-redefs [routes/reference-reader-index (constantly t)]
+                  (#'frames/shared-reference-readers ctx trial owner a slot)))
+        [reader & more] (check analysis trace)]
+    (is (empty? more))
+    (is (= [[list-id right] [alias-id] [] [slot]]
+           (mapv reader [:scope-path :target-path :projection-scope-path :projection-path])))
+    (doseq [changed [(dissoc analysis :hidden-input-addresses)
+                     (assoc-in analysis [:input-routes 0 :role] :callback)
+                     (assoc-in analysis [:public-input :routes path :whole-bindable?] false)
+                     (assoc-in analysis [:public-input :routes path :address] [[owner [right]] [alias-id]])]]
+      (is (nil? (check changed trace))))
+    (doseq [changed [(assoc trace :complete? false)
+                     (update-in trace [:readers-by-origin {:binding-id writer}] pop)
+                     (update-in trace [:readers-by-origin {:binding-id writer}] conj {:uses [left] :slot-id alias-id})
+                     (assoc-in trace [:readers-by-origin {:binding-id writer} 0 :callbacks] [target])]]
+      (is (nil? (check analysis changed))))))
+
+
+(deftest gradual-conditional-with-a-nil-arm-needs-a-nullable-consumer
+  (let [[owner edge slot branch] (repeatedly 4 random-uuid)
+        root [[owner []] [slot]]
+        address [[owner [edge]] [branch]]
+        analysis {:scopes {[] {:bindings {root {:binding-id edge :expected-type :text
+                                                :reference {:mode :value :actual-type :any}}}}
+                           [edge] {:signature-source {:base-fn-id (ids/fn-id "core.logic" :if)
+                                                      :argument-paths {:else [branch]}}
+                                   :bindings {address {:expression {:kind :value :value nil}}}}}}
+        check #'frames/rejects-nil-branch?]
+    (is (check analysis))
+    (is (check (assoc-in analysis [:scopes [] :bindings root :reference :actual-type] [:union :text :null])))
+    (is (not (check (assoc-in analysis [:scopes [] :bindings root :expected-type] [:union :text :null]))))
+    (is (not (check (assoc-in analysis [:scopes [edge] :bindings address :expression :value] "ok"))))
+    (is (not (check (assoc-in analysis [:scopes [edge] :signature-source :argument-paths] {:test [branch]}))))))

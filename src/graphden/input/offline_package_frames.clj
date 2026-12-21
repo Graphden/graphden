@@ -1062,6 +1062,52 @@
               (sealed-reference ctx binding (get-in histories [:binding id]) (nth frame 4))))))))
 
 
+(defn- rejects-nil-branch?
+  "A deferred type check can mask a literal nil arm of a conditional. A new
+   capture must not certify this call when the reader rejects that arm."
+  [{:keys [scopes]}]
+  (some (fn [[_ {:keys [binding-id expected-type reference]}]]
+          (let [child (get scopes [binding-id])
+                {:keys [base-fn-id argument-paths]} (:signature-source child)
+                arms (set (keep #(get argument-paths %) [:then :else]))]
+            (and (= :value (:mode reference)) expected-type
+                 (= (ids/fn-id "core.logic" :if) base-fn-id)
+                 (some (fn [[[_ path] {:keys [expression]}]]
+                         (and (arms path) (= {:kind :value :value nil} expression)))
+                       (:bindings child))
+                 (not (types/subtype? :null expected-type)))))
+        (get-in scopes [[] :bindings])))
+
+
+(defn- shared-reference-readers
+  "A root reference can already feed one dependency while another still
+   exposes a differently identified field. Require the exact union of
+   existing and missing addresses in the original writer trace."
+  [{:keys [list-paths] :as ctx} trial owner analysis slot]
+  (when (and list-paths (= :checked (:status analysis)) (not (rejects-nil-branch? analysis)))
+    (let [source [[owner []] [slot]]
+          [writer & more] (filter #(and (= [] (:scope-path %)) (= [slot] (:target-path %)))
+                                  (get-in trial [:bindings owner]))
+          field (get-in trial [:fields slot :name])
+          reads (for [{:keys [from role] origin :source} (:input-routes analysis)
+                      :when (and (= :dependency-input role) (= source origin)
+                                 (contains? (:hidden-input-addresses analysis) from)
+                                 (= owner (ffirst from)) (= [slot] (second from)))]
+                  {:scope-path (second (first from)) :target-path [slot]})
+          missing (for [[path {:keys [kind address whole-bindable?]}] (get-in analysis [:public-input :routes])
+                        :let [[[root via] target] address]
+                        :when (and (= :input-field kind) whole-bindable? (= owner root) (seq via)
+                                   (= 1 (count target)) (not= [slot] target) (= (keyword field) (peek path)))]
+                    {:id (migration/derived-id :public-reader owner via target) :fn-id owner
+                     :scope-path via :target-path target :value-present false :expression-kind "projection"
+                     :projection-scope-path [] :projection-path [slot]})]
+      (when (and writer (empty? more) (= "ref" (:expression-kind writer)) (uuid? (:ref-fn-id writer))
+                 (string? field) (seq reads) (seq missing)
+                 (= (:ref-fn-id writer) (get-in ctx [:graph :binding-by-fn-slot [owner slot] :ref-fn-id]))
+                 (matching-ports? ctx {:fn-id owner :binding-id (:id writer) :slot-id slot} (concat reads missing)))
+        missing))))
+
+
 (defn- restore-input-names
   "An inherited reader can expose a group instead of the original names.
    Add only unoccupied public names, then compile the exact amended frame."
@@ -1071,9 +1117,13 @@
     (let [entries (surface/public-free-entries id graph)]
       (when (and (seq entries) (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph))))
         (let [analysis (checked-analysis trial trusted id)
-              labels (or (public/projected-labels id entries analysis)
-                         (when-let [uses (:list-paths ctx)]
-                           (public/supplied-labels id entries analysis graph @uses)))
+              readers (ordered (mapcat #(shared-reference-readers ctx trial id analysis (:slot-id %)) (:members frame)))
+              exposed (if (seq readers)
+                        (checked-analysis (add-frame trial {:owner id :routes readers :input (:input frame)}) trusted id)
+                        analysis)
+              labels (into readers (or (public/projected-labels id entries exposed)
+                                       (when-let [uses (:list-paths ctx)]
+                                         (public/supplied-labels id entries exposed graph @uses))))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
               steps (into {} (map (fn [edge] [edge (label-step ctx edge)]))
                           (mapcat :scope-path labels))]
@@ -1440,7 +1490,9 @@
                                    ;; Their accepted names and callable parameters must be unchanged.
                                    (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames deps)))
                                      [id deps])))) roots)
-        lifted (filter (partial covered? frames checked inherited bindings) (:exceptions plan))
+        verified (into frames (keep (fn [id] (when-let [frame (:frame (tested id))] [id frame]))) (keys checked))
+        lifted (filter #(covered? (if (= :cross-reference-input (:code %)) verified frames)
+                                  checked inherited bindings %) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
         ;; Dependencies already selected for an independently checked root
         ;; need no further edits to support a public name on another owner.

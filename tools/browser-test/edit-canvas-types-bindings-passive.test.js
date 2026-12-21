@@ -441,7 +441,7 @@ function luminance(color) {
         && JSON.stringify(leaf.read(true).value) === JSON.stringify(opaque)};
     });
     assert.deepEqual(runRecord.restored, {value: changed, format: 'json'});
-    assert.match(runRecord.rejected, /UUID/);
+    assert.match(runRecord.rejected, /Field "id".*UUID/);
     assert.equal(runRecord.same, true);
     assert.equal(runRecord.opaque, true);
     console.log('PASS nested UUID and text map keys survive inspector save and reopen');
@@ -478,7 +478,7 @@ function luminance(color) {
     });
     assert.deepEqual(repeated.draft, [':a', ':ns/b']);
     assert.deepEqual(repeated.value, await page.evaluate(() => fixture.updated.value));
-    assert.match(repeated.rejected, /Duplicate set member/);
+    assert.match(repeated.rejected, /Item 2.*Duplicate set member/);
     const rows = await page.evaluate(() => {
       const host = document.createElement('div');
       const leaf = structuredRunLeaf({name: 'rows', type: ['list', {id: 'uuid', ratio: 'float'}], 'tagged-input-kind': 'list'}, host, ['rows']);
@@ -487,11 +487,14 @@ function luminance(color) {
       const sent = leaf.read(true).value;
       area.value = area.value.replace('-0.125', '1e-500');
       const rejected = leaf.read(true).error;
+      area.value = '[{},{"id":"invalid"}]';
+      const badField = leaf.read(true).error;
       area.value = '';
       leaf.fill(true, sent)();
-      return {sent, rejected, draft: JSON.parse(area.value), repeated: leaf.read(true).value};
+      return {sent, rejected, badField, draft: JSON.parse(area.value), repeated: leaf.read(true).value};
     });
     assert.match(rows.rejected, /representable fraction/);
+    assert.match(rows.badField, /rows: Item 2.*Field "id".*UUID/);
     assert.deepEqual(rows.draft, [{id: '1c60852a-f25e-4e50-a599-078ede2f0de3', ratio: -0.125}]);
     assert.deepEqual(rows.sent, {'tagged-list': ['vector', [
       ['map', [[['keyword', null, 'id'], ['uuid', rows.draft[0].id]], [['keyword', null, 'ratio'], ['float', '-0.125']]]],

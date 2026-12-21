@@ -229,7 +229,7 @@ async function run() {
   ctx.openStructuredInputPopover({}, target, 'bind', {path: ['payload'], type: rowType});
   const payload = popover.makeControl(compoundHost);
   payload.value = JSON.stringify({...json, rows: [{id: 'bad'}]});
-  assert.match((await popover.doSave(payload, dialog)).error, /UUID/);
+  assert.match((await popover.doSave(payload, dialog)).error, /Field "rows".*Item 1.*Field "id".*UUID/);
   assert.equal(requests.length, 0);
   payload.value = String.raw`{"rows":[{"id":null,"\u0069d":null}]}`;
   assert.match((await popover.doSave(payload, dialog)).error, /Duplicate JSON/);
@@ -245,6 +245,10 @@ async function run() {
   const reopened = popover.makeControl(compoundHost);
   assert.equal(format.value, '');
   assert.deepEqual(JSON.parse(reopened.value), json);
+  reopened.value = '{"headers":{"private":10}}';
+  assert.equal((await popover.doSave(reopened, dialog)).error, 'Field "headers". Entry 1. Enter a string.');
+  reopened.value = '{"headers":[]}';
+  assert.match((await popover.doSave(reopened, dialog)).error, /Field "headers".*JSON object/);
   reopened.value = '{"headers":{"x":"first","x" : "second"}}';
   assert.match((await popover.doSave(reopened, dialog)).error, /Duplicate JSON/);
   assert.equal(requests.length, 0);

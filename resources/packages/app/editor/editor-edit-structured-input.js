@@ -81,14 +81,10 @@ function structuredJsonCommand(value, type) {
     if (Array.isArray(shape) && shape[0] === 'list' && !Array.isArray(item)) {
       throw new Error('Enter a JSON array for the list.');
     }
-    if (Array.isArray(shape) && shape[0] === 'set') {
-      if (!Array.isArray(item)) throw new Error('Enter a JSON array for the set.');
-      tagged = true;
-      const members = item.map(child => encode(child, shape[1], depth + 1));
-      if (new Set(members.map(member => JSON.stringify(member))).size !== members.length) {
-        throw new Error('Duplicate set member.');
-      }
-      return ['set', members];
+    const set = Array.isArray(shape) && shape[0] === 'set';
+    if (set && !Array.isArray(item)) throw new Error('Enter a JSON array for the set.');
+    if (Array.isArray(shape) && shape[0] === 'map' && (typeof item !== 'object' || Array.isArray(item))) {
+      throw new Error('Enter a JSON object for the map.');
     }
     if (shape === 'int' && !Number.isSafeInteger(item)) throw new Error('Enter a safe integer.');
     if ((shape === 'numeric' || shape === 'float') && !Number.isFinite(item)) throw new Error('Enter a number.');
@@ -115,9 +111,17 @@ function structuredJsonCommand(value, type) {
     }
     if (Array.isArray(item)) {
       const memberType = structuredJsonChild(shape);
-      return ['vector', item.map((child, index) => {
+      const seen = set ? new Set() : null;
+      if (set) tagged = true;
+      return [set ? 'set' : 'vector', item.map((child, index) => {
         try {
-          return encode(child, memberType, depth + 1);
+          const member = encode(child, memberType, depth + 1);
+          if (seen) {
+            const key = JSON.stringify(member);
+            if (seen.has(key)) throw new Error('Duplicate set member.');
+            seen.add(key);
+          }
+          return member;
         } catch (error) {
           throw new Error('Item ' + (index + 1) + '. ' + error.message);
         }
@@ -125,20 +129,27 @@ function structuredJsonCommand(value, type) {
     }
     const keyTag = structuredJsonKeyTag(shape);
     const ids = new Set();
-    return ['map', Object.entries(item).map(([name, child]) => {
-      let key;
-      if (keyTag === 'uuid') {
-        key = encode(name, 'uuid', depth + 1);
-        if (ids.has(key[1])) throw new Error('Duplicate UUID key.');
-        ids.add(key[1]);
-      } else if (keyTag === 'string') {
-        tagged = true;
-        key = ['string', name];
-      } else {
-        if (!name || name.includes('/')) unsupported = true;
-        key = ['keyword', null, name];
+    return ['map', Object.entries(item).map(([name, child], index) => {
+      try {
+        let key;
+        if (keyTag === 'uuid') {
+          key = encode(name, 'uuid', depth + 1);
+          if (ids.has(key[1])) throw new Error('Duplicate UUID key.');
+          ids.add(key[1]);
+        } else if (keyTag === 'string') {
+          tagged = true;
+          key = ['string', name];
+        } else {
+          if (!name || name.includes('/')) unsupported = true;
+          key = ['keyword', null, name];
+        }
+        return [key, encode(child, structuredJsonChild(shape, name), depth + 1)];
+      } catch (error) {
+        // Only echo declared field names. Dynamic dictionary keys may contain user data.
+        const declared = shape && typeof shape === 'object' && !Array.isArray(shape) && Object.hasOwn(shape, name);
+        const location = declared ? 'Field ' + JSON.stringify(name) : 'Entry ' + (index + 1);
+        throw new Error(location + '. ' + error.message);
       }
-      return [key, encode(child, structuredJsonChild(shape, name), depth + 1)];
     })];
   }
   const wire = encode(value, type, 0);

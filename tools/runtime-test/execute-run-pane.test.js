@@ -218,6 +218,18 @@ function boot({ effects = false } = {}) {
     assert(list.read(true).error?.includes('Duplicate JSON'), 'duplicate properties rejected before Run');
     rows.value = JSON.stringify([{name: '{"name":1}', child: {name: 2}}, {name: 3}]);
     assert(JSON.stringify(list.read(true).value) === rows.value, 'keys scoped to each object and quoted syntax ignored');
+    const records = t.doc.createElement('div');
+    const people = t.ctx.structuredRunLeaf({name: 'people', type: ['list', {roles: ['set', 'keyword']}],
+      'tagged-input-kind': 'list'}, records, ['people']);
+    const draft = records.querySelector('textarea');
+    draft.value = '[{"roles":[]},{"roles":["a",":a"]}]';
+    assert(/people: Item 2.*Field "roles".*Item 2.*Duplicate set member/.test(people.read(true).error),
+      'Run locates the duplicate in the nested set');
+    draft.value = '[{"roles":[]},{"roles":["a",false]}]';
+    assert(/Item 2.*Field "roles".*Item 2.*keyword/.test(people.read(true).error), 'invalid member is located');
+    draft.value = '[{"roles":[]},{"roles":[":a",":b"]}]';
+    people.fill(true, people.read(true).value)();
+    assert(draft.value === '[{"roles":[]},{"roles":[":a",":b"]}]', 'corrected record list survives Repeat');
     const opaque = {'tagged-list': ['vector', [['keyword', null, 'ok']]]};
     list.fill(true, opaque)();
     assert(raw.querySelector('select').value === 'tagged', 'opaque list keeps explicit wire format');

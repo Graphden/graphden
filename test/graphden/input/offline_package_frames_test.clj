@@ -554,10 +554,11 @@
         check (fn [ctx history]
                 (with-redefs [routes/literal-reader-index
                               (constantly {:complete? true :readers-by-origin {{:binding-id writer} [{:slot-id slot :uses [edge]}]}})]
-                  (#'frames/local-map-writers ctx history)))]
+                  (#'frames/comparison-context ctx history)))]
     (with-redefs [scoped/immutable-literal-readers (constantly (constantly true))]
       (let [proof (check ctx source)]
         (is (= (:value stored) (get-in proof [:stock :by-id writer :value])))
+        (is (= (:value stored) (get-in proof [:stock :bindings owner 0 :value])))
         (is (= [birth] (get-in proof [:histories :binding writer])))
         (is (= emitted (get-in ctx [:projected writer]))))
       (doseq [changed [(assoc-in ctx [:projected writer 1 :value] {:header "changed"})

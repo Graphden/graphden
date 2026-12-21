@@ -393,6 +393,13 @@
     (reduce-kv (fn [index id birth] (or (local-map-writer index id birth fixed) index)) ctx births)))
 
 
+(defn- comparison-context
+  "Keep local map keys when matching generated projections."
+  [ctx source]
+  (let [local (local-map-writers ctx source)]
+    (assoc local :stock (aligned-stock local))))
+
+
 (defn- lexical-port
   "Keep the original physical port or prove every distinct reader of
    a non-local writer against the fixed installation."
@@ -1007,6 +1014,6 @@
                                :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
                                :binding (group-by :binding-id (:binding-version source))
                                :item (group-by :item-id (:binding-list-item-version source))}}]
-          (replay-frames (assoc (local-map-writers ctx source) :stock (aligned-stock ctx)) plan graph trusted))
+          (replay-frames (comparison-context ctx source) plan graph trusted))
         plan))
     plan))

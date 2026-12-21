@@ -36,26 +36,8 @@
     [graphden.types.core :as types]))
 
 
-(defn classify-literal
-  "Infer the type of a literal Clojure value. Recursively walks maps
-   and vectors so a literal classifies into its STRUCTURAL type, not
-   the flat `:jsonb` catch-all — that lets a literal map type-check
-   against a declared record-type (`:security-headers-shape`, etc.)
-   instead of silently failing `:jsonb ⊄ <record>`.
-
-   - keyword-keyed non-empty map → record-type `{k (classify v) …}`
-   - string-keyed map with homogeneous value type → `[:map :text V]`
-     (e.g. `{\"Content-Type\" \"text/html\"}` → `[:map :text :text]`).
-     Lets header-map literals type-check against `:ring-response`'s
-     `[:map :text :text]` slot.
-   - mixed-keyed map, or empty map → `:jsonb` (a genuine generic
-     JSON object — neither shape carries enough evidence)
-   - vector → `[:list T]` where T is the least-upper-bound of the
-     items' types (`:any` when items disagree or the vector is empty)
-
-   Returns nil if the shape isn't a recognised literal (callers fall
-   back to `:any` or skip type-checking the binding)."
-  [v]
+(defn- classify-with
+  [classify v]
   (cond
     (nil? v)         :null
     (boolean? v)     :bool
@@ -69,18 +51,40 @@
                        (every? keyword? (keys v))
                        (into {}
                              (map (fn [[k fv]]
-                                    [k (or (classify-literal fv) :any)]))
+                                    [k (or (classify fv) :any)]))
                              v)
                        (every? string? (keys v))
-                       (let [val-types (into #{} (map #(or (classify-literal %) :any))
+                       (let [val-types (into #{} (map #(or (classify %) :any))
                                              (vals v))]
                          (if (= 1 (count val-types))
                            [:map :text (first val-types)]
                            :jsonb))
                        :else :jsonb)
-    (vector? v)      (let [elems (into #{} (map #(or (classify-literal %) :any)) v)]
+    (vector? v)      (let [elems (into #{} (map #(or (classify %) :any)) v)]
                        [:list (if (= 1 (count elems)) (first elems) :any)])
     :else            nil))
+
+
+(defn classify-literal
+  "Infer the type of a literal Clojure value. Recursively walks maps
+   and vectors so a literal classifies into its STRUCTURAL type, not
+   the flat `:jsonb` catch-all — that lets a literal map type-check
+   against a declared record-type (`:security-headers-shape`, etc.)
+   instead of silently failing `:jsonb ⊄ <record>`.
+
+   - keyword-keyed non-empty map → record-type `{k (classify v) …}`
+   - string-keyed map with homogeneous value type → `[:map :text V]`
+     (e.g. `{\"Content-Type\" \"text/html\"}` → `[:map :text :text]`).
+     Lets header-map literals type-check against `:ring-response`'s
+     `[:map :text :text]` slot.
+   - empty map → `:empty-map`, mixed-keyed map → `:jsonb`
+   - vector → `[:list T]` where T is the least-upper-bound of the
+     items' types (`:any` when items disagree or the vector is empty)
+
+   Returns nil if the shape isn't a recognised literal (callers fall
+   back to `:any` or skip type-checking the binding)."
+  [v]
+  (classify-with classify-literal v))
 
 
 (defn classify-input-literal
@@ -93,7 +97,7 @@
       (set? value) [:set (if (seq value) (domain value) :never)]
       (and (map? value) (some #(not (or (keyword? %) (string? %))) (keys value)))
       [:map (domain (keys value)) (domain (vals value))]
-      :else (classify-literal value))))
+      :else (classify-with classify-input-literal value))))
 
 
 (defn fn-type-bound-effects

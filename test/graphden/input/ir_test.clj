@@ -3090,3 +3090,52 @@
     (doseq [[path value] [[[source :value] {"a" []}] [[fallback :value] [1]] [[coll :source] fallback]
                           [[call :binding-id] (random-uuid)] [[coll :type] [:map :text [:list :int]]]]]
       (is (nil? (check (assoc-in expressions path value)))))))
+
+
+(deftest saved-record-lookup-requires-an-exact-key-and-checked-literal
+  (let [[owner target call literal] (repeatedly 4 random-uuid)
+        root [owner []]
+        address [root [(random-uuid)]]
+        scope [owner [call]]
+        id (ids/fn-id "core.collections" :get)
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        paths (into {} (map (fn [k] [k [(ids/slot-id id k)]]) (keys args)))
+        native {:base-fn-id id :argument-paths paths
+                :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any :effects #{}}}
+        coll [scope (:coll paths)]
+        key-cell [scope (:key paths)]
+        path [(random-uuid)]
+        source [scope path]
+        expected {:rows [:list :text]}
+        narrow {:rows [:list :never]}
+        record {:input expected}
+        actual {:input narrow}
+        value {:input {:rows []}}
+        row {:id literal :fn-id owner :scope-path [call] :target-path path
+             :expression-kind "value" :value-present true :value value}
+        invoked {:binding-id call :expression {:kind :ref :fn-id target} :expected-type expected
+                 :reference {:mode :value :actual-type narrow}}
+        projected {:expression {:kind :projection :scope scope :path path} :expected-type record
+                   :reference {:mode :projection :source source :actual-type actual}}
+        bound {:binding-id literal :origin-fn-id owner :expected-type record
+               :expression {:kind :value :value value} :reference {:mode :literal :actual-type actual}}
+        analysis {::ir/input-bindings {literal row}
+                  :scopes {[] {:bindings {address invoked}}
+                           [call] {:fn-id target :signature-source native :signature {:return narrow}
+                                   :bindings {coll projected source bound}}}}
+        expressions {address {:op :invoke :scope scope :binding-id call :target-id target :type expected}
+                     coll {:op :read :source source :type record}
+                     source {:op :literal :type record :value value}
+                     key-cell {:op :literal :value :input}}
+        check {:address address :expected-type expected :trigger :container-materialization}
+        valid? (fn [[a e s o]] (#'ir/literal-record-lookup? a e s o))
+        fixture [analysis expressions {scope native} check]]
+    (is (valid? fixture))
+    (doseq [[at changed] [[[0 ::ir/input-bindings literal :value] {}]
+                          [[0 :scopes [call] :signature :return] expected]
+                          [[1 key-cell :value] :other]
+                          [[1 key-cell :op] :supplied]
+                          [[1 coll :nil-when-absent?] true]
+                          [[2 scope :root-entry :effects] #{:db}]
+                          [[3 :additional-types] [:jsonb]]]]
+      (is (not (valid? (assoc-in fixture at changed)))))))

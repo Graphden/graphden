@@ -274,3 +274,13 @@
   (testing "a non-vector constraint is out of scope here → compatible"
     (is (true? (lit/constraint-compatible-with-base? :int nil)))
     (is (true? (lit/constraint-compatible-with-base? nil "not-a-constraint")))))
+
+
+(deftest structured-literal-inference-recurs-through-containers
+  (let [id (random-uuid)]
+    (is (= {:items [:list :never]} (lit/classify-input-literal {:items []})))
+    (is (= [:list {:ids [:set :uuid]}] (lit/classify-input-literal [{:ids #{id}}])))
+    (is (= [:map :text [:map :uuid [:list :never]]]
+           (lit/classify-input-literal {"rows" {id []}})))
+    (is (= [:list :any] (lit/classify-input-literal [1 "x"])))
+    (is (= {:items [:list :any]} (lit/classify-literal {:items []})))))

@@ -2001,6 +2001,29 @@
                   (record-write/materialized? analysis expressions scopes source expected-type))))))
 
 
+(defn- literal-record-lookup?
+  "A native get on a saved record can infer a narrower field type.
+   Validate the selected record at its declared type on consumption."
+  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type))
+    (when-let [scope (list-domain/value-scope analysis expressions address)]
+      (let [paths (get-in scopes [scope :argument-paths])
+            coll [scope (:coll paths)]
+            record (get-in expressions [coll :type])
+            {:keys [op value]} (get expressions [scope (:key paths)])
+            bound (get-in analysis [:scopes (second (first address)) :bindings address])
+            inferred (get-in bound [:reference :actual-type])]
+        (and (= :literal op) (keyword? value) (types/record-type? record)
+             (= expected-type (:expected-type bound) (get record value))
+             (types/record-type? inferred) (types/subtype? inferred expected-type)
+             (= inferred (get-in analysis [:scopes (second scope) :signature :return])
+                (get-in analysis [:scopes (second scope) :bindings coll :reference :actual-type value]))
+             (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :get)
+                                  '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+             (projected-input-literal? analysis expressions coll record))))))
+
+
 (defn- lookup-native-record?
   [analysis expressions scopes {:keys [address expected-type] :as entry}]
   (let [[scope] address
@@ -2016,7 +2039,9 @@
          (= [base-fn-id root-entry argument-paths]
             ((juxt :base-fn-id :root-entry :argument-paths) (:signature-source node)))
          (or (= input address) (and alias? (= from address)))
-         producer (computed-native-record? analysis expressions scopes (assoc entry :address producer)))))
+         producer (let [origin (assoc entry :address producer)]
+                    (or (computed-native-record? analysis expressions scopes origin)
+                        (literal-record-lookup? analysis expressions scopes origin))))))
 
 
 (defn- supplied-record?

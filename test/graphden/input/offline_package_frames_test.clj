@@ -1571,3 +1571,38 @@
                                 (assoc (first (second (receipt-for parent))) 0 (str (random-uuid))))
                      (update-in ctx [:histories :fn-slot original] conj (assoc source :id (random-uuid)))]]
       (is (= plan (#'frames/restore-inherited-defaults changed plan))))))
+
+
+(deftest a-record-parent-keeps-the-precise-list-domain-on-its-copied-field
+  (let [[root owner parent slot origin] (repeatedly 5 random-uuid)
+        input (migration/derived-id :input-type owner)
+        member (migration/derived-id :membership owner origin)
+        domain (ids/primitive-fn-id :sequence)
+        receipt-for (fn [id] [:graphden.input/field-types-v1 [[(str slot) (str domain) (str id) 0 [:list :uuid]]]])
+        record {:id parent :parent-ids [] :constraint (receipt-for origin)}
+        child {:id owner :parent-ids [parent] :input-type-fn-id input}
+        row {:id origin :fn-id parent :slot-id slot :position 0}
+        copied (assoc row :id member :fn-id input)
+        source {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"
+                :fn-slot-id origin :fn-id parent :slot-id slot :position 0}
+        event (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                     :fn-slot-id member :fn-id input)
+        ctx {:root root :memberships {member {:id origin :fn-id parent}}
+             :histories {:fn-slot {origin [source]}} :member-events {member [event]}
+             :input-events {input [{:id (random-uuid) :branch-id root :created-at #inst "2026-01-01" :fn-id input}]}
+             :target {:fns {owner child parent record input {:id input}}
+                      :fields {slot {:id slot :type-fn-id domain :required true}}
+                      :members {parent [row] input [copied]}}
+             :stock {:fns {owner child parent record input {:id input :constraint (receipt-for member)}}
+                     :members {input [copied]}}}
+        check #(#'frames/inherited-contract % owner)]
+    (is (= {:owner owner :input input :defaults {} :constraint (receipt-for member)} (check ctx)))
+    (doseq [changed [(assoc-in ctx [:target :fns parent :constraint] nil)
+                     (assoc-in ctx [:target :members parent 0 :position] 1)
+                     (assoc-in ctx [:stock :fns input :constraint 1 0 4] [:list :text])
+                     (assoc-in ctx [:stock :fns owner :parent-ids] [(random-uuid)])
+                     (assoc-in ctx [:target :fields slot :type-fn-id] (ids/primitive-fn-id :text))
+                     (assoc-in ctx [:target :members input 0 :input-default] {:value nil})
+                     (assoc-in ctx [:member-events member 0 :branch-id] (random-uuid))
+                     (update-in ctx [:histories :fn-slot origin] conj (assoc source :id (random-uuid)))]]
+      (is (nil? (check changed))))))

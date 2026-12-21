@@ -1844,6 +1844,36 @@
       (omitted-nil ctx owner approved row desired))))
 
 
+(defn- inherited-record-field?
+  "Record parents have no generated input descriptor. Rebase the original
+   field evidence only when the child still holds the exact membership copy."
+  [{:keys [target stock memberships root histories member-events]} owner row desired entry]
+  (let [{parent :fn-id origin :id} (get memberships (:id row))
+        record (get-in target [:fns parent])
+        field (get-in target [:fields (:slot-id row)])]
+    (when (and record (empty? (:parent-ids record))
+               (not-any? record [:input-type-fn-id :base-fn-id :return-type-fn-id :org-id])
+               (contains? (matched-closure (select-keys target [:fns]) (:fns target) owner) parent)
+               (= (:constraint record) (get-in stock [:fns parent :constraint]))
+               (nil? (:input-default row)) (nil? (:org-id row)) (nil? (:org-id field))
+               (migration/same-edn? (payload row) (payload desired)))
+      (let [source (revisions/single-root-event root (get-in histories [:fn-slot origin]))
+            event (revisions/single-root-event root (get member-events (:id row)))
+            member (some #(when (= origin (:id %)) %) (get-in target [:members parent]))]
+        (and source event member (not-any? :org-id [source member])
+             (nil? (:input-default source)) (nil? (:input-default member))
+             (= (:id row) (migration/derived-id :membership owner origin) (:membership-id entry))
+             (= (:fn-id row) (migration/derived-id :input-type owner))
+             (= parent (:fn-id source) (:fn-id member))
+             (= origin (:fn-slot-id source))
+             (= (:id field) (:field-id entry) (:slot-id row) (:slot-id source) (:slot-id member))
+             (= (:position row) (:position source) (:position member) (:position entry))
+             (= (:type-fn-id field) (:type-id entry))
+             (some #{(assoc entry :membership-id origin)} (receipt/entries (:constraint record)))
+             (migration/same-edn? (assoc source :id (migration/derived-id :membership-version owner (:id source))
+                                         :fn-slot-id (:id row) :fn-id (:fn-id row)) event))))))
+
+
 (defn- inherited-contract
   [{:keys [target stock memberships] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -1860,13 +1890,21 @@
                                                  (= {:value nil} (:input-default (expected (:id row)))))
                                         (inherited-default ctx id approved row (expected (:id row))))))
                            (get-in target [:members input]))
-            constraint (:constraint approved)]
+            constraint (:constraint approved)
+            prior-ids (set (map :membership-id (receipt/entries prior)))
+            rows (into {} (map (juxt :id identity)) (get-in target [:members input]))
+            inherited (into (set (keys defaults))
+                            (keep (fn [{:keys [membership-id] :as entry}]
+                                    (when (and (not (prior-ids membership-id)) (rows membership-id)
+                                               (inherited-record-field? ctx id (rows membership-id) (expected membership-id) entry))
+                                      membership-id)))
+                            (receipt/entries constraint))]
         ;; Never introduce an unrelated type or field while repairing a copy.
-        (when (and (seq defaults) (precision ctx owner current approved)
+        (when (and (seq inherited) (precision ctx owner current approved)
                    (= (nth prior 2 nil) (nth constraint 2 nil))
                    (migration/same-edn? (vec (second prior))
-                                        (filterv #(not (defaults (parse-uuid (nth % 2)))) (second constraint)))
-                   (= (+ (count defaults) (count (second prior))) (count (second constraint))))
+                                        (filterv #(not (inherited (parse-uuid (nth % 2)))) (second constraint)))
+                   (= (+ (count inherited) (count (second prior))) (count (second constraint))))
           {:input input :owner id :defaults defaults :constraint constraint})))))
 
 

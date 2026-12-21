@@ -231,6 +231,9 @@ async function run() {
   payload.value = JSON.stringify({...json, rows: [{id: 'bad'}]});
   assert.match((await popover.doSave(payload, dialog)).error, /UUID/);
   assert.equal(requests.length, 0);
+  payload.value = String.raw`{"rows":[{"id":null,"\u0069d":null}]}`;
+  assert.match((await popover.doSave(payload, dialog)).error, /Duplicate JSON/);
+  assert.equal(requests.length, 0);
   payload.value = JSON.stringify(json);
   await popover.doSave(payload, dialog);
   assert.deepEqual(requests[0][1].value, wire);
@@ -242,6 +245,9 @@ async function run() {
   const reopened = popover.makeControl(compoundHost);
   assert.equal(format.value, '');
   assert.deepEqual(JSON.parse(reopened.value), json);
+  reopened.value = '{"headers":{"x":"first","x" : "second"}}';
+  assert.match((await popover.doSave(reopened, dialog)).error, /Duplicate JSON/);
+  assert.equal(requests.length, 0);
   reopened.value = JSON.stringify({...json, headers: {'Content-Type': 'application/json'}});
   await popover.doSave(reopened, dialog);
   assert.deepEqual(requests[1][1].value[1][1][1], ['map', [[['string', 'Content-Type'], ['string', 'application/json']]]]);

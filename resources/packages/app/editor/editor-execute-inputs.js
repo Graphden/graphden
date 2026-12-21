@@ -77,11 +77,28 @@ function readStructuredValue(control, kind) {
   if (kind === 'int' && !exactStructuredInteger(control.value, result.value)) return {error: 'Enter an integer within the supported range.'};
   if (kind === 'number' && !Number.isFinite(result.value)) return {error: 'Enter a finite number.'};
   if ((kind === 'json' || kind === 'any') && typeof result.value !== 'string') {
-    // The draft has already parsed. Check the original numeric tokens because
-    // JSON.parse can turn a nonzero fraction into a safe integer, even zero.
-    const tokens = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-    for (const [raw] of control.value.matchAll(tokens)) {
-      if (raw.startsWith('"')) continue;
+    // JSON.parse has already validated syntax, but it keeps only the last
+    // occurrence of a key and can round a fraction to an integer, even zero.
+    const keys = [];
+    const tokens = /[{}]|"(?:[^"\\]|\\.)*"(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+    for (const [raw, colon] of control.value.matchAll(tokens)) {
+      if (raw === '{') {
+        keys.push(new Set());
+        continue;
+      }
+      if (raw === '}') {
+        keys.pop();
+        continue;
+      }
+      if (raw.startsWith('"')) {
+        if (colon) {
+          const key = JSON.parse(raw.slice(0, -colon.length));
+          const current = keys.at(-1);
+          if (current.has(key)) return {error: 'Duplicate JSON property. Use each name only once per object.'};
+          current.add(key);
+        }
+        continue;
+      }
       const number = Number(raw);
       if (!Number.isFinite(number)) return {error: 'Enter a finite number.'};
       if (Number.isInteger(number) && !exactStructuredInteger(raw, number)) {

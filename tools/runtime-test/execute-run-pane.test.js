@@ -204,6 +204,11 @@ function boot({ effects = false } = {}) {
       list.fill(true, value)();
       assert(JSON.stringify(list.read(true).value) === JSON.stringify(value), 'ordinary arrays remain untagged');
     }
+    const rows = raw.querySelector('textarea');
+    rows.value = '[{"__proto__":1,"__proto__":2}]';
+    assert(list.read(true).error?.includes('Duplicate JSON'), 'duplicate properties rejected before Run');
+    rows.value = JSON.stringify([{name: '{"name":1}', child: {name: 2}}, {name: 3}]);
+    assert(JSON.stringify(list.read(true).value) === rows.value, 'keys scoped to each object and quoted syntax ignored');
     const opaque = {'tagged-list': ['vector', [['keyword', null, 'ok']]]};
     list.fill(true, opaque)();
     assert(raw.querySelector('select').value === 'tagged', 'opaque list keeps explicit wire format');

@@ -410,6 +410,12 @@ function luminance(color) {
     const rowEditor = page.getByRole('dialog', {name: 'Edit profile.row', exact: true});
     const draft = rowEditor.getByRole('textbox');
     assert.deepEqual(JSON.parse(await draft.inputValue()), {id, headers: {'Content-Type': 'text/plain'}});
+    const duplicate = String.raw`{"id":"${id}","headers":{"x":"first","\u0078":"second"}}`;
+    await draft.fill(duplicate);
+    await rowEditor.getByRole('button', {name: 'Save', exact: true}).press('Enter');
+    await rowEditor.getByText(/Duplicate JSON property/).waitFor({timeout: 3000});
+    assert.equal(await draft.inputValue(), duplicate);
+    assert.equal(await page.evaluate(() => fixture.updated['expected-version']), 'v2');
     const changed = {id, headers: {'Content-Type': 'application/json'}};
     await draft.fill(JSON.stringify(changed));
     await rowEditor.getByRole('button', {name: 'Save', exact: true}).press('Enter');

@@ -154,6 +154,13 @@
      :binding-id (fn [_ path] (reduce ids/binding-id owner path))}))
 
 
+(defn- reject-parent!
+  [code]
+  ;; Give authors the same advice for missing and inaccessible parents.
+  (throw (ex-info "Cannot import this function. Choose an installed parent that supports structured inputs for authoring."
+                  {:type :validation-error/structured-parent :code code})))
+
+
 (defn- parse-module
   ([ctx storage source] (parse-module ctx storage source {}))
   ([ctx storage {:keys [fns] :as source} references]
@@ -164,12 +171,12 @@
      (reject! :unsupported-module))
    (let [parents (into #{} (map parent-id) fns)
          installed (::owned/primitive-input-types (meta (:base-fns ctx)))]
-     (when-not (every? #(uuid? (get installed %)) parents) (reject! :unknown-parent))
+     (when-not (every? #(uuid? (get installed %)) parents) (reject-parent! :unknown-parent))
      (let [frozen (view/collect-roots storage parents (tenancy/browser-source-policy storage))]
        (doseq [base parents]
          (when-not (and (= (get installed base) (get-in frozen [:fns base :input-type-fn-id]))
                         (run/authorable-package-root? ctx frozen base))
-           (reject! :unavailable-parent)))
+           (reject-parent! :unavailable-parent)))
        (:definitions (module/parse-module-v2 source {:context-for (partial declaration-context frozen references)}))))))
 
 

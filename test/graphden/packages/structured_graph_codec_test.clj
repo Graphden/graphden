@@ -1,5 +1,6 @@
 (ns graphden.packages.structured-graph-codec-test
   (:require
+    [cheshire.core :as json]
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing]]
     [graphden.auth.provider :as auth]
@@ -11,6 +12,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.read-view :as view]
     [graphden.input.scoped-source :as scoped]
     [graphden.input.stock-catalog :as stock-catalog]
     [graphden.input.stock-source :as stock]
@@ -25,7 +27,8 @@
     [graphden.packages.structured-module :as installed-module]
     [graphden.packages.structured-shared :as shared]
     [graphden.storage.remote.core :as remote]
-    [graphden.versioning.storage.input :as inputs]))
+    [graphden.versioning.storage.input :as inputs]
+    [graphden.web.errors :as errors]))
 
 
 (def ^:private module-path "demo@v2")
@@ -1746,3 +1749,22 @@
     (doseq [path [[key-id] [field field] []]]
       (is (thrown? clojure.lang.ExceptionInfo
             (inputs/validate-view! (assoc-in snapshot [:bindings (:id reader) :projection-path] path)))))))
+
+
+(deftest parent-refusal-is-an-author-error
+  (let [id (ids/fn-id "app" :private-parent)
+        input (random-uuid)
+        module-spec {:namespace "example" :fns [{:name :child :parent :app/private-parent :bind {}}]}
+        attempt (errors/wrap-error-boundary
+                  (fn [registry]
+                    (let [ctx {:base-fns (with-meta {} {::owned/primitive-input-types registry})}]
+                      (#'structured/parse-module ctx nil module-spec))))]
+    (with-redefs [view/collect-roots (constantly {:fns {}})]
+      (let [missing (attempt {})
+            unavailable (attempt {id input})
+            body (json/parse-string (:body unavailable) true)]
+        (is (= 400 (:status missing) (:status unavailable)))
+        (is (= (:body missing) (:body unavailable)))
+        (is (= "validation-error/structured-parent" (:error body)))
+        (is (re-find #"installed parent" (:message body)))
+        (is (not (re-find #"private-parent" (:body unavailable))))))))

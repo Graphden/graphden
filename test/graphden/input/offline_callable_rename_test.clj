@@ -213,6 +213,13 @@
                 :fn-slot-version [(assoc m :fn-slot-id member :id (random-uuid) :branch-id branch :created-at (java.util.Date. 2))]}
         proof #(get (offline-types/structural-aliases domains %) slot)]
     (is (= {:physical physical :native? true :type [history/tag (str slot)]} (proof source)))
+    (let [edited (assoc (first (:fn-version source)) :id (random-uuid) :created-at (java.util.Date. 3)
+                        :description "Updated help text")
+          with-edit #(update source :fn-version conj %)]
+      (is (= (proof source) (proof (with-edit edited))))
+      (doseq [[k v] [[:return-type-fn-id (random-uuid)] [:lambda-params ["coll"]] [:branch-id fork]
+                     [:deleted-at (java.util.Date. 4)] [:created-at (java.util.Date. 1)]]]
+        (is (nil? (proof (with-edit (assoc edited k v)))) k)))
     (doseq [changed [(assoc source :branch-merge [{}])
                      (update source :fn-version into (:fn-version source))
                      (update source :fn-slot-version into (:fn-slot-version source))

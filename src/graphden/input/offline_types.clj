@@ -607,11 +607,11 @@
 
 (defn- historical-native-field?
   "Before change IDs, boot wrote functions and memberships in separate batches.
-   Require a single unchanged root event for both, in dependency order."
+   A later description edit preserves the original implementation contract."
   [{:keys [historical-root fns versions fn-versions]} {:keys [row membership module]} revision]
   (let [{:keys [fn-id slot-id id]} membership
         owner (fns fn-id)
-        born (revisions/historical-event historical-root (fn-versions fn-id))
+        born (revisions/historical-function historical-root (fn-versions fn-id))
         joined (revisions/historical-event historical-root (versions id))
         shape [:name :anonymous-hash :return-type-fn-id :base-fn-id :element-fn-id :constraint
                :lambda-params :expects-effects :input-type-fn-id]]

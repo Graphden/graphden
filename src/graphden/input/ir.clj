@@ -515,9 +515,9 @@
   (and (types/record-type? actual) (types/record-type? expected)
        (= (set (keys actual)) (set (keys expected)) (set (keys value)))
        (every? (fn [[field type]]
-                 (or (types/subtype? type (expected field))
-                     (and (= [:list :any] type) (types/list-type? (expected field))
-                          (vector? (value field)) (empty? (value field)))))
+                 (if (= [:list :never] type)
+                   (and (types/list-type? (expected field)) (vector? (value field)) (empty? (value field)))
+                   (types/subtype? type (expected field))))
                actual)))
 
 
@@ -533,11 +533,11 @@
                (= :literal op) (map? value) (uuid? (:binding-id binding))
                (= {:kind :value :value value} (:expression binding))
                (= :literal (get-in binding [:reference :mode]))
-               (= type (literals/classify-literal value) (get-in binding [:reference :actual-type]))
+               (= type (literals/classify-input-literal value) (get-in binding [:reference :actual-type]))
                (or (= type declared)
                    (and (validatable-record? declared)
                         (some (fn [[k t]]
-                                (and (= [:list :any] t) (not= t (declared k))
+                                (and (= [:list :never] t) (not= t (declared k))
                                      (vector? (value k)) (empty? (value k)))) type)
                         (empty-vector-fields? value type declared))))
       type)))
@@ -553,8 +553,7 @@
         (when-let [type (constant-record-type analysis expressions scopes operand)]
           (when (and (= expected (:expected-type consumer) (get-in expressions [address :type]))
                      (= type (get-in consumer [:reference :actual-type]))
-                     (or (types/subtype? type expected)
-                         (empty-vector-fields? (get-in expressions [operand :value]) type expected)))
+                     (types/subtype? type expected))
             expected))))))
 
 
@@ -576,7 +575,7 @@
                             (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b} '[:union a b] #{})
                             (= {:kind :value :value value} expression)
                             (= :literal (:mode reference))
-                            (= expected type (:actual-type reference) (literals/classify-literal value)))))
+                            (= expected type (:actual-type reference) (literals/classify-input-literal value)))))
           expected)))))
 
 

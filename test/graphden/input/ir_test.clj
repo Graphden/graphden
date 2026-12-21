@@ -1381,7 +1381,7 @@
                 :root-entry {:fn-id branch :namespace "core.logic" :name :if :args args :return '[:union a b] :effects #{}}
                 :argument-paths paths}
         value {:materialized 0 :created-namespaces []}
-        type {:materialized :int :created-namespaces [:list :any]}
+        type {:materialized :int :created-namespaces [:list :never]}
         read-type (fn [argument row-value]
                     (let [path (paths argument)
                           address [scope path]
@@ -1397,6 +1397,7 @@
       (let [check (read-type argument value)]
         (is (= type check))
         (is (= value (validator/validate! check value)))
+        (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check (assoc value :created-namespaces ["x"]))))
         (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check (assoc value :materialized "zero"))))))
     (is (nil? (read-type :test value)))
     (is (nil? (read-type :then (assoc value :materialized 1))))))
@@ -2729,7 +2730,7 @@
 
 (deftest empty-vector-precision-is-local-to-the-stored-record
   (let [expected {:items [:list {:id :uuid}] :name :text}
-        actual {:items [:list :any] :name :text}
+        actual {:items [:list :never] :name :text}
         refine? #(#'ir/empty-vector-fields? % actual expected)]
     (is (refine? {:items [] :name "Example"}))
     (is (not (refine? {:items [{}] :name "Example"})))
@@ -2741,7 +2742,7 @@
 (deftest constant-record-keeps-its-checked-empty-vector-read
   (let [scope [(random-uuid) []]
         address [scope [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
-        actual {:name :text :items [:list :any]}
+        actual {:name :text :items [:list :never]}
         declared {:name :text :items [:list {:id :uuid}]}
         check (fn [value result]
                 (let [binding {:binding-id (random-uuid) :expression {:kind :value :value value}
@@ -2754,6 +2755,32 @@
       (is (nil? (check {:name "A" :items ["invalid"]} declared)))
       (is (nil? (check {:name "A" :items []} (assoc declared :name :int))))
       (is (nil? (check {:name "A" :items []} (assoc declared :items :text)))))))
+
+
+(deftest stored-constant-validates-empty-lists-at-the-typed-consumer
+  (let [[owner target call] (repeatedly 3 random-uuid)
+        scope [owner [call]]
+        address [[owner []] [(random-uuid)]]
+        operand [scope [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
+        actual {:items [:list :never]}
+        expected {:items [:list {:id :uuid}]}
+        value {:items []}
+        consumer {:binding-id call :expression {:kind :ref :fn-id target} :expected-type expected
+                  :reference {:mode :value :actual-type actual}}
+        literal {:binding-id (random-uuid) :expression {:kind :value :value value}
+                 :reference {:mode :literal :actual-type actual}}
+        analysis {:scopes {[] {:bindings {address consumer}}
+                           [call] {:fn-id target :signature {:return actual} :bindings {operand literal}}}
+                  :obligations [{:address address :kind :container-type :trigger :container-materialization
+                                 :expected-type expected}]}
+        expressions {address {:op :invoke :scope scope :target-id target :binding-id call :type expected}
+                     operand {:op :literal :type actual :value value}}]
+    (with-redefs [list-domain/native? (constantly true)]
+      (let [plan (#'ir/read-obligations analysis expressions {} {})]
+        (is (= [expected] (get-in plan [:value-obligations address])))
+        (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected {:items [{:id 1}]}))))
+      (is (nil? (#'ir/stored-record-literal-read-type
+                 analysis (assoc-in expressions [operand :value] {:items [1]}) {} address expected))))))
 
 
 (deftest projected-union-checks-the-consumer-and-refuses-other-origins

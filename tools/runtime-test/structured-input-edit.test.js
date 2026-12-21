@@ -201,6 +201,58 @@ async function run() {
   assert.deepEqual(requests[1][1].value, plain);
   assert.equal(Object.hasOwn(requests[1][1], 'value-format'), false);
   requests.length = 0;
+  // Nested UUIDs and text-keyed headers stay ordinary JSON in the editor.
+  // Preview and apply must both receive the same lossless typed value.
+  const rowType = {rows: ['list', {id: ['union', 'null', 'uuid']}], headers: ['map', 'text', 'text']};
+  const json = {rows: [{id}, {id: null}], headers: {'Content-Type': 'text/plain', 'x/y': 'a'}};
+  const wire = ['map', [
+    [['keyword', null, 'rows'], ['vector', [
+      ['map', [[['keyword', null, 'id'], ['uuid', id]]]],
+      ['map', [[['keyword', null, 'id'], ['nil']]]],
+    ]]],
+    [['keyword', null, 'headers'], ['map', [
+      [['string', 'Content-Type'], ['string', 'text/plain']],
+      [['string', 'x/y'], ['string', 'a']],
+    ]]],
+  ]];
+  const compoundHost = {...host, insertBefore(child) { format = child; }};
+  ctx.openStructuredInputPopover({}, target, 'bind', {path: ['payload'], type: rowType});
+  const payload = popover.makeControl(compoundHost);
+  payload.value = JSON.stringify({...json, rows: [{id: 'bad'}]});
+  assert.match((await popover.doSave(payload, dialog)).error, /UUID/);
+  assert.equal(requests.length, 0);
+  payload.value = JSON.stringify(json);
+  await popover.doSave(payload, dialog);
+  assert.deepEqual(requests[0][1].value, wire);
+  assert.deepEqual(requests[1][1].value, wire);
+  assert.equal(requests[0][1]['value-format'], 'tagged');
+  requests.length = 0;
+  ctx.openStructuredInputPopover({}, target, 'edit', {...field, type: rowType,
+    editValue: wire, editValueFormat: 'tagged', editRef: null});
+  const reopened = popover.makeControl(compoundHost);
+  assert.equal(format.value, '');
+  assert.deepEqual(JSON.parse(reopened.value), json);
+  reopened.value = JSON.stringify({...json, headers: {'Content-Type': 'application/json'}});
+  await popover.doSave(reopened, dialog);
+  assert.deepEqual(requests[1][1].value[1][1][1], ['map', [[['string', 'Content-Type'], ['string', 'application/json']]]]);
+  assert.equal(requests[1][1]['value-format'], 'tagged');
+  requests.length = 0;
+  assert.equal(ctx.structuredJsonDraft(wire, {rows: 'any', headers: ['map', 'text', 'text']}), undefined);
+  assert.equal(ctx.structuredJsonDraft(record, ['map', 'text', 'any']), undefined);
+  assert.throws(() => ctx.structuredJsonCommand({id, ratio: 1.25}, {id: 'uuid'}), /Tagged JSON/);
+  assert.deepEqual(Object.keys(ctx.structuredJsonCommand({id}, {id: ['union', 'text', 'uuid']})), ['value']);
+  const idMap = ['map', 'uuid', ['list', 'text']];
+  const typedKeys = ctx.structuredJsonCommand({[id]: ['name']}, idMap);
+  assert.deepEqual(JSON.parse(JSON.stringify(typedKeys.value)), ['map', [[['uuid', id], ['vector', [['string', 'name']]]]]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.structuredJsonDraft(typedKeys.value, idMap))), {[id]: ['name']});
+  assert.throws(() => ctx.structuredJsonCommand({[id]: [], [id.toUpperCase()]: []}, idMap), /Duplicate UUID/);
+  const methods = ['list', 'keyword'];
+  const verbs = ['vector', [['keyword', null, 'get'], ['keyword', 'custom', 'verb']]];
+  const methodDraft = ctx.structuredJsonDraft(verbs, methods);
+  assert.deepEqual(Array.from(methodDraft), [':get', ':custom/verb']);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.structuredJsonCommand(methodDraft, methods).value)), verbs);
+  assert.equal(ctx.structuredJsonDraft(['vector', [['keyword', null, 'custom/verb']]], methods), undefined);
+  assert.throws(() => ctx.structuredJsonCommand([':'], methods), /keyword/);
   const flag = editValue('bool', false);
   assert.equal(flag.tag, 'select');
   assert.equal(flag.value, 'false');

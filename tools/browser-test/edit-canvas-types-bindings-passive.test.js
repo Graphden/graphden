@@ -338,6 +338,7 @@ function luminance(color) {
       return {unselected, mounted, actions};
     });
     assert.deepEqual(inspector, {unselected: false, mounted: true, actions: [['edit', ['profile', 'active']]]});
+    await page.addScriptTag({path: path.join(source, 'resources/packages/web/runtime/graphden-forms.js')});
     for (const file of ['editor-execute-inputs.js', 'editor-edit-structured-input.js']) {
       await page.addScriptTag({path: path.join(source, 'resources/packages/app/editor', file)});
     }
@@ -351,6 +352,13 @@ function luminance(color) {
       };
       fixture.structuredInput = {status: 'available', fields: [], occupied: [field]};
       let panel = mount();
+      fixture.showRecord = record => {
+        disposeInlineTypeBodies(panel);
+        panel.remove();
+        Object.assign(field, record);
+        fixture.structuredInput = {status: 'available', fields: [], occupied: [field]};
+        panel = mount();
+      };
       fixture.restorePanel = {authFetch, loadGraphData, API};
       window.API = {api_structured_input_preview: '/preview', api_structured_input_apply: '/apply'};
       window.authFetch = async (url, options) => {
@@ -389,6 +397,28 @@ function luminance(color) {
     await removing.waitFor({state: 'hidden', timeout: 5000});
     assert.equal(await panel.evaluate(group => group === document.activeElement), true);
     assert.equal(await page.evaluate(() => fixture.updated['expected-version']), 'v2');
+    const id = '6a028374-0382-44f7-90fd-837a5635b820';
+    await page.evaluate(id => fixture.showRecord({
+      path: ['profile', 'row'], type: {id: 'uuid', headers: ['map', 'text', 'text']},
+      'edit-value-format': 'tagged', 'edit-value': ['map', [
+        [['keyword', null, 'id'], ['uuid', id]],
+        [['keyword', null, 'headers'], ['map', [[['string', 'Content-Type'], ['string', 'text/plain']]]]],
+      ]],
+    }), id);
+    const editRow = panel.getByRole('button', {name: 'Edit profile.row', exact: true});
+    await editRow.press('Enter');
+    const rowEditor = page.getByRole('dialog', {name: 'Edit profile.row', exact: true});
+    const draft = rowEditor.getByRole('textbox');
+    assert.deepEqual(JSON.parse(await draft.inputValue()), {id, headers: {'Content-Type': 'text/plain'}});
+    const changed = {id, headers: {'Content-Type': 'application/json'}};
+    await draft.fill(JSON.stringify(changed));
+    await rowEditor.getByRole('button', {name: 'Save', exact: true}).press('Enter');
+    await rowEditor.waitFor({state: 'hidden', timeout: 5000});
+    assert.equal(await page.evaluate(() => fixture.updated['value-format']), 'tagged');
+    await editRow.press('Enter');
+    assert.deepEqual(JSON.parse(await draft.inputValue()), changed);
+    await page.keyboard.press('Escape');
+    console.log('PASS nested UUID and text map keys survive inspector save and reopen');
     await panel.evaluate(host => {
       disposeInlineTypeBodies(host);
       host.remove();

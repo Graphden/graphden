@@ -2,30 +2,135 @@
 let pendingInputWrites = 0;
 globalThis.gdInputWritePending = () => pendingInputWrites > 0;
 
+function structuredKeyword(raw) {
+  const text = raw.startsWith(':') ? raw.slice(1) : raw;
+  const slash = text.indexOf('/');
+  const namespace = slash > 0 ? text.slice(0, slash) : null;
+  const name = slash > 0 ? text.slice(slash + 1) : text;
+  return name ? ['keyword', namespace, name] : null;
+}
+
+// Resolve only unambiguous JSON shapes. Mixed unions and opaque children
+// keep the ordinary editor representation or the explicit tagged format.
+function structuredJsonType(type) {
+  let shape = dereferenceType(type);
+  for (let depth = 0; depth < 10 && Array.isArray(shape); depth++) {
+    if (shape[0] === 'refine') shape = dereferenceType(shape[1]);
+    else if (shape[0] === 'union') {
+      const arms = shape.slice(1).filter(t => t !== 'null');
+      if (arms.length !== 1) return undefined;
+      shape = dereferenceType(arms[0]);
+    } else break;
+  }
+  return shape;
+}
+
+function structuredJsonChild(shape, key) {
+  if (Array.isArray(shape)) {
+    if (shape[0] === 'list') return shape[1];
+    if (shape[0] === 'map') return shape[2];
+  }
+  if (!Array.isArray(shape) && shape && typeof shape === 'object' && Object.hasOwn(shape, key)) return shape[key];
+}
+
+function structuredJsonKeyTag(shape) {
+  if (Array.isArray(shape) && shape[0] === 'map') {
+    const key = structuredJsonType(shape[1]);
+    if (key === 'text') return 'string';
+    if (key === 'uuid') return 'uuid';
+  }
+  return 'keyword';
+}
+
+// Plain API objects turn into keyword maps. Encode the entire literal when
+// the declared shape needs string keys or UUIDs, including inside lists.
+function structuredJsonCommand(value, type) {
+  let tagged = false;
+  let unsupported = false;
+  function encode(item, expected, depth) {
+    if (depth > 64) throw new Error('Value is nested too deeply.');
+    const shape = structuredJsonType(expected);
+    if (item === null) return ['nil'];
+    if (shape === 'keyword') {
+      const keyword = typeof item === 'string' && structuredKeyword(item);
+      if (!keyword) throw new Error('Enter a keyword.');
+      tagged = true;
+      return keyword;
+    }
+    if (shape === 'uuid') {
+      const id = typeof item === 'string' && readStructuredValue({value: item}, 'uuid').value;
+      if (!id) throw new Error('Enter a UUID.');
+      tagged = true;
+      return id;
+    }
+    if (typeof item === 'boolean') return ['bool', item];
+    if (typeof item === 'string') return ['string', item];
+    if (typeof item === 'number') {
+      if (!Number.isSafeInteger(item)) unsupported = true;
+      return ['int', item];
+    }
+    if (Array.isArray(item)) {
+      return ['vector', item.map(child => encode(child, structuredJsonChild(shape), depth + 1))];
+    }
+    const keyTag = structuredJsonKeyTag(shape);
+    const ids = new Set();
+    return ['map', Object.entries(item).map(([name, child]) => {
+      let key;
+      if (keyTag === 'uuid') {
+        key = encode(name, 'uuid', depth + 1);
+        if (ids.has(key[1])) throw new Error('Duplicate UUID key.');
+        ids.add(key[1]);
+      } else if (keyTag === 'string') {
+        tagged = true;
+        key = ['string', name];
+      } else {
+        if (!name || name.includes('/')) unsupported = true;
+        key = ['keyword', null, name];
+      }
+      return [key, encode(child, structuredJsonChild(shape, name), depth + 1)];
+    })];
+  }
+  const wire = encode(value, type, 0);
+  if (tagged && unsupported) throw new Error('Use Tagged JSON to preserve all value types.');
+  return tagged ? {value: wire, 'value-format': 'tagged'} : {value};
+}
+
 // The command reader turns JSON object keys into keywords. Only offer a
 // plain draft when the whole value survives that round trip.
-function structuredJsonDraft(node) {
+function structuredJsonDraft(node, type) {
   if (!Array.isArray(node)) return undefined;
   const [kind, data] = node;
   if (kind === 'nil' && node.length === 1) return null;
+  const shape = structuredJsonType(type);
+  if (shape === 'keyword') {
+    if (kind !== 'keyword' || node.length !== 3 || typeof node[2] !== 'string'
+        || !(data === null || typeof data === 'string')) return undefined;
+    const spelling = ':' + (data === null ? '' : data + '/') + node[2];
+    const parsed = structuredKeyword(spelling);
+    return parsed && parsed[1] === data && parsed[2] === node[2] ? spelling : undefined;
+  }
   if (node.length !== 2) return undefined;
+  if (shape === 'uuid') return kind === 'uuid' && typeof data === 'string' ? data : undefined;
   if ((kind === 'string' && typeof data === 'string') || (kind === 'bool' && typeof data === 'boolean')
       || (kind === 'int' && Number.isSafeInteger(data))) return data;
   if (!Array.isArray(data)) return undefined;
   if (kind === 'vector') {
-    const values = data.map(structuredJsonDraft);
+    const values = data.map(item => structuredJsonDraft(item, structuredJsonChild(shape)));
     return values.includes(undefined) ? undefined : values;
   }
   if (kind !== 'map') return undefined;
   const result = Object.create(null);
+  const keyTag = structuredJsonKeyTag(shape);
   for (const pair of data) {
     if (!Array.isArray(pair) || pair.length !== 2) return undefined;
     const [key, child] = pair;
-    if (!Array.isArray(key) || key.length !== 3 || key[0] !== 'keyword' || key[1] !== null
-        || typeof key[2] !== 'string' || !key[2] || key[2].includes('/') || Object.hasOwn(result, key[2])) return undefined;
-    const value = structuredJsonDraft(child);
+    if (!Array.isArray(key) || key[0] !== keyTag) return undefined;
+    if (keyTag === 'keyword' ? key.length !== 3 || key[1] !== null : key.length !== 2) return undefined;
+    const name = key.at(-1);
+    if (typeof name !== 'string' || (keyTag === 'keyword' && (!name || name.includes('/'))) || Object.hasOwn(result, name)) return undefined;
+    const value = structuredJsonDraft(child, structuredJsonChild(shape, name));
     if (value === undefined) return undefined;
-    result[key[2]] = value;
+    result[name] = value;
   }
   return result;
 }
@@ -48,7 +153,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
     member === 'uuid' || (Array.isArray(member) && member[0] === 'set'));
   const encoded = field.editValueFormat === 'tagged';
   const simple = encoded && ['map', 'vector'].includes(field.editValue?.[0])
-    ? structuredJsonDraft(field.editValue) : undefined;
+    ? structuredJsonDraft(field.editValue, expectedType) : undefined;
   const tagged = encoded && simple === undefined;
   const kind = rename ? 'text' : uuid ? 'uuid' : nullableKind || structuredRunValueKind(type);
   const valueKind = kind === 'json' ? 'any' : kind;
@@ -209,8 +314,16 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         if (valueKind !== 'text' && !control.value.trim()) return {ok: false, error: 'Enter a value.'};
         const {value, error} = readStructuredValue(control, compound ? 'json' : valueKind);
         if (error) return {ok: false, error};
-        command.value = value;
-        if (uuid || formatControl?.value === 'tagged') command['value-format'] = 'tagged';
+        if (compound && formatControl?.value !== 'tagged') {
+          try {
+            Object.assign(command, structuredJsonCommand(value, expectedType));
+          } catch (error) {
+            return {ok: false, error: error.message};
+          }
+        } else {
+          command.value = value;
+          if (uuid || formatControl?.value === 'tagged') command['value-format'] = 'tagged';
+        }
       }
       if (control) control.readOnly = true;
       for (const button of modeButtons) button.disabled = true;
@@ -288,11 +401,7 @@ function structuredScalarControl(host, input, modes, caption, allowMissing = fal
   let savedKeyword;
   const encodeKeyword = raw => {
     if (savedKeyword?.text === raw) return savedKeyword.value;
-    const text = raw.startsWith(':') ? raw.slice(1) : raw;
-    const slash = text.indexOf('/');
-    const namespace = slash > 0 ? text.slice(0, slash) : null;
-    const name = slash > 0 ? text.slice(slash + 1) : text;
-    return name ? ['keyword', namespace, name] : null;
+    return structuredKeyword(raw);
   };
   return {
     selector,

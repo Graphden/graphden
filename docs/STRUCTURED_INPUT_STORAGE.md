@@ -199,6 +199,23 @@ that reconstruction. If a parent forwards a caller’s value through
 intermediate inputs, the planner follows the projections to the final
 calls and compares their addresses with the original readers.
 
+For a reference with one receiver, the planner can check the original
+reads at each root timestamp. This includes changes that were later
+reverted. Before a list operand selects the receiver there must be no
+reads of that reference. From the first use onward, the reader must
+resolve to the same field on the same path. The planner also checks the
+compiled destination and the ordered public inputs. When the operand
+appeared after the original handler, a move to its scope keeps the original
+version and adds a version at the operand event. An incomplete trace at
+any intermediate timestamp prevents this repair.
+
+A native function without bindings may recover a missing field revision
+when the approved receipt matches the physical field and its type, and
+the generated input has a single root version. The compiler checks the
+result against the trusted implementation. Callers still need their own
+checks. A successful native repair can expose a separate error in the
+caller without reducing the number of exceptions.
+
 Two conversions may generate different IDs for the same projection.
 The planner compares them under the local ID only when each side has
 one matching route, neither ID appears in authored history or a scope

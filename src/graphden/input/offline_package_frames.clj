@@ -116,10 +116,11 @@
 (defn- public-label-birth
   "An output annotation can change independently of a public name.
    Retain each local result declaration and check it again at compilation."
-  [{:keys [root target]} owner events routes]
-  (when (and (seq routes) (every? :public-root routes)
-             (every? #(or (nil? (:return-type-fn-id %)) (get-in target [:fns (:return-type-fn-id %)])) events)
-             (revisions/historical-function root (mapv #(assoc % :return-type-fn-id nil) events)))
+  [{:keys [root target verified-ancestor?]} owner events routes]
+  (when (and (every? #(or (nil? (:return-type-fn-id %)) (get-in target [:fns (:return-type-fn-id %)])) events)
+             (revisions/historical-function root (mapv #(assoc % :return-type-fn-id nil) events))
+             (or (and (seq routes) (every? :public-root routes))
+                 (and verified-ancestor? (verified-ancestor? (:id owner)))))
     (let [timeline (sort-by :created-at events)]
       (when (= (:return-type-fn-id owner) (:return-type-fn-id (last timeline)))
         (first timeline)))))
@@ -605,6 +606,25 @@
               (= [source-slot-id] (:target-path %))) bindings))
 
 
+(defn- inherited-source-read?
+  "A typed parent can read the original port into its alias. Require the
+   verified parent edit and exactly one local writer on the original port."
+  [trial frames owner parent ports {:keys [id source-slot-id]}]
+  (let [source [source-slot-id]
+        writes (get-in trial [:bindings owner])
+        [writer & more] (filter #(and (= [] (:scope-path %)) (= source (:target-path %))) writes)]
+    (and (not= owner parent) (ports source-slot-id) writer (empty? more)
+         (#{"value" "ref"} (:expression-kind writer))
+         (not-any? #(and (= [] (:scope-path %)) (= [id] (:target-path %))) writes)
+         (some (fn [edge]
+                 (let [edit (get-in frames [parent :edits (:id edge)])]
+                   (and (= [] (:scope-path edge))
+                        (= {:expression-kind "projection" :target-path [id]
+                            :projection-path source :projection-scope-path []} edit)
+                        (= edit (select-keys edge (keys edit))))))
+               (get-in trial [:bindings parent])))))
+
+
 (defn- inherited-aliases?
   "A child can already be wired through a parent. Verify every original
    alias along the parent chain, including the child's copied membership."
@@ -620,10 +640,11 @@
          (every? (fn [id]
                    (let [frame (installed id)]
                      (and (migration/same-edn? frame (original id))
-                          (or (frames id) (original-events ctx frame nil))))) chain)
+                          (or (frames id) (original-events (if (= id owner) (dissoc ctx :verified-ancestor?) ctx) frame nil))))) chain)
          (every? (fn [[parent field]]
                    (and (ports (:id field))
-                        (alias-read? (get-in trial [:bindings parent]) field))) aliases))))
+                        (or (alias-read? (get-in trial [:bindings parent]) field)
+                            (inherited-source-read? trial frames owner parent ports field)))) aliases))))
 
 
 (defn- projected-capture?
@@ -794,11 +815,15 @@
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
                                   nil))) (:exceptions plan))
+        verified-ancestor? (memoize (fn [id]
+                                      (and (compatible? id)
+                                           (= :ordered (checked-inputs ctx graph trial trusted id)))))
         inherited (into #{} (keep (fn [{:keys [id code]}]
                                     (when (and (= code :rename-projection-required)
                                                (not (seq (:routes (frames id))))
                                                (compatible? id)
-                                               (inherited-aliases? ctx trial frames id))
+                                               (inherited-aliases? (assoc ctx :verified-ancestor? verified-ancestor?)
+                                                                   trial frames id))
                                       id))) (:exceptions plan))
         tested (memoize (fn [id]
                           (if-let [match (checked-inputs ctx graph trial trusted id)]

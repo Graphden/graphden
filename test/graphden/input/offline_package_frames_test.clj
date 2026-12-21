@@ -208,6 +208,30 @@
     (is (not (check ctx (assoc-in trial [:bindings parent 0 :projection-scope-path] [(random-uuid)]))))))
 
 
+(deftest inherited-source-needs-a-verified-parent-projection
+  (let [[parent child input alias-id slot edge] (repeatedly 6 random-uuid)
+        definitions {child [{:id child :parent-ids [parent]} [] [] [] []]
+                     parent [{:id parent} [] [{:id alias-id :source-slot-id slot}] [] []]}
+        ctx {:installed definitions :original definitions}
+        edit {:expression-kind "projection" :target-path [alias-id]
+              :projection-path [slot] :projection-scope-path []}
+        frames {child {} parent {:edits {edge edit}}}
+        writer {:expression-kind "ref" :scope-path [] :target-path [slot]}
+        trial {:fns {child {:input-type-fn-id input :parent-ids [parent]} parent {:id parent}}
+               :members {input [{:slot-id alias-id} {:slot-id slot}]}
+               :bindings {parent [(assoc edit :id edge :scope-path [])] child [writer]}}
+        check #(#'frames/inherited-aliases? ctx %1 %2 child)]
+    (is (check trial frames))
+    (is (not (check trial (assoc frames parent {}))))
+    (doseq [changed [(assoc-in trial [:members input] [{:slot-id slot}])
+                     (assoc-in trial [:members input] [{:slot-id alias-id}])
+                     (assoc-in trial [:bindings child] [])
+                     (update-in trial [:bindings child] conj writer)
+                     (update-in trial [:bindings child] conj (assoc writer :target-path [alias-id]))
+                     (assoc-in trial [:bindings parent 0 :projection-path] [alias-id])]]
+      (is (not (check changed frames))))))
+
+
 (deftest nil-default-requires-the-published-field-and-unchanged-copied-event
   (let [[owner root original] (repeatedly 3 random-uuid)
         parent (ids/fn-id "app.common" :route)
@@ -399,6 +423,10 @@
         labels [{:public-root true :public-name "key"}]
         accept #(#'frames/public-label-birth ctx definition % labels)]
     (is (= birth (accept [edit birth])))
+    (let [ancestor #(#'frames/public-label-birth (assoc ctx :verified-ancestor? #{owner}) definition % nil)]
+      (is (= birth (ancestor [edit birth])))
+      (is (nil? (ancestor [edit (dissoc birth :created-at)])))
+      (is (nil? (ancestor [edit (assoc birth :name "changed")]))))
     (is (nil? (#'frames/public-label-birth ctx definition [edit birth] [{:expression-kind "projection"}])))
     (doseq [changed [(assoc edit :lambda-params ["key"])
                      (assoc edit :branch-id (random-uuid))

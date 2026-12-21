@@ -40,3 +40,40 @@
         (doseq [[k v] [[:author-label "other"] [:change-id (random-uuid)] [:deleted-at #inst "2026-01-03"]
                        [:position 1] [:branch-id child] [:slot-id (random-uuid)] [:input-default false]]]
           (is (empty? (recover (assoc-in source [:fn-slot-version 0 k] v))) k))))))
+
+
+(deftest published-rename-at-one-installation
+  (let [[root fork app module] (repeatedly 4 random-uuid)
+        owner (ids/fn-id "app.inheritance" :_inheritance-wire-field)
+        parent (ids/fn-id "core.logic" :const)
+        port (ids/slot-id parent :value)
+        field (ids/slot-id owner :wire-field)
+        keyword-id (ids/primitive-fn-id :keyword)
+        row {:id field :name "wire-field" :source-slot-id port :required false :type-fn-id keyword-id}
+        membership {:id (ids/fn-slot-id owner field) :fn-id owner :slot-id field :position 0}
+        binding {:id (ids/binding-id owner port) :fn-id owner :slot-id port :value-present false :type-override-fn-id keyword-id}
+        stamp {:branch-id root :change-id (random-uuid) :change-revision 7 :author-label "Installer"}
+        source {:branch [{:id fork :base-branch-id root} {:id root}]
+                :ns [{:id app :name "app"} {:id module :parent-id app :name "inheritance"}]
+                :fn [{:id owner :namespace-id module :name "_inheritance-wire-field" :parent-ids [parent]}]
+                :fn-version [(assoc stamp :id (random-uuid) :fn-id owner :name "_inheritance-wire-field" :created-at #inst "2026-01-02")]
+                :fn-slot [membership]
+                :fn-slot-version [{:id (random-uuid) :branch-id root :fn-slot-id (ids/fn-slot-id parent port)
+                                   :fn-id parent :slot-id port :created-at #inst "2026-01-01"}
+                                  (merge stamp membership {:id (random-uuid) :fn-slot-id (:id membership) :created-at #inst "2026-01-03"})]
+                :binding [binding]
+                :binding-version [(merge stamp binding {:id (random-uuid) :binding-id (:id binding) :created-at #inst "2026-01-04"})]}
+        domains {:names {} :native-ids #{parent}
+                 :fields {field {:row row :membership membership :type :keyword :type-id keyword-id :module "app.inheritance"}}}
+        recover #(get (types/structural-aliases domains %) field)
+        policy (recover source)]
+    (is (= keyword-id (:physical policy)))
+    (is (= (:id binding) (:binding-id policy)))
+    (is (= (ids/primitive-fn-id :any) (:binding-physical policy)))
+    (doseq [changed [(assoc source :branch-merge [{}])
+                     (assoc-in source [:fn-version 0 :branch-id] fork)
+                     (assoc-in source [:fn-slot-version 1 :author-label] "Editor")
+                     (assoc-in source [:binding-version 0 :change-id] (random-uuid))
+                     (assoc-in source [:binding 0 :type-override-fn-id] (random-uuid))
+                     (update source :binding-version conj (first (:binding-version source)))]]
+      (is (nil? (recover changed))))))

@@ -612,7 +612,7 @@
                          projected (public-inputs/replay source plan @reader-history trusted)]
                      (registry-install/replay-shared-installs source projected trusted)))
                  plan)
-          plan (if (and packages (seq (:exceptions plan)) (package-frames/enabled?))
+          plan (if (and packages (package-frames/enabled?))
                  (with-schema #(package-frames/replay source plan (native-links/stored-native-roots packages)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))

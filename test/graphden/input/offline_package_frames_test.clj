@@ -256,3 +256,21 @@
     (is (not (check (assoc-in ctx [:projected id 0 :type-override-fn-id] narrow))))
     (is (not (check (assoc-in ctx [:target :by-id id :projection-path] [slot]))))
     (is (not (check (assoc-in ctx [:histories :binding id 0 :value-present] true))))))
+
+
+(deftest public-names-can-be-missing-without-a-writer-diagnostic
+  (let [[owner helper] (repeatedly 2 random-uuid)
+        trial {:bindings {owner [{:ref-fn-id helper}]}}
+        frame {:routes [{:public-root true :public-name "wire-field"}]}
+        frames {owner frame helper frame}
+        compatible #{owner helper}
+        check (partial #'frames/public-owners trial)
+        inputs {owner :ordered helper :named}]
+    (is (= #{owner} (check frames #{} compatible inputs)))
+    (is (empty? (check frames #{owner} compatible inputs)))
+    (is (empty? (check frames #{helper} compatible inputs)))
+    (is (empty? (check frames #{} #{owner} inputs)))
+    (is (empty? (check frames #{} compatible {owner :named})))
+    (doseq [delta [{:routes [{:expression-kind "projection"}]} {:edits {owner {}}} {:members [{}]}
+                   {:constraint [:other]} {:defaults {owner {}}} {:slots {helper {}}}]]
+      (is (empty? (check (update frames helper merge delta) #{} compatible inputs))))))

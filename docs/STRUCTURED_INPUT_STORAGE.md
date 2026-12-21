@@ -184,10 +184,16 @@ and its copied version must agree. For inherited aliases, the planner
 checks the parent projection and the child's membership. A nested reader
 can use a lexical field when it still targets the same physical port.
 
+A function can lose a public name even when every binding already has a
+valid destination. The planner also checks these functions when the list
+of unresolved bindings is empty. It restores names only when the function
+and its dependencies need no other changes and the compiled public inputs
+match the original names in order.
+
 The planner takes timestamps and authors from local events. It checks the
-resulting contracts through all references,
-parents and resolvers, then compiles the affected roots and checks their
-public inputs. A changed input contract or an unresolved exception keeps
+resulting contracts through all references, parents and resolvers, then
+compiles the affected roots and checks their public inputs. A changed input
+contract or an unresolved exception keeps
 the affected root out of the verified set. Any remaining exception blocks
 application of the entire migration.
 

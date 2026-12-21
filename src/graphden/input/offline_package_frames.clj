@@ -487,6 +487,26 @@
     false))
 
 
+(defn- label-frame?
+  "Public names apply only at the root of a call. Restoring one must not
+   require changing the implementation of the owner or any of its helpers."
+  [{:keys [routes members edits defaults slots constraint]}]
+  (and (seq routes) (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
+       (not-any? seq [members edits defaults slots]) (nil? constraint)))
+
+
+(defn- public-owners
+  [trial frames roots compatible? inputs]
+  (let [eligible? (memoize (fn [id]
+                             (and (compatible? id)
+                                  (or (not (frames id))
+                                      (and (not (roots id)) (label-frame? (frames id)))))))]
+    (into #{} (keep (fn [[id frame]]
+                      (when (and (label-frame? frame) (matched-closure trial eligible? id)
+                                 (= :ordered (inputs id)))
+                        id))) frames)))
+
+
 (defn- replay-frames
   [{:keys [target stock installed] :as ctx} plan graph trusted]
   (let [frames (into {} (keep (fn [id] (when-let [frame (candidate ctx id)] [id frame]))) (keys installed))
@@ -515,7 +535,8 @@
                                      [id deps])))) roots)
         lifted (filter (partial covered? frames checked inherited bindings) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
-        support (keep frames (sort (set (mapcat checked owners))))
+        labels (public-owners trial frames roots compatible? inputs)
+        support (keep frames (sort (into labels (mapcat checked owners))))
         edits (into {} (mapcat :edits) support)
         defaults (into {} (mapcat :defaults) support)
         constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)
@@ -524,7 +545,7 @@
                       (when (:target-path edit)
                         (let [row (get-in target [:by-id id])]
                           [(address row) (address (merge row edit)) id]))) edits)]
-    (if (seq lifted)
+    (if (seq support)
       (-> plan
           (update-in [:mapping :binding-origins]
                      #(reduce (fn [m [old dest id]] (assoc (dissoc m old) dest id)) % moves))

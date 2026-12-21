@@ -227,3 +227,31 @@
     (is (not (concrete? {})))
     (is (not (concrete? (assoc-in graph [:scopes [] :bindings source :reference :mode] :value))))
     (is (not (concrete? (assoc-in graph [:scopes [] :bindings source :expression :kind] :ref))))))
+
+
+(deftest only-an-immediate-required-lookup-demands-its-record-source
+  (let [[owner producer edge arg] (repeatedly 4 random-uuid)
+        lookup (ids/fn-id "core.collections" :get)
+        coll (ids/slot-id lookup :coll)
+        domain {:id :uuid}
+        at [[owner []] [coll]]
+        supplier [[owner [edge]] [arg]]
+        entry {:binding-id edge :expression {:kind :ref :fn-id producer}
+               :expected-type domain :reference {:mode :value :actual-type domain}}
+        root {:signature-source {:base-fn-id lookup :argument-paths {:coll [coll]}
+                                 :root-entry {:fn-id lookup :namespace "core.collections" :name :get :effects #{}}}
+              :configured-contract {:fields [{:id coll :required true}]}
+              :bindings {at entry}}
+        graph {:fn-id owner :scopes {[] root [edge] {:fn-id producer}}}
+        check #(#'projections/required-record-lookup? % supplier domain)]
+    (is (check graph))
+    (doseq [changed [(assoc-in graph [:scopes [] :bindings at :binding-id] (random-uuid))
+                     (assoc-in graph [:scopes [] :bindings at :reference :mode] :graph-callable)
+                     (assoc-in graph [:scopes [] :bindings at :expected-type] :any)
+                     (assoc-in graph [:scopes [] :configured-contract :fields 0 :required] false)
+                     (assoc-in graph [:scopes [] :signature-source :root-entry :name] :if)
+                     (assoc-in graph [:scopes [] :signature-source :argument-paths :coll] [(ids/slot-id lookup :default)])
+                     (assoc-in graph [:scopes [edge] :fn-id] (random-uuid))]]
+      (is (not (check changed))))
+    (is (not (#'projections/required-record-lookup? graph [[owner [edge (random-uuid)]] [arg]] domain)))
+    (is (not (#'projections/required-record-lookup? graph supplier [:union :null domain])))))

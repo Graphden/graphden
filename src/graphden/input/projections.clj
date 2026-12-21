@@ -6,6 +6,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.native-input-links :as links]
     [graphden.input.signatures :as-alias signatures]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
@@ -266,6 +267,29 @@
         actual-type))))
 
 
+(defn- required-record-lookup?
+  "A root get always reads its collection. If that field requires a
+   concrete record, an identity supplying it cannot omit the record.
+   Do not propagate this across lazy calls or into the default branch."
+  [{:keys [fn-id scopes]} [child _] domain]
+  (when (and (types/record-type? domain) (= 1 (count (second child))))
+    (let [root (scopes [])
+          {:keys [base-fn-id root-entry argument-paths]} (:signature-source root)
+          path (:coll argument-paths)
+          entry (get-in root [:bindings [[fn-id []] path]])
+          lookup (ids/fn-id "core.collections" :get)]
+      (and (= lookup base-fn-id (:fn-id root-entry))
+           (= ["core.collections" :get #{}] (mapv root-entry [:namespace :name :effects]))
+           (= [(ids/slot-id lookup :coll)] path)
+           (= :value (get-in entry [:reference :mode]))
+           (uuid? (:binding-id entry))
+           (= [fn-id [(:binding-id entry)]] child)
+           (= :ref (get-in entry [:expression :kind]))
+           (= (get-in entry [:expression :fn-id]) (:fn-id (scopes (second child))))
+           (= domain (:expected-type entry) (get-in entry [:reference :actual-type]))
+           (true? (:required (descriptor/find-node (:configured-contract root) path)))))))
+
+
 (defn prepare
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
@@ -283,6 +307,7 @@
                                          (links/optional-port-rename? ctx implementations node entry source field target))
                               optional (get-in node [:signature ::signatures/optional-identity])
                               optional-identity? (and optional (= source (:source optional))
+                                                      (not (required-record-lookup? graph address (:type optional)))
                                                       (= (second address) (get-in node [:signature-source :argument-paths :value]))
                                                       (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
                           (cond-> {:from address :source source

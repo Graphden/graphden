@@ -117,6 +117,8 @@ window.gdMountInspectorInputs = (host, fnId) => {
   const input = window.gdStructuredInputFor?.(fnId);
   if (!input) return false;
   const disclosure = structuredInputDisclosure(fnId, input, host);
+  host.dataset.inspectorInputs = fnId;
+  host.tabIndex = -1;
   if (disclosure) {
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', disclosure.inputGroupName);

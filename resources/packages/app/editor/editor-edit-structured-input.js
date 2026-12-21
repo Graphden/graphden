@@ -238,10 +238,20 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
     },
     async onSaved() {
       const restore = document.activeElement === anchorEl;
-      const path = fnId + '/structured-input';
+      const inspector = anchorEl.closest('[data-inspector-inputs]')?.dataset.inspectorInputs === fnId;
+      const path = fnId + (inspector ? '/inspector-input' : '/structured-input');
       await loadGraphData({keepExpandedTypePath: path});
       if (restore && document.activeElement === document.body) {
-        returnFocusTo(document.querySelector('[data-inline-anchor="' + escAttr(path) + '"]'));
+        if (inspector) {
+          const group = document.querySelector('[data-inspector-inputs="' + CSS.escape(fnId) + '"]');
+          // A rename or removal can retire the original action.
+          const actionLabel = anchorEl.getAttribute('aria-label');
+          const next = Array.from(group?.querySelectorAll('button[aria-label]') || [])
+            .find(button => button.getAttribute('aria-label') === actionLabel);
+          if (!returnFocusTo(next)) returnFocusTo(group);
+        } else {
+          returnFocusTo(document.querySelector('[data-inline-anchor="' + escAttr(path) + '"]'));
+        }
       }
       window.gdAnnounce?.({
         bind: 'Input bound',

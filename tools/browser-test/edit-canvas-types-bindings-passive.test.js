@@ -47,7 +47,6 @@ function luminance(color) {
       window.gdUIComponentFailed = identity => fixture.failures.push(identity);
       window.gdLoadUIComponentRuntime = async identity => fixture.selected[identity] || null;
       window.installTabTrap = () => {};
-      window.returnFocusTo = element => element?.focus();
       window.graph = {nodes: new Map()};
       window.reflowFromMeasuredHeights = () => false;
       window.updateOverlayPositions = () => {};
@@ -314,6 +313,64 @@ function luminance(color) {
       return {unselected, mounted, actions};
     });
     assert.deepEqual(inspector, {unselected: false, mounted: true, actions: [['edit', ['profile', 'active']]]});
+    for (const file of ['editor-execute-inputs.js', 'editor-edit-structured-input.js']) {
+      await page.addScriptTag({path: path.join(source, 'resources/packages/app/editor', file)});
+    }
+    await page.evaluate(() => {
+      const field = {path: ['profile', 'active'], type: 'bool', 'binding-id': 'active', 'version-id': 'v1', 'edit-value': false};
+      const mount = () => {
+        const host = document.createElement('div');
+        document.getElementById('canvas').appendChild(host);
+        window.gdMountInspectorInputs(host, 'structured');
+        return host;
+      };
+      fixture.structuredInput = {status: 'available', fields: [], occupied: [field]};
+      let panel = mount();
+      fixture.restorePanel = {authFetch, loadGraphData, API};
+      window.API = {api_structured_input_preview: '/preview', api_structured_input_apply: '/apply'};
+      window.authFetch = async (url, options) => {
+        const command = JSON.parse(options.body);
+        if (url === '/preview') return Response.json({
+          ok: true, 'expected-state': 'saved', 'expected-version': fixture.structuredInput.occupied[0]['version-id'],
+        });
+        fixture.updated = command;
+        return Response.json({ok: true});
+      };
+      window.loadGraphData = async ({keepExpandedTypePath}) => {
+        fixture.kept = keepExpandedTypePath;
+        disposeInlineTypeBodies(panel);
+        panel.remove();
+        fixture.structuredInput = fixture.updated.action === 'remove'
+          ? {status: 'available', fields: [{name: 'active', type: 'bool', path: ['active']}]}
+          : {status: 'available', fields: [], occupied: [
+            {...field, 'edit-value': fixture.updated.value, 'version-id': 'v2'},
+          ]};
+        panel = mount();
+      };
+    });
+    const panel = page.locator('[data-inspector-inputs="structured"]');
+    const active = panel.getByRole('button', {name: 'Edit profile.active', exact: true});
+    await active.press('Enter');
+    const editing = page.getByRole('dialog', {name: 'Edit profile.active', exact: true});
+    await editing.getByRole('combobox').selectOption('true');
+    await editing.getByRole('button', {name: 'Save', exact: true}).press('Enter');
+    await editing.waitFor({state: 'hidden', timeout: 5000});
+    assert.equal(await page.evaluate(() => fixture.kept), 'structured/inspector-input');
+    assert.equal(await active.evaluate(button => button === document.activeElement), true);
+    assert.equal(await panel.locator('.structured-bound-value').textContent(), 'true');
+    await panel.getByRole('button', {name: 'Remove profile.active', exact: true}).press('Enter');
+    const removing = page.getByRole('dialog', {name: 'Remove profile.active', exact: true});
+    await removing.getByRole('button', {name: 'Remove', exact: true}).press('Enter');
+    await removing.waitFor({state: 'hidden', timeout: 5000});
+    assert.equal(await panel.evaluate(group => group === document.activeElement), true);
+    assert.equal(await page.evaluate(() => fixture.updated['expected-version']), 'v2');
+    await panel.evaluate(host => {
+      disposeInlineTypeBodies(host);
+      host.remove();
+      fixture.structuredInput = null;
+      Object.assign(window, fixture.restorePanel);
+    });
+    console.log('PASS inspector edit keeps the opened path and restores keyboard focus after refresh');
     console.log('PASS inspector shares versioned controls and blocks stale input actions');
     console.log('PASS saved input summaries preserve scalar values and conceal scoped arguments');
     for (const [name, declarations] of [['empty', null], ['hidden', {display: 'none'}],

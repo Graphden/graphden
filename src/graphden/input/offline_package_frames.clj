@@ -1763,6 +1763,43 @@
        (not-any? seq [members edits defaults slots]) (nil? constraint)))
 
 
+(defn- shared-label-frame?
+  "A root label may feed several occurrences of the very same archived
+   slot. Nested calls ignore public-root rows. Do not infer sharing from
+   a common name, or change any reader outside the named invocation."
+  [graph id {:keys [owner routes request transition input-revision] :as frame}]
+  (let [labels (filterv :public-name routes)
+        readers (remove :public-name routes)
+        addresses (set (map (juxt :scope-path :target-path) labels))]
+    (when (and (= owner id) (not (or request transition input-revision))
+               (seq readers) (label-frame? (assoc frame :routes labels))
+               (every? #(and (:public-root %) (route? %) (= 1 (count (:target-path %)))) routes)
+               (every? #(and (= "projection" (:expression-kind %))
+                             (= (:target-path %) (:projection-path %))
+                             (not= (:scope-path %) (:projection-scope-path %))
+                             (addresses [(:projection-scope-path %) (:projection-path %)])) readers)
+               (get-in graph [:fn-map id]) (nil? (get-in graph [:fn-map id :lambda-params])))
+      (let [entries (surface/public-free-entries id graph)]
+        (and (not-any? :captured? entries)
+             (= (count labels) (count entries) (count addresses))
+             (= (set (map (juxt :slot-id :ext-name) entries))
+                (set (map (juxt (comp first :target-path) (comp keyword :public-name)) labels))))))))
+
+
+(defn- shared-label-owners
+  [ctx graph trial trusted frames roots compatible?]
+  (let [shared? (memoize (fn [id] (and (not (roots id)) (shared-label-frame? graph id (frames id)))))
+        eligible? (memoize (fn [id]
+                             (and (compatible? id)
+                                  (or (not (frames id))
+                                      (and (not (roots id)) (label-frame? (frames id)))
+                                      (shared? id)))))]
+    (into #{} (filter (fn [id]
+                        (and (shared? id) (matched-closure trial eligible? id)
+                             (= :ordered (checked-inputs ctx graph trial trusted id)))))
+          (keys frames))))
+
+
 (defn- default-labels
   "An existing field can acquire a published omission default and expose
    a nested name together. Require a checked, ordered surface with only
@@ -2081,7 +2118,9 @@
         selected (set (mapcat checked owners))
         remaining (apply dissoc frames selected)
         labels (public-owners trial (default-labels remaining roots compatible? tested) roots compatible? inputs)
-        support (keep #(when (frames %) (:frame (tested %))) (sort (into labels selected)))
+        shared (shared-label-owners ctx graph trial trusted remaining roots compatible?)
+        support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
+                      (sort (into (into labels selected) shared)))
         request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
         edits (into {} (mapcat :edits) support)
         revisions (keep :input-revision support)

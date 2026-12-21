@@ -1670,3 +1670,59 @@
             :let [moves [[root nested a] [nested destination b]]]]
       (is (= expected (#'frames/move-origins before moves)))
       (is (= expected (#'frames/move-origins before (reverse moves)))))))
+
+
+(deftest public-label-can-supply-several-root-reads-of-one-original-slot
+  (let [[owner first-use second-use third-use field other] (repeatedly 6 random-uuid)
+        graph {:fn-map {owner {:id owner}}}
+        label {:scope-path [first-use] :target-path [field] :public-root true :value-present false :public-name "diff"}
+        read-at (fn [edge]
+                  (-> label (dissoc :public-name)
+                      (assoc :scope-path [edge] :expression-kind "projection"
+                             :projection-scope-path [first-use] :projection-path [field])))
+        frame {:owner owner :routes [label (read-at second-use) (read-at third-use)]}
+        accepted? (fn [candidate]
+                    (#'frames/shared-label-owners {} graph {} {} {owner candidate} #{} #{owner}))
+        entry {:slot-id field :ext-name :diff}]
+    (with-redefs [surface/public-free-entries (fn [& _] [entry])
+                  frames/checked-inputs (constantly :ordered)]
+      (is (= #{owner} (accepted? frame)))
+      (is (empty? (#'frames/shared-label-owners {} graph {} {} {owner frame} #{owner} #{owner})))
+      (is (empty? (#'frames/shared-label-owners {} graph {} {} {owner frame} #{} #{})))
+      (doseq [delta [{:public-root false} {:target-path [other]} {:projection-path [other]}
+                     {:projection-scope-path [third-use]} {:scope-path [first-use]} {:ref-fn-id other}]]
+        (is (empty? (accepted? (update-in frame [:routes 1] merge delta)))))
+      (is (empty? (accepted? (assoc frame :edits {other {}}))))
+      (with-redefs [frames/checked-inputs (constantly :named)]
+        (is (empty? (accepted? frame))))
+      (doseq [changed [{:slot-id other} {:ext-name :other} {:captured? true}]]
+        (with-redefs [surface/public-free-entries (fn [& _] [(merge entry changed)])]
+          (is (empty? (accepted? frame))))))))
+
+
+(deftest shared-label-replay-preserves-reader-births-without-a-rename-issue
+  (let [[owner field root left right] (repeatedly 5 random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        later (assoc event :id (random-uuid) :created-at #inst "2026-01-02")
+        label {:id (random-uuid) :fn-id owner :public-root true :value-present false
+               :scope-path [left] :target-path [field] :public-name "shared"}
+        reader {:id (random-uuid) :fn-id owner :public-root true :value-present false
+                :scope-path [right] :target-path [field] :expression-kind "projection"
+                :projection-scope-path [left] :projection-path [field]}
+        proposal {:owner owner :routes [label reader] :events [event] :steps {left event right later}}
+        target {:fns {owner {:id owner}} :bindings {} :members {} :fields {}}
+        ctx {:target target :stock (#'frames/add-frame target proposal) :installed {owner [{}]}}
+        prior {:exceptions [] :additions {:input-binding [] :input-binding-version []} :mapping {:binding-origins {}}}
+        graph {:fn-map {owner {:id owner}}}
+        replay (fn [ctx]
+                 (with-redefs [frames/candidate (constantly proposal)
+                               frames/checked-inputs (constantly :ordered)
+                               surface/public-free-entries (constantly [{:slot-id field :ext-name :shared}])]
+                   (#'frames/replay-frames ctx prior graph {})))
+        patched (replay ctx)]
+    (is (= [label reader] (get-in patched [:additions :input-binding])))
+    (is (= [[(:id label) (:created-at event)] [(:id reader) (:created-at later)]]
+           (mapv (juxt :input-binding-id :created-at) (get-in patched [:additions :input-binding-version]))))
+    (is (= {[[owner [left]] [field]] (:id label) [[owner [right]] [field]] (:id reader)}
+           (get-in patched [:mapping :binding-origins])))
+    (is (= prior (replay (assoc ctx :stock target))))))

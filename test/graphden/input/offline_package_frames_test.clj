@@ -1094,3 +1094,29 @@
                      (assoc-in ctx [:projected item 0 :created-at] #inst "2025-01-01")
                      (update-in ctx [:histories :binding edge] conj birth)]]
       (is (nil? (check changed route))))))
+
+
+(deftest published-sequence-annotation-can-accompany-root-labels
+  (let [[owner binding slot] (repeatedly 3 random-uuid)
+        physical (ids/primitive-fn-id :sequence)
+        domain [(str owner) (str binding) [] [(str slot)] (str physical) [:list :text] (apply str (repeat 64 "a"))]
+        proof [:graphden.input/binding-types-v1 [] [domain]]
+        frame {:constraint proof :routes [{:public-root true :public-name "attrs"}]}
+        row {:id binding :fn-id owner :scope-path [] :target-path [slot]
+             :value-present false :type-override-fn-id physical}
+        trial {:by-id {binding row} :bindings {owner [row]}}
+        check #(#'frames/public-owners %1 {owner %2} #{} #{owner} {owner :ordered})]
+    (is (= #{owner} (check trial frame)))
+    (is (empty? (#'frames/public-owners trial {owner frame} #{owner} #{owner} {owner :ordered})))
+    (is (empty? (#'frames/public-owners trial {owner frame} #{} #{owner} {owner :named})))
+    (doseq [changed [(assoc-in frame [:constraint 2 0 0] (str (random-uuid)))
+                     (assoc-in frame [:constraint 2 0 5] [:map :text :int])
+                     (assoc-in frame [:constraint 2 0 3] [(str (random-uuid))])
+                     (update-in frame [:constraint 2] conj domain)
+                     (assoc frame :edits {binding {}})]]
+      (is (empty? (check trial changed))))
+    (doseq [changed [(assoc row :type-override-fn-id (random-uuid))
+                     (assoc row :expression-kind "ref" :ref-fn-id (random-uuid))
+                     (assoc row :value-present true)
+                     (assoc row :scope-path [(random-uuid)])]]
+      (is (empty? (check (assoc-in trial [:by-id binding] changed) frame))))))

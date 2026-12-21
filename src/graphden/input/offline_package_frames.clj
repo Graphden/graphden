@@ -17,6 +17,7 @@
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]
     [graphden.util.ns-path :as path]))
 
@@ -1312,6 +1313,23 @@
     frames frames))
 
 
+(defn- typed-labels?
+  "An unbound sequence annotation stores only the physical sequence ID.
+   Restore its element type with the public labels when the pinned package
+   proves the same port and the complete amended surface checks."
+  [trial owner {:keys [constraint] :as frame}]
+  (when (and (receipt/binding-domains? constraint) (empty? (second constraint))
+             (label-frame? (dissoc frame :constraint)))
+    (let [[{:keys [id scope target fk domain] :as entry} & more] (receipt/bindings constraint)
+          row (get-in trial [:by-id id])]
+      (and entry (empty? more) (types/list-type? domain)
+           (= owner (:owner entry) (:fn-id row)) (= [] scope (:scope-path row))
+           (= target (:target-path row)) (= 1 (count target))
+           (= (ids/primitive-fn-id :sequence) fk (:type-override-fn-id row))
+           (false? (:value-present row)) (nil? (:expression-kind row))
+           (not-any? row [:value :ref-fn-id :resolver-fn-id :projection-path :org-id])))))
+
+
 (defn- public-owners
   [trial frames roots compatible? inputs]
   (let [eligible? (memoize (fn [id]
@@ -1319,7 +1337,9 @@
                                   (or (not (frames id))
                                       (and (not (roots id)) (label-frame? (frames id)))))))]
     (into #{} (keep (fn [[id frame]]
-                      (when (and (label-frame? frame) (matched-closure trial eligible? id)
+                      (when (and (or (and (label-frame? frame) (matched-closure trial eligible? id))
+                                     (and (not (roots id)) (compatible? id) (typed-labels? trial id frame)
+                                          (matched-closure trial #(or (= id %) (eligible? %)) id)))
                                  (= :ordered (inputs id)))
                         id))) frames)))
 

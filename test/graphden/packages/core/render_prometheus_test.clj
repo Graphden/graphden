@@ -14,12 +14,7 @@
 
 (defn- render
   [m]
-  (let [source {:m m}
-        item {:vals {:item-1 {:map source} :item-2 source}}]
-    (harness/execute-stock "render-prometheus"
-                           (if (:stock-source harness/*context*)
-                             {:coll {:input {:vals {:item-0 {:items {:item-0 item}}}}}}
-                             source))))
+  (harness/execute-stock "render-prometheus" {:m m}))
 
 
 (deftest render-prometheus-formats-numeric-leaves

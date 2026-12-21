@@ -120,6 +120,7 @@
     (is (= {} (ig/init-key :exec/compiled-registry {:context ctx})))
     (public/exercise! packages)
     (public/exercise-responses! ctx)
+    (public/exercise-callback-inputs! ctx)
     (route-effects/check-linked! packages)
     (examples/exercise! ctx)
     (check-router! ctx token)))

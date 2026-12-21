@@ -113,6 +113,16 @@
            (runtime/execute (installed/prepare ctx root) root args)))))
 
 
+(defn exercise-callback-inputs!
+  "Invoke the public argument across the nested callback and the fixed point."
+  [ctx]
+  (doseq [[n args expected] [[:render-prometheus {:m {"OS load-avg" 1.5}} "graphden_os_load_avg 1.5"]
+                             [:_prom-fixed {:m {"nested" {"threads" 2}}} ["graphden_nested_threads 2"]]
+                             [:platform-owned-def-names {:fn-defs [{:name :local :namespace "test.local"}]} []]]
+          :let [root (ids/fn-id "core.system" n)]]
+    (is (= expected (runtime/execute (installed/prepare ctx root) root args)) (str n))))
+
+
 (defn exercise!
   "Only use a native declaration when the function has no composition
    signature. Missing and ambiguous signatures must fail even for no inputs."

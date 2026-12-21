@@ -8,7 +8,9 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as history]
     [graphden.types.field-receipt :as receipt]
     [graphden.util.ns-path :as path]))
@@ -216,10 +218,36 @@
       [id edit])))
 
 
+(defn- original-item?
+  [{:keys [histories root target]} {:keys [item-id item-owner item-position slot-id]}]
+  (let [birth (revisions/single-root-event root (get-in histories [:item item-id]))
+        row (get-in target [:by-id item-id])]
+    (and birth row (= item-owner (:fn-id row)) (= item-position (:position birth))
+         (= [(:binding-id birth)] (:scope-path row)) (= "projection" (:expression-kind row))
+         (= [] (:projection-scope-path row)) (= [slot-id] (:projection-path row)))))
+
+
+(defn- traced-ports?
+  "One lexical value can feed different physical fields. Require the exact
+   original reader set after expanding immutable list occurrences."
+  [{:keys [graph fixed list-paths] :as ctx} {:keys [fn-id binding-id slot-id] :as event} nested]
+  (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
+    (when (and writer (= binding-id (:id writer)) (@fixed fn-id event))
+      (let [trace (if (:value-present writer)
+                    (routes/literal-reader-index graph fn-id writer)
+                    (routes/reference-reader-index graph fn-id writer {}))
+            readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))
+            expected (set (map (juxt :scope-path :target-path) nested))]
+        (and (:complete? trace) (seq readers)
+             (every? #(and (empty? (:callbacks %)) (or (nil? (:item-id %)) (original-item? ctx %))) readers)
+             (= (count nested) (count expected))
+             (= expected (into #{} (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
+
+
 (defn- lexical-port
-  "A shared writer must feed the same physical port, either directly
-   or through verified nested readers of a non-local field."
-  [{:keys [root target projected histories origins]} input added routes
+  "Keep the original physical port or prove every distinct reader of
+   a non-local writer against the fixed installation."
+  [{:keys [root target projected histories origins] :as ctx} input added routes
    {:keys [id fn-id target-path type-override-fn-id] :as row}]
   (let [field (migration/derived-id :lexical-field id)
         member (migration/derived-id :lexical-member id)
@@ -229,7 +257,12 @@
         domain (or type-override-fn-id (:type-fn-id physical))
         readers (filter #(and (= [] (:scope-path %)) (= target-path (:target-path %))) routes)
         reader (first readers)
-        nested (filter #(= [field] (:projection-path %)) routes)]
+        nested (filter #(= [field] (:projection-path %)) routes)
+        [local & other-local] (filter #(= [] (:scope-path %)) nested)
+        local? (and local (empty? other-local)
+                    (= (payload local) {:id (:id local) :fn-id fn-id :target-path (:target-path local) :scope-path []
+                                        :projection-path [field] :projection-scope-path [] :expression-kind "projection"
+                                        :value-present false}))]
     (when (and event original (uuid? domain) (= 1 (count target-path)) (= [] (:scope-path row))
                (= id (:binding-id original) (:input-binding-id event) (get origins [[fn-id []] target-path]))
                (= fn-id (:fn-id original) (:fn-id event))
@@ -237,16 +270,15 @@
                (nil? (get-in target [:fields field])) (not (contains? origins [[fn-id []] [field]]))
                (some #(and (= member (:id %)) (= field (:slot-id %)) (= input (:fn-id %))) added)
                (migration/same-edn? (assoc (migration/path-binding {} original true) :target-path target-path) event)
-               (or (and (= 1 (count readers))
-                        (= (payload reader) {:id (:id reader) :fn-id fn-id :target-path target-path :scope-path []
-                                             :projection-path [field] :projection-scope-path [] :expression-kind "projection"
-                                             :value-present false}))
+               (or (and (= 1 (count readers)) local? (= reader local))
                    (and (empty? readers) (seq nested) (= [(:slot-id original)] target-path)
                         (not-any? #(= target-path [(:slot-id %)]) (get-in target [:members input]))
-                        (every? #(and (route? %) (= fn-id (:fn-id %)) (= [] (:projection-scope-path %))
-                                      (= target-path (:target-path %))) nested))))
+                        (every? #(and (or (route? %) (and local? (= local %)))
+                                      (= fn-id (:fn-id %)) (= [] (:projection-scope-path %))) nested)
+                        (or (every? #(= target-path (:target-path %)) nested)
+                            (traced-ports? ctx original nested)))))
       {:id id :field {:id field :name (str "$lexical-" id) :type-fn-id domain :required false}
-       :reader (:id reader) :event event})))
+       :reader (:id (or reader local)) :event event})))
 
 
 (defn- retained?
@@ -638,17 +670,22 @@
                                                :bindings (:binding live) :list-items (:binding-list-item live)})
                        :namespace-paths (path/path-map (:ns source)))]
       (if-let [resolved (revisions/structured-root source plan root)]
-        (replay-frames {:target (ordinary/index-target resolved {}) :stock (ordinary/index-target image {})
-                        :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))
-                        :memberships (get-in plan [:mapping :memberships])
-                        :origins (get-in plan [:mapping :binding-origins])
-                        :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
-                        :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
-                        :root root :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
-                        :histories {:fn (group-by :fn-id (:fn-version source))
-                                    :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
-                                    :binding (group-by :binding-id (:binding-version source))
-                                    :item (group-by :item-id (:binding-list-item-version source))}}
-                       plan graph trusted)
+        (let [target (ordinary/index-target resolved {})
+              lists (delay (let [ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
+                             (merge (scoped/list-uses source (:by-id target) ids root)
+                                    (scoped/historical-list-uses source (:by-id target) ids root))))]
+          (replay-frames {:graph graph :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
+                          :target target :stock (ordinary/index-target image {})
+                          :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))
+                          :memberships (get-in plan [:mapping :memberships])
+                          :origins (get-in plan [:mapping :binding-origins])
+                          :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
+                          :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
+                          :root root :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+                          :histories {:fn (group-by :fn-id (:fn-version source))
+                                      :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
+                                      :binding (group-by :binding-id (:binding-version source))
+                                      :item (group-by :item-id (:binding-list-item-version source))}}
+                         plan graph trusted))
         plan))
     plan))

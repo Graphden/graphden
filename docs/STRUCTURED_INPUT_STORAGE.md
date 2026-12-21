@@ -186,6 +186,11 @@ previously required copied field a nil default. The original membership
 and its copied version must agree. For inherited aliases, the planner
 checks the parent projection and the child's membership. A nested reader
 can use a lexical field when it still targets the same physical port.
+When the readers target different fields, the planner traces every use in
+the original graph and expands list items into their constructor paths.
+The resulting addresses must match the entire set of proposed readers.
+A change to the original dependencies or an ambiguous list history blocks
+that reconstruction.
 
 A function can lose a public name even when every binding already has a
 valid destination. The planner also checks these functions when the list

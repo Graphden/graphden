@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-package-frames :as frames]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -327,3 +328,32 @@
       (is (not (match? target changed fields))))
     (is (not (match? target entries (assoc-in fields [0 :address] [[owner [edge]] [local]]))))
     (is (not (match? target entries (assoc-in fields [1 :name] :other))))))
+
+
+(deftest lexical-readers-through-original-list-occurrences
+  (let [[owner root id slot edge operand child item list-id port other] (repeatedly 11 random-uuid)
+        event {:fn-id owner :binding-id id :slot-id slot}
+        writer {:id id :value-present true :value "fallback"}
+        entry {:item-id item :item-owner child :item-position 2 :slot-id port :uses [operand]}
+        trace {:complete? true :readers-by-origin {{:binding-id id} [entry {:slot-id other :uses []}]}}
+        ctx {:graph {:binding-by-fn-slot {[owner slot] writer}} :root root
+             :fixed (delay (fn [i e] (and (= i owner) (= e event))))
+             :list-paths (delay {operand {:path [edge operand]}})
+             :histories {:item {item [{:id (random-uuid) :branch-id root :binding-id list-id
+                                       :position 2 :created-at #inst "2026-01-01"}]}}
+             :target {:by-id {item {:fn-id child :scope-path [list-id] :expression-kind "projection"
+                                    :projection-scope-path [] :projection-path [port]}}}}
+        rows [{:scope-path [edge operand] :target-path [port]} {:scope-path [] :target-path [other]}]
+        matches (fn [ctx trace rows]
+                  (with-redefs [routes/literal-reader-index (constantly trace)]
+                    (#'frames/traced-ports? ctx event rows)))]
+    (is (matches ctx trace rows))
+    (doseq [changed [(assoc ctx :fixed (delay (constantly false)))
+                     (assoc ctx :list-paths (delay {}))
+                     (assoc-in ctx [:histories :item item 0 :position] 1)
+                     (assoc-in ctx [:target :by-id item :projection-path] [other])]]
+      (is (not (matches changed trace rows))))
+    (is (not (matches ctx (assoc trace :complete? false) rows)))
+    (is (not (matches ctx (assoc-in trace [:readers-by-origin {:binding-id id} 0 :callbacks] [edge]) rows)))
+    (is (not (matches ctx trace (pop rows))))
+    (is (not (matches ctx trace (conj rows (first rows)))))))

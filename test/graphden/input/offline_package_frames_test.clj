@@ -1687,6 +1687,20 @@
     (with-redefs [surface/public-free-entries (fn [& _] [entry])
                   frames/checked-inputs (constantly :ordered)]
       (is (= #{owner} (accepted? frame)))
+      (let [child (random-uuid)
+            call {:routes [{:public-root true :public-name "rows"}]}
+            trial {:bindings {child [{:ref-fn-id owner}]}}
+            check (fn [params]
+                    (#'frames/shared-label-owners {} (assoc-in graph [:fn-map owner :lambda-params] params)
+                                                  trial {} {owner frame child call} #{} #{owner child}))]
+        (with-redefs [surface/surface-names (constantly {:names [:diff]})]
+          (is (= #{owner child} (check ["diff"])))
+          (doseq [params [[] ["other"] ["diff" "extra"]]]
+            (is (empty? (check params))))
+          (with-redefs [surface/public-free-entries (constantly [(assoc entry :captured? true)])]
+            (is (empty? (check ["diff"])))))
+        (with-redefs [surface/surface-names (constantly {:names [:other]})]
+          (is (empty? (check ["diff"])))))
       (is (empty? (#'frames/shared-label-owners {} graph {} {} {owner frame} #{owner} #{owner})))
       (is (empty? (#'frames/shared-label-owners {} graph {} {} {owner frame} #{} #{})))
       (doseq [delta [{:public-root false} {:target-path [other]} {:projection-path [other]}

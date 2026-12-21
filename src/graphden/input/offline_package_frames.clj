@@ -1778,9 +1778,15 @@
                              (= (:target-path %) (:projection-path %))
                              (not= (:scope-path %) (:projection-scope-path %))
                              (addresses [(:projection-scope-path %) (:projection-path %)])) readers)
-               (get-in graph [:fn-map id]) (nil? (get-in graph [:fn-map id :lambda-params])))
-      (let [entries (surface/public-free-entries id graph)]
+               (get-in graph [:fn-map id]))
+      (let [entries (surface/public-free-entries id graph)
+            params (get-in graph [:fn-map id :lambda-params])]
         (and (not-any? :captured? entries)
+             ;; A callback may also be invoked by name. Do not convert a
+             ;; capture into an argument or change positional parameter order.
+             (or (nil? params)
+                 (and (seq params) (= (mapv keyword params) (mapv :ext-name entries)
+                                      (:names (surface/surface-names id graph)))))
              (= (count labels) (count entries) (count addresses))
              (= (set (map (juxt :slot-id :ext-name) entries))
                 (set (map (juxt (comp first :target-path) (comp keyword :public-name)) labels))))))))
@@ -1795,8 +1801,10 @@
                                       (and (not (roots id)) (label-frame? (frames id)))
                                       (shared? id)))))]
     (into #{} (filter (fn [id]
-                        (and (shared? id) (matched-closure trial eligible? id)
-                             (= :ordered (checked-inputs ctx graph trial trusted id)))))
+                        (and (or (shared? id) (label-frame? (frames id)))
+                             (when-let [deps (matched-closure trial eligible? id)]
+                               (and (some shared? deps)
+                                    (= :ordered (checked-inputs ctx graph trial trusted id)))))))
           (keys frames))))
 
 

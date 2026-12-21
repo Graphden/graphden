@@ -185,14 +185,19 @@ published field revision that explicitly allows omission can give a
 previously required copied field a nil default. A nullable forwarded
 alias may also use the verified package's separate optional field.
 The planner derives that field from the local definition, keeps the
-original field and requires the original membership to match its copy. For inherited aliases, the planner
+original field and requires the original membership to match its copy.
+An implicit input can inherit the same nil default when the reader and
+the declaration belong to one numbered change and both field types
+carry the same published revision. For inherited aliases, the planner
 checks the parent projection and the child's membership. A nested reader
 can use a lexical field when it still targets the same physical port.
 When the readers target different fields, the planner traces every use in
 the original graph and expands list items into their constructor paths.
 The resulting addresses must match the entire set of proposed readers.
 A change to the original dependencies or an ambiguous list history blocks
-that reconstruction.
+that reconstruction. If a parent forwards a caller’s value through
+intermediate inputs, the planner follows the projections to the final
+calls and compares their addresses with the original readers.
 
 Two conversions may generate different IDs for the same projection.
 The planner compares them under the local ID only when each side has
@@ -207,6 +212,9 @@ shared type. A child receives the inherited field once both the child and
 the parent reader exist. If the child wrote to the original address
 earlier, that version keeps its address. A new version records the move
 at the parent change with the same writer ID and reference.
+A wrapper can also supply the optional request directly to a checked
+query call. Each forwarding step must match the installed call and
+the approved package. The reader starts when both endpoints exist.
 
 A function can lose a public name even when every binding already has a
 valid destination. The planner also checks these functions when the list
@@ -229,6 +237,15 @@ list item start no earlier than the last change of target. Earlier
 references remain untouched. Closing a list can preserve the first
 reference date when both versions use the same constructor and every
 operand already existed before the seal.
+
+A standalone list with one referenced item can have no stored versions
+at all. The planner checks that both functions are unversioned, that
+the list has no callers and that the item and list retain their public
+inputs. If a parent transforms an argument shared with the item, the
+item receives the caller’s original value. For example, a button inside
+a card can share the supplied attributes without inheriting the default
+CSS class added by the card. The conversion creates no history for
+these rows.
 
 When a reference exposes the same name as an unused outer alias, the
 planner checks for earlier writes and dependent aliases. It retains the

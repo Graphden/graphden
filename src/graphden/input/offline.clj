@@ -45,6 +45,7 @@
     [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-http-inputs :as http-inputs]
+    [graphden.input.offline-identity-lists :as identity-lists]
     [graphden.input.offline-inheritance-command :as inheritance-command]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
@@ -614,6 +615,9 @@
                  plan)
           plan (if (and packages (package-frames/enabled?))
                  (with-schema #(package-frames/replay source plan (native-links/stored-native-roots packages)))
+                 plan)
+          plan (if archived-domains
+                 (with-schema #(identity-lists/replay source plan archived-domains (native-links/stored-native-roots packages)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

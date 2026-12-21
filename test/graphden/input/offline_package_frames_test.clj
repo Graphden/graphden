@@ -1514,3 +1514,60 @@
                      (assoc-in ctx [:projected id 0 :type-override-fn-id] (random-uuid))]]
       (is (not (check changed trial))))
     (is (not (check ctx (assoc-in trial [:by-id id :type-override-fn-id] (random-uuid)))))))
+
+
+(deftest inherited-default-requires-the-same-original-member-and-parent-receipt
+  (let [[root original owner] (repeatedly 3 random-uuid)
+        parent (ids/fn-id "app.common.tests" :_anon-a2bb56dac96e0ebf)
+        slot (ids/slot-id parent :route)
+        domain (ids/primitive-fn-id :sequence)
+        field {:id slot :type-fn-id domain :required false
+               :source-slot-id (ids/slot-id (ids/fn-id "core.collections" :rest) :coll)}
+        source {:branch-id root :fn-id parent :fn-slot-id original :slot-id slot :position 1
+                :id (random-uuid) :created-at #inst "2026-01-01"}
+        input #(migration/derived-id :input-type %)
+        member #(migration/derived-id :membership % original)
+        row (fn [id] {:id (member id) :fn-id (input id) :slot-id slot :position 1})
+        event #(assoc source :id (migration/derived-id :membership-version % (:id source))
+                      :fn-slot-id (member %) :fn-id (input %))
+        receipt-for (fn [id]
+                      [:graphden.input/field-types-v1
+                       [[(str slot) (str domain) (str (member id)) 1 [:graphden.input/field-abi-revision-v1 (str slot)]]]])
+        restored {:input-default {:value nil}}
+        birth {:id (random-uuid) :fn-id (input owner) :branch-id root :created-at #inst "2026-02-01"}
+        child {:id owner :parent-ids [parent] :input-type-fn-id (input owner)}
+        descriptor {:id (input owner)}
+        ctx {:root root :installed {owner true}
+             :target {:fields {slot field}
+                      :fns {parent {:input-type-fn-id (input parent)} owner child
+                            (input parent) {:constraint (receipt-for parent)} (input owner) descriptor}
+                      :members {(input owner) [(row owner)] (input parent) [(merge (row parent) restored)]}}
+             :stock {:fns {owner child (input owner) (assoc descriptor :constraint (receipt-for owner))}
+                     :members {(input owner) [(merge (row owner) restored)]}}
+             :input-events {(input owner) [birth]}
+             :member-events {(member owner) [(event owner)] (member parent) [(merge (event parent) restored)]}
+             :histories {:fn-slot {original [source]}} :memberships {(member owner) {:id original :fn-id parent}}}
+        plan {:exceptions [{:code :cross-reference-input :id (random-uuid)}]
+              :additions {:fn [descriptor] :fn-version [birth] :fn-slot [(row owner)] :fn-slot-version [(event owner)]}}
+        patched (#'frames/restore-inherited-defaults ctx plan)]
+    (is (= (:exceptions plan) (:exceptions patched)))
+    (is (= [(merge (row owner) restored)] (get-in patched [:additions :fn-slot])))
+    (is (= [(merge (event owner) restored)] (get-in patched [:additions :fn-slot-version])))
+    (is (= [(assoc birth :constraint (receipt-for owner))] (get-in patched [:additions :fn-version])))
+    (is (= [(assoc descriptor :constraint (receipt-for owner))] (get-in patched [:additions :fn])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'frames/restore-inherited-defaults
+           (update-in ctx [:stock :fns (input owner) :constraint 1] into (second (receipt-for parent))) plan)))
+    (doseq [changed [(assoc-in ctx [:member-events (member parent) 0 :id] (random-uuid))
+                     (assoc-in ctx [:target :members (input parent) 0 :input-default] nil)
+                     (assoc-in ctx [:target :fns (input parent) :constraint] nil)
+                     (assoc-in ctx [:stock :fns owner :parent-ids] [])
+                     (let [other [(random-uuid)]]
+                       (-> ctx
+                           (assoc-in [:stock :fns owner :parent-ids] other)
+                           (assoc-in [:target :fns owner :parent-ids] other)))
+                     (assoc-in ctx [:stock :members (input owner) 0 :input-default] {:value "override"})
+                     (update-in ctx [:stock :fns (input owner) :constraint 1] conj
+                                (assoc (first (second (receipt-for parent))) 0 (str (random-uuid))))
+                     (update-in ctx [:histories :fn-slot original] conj (assoc source :id (random-uuid)))]]
+      (is (= plan (#'frames/restore-inherited-defaults changed plan))))))

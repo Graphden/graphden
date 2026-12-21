@@ -1818,6 +1818,73 @@
             result))))))
 
 
+(defn- inherited-default
+  "Only a copy of the same original membership can inherit its restored
+   default. Require the exact parent type token and original version."
+  [{:keys [memberships target root member-events] :as ctx} owner approved row desired]
+  (let [{parent :fn-id origin :id} (memberships (:id row))
+        input (get-in target [:fns parent :input-type-fn-id])
+        copy (when origin (migration/derived-id :membership parent origin))
+        member (some #(when (= copy (:id %)) %) (get-in target [:members input]))
+        event (revisions/single-root-event root (get member-events copy))
+        source (revisions/single-root-event root (get-in ctx [:histories :fn-slot origin]))
+        entry (some #(when (= copy (:membership-id %)) %)
+                    (receipt/entries (get-in target [:fns input :constraint])))]
+    (when (and parent (not= owner parent) member event source entry
+               (contains? (matched-closure (select-keys target [:fns]) (:fns target) owner) parent)
+               (= input (migration/derived-id :input-type parent))
+               (= (:slot-id row) (:slot-id member) (:field-id entry))
+               (= (:position member) (:position entry))
+               (= {:value nil} (:input-default member) (:input-default desired))
+               (nil? (:org-id member))
+               (migration/same-edn? (assoc source :id (migration/derived-id :membership-version parent (:id source))
+                                           :fn-slot-id copy :fn-id input :input-default {:value nil}) event)
+               (some #{(assoc entry :membership-id (:id row) :position (:position row))}
+                     (receipt/entries (:constraint approved))))
+      (omitted-nil ctx owner approved row desired))))
+
+
+(defn- inherited-contract
+  [{:keys [target stock memberships] :as ctx} id]
+  (let [owner (get-in target [:fns id])
+        input (:input-type-fn-id owner)
+        current (get-in target [:fns input])
+        approved (get-in stock [:fns input])
+        prior (:constraint current)]
+    (when (and input (seq (:parent-ids owner)) (not (:org-id owner))
+               (not (:branch-local? owner)) (not= prior (:constraint approved))
+               (= (:parent-ids owner) (get-in stock [:fns id :parent-ids])))
+      (let [expected (into {} (map (juxt :id identity)) (get-in stock [:members input]))
+            defaults (into {} (keep (fn [row]
+                                      (when (and (nil? (:input-default row)) (memberships (:id row))
+                                                 (= {:value nil} (:input-default (expected (:id row)))))
+                                        (inherited-default ctx id approved row (expected (:id row))))))
+                           (get-in target [:members input]))
+            constraint (:constraint approved)]
+        ;; Never introduce an unrelated type or field while repairing a copy.
+        (when (and (seq defaults) (precision ctx owner current approved)
+                   (= (nth prior 2 nil) (nth constraint 2 nil))
+                   (migration/same-edn? (vec (second prior))
+                                        (filterv #(not (defaults (parse-uuid (nth % 2)))) (second constraint)))
+                   (= (+ (count defaults) (count (second prior))) (count (second constraint))))
+          {:input input :owner id :defaults defaults :constraint constraint})))))
+
+
+(defn- restore-inherited-defaults
+  [{:keys [installed] :as ctx} plan]
+  (let [repairs (keep #(inherited-contract ctx %) (keys installed))]
+    (if (seq repairs)
+      (let [defaults (into {} (mapcat :defaults) repairs)
+            constraints (into {} (map (fn [{:keys [input constraint]}] [input {:constraint constraint}])) repairs)]
+        (-> plan
+            (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))
+            (update-in [:additions :fn-slot-version] #(mapv (partial project defaults :fn-slot-id) %))
+            (update-in [:additions :fn] #(mapv (partial project constraints :id) %))
+            (update-in [:additions :fn-version] #(mapv (partial project constraints :fn-id) %))
+            (assoc-in [:mapping :package-reference] (:pins *reference*))))
+      plan)))
+
+
 (defn- candidate-frames
   "Resolve direct frames first. A dependent candidate can use only those
    independent proofs, regardless of iteration order."
@@ -1961,7 +2028,15 @@
                    :histories {:fn (group-by :fn-id (:fn-version source))
                                :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
                                :binding (group-by :binding-id (:binding-version source))
-                               :item (group-by :item-id (:binding-list-item-version source))}}]
-          (replay-frames (comparison-context ctx source) plan graph trusted))
+                               :item (group-by :item-id (:binding-list-item-version source))}}
+              patched (replay-frames (comparison-context ctx source) plan graph trusted)]
+          ;; Only committed parent repairs may supply defaults to their copies.
+          (if-let [after (revisions/structured-root source patched root)]
+            (restore-inherited-defaults
+              (assoc ctx :target (ordinary/index-target after {})
+                     :member-events (group-by :fn-slot-id (get-in patched [:additions :fn-slot-version]))
+                     :input-events (group-by :fn-id (get-in patched [:additions :fn-version])))
+              patched)
+            patched))
         plan))
     plan))

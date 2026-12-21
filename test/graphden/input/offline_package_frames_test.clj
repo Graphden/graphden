@@ -1,6 +1,7 @@
 (ns graphden.input.offline-package-frames-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-package-frames :as frames]
@@ -1170,3 +1171,52 @@
     (is (not (check (assoc-in analysis [:scopes [] :bindings root :expected-type] [:union :text :null]))))
     (is (not (check (assoc-in analysis [:scopes [edge] :bindings address :expression :value] "ok"))))
     (is (not (check (assoc-in analysis [:scopes [edge] :signature-source :argument-paths] {:test [branch]}))))))
+
+
+(deftest request-forwarding-depends-on-both-original-writers
+  (let [[owner input slot child edge root] (repeatedly 6 random-uuid)
+        row {:id owner :input-type-fn-id input}
+        birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"}
+        original {:id (random-uuid) :binding-id edge :branch-id root :fn-id owner :slot-id slot
+                  :ref-fn-id child :value-present false :created-at #inst "2026-01-02"}
+        event (migration/path-binding {} original true)
+        writer {:id edge :fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref"
+                :value-present false :ref-fn-id child}
+        stamp {:id (random-uuid) :created-at #inst "2026-01-03"}
+        request (:field (query/request-port child (random-uuid) [] (random-uuid)))
+        source (:id request)
+        direct {child {:request {:field request :event stamp}}}
+        local {:fns {owner row input {:id input}} :bindings {owner [writer]} :by-id {edge writer}}
+        installed {owner [{:id owner :name "wrapper"} [] [] [] []]}]
+    (doseq [shared? [false true]]
+      (let [field (if shared? source (migration/derived-id :archived-request-field owner))
+            member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position 0 :input-default {:value nil}}
+            reader {:id (migration/derived-id :archived-request-relay owner [edge] [source])
+                    :fn-id owner :scope-path [edge] :target-path [source] :expression-kind "projection"
+                    :projection-scope-path [] :projection-path [field] :value-present false}
+            package (-> local (assoc-in [:members input] [member]) (assoc-in [:fields field] (assoc request :id field))
+                        (update-in [:bindings owner] conj reader))
+            ctx {:stock package :target local :original installed :installed installed :root root
+                 :histories {:fn {owner [birth]} :binding {edge [original]}} :projected {edge [event]}
+                 :origins {[[owner []] [slot]] edge} :member-events {}}
+            propose (fn [context deps names]
+                      (with-redefs [surface/surface-names (constantly {:names names})]
+                        (#'frames/request-reader context deps owner)))
+            frame (propose ctx direct [:request])
+            installed-rows (:additions (#'frames/install {:additions {:fn-slot-version [] :input-binding-version []}} frame))]
+        (is (= [member] (:members frame)))
+        (is (= [reader] (:routes frame)))
+        (is (= (not shared?) (contains? (:slots frame) field)))
+        (is (= (:created-at stamp) (get-in installed-rows [:fn-slot-version 0 :created-at])
+               (get-in installed-rows [:input-binding-version 0 :created-at])))
+        (is (nil? (propose ctx {} [:request])))
+        (is (nil? (propose ctx direct [:request :extra])))
+        (doseq [change [(assoc ctx :origins {})
+                        (assoc-in ctx [:stock :members input 0 :input-default] {:value {}})
+                        (assoc-in ctx [:stock :fields field :required] true)
+                        (assoc-in ctx [:stock :bindings owner 1 :target-path] [slot])
+                        (assoc-in ctx [:stock :bindings owner 1 :scope-path] [edge edge])
+                        (assoc-in ctx [:target :by-id edge :ref-fn-id] owner)
+                        (assoc-in ctx [:projected edge 0 :author-label] "changed")
+                        (assoc-in ctx [:member-events (:id member)] [birth])]]
+          (is (nil? (propose change direct [:request]))))))))

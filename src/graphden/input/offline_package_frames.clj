@@ -901,6 +901,56 @@
                        (merge (current-births added routes stamps)))}))))))
 
 
+(defn- request-reader
+  "Forward the only request through a local call to an already proved
+   query wrapper. A shared field belongs to that wrapper. A private relay
+   belongs to the caller. Both start no earlier than the two writers."
+  [{:keys [target stock root projected histories origins member-events graph] :as ctx} frames owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        ports (get-in target [:members input])
+        [member & more] (filter #(= "request" (get-in stock [:fields (:slot-id %) :name]))
+                                (get-in stock [:members input]))
+        field (:slot-id member)]
+    (when (and field (empty? more) (not (member-events (:id member)))
+               (not (get-in target [:fields field]))
+               (not-any? #(= "request" (get-in target [:fields (:slot-id %) :name])) ports))
+      (let [[reader & others] (filter #(= [field] (:projection-path %)) (get-in stock [:bindings owner]))
+            [edge & deeper] (:scope-path reader)
+            call (get-in target [:by-id edge])
+            writer (revisions/single-root-event root (projected edge))
+            original (revisions/single-root-event root (get-in histories [:binding edge]))
+            child (:ref-fn-id call)
+            {:keys [event] source :field} (get-in frames [child :request])
+            shared? (= field (:id source))
+            slot (assoc source :id field)]
+        (when (and reader (empty? others) edge (empty? deeper) event writer original
+                   (= owner (:fn-id call) (:fn-id original) (:fn-id reader))
+                   (= [] (:scope-path call) (:projection-scope-path reader))
+                   (= "ref" (:expression-kind call)) (= "projection" (:expression-kind reader))
+                   (= edge (:binding-id original) (:input-binding-id writer) (origins [[owner []] (:target-path call)]))
+                   (= [(:slot-id original)] (:target-path call)) (= child (:ref-fn-id original))
+                   (migration/same-edn? (migration/path-binding {} original true) writer)
+                   (= (class (:created-at writer)) (class (:created-at event)))
+                   (= [(:id source)] (:target-path reader))
+                   (or shared? (and (= field (migration/derived-id :archived-request-field owner))
+                                    (= (:id reader) (migration/derived-id :archived-request-relay owner [edge] [(:id source)]))))
+                   (= slot (payload (get-in stock [:fields field])))
+                   (= {:fn-id input :slot-id field :id (ids/fn-slot-id input field) :input-default {:value nil}
+                       :position (inc (reduce max -1 (keep :position (remove #{member} (get-in stock [:members input])))))}
+                      (payload member))
+                   (= [:request] (:names (surface/surface-names owner graph))))
+          (let [context (-> ctx
+                            (assoc-in [:target :fields field] slot)
+                            (update-in [:target :members input] conj member))
+                frame (candidate context owner)]
+            (when (and frame (some #{reader} (:routes frame)) (empty? (:edits frame))
+                       (every? member? (:members frame)) (not (:request frame)))
+              (cond-> (-> frame
+                          (update :members conj member)
+                          (assoc-in [:births field] (last (sort-by :created-at [event writer]))))
+                (not shared?) (assoc-in [:slots field] slot)))))))))
+
+
 (defn- add-frame
   [target {:keys [owner input constraint defaults members routes edits slots request retirement]}]
   (let [rows (into (mapv (partial project edits :id) (get-in target [:bindings owner])) routes)]
@@ -1444,7 +1494,8 @@
                                                        (local-delegate ctx graph trusted id)))]
                                   [id frame]))) (keys installed))
         frames (into direct (keep (fn [id]
-                                    (when-let [frame (or (query-argument ctx direct id)
+                                    (when-let [frame (or (request-reader ctx direct id)
+                                                         (query-argument ctx direct id)
                                                          (inherited-request ctx direct id)
                                                          (inherited-retirement ctx direct id))]
                                       [id frame])))

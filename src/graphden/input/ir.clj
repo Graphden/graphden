@@ -589,6 +589,58 @@
       (some #(when (types/record-type? %) %) variants))))
 
 
+(defn- coalesced-record-read
+  "Keep each branch's own validator when coalesce selects between
+   a nullable record and a fallback of that exact record type."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [id (ids/fn-id "core.logic" :coalesce)
+        value [scope [(ids/slot-id id :value)]]
+        fallback [scope [(ids/slot-id id :default)]]
+        domain (get-in expressions [fallback :type])]
+    (when (and (or (= address value) (= address fallback))
+               (= expected (get-in expressions [address :type]))
+               (validatable-record? domain)
+               (= domain (nullable-record-member (get-in expressions [value :type])))
+               (validatable-type? expected)
+               (list-domain/native? analysis scopes scope id '{:value [:union :null a] :default b} '[:union a b] #{})
+               (every? (fn [at]
+                         (when-let [source (list-domain/value-scope analysis expressions at)]
+                           (let [binding (get-in analysis [:scopes (second scope) :bindings at])]
+                             (= (get-in expressions [at :type]) (:expected-type binding)
+                                (get-in binding [:reference :actual-type])
+                                (get-in analysis [:scopes (second source) :signature :return])))))
+                       [value fallback]))
+      expected)))
+
+
+(declare ^:private enclosing-callback)
+
+
+(defn- same-public-field?
+  "Two calls can share a supplied field through a public root projection.
+   Check the stored path and the exposed source before following it."
+  [analysis expressions [[owner via :as scope] field :as address] [[root path :as source-scope] target :as source] domain]
+  (let [{:keys [binding-id origin-fn-id]} (get-in analysis [:scopes via :bindings address])
+        row (get (::input-bindings analysis) binding-id)
+        callbacks (::callback-scopes analysis)]
+    (and (true? (:public-root row)) (= "projection" (:expression-kind row)) (false? (:value-present row))
+         (uuid? owner) (uuid? binding-id)
+         (= owner root origin-fn-id (:fn-id row) (:fn-id analysis)) (= binding-id (:id row))
+         (not-any? #(or (:optional-native-read? %) (:nil-when-absent? %)) (map expressions [address source]))
+         (seq via) (seq path) (not= via path)
+         (= via (rows/uuid-path (:scope-path row))) (= path (rows/uuid-path (:projection-scope-path row)))
+         (= field target (rows/uuid-path (:target-path row)) (rows/uuid-path (:projection-path row)))
+         (= 1 (count field)) (uuid? (first field))
+         (uuid? (get-in analysis [:scopes via :fn-id]))
+         (= (get-in analysis [:scopes via :fn-id]) (get-in analysis [:scopes path :fn-id]))
+         (not (or (enclosing-callback callbacks scope) (enclosing-callback callbacks source-scope)))
+         (supplied-read-type (get expressions source) domain)
+         (some (fn [[route entry]]
+                 (and (= 1 (count route)) (= :input-field (:kind entry)) (:whole-bindable? entry)
+                      (= source (:address entry)) (= domain (:type entry))))
+               (get-in analysis [:public-input :routes])))))
+
+
 (defn- projected-checked-read-type
   [analysis expressions scopes address expected]
   ;; Follow exact projections to an input or a proven literal producer.
@@ -603,7 +655,8 @@
               actual (:actual-type reference)]
           (case op
             :read
-            (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope))
+            (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope)
+                           (and (= domain actual) (same-public-field? analysis expressions at source domain)))
                        (= {:kind :projection :scope source-scope :path path} expression)
                        (= :projection (:mode reference)) (= source (:source reference))
                        (= domain type expected-type)
@@ -1768,6 +1821,9 @@
                         (hiccup-list-read analysis expressions scopes address expected-type))
                       (when (and (= :invoke op) (empty? additional-types))
                         (list-domain/nullable-map-sequence analysis expressions scopes address expected-type))
+                      (when (and (= :invoke op) (empty? additional-types)
+                                 (= :coalesce (get-in scopes [(first address) :root-entry :name])))
+                        (coalesced-record-read analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)

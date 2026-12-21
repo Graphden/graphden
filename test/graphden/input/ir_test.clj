@@ -3229,3 +3229,66 @@
     (is (nil? (check analysis (assoc-in expressions [addr :type] [:list :text]) abi)))
     (is (nil? (check analysis expressions (assoc-in abi [:root-entry :effects] #{:db}))))
     (is (nil? (check (assoc-in analysis [:scopes [step] :bindings intermediate :reference :source] addr) expressions abi)))))
+
+
+(deftest coalesced-record-keeps-both-validators-on-their-own-reads
+  (let [[owner left right reader fallback] (repeatedly 5 random-uuid)
+        root [owner []]
+        id (ids/fn-id "core.logic" :coalesce)
+        paths {:value [(ids/slot-id id :value)] :default [(ids/slot-id id :default)]}
+        abi {:base-fn-id id :argument-paths paths
+             :root-entry {:fn-id id :namespace "core.logic" :name :coalesce
+                          :args '{:value [:union :null a] :default b} :return '[:union a b] :effects #{}}}
+        value [root (:value paths)]
+        default [root (:default paths)]
+        record {:title :text :counts :jsonb}
+        nullable [:union :null record]
+        edge (fn [key target domain]
+               {:binding-id key :expected-type domain :expression {:kind :ref :fn-id target}
+                :reference {:mode :value :actual-type domain}})
+        analysis {:scopes {[] {:signature-source abi
+                               :bindings {value (edge left reader nullable) default (edge right fallback record)}}
+                           [left] {:fn-id reader :signature {:return nullable}}
+                           [right] {:fn-id fallback :signature {:return record}}}}
+        expressions {value {:op :invoke :scope [owner [left]] :binding-id left :target-id reader :type nullable}
+                     default {:op :invoke :scope [owner [right]] :binding-id right :target-id fallback :type record}}
+        check (fn [a es addr] (#'ir/coalesced-record-read a es {root abi} addr (get-in es [addr :type])))]
+    (is (= nullable (check analysis expressions value)))
+    (is (= record (check analysis expressions default)))
+    (is (nil? (validator/validate! (check analysis expressions value) nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! (check analysis expressions default) nil)))
+    (is (nil? (check (assoc-in analysis [:scopes [right] :signature :return] :any) expressions value)))
+    (is (nil? (check (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:io}) expressions default)))
+    (is (nil? (check analysis (assoc-in expressions [value :binding-id] right) default)))
+    (is (nil? (check analysis (assoc-in expressions [default :type] {:title :int}) value)))))
+
+
+(deftest shared-public-input-requires-the-same-physical-read-in-both-calls
+  (let [[owner left right field callee writer] (repeatedly 6 random-uuid)
+        source [[owner [left]] [field]]
+        address [[owner [right]] [field]]
+        domain [:union :null {:title :text :counts :jsonb}]
+        binding {:binding-id writer :origin-fn-id owner :expected-type domain
+                 :expression {:kind :projection :scope (first source) :path [field]}
+                 :reference {:mode :projection :source source :actual-type domain}}
+        row {:id writer :fn-id owner :expression-kind "projection" :public-root true :value-present false
+             :scope-path [(str right)] :projection-scope-path [left] :target-path [field] :projection-path [field]}
+        entry {:kind :input-field :address source :type domain :whole-bindable? true}
+        analysis {:fn-id owner ::ir/input-bindings {writer row} :public-input {:routes {[:diff] entry}}
+                  :scopes {[left] {:fn-id callee :declared-contract {:fields [{:id field :type domain}]}}
+                           [right] {:fn-id callee :bindings {address binding}}}}
+        expressions {source {:op :supplied :type domain} address {:op :read :type domain :source source}}
+        check #(#'ir/projected-checked-read-type %1 %2 {} address domain)]
+    (is (= domain (check analysis expressions)))
+    (doseq [changed [(assoc-in analysis [::ir/input-bindings writer :public-root] false)
+                     (assoc-in analysis [::ir/input-bindings writer :projection-path] [(random-uuid)])
+                     (assoc-in analysis [::ir/input-bindings writer :scope-path] [left])
+                     (assoc-in analysis [:scopes [left] :fn-id] (random-uuid))
+                     (assoc-in analysis [:public-input :routes [:diff] :type] :any)
+                     (assoc-in analysis [:public-input :routes [:diff] :whole-bindable?] false)
+                     (assoc analysis ::ir/callback-scopes #{(first source)})
+                     (assoc analysis ::ir/callback-scopes #{(first address)})]]
+      (is (nil? (check changed expressions))))
+    (is (nil? (check analysis (assoc-in expressions [address :nil-when-absent?] true))))
+    (is (nil? (check analysis (assoc-in expressions [source :optional-native-read?] true))))
+    (is (nil? (check analysis (assoc-in expressions [source :type] :any))))))

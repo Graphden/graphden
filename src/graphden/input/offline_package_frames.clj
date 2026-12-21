@@ -2154,6 +2154,41 @@
                (reader-history/stable? ctx source route active)))))))
 
 
+(defn- receiver-move
+  [{:keys [target stock installed original] :as ctx} trusted id]
+  (when-let [{:keys [source active later row via]} (reader-history/relocation ctx id)]
+    (let [owner (:fn-id row)
+          input (get-in target [:fns owner :input-type-fn-id])
+          edit {:scope-path via}
+          dest (merge row edit)
+          frame {:owner owner :input input :edits {id edit}}
+          trial (add-frame target frame)]
+      (when (and input (installed owner) (migration/same-edn? (installed owner) (original owner))
+                 (original-events ctx (installed owner) nil)
+                 (migration/same-edn? (contract stock owner) (contract trial owner))
+                 (every? #(migration/same-edn? (payload (get-in target [:by-id %]))
+                                               (payload (get-in stock [:by-id %]))) via)
+                 (= :ordered (checked-inputs ctx (:graph ctx) trial trusted owner))
+                 (some #(and (= id (:binding-id %)) (= (:ref-fn-id row) (:target-fn-id %))
+                             (= [[owner via] (:target-path row)] (:from %)) (= :graph-callable (:mode %)))
+                       (:dependencies (checked-analysis trial trusted owner)))
+                 (reader-history/stable? ctx source dest (:created-at active)))
+        (cond-> frame
+          later (assoc :transition (ordinary/projection-version later (dissoc dest :author-id :author-label))))))))
+
+
+(defn- receiver-moves
+  [ctx trusted issues]
+  (let [proposals (into {} (keep (fn [{:keys [code id] :as issue}]
+                                   (when (= :cross-reference-input code)
+                                     (when-let [frame (receiver-move ctx trusted id)]
+                                       [issue frame])))) issues)
+        owners (set (map :owner (vals proposals)))]
+    (into {} (filter (fn [[_ {:keys [owner]}]]
+                       (matched-closure (:target ctx) #(or (= owner %) (not (owners %))) owner)))
+          proposals)))
+
+
 (defn- replay-frames
   [{:keys [target stock] :as ctx} plan graph trusted]
   (let [frames (candidate-frames ctx graph trusted)
@@ -2235,6 +2270,10 @@
                           id)) remaining)
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))
+        receivers (receiver-moves (assoc ctx :target (reduce add-frame target support)) trusted
+                                  (remove (set lifted) (:exceptions plan)))
+        support (into (vec support) (sort-by :owner (vals receivers)))
+        lifted (into (set lifted) (keys receivers))
         request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
         edits (into {} (mapcat :edits) support)
         revisions (keep :input-revision support)

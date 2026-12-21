@@ -51,3 +51,32 @@
       (is (nil? (check ctx changed))))
     (is (nil? (check (update-in ctx [:projected edge] conj step) frame)))
     (is (nil? (check (assoc-in ctx [:stock :by-id edge :ref-fn-id] (random-uuid)) frame)))))
+
+
+(deftest an-invocation-can-move-only-when-the-original-list-item-selects-it
+  (let [[owner root id edge item ref-id slot] (repeatedly 7 random-uuid)
+        source {:id (random-uuid) :branch-id root :binding-id id :fn-id owner :ref-fn-id ref-id
+                :slot-id slot :value-present false :created-at #inst "2026-01-01"}
+        writer (migration/path-binding {} source true)
+        step {:id (random-uuid) :input-binding-id edge :branch-id root :created-at (:created-at source)
+              :expression-kind "ref" :ref-fn-id ref-id}
+        operand (assoc step :input-binding-id item :id (random-uuid) :created-at #inst "2026-01-02")
+        original {:id (random-uuid) :item-id item :binding-id edge :ref-fn-id ref-id
+                  :branch-id root :created-at (:created-at operand)}
+        row {:id id :fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref" :ref-fn-id ref-id}
+        via [edge item]
+        edges {edge step item operand}
+        ctx {:root root :histories {:binding {id [source]} :item {item [original]}}
+             :projected {id [writer] edge [step] item [operand]} :origins {[[owner []] [slot]] id}
+             :target {:by-id (assoc edges id row)}
+             :stock {:by-id (assoc edges id (assoc row :scope-path via))}}
+        check #(history/relocation % id)]
+    (is (= {:source source :active operand :later operand :row row :via via} (check ctx)))
+    (is (= writer (:active (check (assoc-in ctx [:stock :by-id id :scope-path] [edge])))))
+    (doseq [changed [(assoc-in ctx [:histories :item item 0 :binding-id] (random-uuid))
+                     (assoc-in ctx [:histories :item item 0 :change-id] (random-uuid))
+                     (assoc-in ctx [:projected item 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:origins [[owner via] [slot]]] (random-uuid))
+                     (update-in ctx [:projected id] conj writer)
+                     (assoc-in ctx [:target :by-id id :ref-fn-id] (random-uuid))]]
+      (is (nil? (check changed))))))

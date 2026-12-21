@@ -59,3 +59,40 @@
                                 (migration/same-edn? (get-in target [:by-id edge :ref-fn-id])
                                                      (get-in stock [:by-id edge :ref-fn-id]))))) via))
       {:source source :field field :route route})))
+
+
+(defn relocation
+  "Move an original reference only to its single permanent receiver.
+   If a list operand completed the path later, retain the earlier version
+   and introduce the new address at the operand's actual timestamp."
+  [{:keys [target stock projected root histories origins]} id]
+  (let [{:keys [fn-id target-path ref-fn-id] :as row} (get-in target [:by-id id])
+        via (get-in stock [:by-id id :scope-path])
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        writer (revisions/single-root-event root (projected id))]
+    (when (and source writer (uuid? ref-fn-id) (= ref-fn-id (:ref-fn-id source))
+               (= id (:binding-id source) (get origins [[fn-id []] target-path]))
+               (= fn-id (:fn-id source)) (= [(:slot-id source)] target-path)
+               (= [] (:scope-path row)) (= "ref" (:expression-kind row))
+               (vector? via) (seq via) (not (contains? origins [[fn-id via] target-path]))
+               (migration/same-edn? writer (migration/path-binding {} source true)))
+      (let [steps (mapv #(revisions/single-root-event root (projected %)) via)
+            stamp (juxt :change-id :change-revision :author-id :author-label)
+            delayed? #(pos? (compare (:created-at %) (:created-at source)))]
+        (when (every? (fn [[edge step]]
+                        (and step (= edge (:input-binding-id step)) (not= edge id)
+                             (= "ref" (:expression-kind step)) (uuid? (:ref-fn-id step))
+                             (= (:ref-fn-id step) (get-in target [:by-id edge :ref-fn-id])
+                                (get-in stock [:by-id edge :ref-fn-id]))
+                             (= (class (:created-at step)) (class (:created-at source)))))
+                      (map vector via steps))
+          (let [[later & extra] (filter delayed? steps)
+                edge (:input-binding-id later)
+                item (when later (revisions/single-root-event root (get-in histories [:item edge])))]
+            (when (or (nil? later)
+                      (and (empty? extra) item (= edge (:item-id item))
+                           (some #{[(:binding-id item) edge]} (partition 2 1 via))
+                           (= (:ref-fn-id item) (:ref-fn-id later))
+                           (= (:created-at item) (:created-at later))
+                           (= (stamp item) (stamp later) (stamp source))))
+              {:source source :active (or later writer) :later later :row row :via via})))))))

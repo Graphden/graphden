@@ -109,18 +109,19 @@ function readStructuredValue(control, kind) {
   return result;
 }
 
-function structuredRunFormat(host, label, path, setShape) {
+function structuredValueFormat(host, anchor, path, setShape, listShape, plain) {
   const format = document.createElement('select');
   format.className = 'arg-value-edit-input';
   format.setAttribute('aria-label', 'Value format for ' + path.join('.'));
-  for (const [value, caption] of [['json', setShape ? 'Set (JSON array)' : 'JSON'], ['tagged', 'Tagged JSON']]) {
+  const description = setShape ? 'Set (JSON array)' : listShape ? 'List (JSON array)' : 'JSON';
+  for (const [value, caption] of [[plain, description], ['tagged', 'Tagged JSON']]) {
     const option = document.createElement('option');
     option.value = value;
     option.textContent = caption;
     format.appendChild(option);
   }
-  format.value = 'json';
-  host.insertBefore(format, label);
+  format.value = plain;
+  host.insertBefore(format, anchor);
   return format;
 }
 
@@ -202,13 +203,14 @@ function structuredRunLeaf(field, host, path) {
   }
 
   const listShape = tagged === 'list';
-  const format = field['tagged-map-input?'] || setShape || listShape ? structuredRunFormat(host, label, path, setShape) : null;
+  const format = field['tagged-map-input?'] || setShape || listShape
+    ? structuredValueFormat(host, label, path, setShape, listShape, 'json') : null;
   const wireTag = listShape ? 'vector' : setShape ? 'set' : 'map';
   const encoded = value => Array.isArray(value) && (value[0] === wireTag || value[0] === 'nil');
   const placeholder = () => {
-    if (setShape) control.placeholder = format.value === 'json' ? '[]' : '["set", []]';
+    if (setShape || listShape) control.placeholder = structuredCollectionHint(type, format.value === 'tagged', setShape);
   };
-  if (setShape) {
+  if (setShape || listShape) {
     format.addEventListener('change', placeholder);
     placeholder();
   }

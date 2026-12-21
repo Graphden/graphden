@@ -454,6 +454,11 @@ function luminance(color) {
     const tagDialog = page.getByRole('dialog', {name: 'Edit profile.tags', exact: true});
     const tags = tagDialog.getByRole('textbox');
     assert.deepEqual(JSON.parse(await tags.inputValue()), [':old']);
+    assert.equal(await tags.getAttribute('placeholder'), '[":id", ":name"]');
+    const format = tagDialog.getByRole('combobox', {name: 'Value format for profile.tags'});
+    await format.selectOption('tagged');
+    assert.equal(await tags.getAttribute('placeholder'), '["set", []]');
+    await format.selectOption('');
     await tags.fill('[":a", ":ns/b"]');
     await tagDialog.getByRole('button', {name: 'Save', exact: true}).press('Enter');
     await tagDialog.waitFor({state: 'hidden', timeout: 5000});

@@ -188,13 +188,14 @@ function boot({ effects = false } = {}) {
     const methods = t.ctx.structuredRunLeaf({name: 'methods', type: ['union', 'null', ['list', 'keyword']],
       'tagged-input-kind': 'list'}, host, ['methods']);
     const area = host.querySelector('textarea');
+    assert(area.placeholder === '[":id", ":name"]', 'Run shows a keyword array example');
     area.value = '[":get",":api/post"]';
     const sent = {'tagged-list': ['vector', [['keyword', null, 'get'], ['keyword', 'api', 'post']]]};
     assert(JSON.stringify(methods.read(true).value) === JSON.stringify(sent), 'Run preserves typed list members');
     methods.fill(true, sent)();
     assert(area.value === '[":get",":api/post"]', 'Repeat restores a list without carrier syntax');
-    area.value = '[42]';
-    assert(methods.read(true).error.includes('keyword'), 'invalid element refused');
+    area.value = '[":get",42]';
+    assert(/Item 2.*keyword/.test(methods.read(true).error), 'invalid member identified by position');
     methods.fill(true, null)();
     assert(methods.read(true).value === null, 'nullable list restored');
     assert(methods.fill(true, {'tagged-list': ['set', []]}) === null, 'wrong list envelope refused');

@@ -30,6 +30,20 @@ function structuredSetShape(type) {
   return Array.isArray(shape) && shape[0] === 'set';
 }
 
+function structuredCollectionHint(type, tagged, setShape) {
+  if (tagged) return setShape ? '["set", []]' : '["vector", []]';
+  const shape = structuredJsonType(type);
+  if (!Array.isArray(shape)) return '[]';
+  switch (structuredJsonType(shape[1])) {
+    case 'keyword': return '[":id", ":name"]';
+    case 'text': return '["example"]';
+    case 'uuid': return '["00000000-0000-0000-0000-000000000000"]';
+    case 'int': return '[1, 2]';
+    case 'bool': return '[true, false]';
+    default: return '[]';
+  }
+}
+
 function structuredJsonChild(shape, key) {
   if (Array.isArray(shape)) {
     if (shape[0] === 'list' || shape[0] === 'set') return shape[1];
@@ -62,6 +76,9 @@ function structuredJsonCommand(value, type) {
     if (depth > 64) throw new Error('Value is nested too deeply.');
     const shape = structuredJsonType(expected);
     if (item === null) return ['nil'];
+    if (Array.isArray(shape) && shape[0] === 'list' && !Array.isArray(item)) {
+      throw new Error('Enter a JSON array for the list.');
+    }
     if (Array.isArray(shape) && shape[0] === 'set') {
       if (!Array.isArray(item)) throw new Error('Enter a JSON array for the set.');
       tagged = true;
@@ -91,7 +108,14 @@ function structuredJsonCommand(value, type) {
       return ['int', item];
     }
     if (Array.isArray(item)) {
-      return ['vector', item.map(child => encode(child, structuredJsonChild(shape), depth + 1))];
+      const memberType = structuredJsonChild(shape);
+      return ['vector', item.map((child, index) => {
+        try {
+          return encode(child, memberType, depth + 1);
+        } catch (error) {
+          throw new Error('Item ' + (index + 1) + '. ' + error.message);
+        }
+      })];
     }
     const keyTag = structuredJsonKeyTag(shape);
     const ids = new Set();
@@ -179,7 +203,9 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const taggedOnly = nonNullTypes.length > 0 && nonNullTypes.every(member =>
     member === 'uuid' || (Array.isArray(member) && member[0] === 'set'));
   const encoded = field.editValueFormat === 'tagged';
-  const setShape = !rename && structuredSetShape(expectedType);
+  const shape = rename ? null : structuredJsonType(expectedType);
+  const setShape = Array.isArray(shape) && shape[0] === 'set';
+  const listShape = Array.isArray(shape) && shape[0] === 'list';
   const simple = encoded && ['map', 'vector', 'set'].includes(field.editValue?.[0])
     ? structuredJsonDraft(field.editValue, expectedType) : undefined;
   const tagged = encoded && simple === undefined;
@@ -261,21 +287,13 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         nullOption = structuredNullOption(host, control, nullValue);
         modeButtons.push(nullOption);
       } else if (compound && !ref) {
-        formatControl = document.createElement('select');
-        formatControl.className = 'arg-value-edit-input';
-        formatControl.setAttribute('aria-label', 'Value format for ' + label);
-        for (const [value, caption] of [['', setShape ? 'Set (JSON array)' : 'JSON'], ['tagged', 'Tagged JSON']]) {
-          const option = document.createElement('option');
-          option.value = value;
-          option.textContent = caption;
-          formatControl.appendChild(option);
-        }
+        formatControl = structuredValueFormat(host, control, path, setShape, listShape, '');
         formatControl.value = format;
-        host.insertBefore(formatControl, control);
         modeButtons.push(formatControl);
-        if (taggedOnly) {
-          const sample = nonNullTypes[0] === 'uuid' ? '["uuid", "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"]' : '["set", []]';
-          const updatePlaceholder = () => { control.placeholder = formatControl.value === 'tagged' ? sample : setShape ? '[]' : ''; };
+        if (setShape || listShape) {
+          const updatePlaceholder = () => {
+            control.placeholder = structuredCollectionHint(expectedType, formatControl.value === 'tagged', setShape);
+          };
           formatControl.addEventListener('change', updatePlaceholder);
           updatePlaceholder();
         }

@@ -934,6 +934,16 @@
         result (#'frames/install {:additions {:fn-slot-version [] :input-binding-version []}}
                                  {:members [member] :routes [route] :events [before]
                                   :steps {edge latest} :births births})]
+    (let [row (assoc (dissoc (emit after) :input-binding-id :created-at :branch-id) :id edge)
+          pinned (-> ctx (assoc-in [:target :by-id edge] row) (assoc-in [:stock :by-id edge] row))
+          label (-> route (dissoc :expression-kind :projection-path :projection-scope-path)
+                    (assoc :public-root true :public-name "parsed"))
+          read-label #(#'frames/current-label-step %1 [%2] edge)]
+      (is (= (emit after) (read-label pinned label)))
+      (is (nil? (read-label pinned route)))
+      (is (nil? (read-label (update-in pinned [:projected edge] pop) label)))
+      (is (nil? (read-label (assoc-in pinned [:stock :by-id edge :target-path] [(random-uuid)]) label)))
+      (is (nil? (read-label pinned (assoc label :scope-path [(random-uuid)])))))
     (is (= (emit after) latest))
     (is (= {alias-id latest} births))
     (is (= (:created-at after)
@@ -1079,7 +1089,7 @@
                 :created-at #inst "2026-01-02" :ref-fn-id (random-uuid)}
         after (assoc before :id (random-uuid) :created-at #inst "2026-01-03" :ref-fn-id (random-uuid))
         emit #(-> % (dissoc :item-id :binding-id)
-                  (assoc :fn-id builder :input-binding-id item :expression-kind "ref" :scope-path [] :target-path [field]))
+                  (assoc :fn-id builder :input-binding-id item :expression-kind "ref" :value-present false :scope-path [] :target-path [field]))
         current {:id item :binding-id edge :ref-fn-id (:ref-fn-id after)}
         frame [{:id owner} [] [] [{:id edge :fn-id owner}] [current]]
         ctx {:root root :target {:by-id {item (assoc current :fn-id builder) edge {:ref-fn-id builder}}}
@@ -1089,6 +1099,16 @@
         route {:id (random-uuid) :fn-id reader :scope-path [edge item] :target-path [field] :value-present false
                :expression-kind "projection" :projection-scope-path [] :projection-path [(random-uuid)]}
         check #(#'frames/current-step %1 [%2] item)]
+    (let [row (assoc (dissoc (emit after) :input-binding-id :created-at :branch-id) :id item)
+          pinned (-> ctx (assoc-in [:target :by-id item] row) (assoc-in [:stock :by-id item] row))
+          label (-> route (dissoc :expression-kind :projection-path :projection-scope-path)
+                    (assoc :public-root true :public-name "parsed"))
+          read-label #(#'frames/current-label-step %1 [%2] item)]
+      (is (= (emit after) (read-label pinned label)))
+      (is (nil? (read-label pinned route)))
+      (is (nil? (read-label (update-in pinned [:projected item] pop) label)))
+      (is (nil? (read-label (assoc-in pinned [:stock :by-id item :target-path] [(random-uuid)]) label)))
+      (is (nil? (read-label pinned (assoc label :scope-path [(random-uuid)])))))
     (is (= (emit after) (check ctx route)))
     (is (nil? (check ctx (assoc route :scope-path [item]))))
     (doseq [changed [(dissoc ctx :current-projections?)

@@ -280,6 +280,16 @@
         (first (sort-by :created-at versions))))))
 
 
+(defn- projected-item-version
+  [builder path {:keys [item-id ref-fn-id] :as event}]
+  (cond-> (-> (dissoc event :item-id :binding-id :position :literal)
+              (assoc :input-binding-id item-id :fn-id builder :scope-path [] :target-path path))
+    ref-fn-id (dissoc :value)
+    ref-fn-id (assoc :expression-kind "ref" :value-present false)
+    (nil? ref-fn-id) (dissoc :ref-fn-id)
+    (nil? ref-fn-id) (assoc :expression-kind "value" :value-present true)))
+
+
 (defn- literal-item-event
   "A list literal beside a projected operand can change between versions.
    Require a lossless history at the same position and the pinned current
@@ -296,9 +306,7 @@
     (let [builder (get-in target [:by-id binding-id :ref-fn-id])
           row (get-in target [:by-id id])
           path (:target-path row)
-          emit #(-> (dissoc % :item-id :binding-id :position :literal :ref-fn-id)
-                    (assoc :input-binding-id id :fn-id builder :scope-path [] :target-path path
-                           :expression-kind "value" :value-present true))
+          emit (partial projected-item-version builder path)
           latest (last (sort-by :created-at events))]
       (when (and (uuid? builder) (= 1 (count path)) (uuid? (first path))
                  (= {:id id :fn-id builder :scope-path [] :target-path path
@@ -943,6 +951,29 @@
       (current-operand ctx routes id))))
 
 
+(defn- current-label-step
+  "Date a nested public name at the last retargeted call. Verify both
+   the final pinned address and every local version of the step."
+  [{:keys [histories projected stock target] :as ctx} routes id]
+  (let [row (get-in target [:by-id id])
+        items (get-in histories [:item id])
+        bindings (get-in histories [:binding id])
+        path (:target-path row)]
+    (when (and (seq routes) (every? #(and (:public-root %) (nil? (:expression-kind %)) (route? %)) routes)
+               (some #{id} (mapcat :scope-path routes))
+               (= "ref" (:expression-kind row)) (= [] (:scope-path row)) (= 1 (count path)) (uuid? (first path))
+               (migration/same-edn? (payload row) (payload (get-in stock [:by-id id])))
+               (if (seq bindings)
+                 (and (empty? items)
+                      (migration/same-edn? (sort-by :id (map #(migration/path-binding {} % true) bindings))
+                                           (sort-by :id (projected id))))
+                 (and (seq items) (every? #(and (nil? (:value %)) (nil? (:literal %))) items)
+                      (migration/same-edn?
+                        (sort-by :id (map (partial projected-item-version (:fn-id row) path) items))
+                        (sort-by :id (projected id))))))
+      (current-step (assoc ctx :current-projections? true) routes id))))
+
+
 (defn- current-births
   "An additive projection group must not become visible before its last
    changed reference, even if the change was on a sibling branch."
@@ -1004,8 +1035,9 @@
                                    (native-port ctx input row desired)
                                    (:type-override-fn-id desired)
                                    (reference-type ctx row desired))))) rows)
-        additive? (and (seq routes) (empty? edits) (empty? defaults) (empty? slots)
-                       (not (or constraint retirement request))
+        routes-only? (and (seq routes) (empty? edits) (empty? defaults) (empty? slots)
+                          (not (or constraint retirement request)))
+        additive? (and routes-only?
                        (every? #(and (route? %) (= "projection" (:expression-kind %))
                                      (= [] (:projection-scope-path %))) routes))
         proof (cond-> ctx additive? (assoc :current-projections? true))]
@@ -1034,7 +1066,9 @@
               latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)
               steps (into {} (map (fn [id]
                                     [id (or (latest id) (revisions/single-root-event root (projected id))
-                                            (when additive? (current-step proof routes id)))])) references)
+                                            (when additive? (current-step proof routes id))
+                                            (when (and routes-only? (empty? added) (not additive?))
+                                              (current-label-step proof routes id)))])) references)
               stamps (concat events (vals steps))]
           (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
                      (apply = (map (comp class :created-at) stamps)))

@@ -1320,3 +1320,34 @@
                  (let [extra (random-uuid)]
                    (assoc-in ctx [:stock :by-id extra] (assoc writer :id extra)))]]
       (is (= bad (#'frames/align-references bad))))))
+
+
+(deftest local-literal-must-close-the-proven-inherited-source
+  (let [[parent child input alias-id slot edge id] (repeatedly 7 random-uuid)
+        writer {:id id :fn-id child :slot-id slot :value-present true :value false}
+        owner {:id child :parent-ids [parent]}
+        ctx {:installed {child [owner [] [] [writer] []]}
+             :versioned #{parent} :origins {[[child []] [slot]] id}
+             :graph {:slot-map {alias-id {:id alias-id :source-slot-id slot} slot {:id slot}}}}
+        edit {:expression-kind "projection" :target-path [alias-id]
+              :projection-path [slot] :projection-scope-path []}
+        frames {parent {:edits {edge edit}}}
+        trial {:fns {child (assoc owner :input-type-fn-id input)}
+               :members {input [{:slot-id slot} {:slot-id alias-id}]}
+               :bindings {parent [(assoc edit :id edge :scope-path [])]
+                          child [(migration/path-binding {} writer false)]}}
+        check #(#'frames/literal-child? %1 %2 frames child)]
+    (is (check ctx trial))
+    (is (not (#'frames/literal-child? ctx trial {} child)))
+    (doseq [changed [(update ctx :versioned conj child)
+                     (assoc-in ctx [:installed child 0 :branch-local?] true)
+                     (assoc-in ctx [:original child] [owner])
+                     (assoc-in ctx [:projected id] [{}])
+                     (assoc-in ctx [:origins [[child []] [slot]]] (random-uuid))
+                     (assoc-in ctx [:graph :slot-map alias-id :source-slot-id] (random-uuid))]]
+      (is (not (check changed trial))))
+    (doseq [changed [(assoc-in trial [:bindings child 0 :value] nil)
+                     (assoc-in trial [:bindings parent 0 :projection-path] [alias-id])
+                     (assoc-in trial [:members input] [{:slot-id slot}])
+                     (assoc-in trial [:fns child :parent-ids] [(random-uuid)])]]
+      (is (not (check ctx changed))))))

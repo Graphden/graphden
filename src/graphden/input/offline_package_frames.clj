@@ -1117,6 +1117,32 @@
                (get-in trial [:bindings parent])))))
 
 
+(defn- literal-child?
+  "An unversioned local child may close a published inherited alias.
+   Require the same literal on the same physical port and the checked
+   parent's direct projection. Never give other callers a package proof."
+  [{:keys [installed original versioned projected origins stock graph]} trial frames owner]
+  (let [[child members _ [writer & more] items] (get installed owner)
+        [parent & others] (:parent-ids child)
+        input (get-in trial [:fns owner :input-type-fn-id])
+        ports (set (map :slot-id (get-in trial [:members input])))
+        [port & extra] (filter :source-slot-id (map #(get-in graph [:slot-map %]) ports))
+        [row & rest-rows] (get-in trial [:bindings owner])
+        slot (:slot-id writer)]
+    (and child parent (empty? others) (not (get original owner)) (not (get-in stock [:fns owner]))
+         (= [parent] (get-in trial [:fns owner :parent-ids]))
+         (not-any? child [:org-id :branch-local? :lambda-params :base-fn-id])
+         (empty? members) (empty? items) (empty? more) (empty? rest-rows)
+         versioned (not (versioned owner)) (uuid? (:id writer))
+         (not (get projected (:id writer)))
+         (uuid? slot) port (empty? extra) (= slot (:source-slot-id port))
+         (= owner (:fn-id writer)) (true? (:value-present writer))
+         (not-any? writer [:org-id :ref-fn-id :resolver-fn-id :list-append :list-closed])
+         (= (:id writer) (get origins [[owner []] [slot]]))
+         (migration/same-edn? (payload row) (migration/path-binding {} writer false))
+         (inherited-source-read? trial frames owner parent ports port))))
+
+
 (defn- inherited-aliases?
   "A child can already be wired through a parent. Verify every original
    alias along the parent chain, including the child's copied membership."
@@ -1664,13 +1690,20 @@
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)
                                            (= :ordered (checked-inputs ctx graph trial trusted id)))))
-        inherited (into #{} (keep (fn [{:keys [id code]}]
-                                    (when (and (= code :rename-projection-required)
-                                               (not (seq (:routes (frames id))))
-                                               (compatible? id)
-                                               (inherited-aliases? (assoc ctx :verified-ancestor? verified-ancestor?)
-                                                                   trial frames id))
-                                      id))) (:exceptions plan))
+        children (into #{} (keep (fn [{:keys [id code]}]
+                                   (when (and (= code :rename-projection-required)
+                                              (not (frames id))
+                                              (literal-child? ctx trial frames id)
+                                              (= {:names [] :accepted #{}} (surface/surface-names id graph))
+                                              (= :ordered (checked-inputs ctx graph trial trusted id)))
+                                     id))) (:exceptions plan))
+        inherited (into children (keep (fn [{:keys [id code]}]
+                                         (when (and (= code :rename-projection-required)
+                                                    (not (seq (:routes (frames id))))
+                                                    (compatible? id)
+                                                    (inherited-aliases? (assoc ctx :verified-ancestor? verified-ancestor?)
+                                                                        trial frames id))
+                                           id))) (:exceptions plan))
         exposed (into {} (keep (fn [{:keys [id code]}]
                                  (when (and (= code :rename-projection-required)
                                             (not (frames id))
@@ -1685,8 +1718,10 @@
                                 {:match match :frame (frames id)}
                                 (restore-input-names ctx graph trial trusted id (frames id))))))
         inputs (comp :match tested)
+        closure (fn [id]
+                  (matched-closure trial (if (children id) #(or (= id %) (compatible? %)) compatible?) id))
         checked (into {} (keep (fn [id]
-                                 (when-let [deps (and (or (frames id) (inherited id)) (matched-closure trial compatible? id))]
+                                 (when-let [deps (and (or (frames id) (inherited id)) (closure id))]
                                    ;; Nested helpers may use a different display order.
                                    ;; Their accepted names and callable parameters must be unchanged.
                                    (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames deps)))
@@ -1743,6 +1778,7 @@
                              (merge (scoped/list-uses source (:by-id target) ids root)
                                     (scoped/historical-list-uses source (:by-id target) ids root))))
               ctx {:graph graph :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
+                   :versioned (set (map :fn-id (concat (:fn-version source) (:binding-version source) (:fn-slot-version source))))
                    :target target :stock (ordinary/index-target image {})
                    :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))
                    :memberships (get-in plan [:mapping :memberships])

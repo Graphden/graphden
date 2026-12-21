@@ -2062,6 +2062,27 @@
     (reduce (fn [m [_ destination id]] (assoc m destination id)) vacated moves)))
 
 
+(defn- native-receipt?
+  "A trusted leaf can recover its archived field revisions independently
+   of callers. Only amend the single generated input version. Compilation
+   checks the logical signature against the trusted implementation."
+  [{:keys [root input-events target]} trusted id
+   {:keys [owner input constraint routes members edits defaults slots request retirement transition input-revision]}]
+  (and (= id owner) (get-in trusted [id :impl])
+       (not (or request retirement transition input-revision))
+       (not-any? seq [routes members edits defaults slots (get-in target [:bindings id])])
+       (nil? (get-in target [:fns input :constraint]))
+       (revisions/single-root-event root (input-events input))
+       (receipt/receipt? constraint) (= receipt/tag (first constraint))
+       (seq (second constraint))
+       (every? (fn [{:keys [field-id type-id type]}]
+                 (let [field (get-in target [:fields field-id])
+                       revision (history/resolve-token type)]
+                   (and revision (= field-id (:id revision) (history/revision-id field))
+                        (= type-id (:type-fn-id field) (:before-id revision)))))
+               (receipt/entries constraint))))
+
+
 (defn- replay-frames
   [{:keys [target stock] :as ctx} plan graph trusted]
   (let [frames (candidate-frames ctx graph trusted)
@@ -2128,8 +2149,12 @@
         remaining (apply dissoc frames selected)
         labels (public-owners trial (default-labels remaining roots compatible? tested) roots compatible? inputs)
         shared (shared-label-owners ctx graph trial trusted remaining roots compatible?)
+        natives (keep (fn [[id frame]]
+                        (when (and (native-receipt? ctx trusted id frame) (compatible? id)
+                                   (= :ordered (checked-inputs ctx graph trial trusted id)))
+                          id)) remaining)
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
-                      (sort (into (into labels selected) shared)))
+                      (sort (into (into (into labels selected) shared) natives)))
         request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
         edits (into {} (mapcat :edits) support)
         revisions (keep :input-revision support)

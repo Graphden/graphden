@@ -1740,3 +1740,29 @@
     (is (= {[[owner [left]] [field]] (:id label) [[owner [right]] [field]] (:id reader)}
            (get-in patched [:mapping :binding-origins])))
     (is (= prior (replay (assoc ctx :stock target))))))
+
+
+(deftest native-revisions-require-an-unchanged-leaf-and-a-single-input-version
+  (let [id (random-uuid) input (random-uuid) root (random-uuid)
+        field #uuid "adcd9256-8ddf-5006-82aa-065caf6b07fe"
+        physical #uuid "dd121b9c-4cfd-562a-bdd9-b9d95daf4b35"
+        token [:graphden.input/field-abi-revision-v1 (str field)]
+        entry [(str field) (str physical) (str (random-uuid)) 0 token]
+        frame {:owner id :input input :constraint [receipt/tag [entry]]}
+        event {:id (random-uuid) :branch-id root :fn-id input :created-at #inst "2026-01-02"}
+        ctx {:root root :input-events {input [event]}
+             :target {:fields {field {:id field :type-fn-id physical}}}}
+        trusted {id {:impl identity}}
+        check #'frames/native-receipt?]
+    (is (check ctx trusted id frame))
+    (is (not (check ctx {} id frame)))
+    (doseq [changed [(update-in ctx [:input-events input] conj event)
+                     (assoc-in ctx [:target :bindings id] [{}])
+                     (assoc-in ctx [:target :fields field :type-fn-id] (random-uuid))
+                     (assoc-in ctx [:target :fns input :constraint] :any)]]
+      (is (not (check changed trusted id frame))))
+    (doseq [changed [(assoc frame :routes [{}]) (assoc frame :members [{}])
+                     (assoc frame :transition {}) (assoc frame :edits {id {}})
+                     (assoc-in frame [:constraint 1 0 4] [:list :text])
+                     (assoc-in frame [:constraint 1 0 0] (str (random-uuid)))]]
+      (is (not (check ctx trusted id changed))))))

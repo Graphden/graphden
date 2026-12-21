@@ -86,7 +86,9 @@
 (defn- original-events
   [{:keys [root histories]} [owner members _ bindings items]]
   (let [events (into [] (mapcat (fn [[kind rows]]
-                                  (map #(revisions/single-root-event root (get-in histories [kind (:id %)])) rows)))
+                                  (map #(let [events (get-in histories [kind (:id %)])]
+                                          (or (revisions/single-root-event root events)
+                                              (when (= :fn kind) (revisions/historical-function root events)))) rows)))
                      [[:fn [owner]] [:fn-slot members] [:binding bindings] [:item items]])]
     (when (every? some? events) events)))
 
@@ -111,6 +113,37 @@
     (last (sort-by (juxt :created-at :id) (cons (or source (first events)) (map (comp first projected) path))))))
 
 
+(defn- direct-route
+  "A previously open native port now reads its public alias. Both must
+   already exist at the exact event where this local declaration was born."
+  [{:keys [target root histories projected installed]} {:keys [id fn-id target-path] :as row} expected]
+  (let [[field & more] (:projection-path expected)
+        port (get-in target [:fields field])
+        [member & others] (filter #(= field (:slot-id %)) (second (installed fn-id)))
+        birth (revisions/single-root-event root (get-in histories [:fn-slot (:id member)]))
+        event (revisions/single-root-event root (projected id))
+        original (revisions/single-root-event root (get-in histories [:binding id]))
+        projection {:expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
+    (when (and field (empty? more) member (empty? others) birth event original
+               (= [(:source-slot-id port)] target-path [(:slot-id original)])
+               (= id (:binding-id original) (:input-binding-id event))
+               (= fn-id (:fn-id original) (:fn-id birth) (:fn-id event))
+               (= field (:slot-id birth))
+               (= (class (:created-at birth)) (class (:created-at event)))
+               (not (pos? (compare (:created-at birth) (:created-at event))))
+               (= [] (:scope-path row)) (false? (:value-present row))
+               (not-any? row [:expression-kind :value :ref-fn-id :resolver-fn-id :public-name])
+               (or (nil? (:type-override-fn-id row)) (= (:type-override-fn-id row) (:type-fn-id port)))
+               (migration/same-edn? (migration/path-binding {} original true) event)
+               (migration/same-edn? (payload (merge row projection)) (payload expected)))
+      [id projection])))
+
+
+(defn- project
+  [edits key row]
+  (if-let [projection (get edits (key row))] (merge row projection) row))
+
+
 (defn- candidate
   [{:keys [target stock original installed root projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -120,16 +153,21 @@
         fields (get-in stock [:members input])
         added (remove (comp prior :id) fields)
         expected (get-in stock [:bindings id])
-        routes (remove (comp (:by-id target) :id) expected)]
+        routes (remove (comp (:by-id target) :id) expected)
+        rows (get-in target [:bindings id])
+        edits (into {} (keep (fn [row]
+                               (let [desired (get-in stock [:by-id (:id row)])]
+                                 (when (and (nil? (:expression-kind row)) (= "projection" (:expression-kind desired)))
+                                   (direct-route ctx row desired))))) rows)]
     (when (and input (not (:org-id owner)) (not (:branch-local? owner))
-               (or (seq added) (seq routes))
+               (or (seq added) (seq routes) (seq edits))
                (installed id) (original id)
                (migration/same-edn? (installed id) (original id))
                (migration/same-edn? (dissoc (payload owner) :namespace-id)
                                     (dissoc (payload (get-in stock [:fns id])) :namespace-id))
                (migration/same-edn? (payload (get-in stock [:fns input])) (payload (get-in target [:fns input])))
                (same-rows? fields existing)
-               (same-rows? expected (get-in target [:bindings id]))
+               (same-rows? expected (map (partial project edits :id) rows))
                (every? (fn [{:keys [slot-id]}]
                          (and (get-in target [:fields slot-id])
                               (migration/same-edn? (payload (get-in stock [:fields slot-id]))
@@ -144,15 +182,16 @@
           (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) steps)
                      (apply = (map (comp class :created-at) stamps)))
             {:owner id :input input :members (ordered added) :routes (ordered routes)
-             :events events :projected projected}))))))
+             :events events :projected projected :edits edits}))))))
 
 
 (defn- add-frame
-  [target {:keys [owner input members routes]}]
-  (-> target
-      (update-in [:members input] into members)
-      (update-in [:bindings owner] into routes)
-      (update :by-id into (map (juxt :id identity) routes))))
+  [target {:keys [owner input members routes edits]}]
+  (let [rows (into (mapv (partial project edits :id) (get-in target [:bindings owner])) routes)]
+    (-> target
+        (update-in [:members input] into members)
+        (assoc-in [:bindings owner] rows)
+        (update :by-id into (map (juxt :id identity) rows)))))
 
 
 (defn- matched-closure
@@ -207,7 +246,7 @@
 (defn- covered?
   [frames checked bindings {:keys [id code]}]
   (case code
-    :rename-projection-required (and (checked id) (seq (:routes (frames id))))
+    :rename-projection-required (and (checked id) (or (seq (:routes (frames id))) (seq (:edits (frames id)))))
     :cross-reference-input
     (let [{:keys [fn-id slot-id]} (bindings id)
           {:keys [members routes]} (frames fn-id)]
@@ -239,9 +278,12 @@
                                      [id deps])))) roots)
         lifted (filter (partial covered? frames checked bindings) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
-        support (sort (set (mapcat checked owners)))]
+        support (keep frames (sort (set (mapcat checked owners))))
+        edits (into {} (mapcat :edits) support)]
     (if (seq lifted)
-      (-> (reduce install plan (keep frames support))
+      (-> (reduce install plan support)
+          (update-in [:additions :input-binding] #(mapv (partial project edits :id) %))
+          (update-in [:additions :input-binding-version] #(mapv (partial project edits :input-binding-id) %))
           (assoc-in [:mapping :package-reference] (:pins *reference*))
           (update :exceptions #(filterv (complement (set lifted)) %)))
       plan)))

@@ -62,3 +62,28 @@
     (is (= expected (#'frames/matched-closure graph expected owner)))
     (doseq [id expected]
       (is (nil? (#'frames/matched-closure graph (disj expected id) owner))))))
+
+
+(deftest direct-port-requires-a-prior-membership-and-one-empty-declaration
+  (let [[owner root id field native member] (repeatedly 6 random-uuid)
+        row {:id id :fn-id owner :target-path [native] :scope-path [] :value-present false}
+        route {:expression-kind "projection" :projection-scope-path [] :projection-path [field]}
+        birth {:fn-id owner :slot-id field :fn-slot-id member :id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        writer {:id (random-uuid) :fn-id owner :slot-id native :binding-id id :value-present false
+                :branch-id root :created-at #inst "2026-01-02"}
+        event (migration/path-binding {} writer true)
+        ctx {:root root :target {:fields {field {:id field :source-slot-id native}}}
+             :histories {:fn-slot {member [birth]} :binding {id [writer]}}
+             :installed {owner [{} [{:id member :slot-id field}]]} :projected {id [event]}}
+        expected (merge row route)
+        check #(#'frames/direct-route % row expected)]
+    (is (= [id route] (check ctx)))
+    (is (= (merge event route) (#'frames/project {id route} :input-binding-id event)))
+    (is (= expected (#'frames/project {id route} :id row)))
+    (is (nil? (#'frames/direct-route ctx row (assoc expected :public-root true))))
+    (doseq [changed [(assoc-in ctx [:histories :fn-slot member 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:histories :binding id 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected id 0 :branch-id] (random-uuid))
+                     (update-in ctx [:projected id] conj event)
+                     (assoc-in ctx [:target :fields field :source-slot-id] field)]]
+      (is (nil? (check changed))))))

@@ -169,8 +169,9 @@ authority to select files or load a package.
 
 The planner compares namespace paths, original definitions and their stored
 fields, bindings and list items. It can add input memberships, projections
-and public names for matching definitions. It takes timestamps and authors
-from local events. It checks the resulting contracts through all references,
+and public names for matching definitions. It can connect an empty native
+port to an existing public alias when the membership already existed at the
+writer's original event. It takes timestamps and authors from local events. It checks the resulting contracts through all references,
 parents and resolvers, then compiles the affected roots and checks their
 public inputs. A changed input contract or an unresolved exception keeps
 the affected root out of the verified set. Any remaining exception blocks

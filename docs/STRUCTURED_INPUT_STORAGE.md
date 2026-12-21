@@ -220,13 +220,26 @@ Every visible name must correspond to one original field. Ambiguous
 paths, duplicate uses and occupied destinations block recovery. The
 planner recompiles the resulting frame before accepting its names.
 
-When a local reference changed targets before revision tracking began,
-the planner compares every original binding or list item version with
-its migrated version. The identity, timestamp, author and referenced
-function must match for each event. Only the reference target and event
-metadata may vary across versions. A public name on that path starts
-no earlier than the last change of target. Earlier references remain
-untouched. This rule cannot introduce a projection or a new value.
+When a local reference changed targets, the planner compares every
+original binding or list item version with its migrated version. The
+identity, timestamp, author, revision, change ID and referenced function
+must match for each event. Only the reference target and event metadata
+may vary across versions. Public names and projected reads through a
+list item start no earlier than the last change of target. Earlier
+references remain untouched. Closing a list can preserve the first
+reference date when both versions use the same constructor and every
+operand already existed before the seal.
+
+When a reference exposes the same name as an unused outer alias, the
+planner checks for earlier writes and dependent aliases. It retains the
+original field and membership. A tombstone ends the generated membership
+at the reference event. Inherited copies are checked separately.
+
+The inspector can expose inputs from different operands of one generated
+list. When every visible field can be traced through that list, the
+inspector uses the first read of each field in operand order. This keeps
+the path before the method and handler in a route. Public bind and rename
+paths still use the field names.
 
 A literal can move from a caller to a single nested reader when every
 reference on that path was present at the original write. Repeated

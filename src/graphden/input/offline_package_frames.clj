@@ -186,12 +186,30 @@
             current))))))
 
 
+(defn- sealed-reference
+  "A later seal can leave every earlier operand on the same constructor.
+   Verify the complete set of item dates before using its first reference."
+  [{:keys [root histories target projected]} {:keys [id list-append list-closed]} events items]
+  (when (and list-append list-closed (= 2 (count events)))
+    (let [operands (filter #(= id (:binding-id %)) items)
+          versions (projected id)
+          constructor (get-in target [:by-id id :ref-fn-id])
+          born? (fn [item]
+                  (let [event (revisions/single-root-event root (get-in histories [:item (:id item)]))]
+                    (revisions/sealed-append-birth root events versions constructor event)))]
+      (when (and (seq operands)
+                 (apply = (map #(dissoc % :id :created-at :author-id :author-label :list-closed) events))
+                 (every? born? operands))
+        (first (sort-by :created-at versions))))))
+
+
 (defn- original-events
   [{:keys [root histories] :as ctx} [owner members _ bindings items :as frame] routes]
   (let [events (into [] (mapcat (fn [[kind rows]]
                                   (map #(let [events (get-in histories [kind (:id %)])]
                                           (or (revisions/single-root-event root events)
                                               (latest-label-reference ctx kind % events routes)
+                                              (when (= :binding kind) (sealed-reference ctx % events items))
                                               (when (= :fn kind)
                                                 (or (revisions/historical-function root events)
                                                     (public-label-birth ctx owner events routes)
@@ -935,10 +953,22 @@
         match))))
 
 
+(defn- label-step
+  [{:keys [root projected installed original histories] :as ctx} id]
+  (let [events (projected id)]
+    (or (revisions/single-root-event root events)
+        (when (= 2 (count events))
+          (let [owner (:fn-id (first events))
+                frame (installed owner)
+                binding (some #(when (= id (:id %)) %) (nth frame 3 nil))]
+            (when (and binding (migration/same-edn? frame (original owner)))
+              (sealed-reference ctx binding (get-in histories [:binding id]) (nth frame 4))))))))
+
+
 (defn- restore-input-names
   "An inherited reader can expose a group instead of the original names.
    Add only unoccupied public names, then compile the exact amended frame."
-  [{:keys [root projected installed] :as ctx} graph trial trusted id frame]
+  [{:keys [projected installed] :as ctx} graph trial trusted id frame]
   (when (and frame (get-in graph [:fn-map id]) (nil? (get-in graph [:fn-map id :lambda-params]))
              (not-any? :public-name (get-in trial [:bindings id])))
     (let [entries (surface/public-free-entries id graph)]
@@ -946,7 +976,7 @@
         (let [analysis (checked-analysis trial trusted id)
               labels (public/projected-labels id entries analysis)
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
-              steps (into {} (map (fn [edge] [edge (revisions/single-root-event root (projected edge))]))
+              steps (into {} (map (fn [edge] [edge (label-step ctx edge)]))
                           (mapcat :scope-path labels))]
           (when (and (seq labels) (original-events ctx (installed id) nil)
                      (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
@@ -1097,6 +1127,24 @@
        (not-any? seq [members edits defaults slots]) (nil? constraint)))
 
 
+(defn- default-labels
+  "An existing field can acquire a published omission default and expose
+   a nested name together. Require a checked, ordered surface with only
+   new public names and no changes to any writer or membership address."
+  [frames roots compatible? tested]
+  (reduce-kv
+    (fn [result id {:keys [defaults routes members slots edits retirement]}]
+      (if (and (seq defaults) (every? #{{:input-default {:value nil}}} (vals defaults))
+               (not-any? seq [routes members slots edits]) (nil? retirement)
+               (not (roots id)) (compatible? id))
+        (let [{:keys [match frame]} (tested id)]
+          (if (and (= :ordered match) (label-frame? (dissoc frame :defaults :constraint)))
+            (assoc result id (dissoc frame :defaults :constraint))
+            result))
+        result))
+    frames frames))
+
+
 (defn- public-owners
   [trial frames roots compatible? inputs]
   (let [eligible? (memoize (fn [id]
@@ -1164,7 +1212,7 @@
         ;; need no further edits to support a public name on another owner.
         selected (set (mapcat checked owners))
         remaining (apply dissoc frames selected)
-        labels (public-owners trial remaining roots compatible? inputs)
+        labels (public-owners trial (default-labels remaining roots compatible? tested) roots compatible? inputs)
         support (keep #(when (frames %) (:frame (tested %))) (sort (into labels selected)))
         request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
         edits (into {} (mapcat :edits) support)

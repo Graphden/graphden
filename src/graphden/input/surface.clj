@@ -92,12 +92,46 @@
     (walk root [])))
 
 
+(defn- list-input-order
+  "When a list exposes all inputs through its operands, follow each operand
+   in order and use the first read of a projected field. An inherited alias
+   can be declared after the slot that consumes it."
+  [{:keys [scopes projections dependencies]} fields]
+  (when (and (next fields)
+             (some (fn [[path scope]] (and (= 1 (count path)) (get-in scope [:signature-source :generated-list]))) scopes))
+    (let [address #(or (:address %) (:result-address %))
+          inputs (into {} (map (juxt address identity)) fields)
+          links (into {} (map (juxt :from :source)) projections)
+          children (into {} (map (juxt :from :to)) dependencies)
+          read-input (fn [start]
+                       (loop [at start seen #{}]
+                         (cond
+                           (inputs at) at
+                           (or (seen at) (nil? (links at))) nil
+                           :else (recur (links at) (conj seen at)))))]
+      (letfn [(reads
+                [[_ path :as scope]]
+                (mapcat (fn [{:keys [id]}]
+                          (let [at [scope [id]]
+                                [_ child :as next-scope] (children at)]
+                            (if (and child (= (inc (count path)) (count child)))
+                              (reads next-scope)
+                              (when-let [input (read-input at)] [input]))))
+                        (get-in scopes [path :remaining-contract :fields])))]
+        (let [lists (for [[_ [_ path :as scope]] children
+                          :when (and (= 1 (count path)) (get-in scopes [path :signature-source :generated-list]))]
+                      scope)
+              order (when (= 1 (count lists)) (distinct (reads (first lists))))]
+          (when (= (count fields) (count inputs) (count order))
+            (mapv inputs order)))))))
+
+
 (defn- public-field-order
   "Interleave exported inputs at their first use in the root declaration.
    A projection can read an alias before its declaration. Keep the order
    within both groups, including ties at a shared reference. Preserve the
    declaration-first presentation for callable inputs."
-  [{:keys [scopes dependencies projections]} declared exports]
+  [{:keys [scopes dependencies projections] :as graph} declared exports]
   (let [positions (zipmap (map :id (get-in scopes [[] :remaining-contract :fields])) (range))
         references (into {} (keep (fn [{:keys [from to]}]
                                     (when (= 1 (count (second to)))
@@ -115,9 +149,10 @@
         nested (mapv #(position (address %)) exports)
         ordered? #(and (seq %) (every? some? %) (apply <= %))
         fields (into declared exports)]
-    (if (and (ordered? local) (ordered? nested) (not-any? (comp types/callable-signature :type) fields))
-      (mapv second (sort-by first (map vector (concat local nested) fields)))
-      fields)))
+    (or (when (seq exports) (list-input-order graph fields))
+        (when (and (ordered? local) (ordered? nested) (not-any? (comp types/callable-signature :type) fields))
+          (mapv second (sort-by first (map vector (concat local nested) fields))))
+        fields)))
 
 
 (defn project

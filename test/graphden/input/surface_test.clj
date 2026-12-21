@@ -209,3 +209,29 @@
     (is (= [local extra] (order (assoc graph :projections [{:source (:address local) :from [root [physical]]}]))))
     (is (= [local extra] (order (dissoc graph :dependencies))))
     (is (= [local extra] (order (assoc graph :projections [{:source (:address local) :from (:address extra)}]))))))
+
+
+(deftest generated-list-exports-follow-operand-reads-through-aliases
+  (let [[owner list-edge item-edge items first-slot second-slot physical alias-id path method handler]
+        (repeatedly 11 random-uuid)
+        root [owner []]
+        list-scope [owner [list-edge]]
+        child [owner [list-edge item-edge]]
+        path-field {:name :path :address [root [path]]}
+        method-field {:name :method :address [root [method]]}
+        handler-field {:name :handler :address [child [handler]]}
+        graph {:scopes {[] {:remaining-contract {:fields [{:id items} {:id method} {:id path}]}}
+                        [list-edge] {:signature-source {:generated-list {:owner-id owner}}
+                                     :remaining-contract {:fields [{:id first-slot} {:id second-slot}]}}
+                        [list-edge item-edge] {:remaining-contract {:fields [{:id physical} {:id handler} {:id alias-id}]}}}
+               :dependencies [{:from [root [items]] :to list-scope} {:from [list-scope [second-slot]] :to child}]
+               :projections [{:source (:address path-field) :from [list-scope [first-slot]]}
+                             {:source [child [alias-id]] :from [child [physical]]}
+                             {:source (:address method-field) :from [child [alias-id]]}]}
+        order #(#'surface/public-field-order % [method-field path-field] [handler-field])]
+    (is (= [path-field method-field handler-field] (order graph)))
+    (is (= [method-field path-field handler-field]
+           (order (update-in graph [:scopes [list-edge]] dissoc :signature-source))))
+    (is (nil? (#'surface/list-input-order (update graph :projections rest) [method-field path-field handler-field])))
+    (is (nil? (#'surface/list-input-order (assoc-in graph [:projections 2 :source] [child [physical]])
+                                          [method-field path-field handler-field])))))

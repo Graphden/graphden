@@ -818,3 +818,40 @@
                          (assoc-in [:histories :binding edge 0 :created-at] (:created-at born))
                          (assoc-in [:projected edge 0 :created-at] (:created-at born)))]]
       (is (nil? (check changed))))))
+
+
+(deftest sealed-list-label-needs-the-same-constructor-and-all-original-operands
+  (let [[owner root id item slot child] (repeatedly 6 random-uuid)
+        open {:id (random-uuid) :branch-id root :fn-id owner :binding-id id :slot-id slot
+              :list-append true :created-at #inst "2026-01-01"}
+        close (assoc open :id (random-uuid) :list-closed true :created-at #inst "2026-01-03")
+        operand {:id (random-uuid) :branch-id root :item-id item :binding-id id :created-at #inst "2026-01-02"}
+        emit #(assoc (migration/path-binding {} % true) :expression-kind "ref" :ref-fn-id child)
+        frame [{:id owner} [] [] [{:id id :list-append true :list-closed true}] [{:id item :binding-id id}]]
+        ctx {:root root :target {:by-id {id {:ref-fn-id child}}}
+             :histories {:binding {id [close open]} :item {item [operand]}}
+             :installed {owner frame} :original {owner frame} :projected {id [(emit close) (emit open)]}}
+        check #(#'frames/label-step % id)]
+    (is (= (emit open) (check ctx)))
+    (doseq [changed [(assoc-in ctx [:histories :item item 0 :created-at] (:created-at close))
+                     (assoc-in ctx [:histories :binding id 0 :value-present] true)
+                     (assoc-in ctx [:projected id 1 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:original owner 4] [])
+                     (assoc-in ctx [:histories :item item] [])]]
+      (is (nil? (check changed))))))
+
+
+(deftest recovered-labels-allow-only-verified-omission-defaults
+  (let [[owner member] (repeatedly 2 random-uuid)
+        frame {:owner owner :defaults {member {:input-default {:value nil}}}}
+        labels [{:public-root true :public-name "handler"}]
+        accepted {:match :ordered :frame (assoc frame :routes labels)}
+        classify (fn [proposal checked]
+                   (let [index (#'frames/default-labels {owner proposal} #{} #{owner} {owner checked})]
+                     (#'frames/label-frame? (index owner))))]
+    (is (classify frame accepted))
+    (is (not (classify frame (assoc accepted :match :named))))
+    (is (not (classify frame (assoc-in accepted [:frame :routes] []))))
+    (is (not (classify frame (assoc-in accepted [:frame :routes 0 :expression-kind] "projection"))))
+    (is (not (classify (assoc-in frame [:defaults member :slot-id] (random-uuid)) accepted)))
+    (is (not (classify (assoc frame :edits {(random-uuid) {:target-path [(random-uuid)]}}) accepted)))))

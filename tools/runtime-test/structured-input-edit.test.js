@@ -289,6 +289,16 @@ async function run() {
   assert.deepEqual(requests[0][1].value, verbs);
   assert.deepEqual(requests[1][1].value, verbs);
   requests.length = 0;
+  for (const [type, invalid, message] of [
+    ['int', 1.5, /Item 2.*integer/], ['numeric', false, /Item 2.*number/],
+    ['float', '3', /Item 2.*number/], ['bool', 0, /Item 2.*true or false/], ['text', {}, /Item 2.*string/],
+  ]) {
+    ctx.openStructuredInputPopover({}, target, 'bind', {path: ['items'], type: ['list', ['union', 'null', type]]});
+    const control = popover.makeControl(compoundHost);
+    control.value = JSON.stringify([null, invalid]);
+    assert.match((await popover.doSave(control, dialog)).error, message);
+    assert.equal(requests.length, 0);
+  }
   const flag = editValue('bool', false);
   assert.equal(flag.tag, 'select');
   assert.equal(flag.value, 'false');

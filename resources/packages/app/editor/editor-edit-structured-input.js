@@ -39,6 +39,8 @@ function structuredCollectionHint(type, tagged, setShape) {
     case 'text': return '["example"]';
     case 'uuid': return '["00000000-0000-0000-0000-000000000000"]';
     case 'int': return '[1, 2]';
+    case 'numeric':
+    case 'float': return '[1.5, 2.5]';
     case 'bool': return '[true, false]';
     default: return '[]';
   }
@@ -88,6 +90,10 @@ function structuredJsonCommand(value, type) {
       }
       return ['set', members];
     }
+    if (shape === 'int' && !Number.isSafeInteger(item)) throw new Error('Enter a safe integer.');
+    if ((shape === 'numeric' || shape === 'float') && !Number.isFinite(item)) throw new Error('Enter a number.');
+    if (shape === 'bool' && typeof item !== 'boolean') throw new Error('Enter true or false.');
+    if (shape === 'text' && typeof item !== 'string') throw new Error('Enter a string.');
     if (shape === 'keyword') {
       const keyword = typeof item === 'string' && structuredKeyword(item);
       if (!keyword) throw new Error('Enter a keyword.');

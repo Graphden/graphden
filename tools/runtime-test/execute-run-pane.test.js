@@ -199,6 +199,14 @@ function boot({ effects = false } = {}) {
     methods.fill(true, null)();
     assert(methods.read(true).value === null, 'nullable list restored');
     assert(methods.fill(true, {'tagged-list': ['set', []]}) === null, 'wrong list envelope refused');
+    const series = t.doc.createElement('div');
+    const nums = t.ctx.structuredRunLeaf({name: 'nums', type: ['list', 'numeric'], 'tagged-input-kind': 'list'}, series, ['nums']);
+    const points = series.querySelector('textarea');
+    assert(points.placeholder === '[1.5, 2.5]', 'Run shows a numeric series');
+    points.value = '[0, false]';
+    assert(/Item 2.*number/.test(nums.read(true).error), 'invalid point is identified before Run');
+    points.value = '[0, 0.5]';
+    assert(JSON.stringify(nums.read(true).value) === '[0,0.5]', 'mixed integer and fractional points remain numbers');
     const raw = t.doc.createElement('div');
     const list = t.ctx.structuredRunLeaf({name: 'items', type: ['list', 'any'], 'tagged-input-kind': 'list'}, raw, ['items']);
     for (const value of [[], ['vector', []], ['nil']]) {

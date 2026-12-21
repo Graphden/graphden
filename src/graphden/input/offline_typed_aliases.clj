@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as public]
@@ -84,13 +85,15 @@
 (defn- install
   [plan {:keys [row move] removals :drop :as proof}]
   (let [project (partial project-local proof)]
-    (-> (reduce public/relocate (shared/prune plan removals) move)
-        (update-in [:additions :input-binding] changes/revise :id (:id row) project)
-        (update-in [:additions :input-binding-version]
-                   (fn [versions]
-                     (if-let [edit (:type-edit proof)]
-                       (reduce #(changes/revise %1 :id %2 project) versions edit)
-                       (changes/revise versions :input-binding-id (:id row) project)))))))
+    (if-let [version (:released-version proof)]
+      (update-in plan [:additions :input-binding-version] changes/revise :id version project)
+      (-> (reduce public/relocate (shared/prune plan removals) move)
+          (update-in [:additions :input-binding] changes/revise :id (:id row) project)
+          (update-in [:additions :input-binding-version]
+                     (fn [versions]
+                       (if-let [edit (:type-edit proof)]
+                         (reduce #(changes/revise %1 :id %2 project) versions edit)
+                         (changes/revise versions :input-binding-id (:id row) project))))))))
 
 
 (defn- check!
@@ -260,6 +263,61 @@
             (next events) (assoc :type-edit (mapv :id events))))))))
 
 
+(defn- released-reference
+  "An alias became an input only after its old reference was removed.
+   Require the original reference, intervening membership and empty writer
+   in that order, with both translated versions still intact."
+  [{:keys [root versions projected memberships]} membership binding physical]
+  (let [id (:id binding)
+        [prior edit :as history] (sort-by :created-at (versions id))
+        birth (revisions/historical-event root (memberships (:id membership)))
+        identity-fields (dissoc physical :id :org-id)
+        stable #(dissoc % :id :created-at :ref-fn-id :type-override-fn-id :author-id :author-label)
+        fields [:fn-id :slot-id :position :input-default]]
+    (when (and birth (= id (:id physical)) (not-any? :org-id [physical membership binding])
+               (= 2 (count history)) (not= (:id prior) (:id edit))
+               (every? #(revisions/historical-event root [%]) history)
+               (= (class (:created-at prior)) (class (:created-at birth)) (class (:created-at edit)))
+               (neg? (compare (:created-at prior) (:created-at birth)))
+               (neg? (compare (:created-at birth) (:created-at edit)))
+               (= (:id membership) (:fn-slot-id birth))
+               (= (mapv membership fields) (mapv birth fields))
+               (= (:fn-id membership) (:fn-id binding) (:fn-id edit))
+               (= (:slot-id binding) (:slot-id edit))
+               (= id (:binding-id edit))
+               (uuid? (:ref-fn-id prior)) (nil? (:ref-fn-id edit))
+               (= identity-fields (select-keys (migration/path-binding {} prior true) (keys identity-fields)))
+               (not-any? edit [:value-present :resolver-fn-id :list-append :list-closed])
+               (nil? (:value edit)) (= (stable prior) (stable edit))
+               (migration/same-edn? (mapv #(migration/path-binding {} % true) history)
+                                    (vec (sort-by :created-at (projected id)))))
+      edit)))
+
+
+(defn- released-proposal
+  [{:keys [source graph root parents mounted] :as ctx} idx owner]
+  (when-not (or (parents owner) (mounted owner))
+    (let [[member & more] (aliases/aliases graph owner)
+          slot (get-in graph [:slot-map (:slot-id member) :source-slot-id])
+          binding (get-in graph [:binding-by-fn-slot [owner slot]])
+          id (:id binding)]
+      (when (and binding (empty? more) (= owner (:fn-id member))
+                 (= "ref" (get-in idx [:by-id id :expression-kind])))
+        (when-let [edit (released-reference ctx member binding (get-in idx [:by-id id]))]
+          ;; Only the selected edit is visible to the direct reader proof.
+          ;; Leave the physical identity and earlier version untouched.
+          (let [current (migration/path-binding {} binding false)
+                latest (-> idx (assoc-in [:by-id id] current)
+                           (update-in [:bindings owner] changes/revise :id id (constantly current)))
+                proof-source (-> source
+                                 (update :binding changes/revise :id id (constantly binding))
+                                 (update :binding-version #(remove (fn [v] (and (= id (:binding-id v)) (not= edit v))) %)))
+                proof (assoc ctx :versions {id [edit]} :projected {id [(migration/path-binding {} edit true)]}
+                             :fixed (delay (revisions/fixed-reader-family proof-source root)))]
+            (when-let [verified (direct-proposal proof latest owner)]
+              (assoc verified :released-version (:id edit)))))))))
+
+
 (defn replay-installed
   "On unmerged branches preserve local alias routing, including type edits.
    No historical caller projection or specialization may need relocation."
@@ -273,10 +331,12 @@
             proofs (assoc ctx
                           :parents (set (mapcat :parent-ids (:fn source)))
                           :mounted (into #{} (keep #(when (scopes (:input-binding-id %)) (:ref-fn-id %))) rows)
+                          :memberships (group-by :fn-slot-id (:fn-slot-version source))
                           :projected (group-by :input-binding-id rows))
             fixed (into {} (filter (comp (partial fixed-local? proofs) val)) proposals)
             accepted (into fixed (keep (fn [id]
-                                         (when-let [proof (direct-proposal proofs idx id)]
+                                         (when-let [proof (or (direct-proposal proofs idx id)
+                                                              (released-proposal proofs idx id))]
                                            [id proof]))) (remove fixed pending))]
         (if (seq accepted)
           (-> (reduce install plan (vals accepted))

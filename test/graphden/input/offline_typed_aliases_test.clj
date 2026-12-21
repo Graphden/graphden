@@ -1,6 +1,7 @@
 (ns graphden.input.offline-typed-aliases-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-typed-aliases :as aliases]))
 
 
@@ -88,3 +89,36 @@
                          [:expression-kind "value"] [:author-id (random-uuid)] [:scope-path [(random-uuid)]]]]
       (is (nil? (check (assoc-in ctx [:projected id 0 key] value)))))
     (is (nil? (check (update-in ctx [:projected id] pop))))))
+
+
+(deftest removing-a-reference-opens-the-alias-only-at-the-edit
+  (let [[owner root id field slot member-id] (repeatedly 6 random-uuid)
+        member {:id member-id :fn-id owner :slot-id field :position 0}
+        binding {:id id :fn-id owner :slot-id slot :value-present false}
+        event {:branch-id root :fn-id owner :slot-id slot :binding-id id :value-present false}
+        prior (assoc event :id (random-uuid) :ref-fn-id (random-uuid) :created-at #inst "2026-01-01")
+        birth (assoc member :id (random-uuid) :fn-slot-id member-id :branch-id root :created-at #inst "2026-01-02")
+        edit (assoc event :id (random-uuid) :type-override-fn-id (random-uuid) :created-at #inst "2026-01-03")
+        physical (migration/path-binding {} (assoc binding :ref-fn-id (:ref-fn-id prior)) false)
+        history (mapv #(migration/path-binding {} % true) [edit prior])
+        ctx {:root root :versions {id [prior edit]} :memberships {member-id [birth]} :projected {id history}}
+        check #(#'aliases/released-reference % member binding physical)
+        plan {:additions {:input-binding [physical] :input-binding-version history}}
+        result (#'aliases/install plan {:released-version (:id (check ctx)) :field field :row binding})]
+    (is (= edit (check ctx)))
+    (is (= (update-in plan [:additions :input-binding-version 0] assoc
+                      :expression-kind "projection" :projection-scope-path [] :projection-path [field])
+           result))
+    (is (nil? (#'aliases/released-reference ctx member binding (assoc physical :ref-fn-id (random-uuid)))))
+    (doseq [[k v] [[:slot-id field] [:value-present true] [:deleted-at #inst "2026-01-05"]
+                   [:list-append true] [:ref-fn-id (random-uuid)] [:resolver-fn-id (random-uuid)]
+                   [:branch-id (random-uuid)] [:created-at (:created-at birth)]]]
+      (let [changed (assoc edit k v)]
+        (is (nil? (check (-> ctx
+                             (assoc-in [:versions id 1] changed)
+                             (assoc-in [:projected id 0] (migration/path-binding {} changed true))))) k)))
+    (doseq [changed [(assoc birth :created-at (:created-at prior)) (assoc birth :position 1)
+                     (assoc birth :branch-id (random-uuid)) (assoc birth :deleted-at #inst "2026-01-04")]]
+      (is (nil? (check (assoc-in ctx [:memberships member-id] [changed])))))
+    (is (nil? (check (assoc-in ctx [:projected id 0 :author-label] "changed"))))
+    (is (nil? (check (update-in ctx [:versions id] conj edit))))))

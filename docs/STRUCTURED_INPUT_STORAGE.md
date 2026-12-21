@@ -196,8 +196,9 @@ that reconstruction.
 
 A function can lose a public name even when every binding already has a
 valid destination. The planner also checks these functions when the list
-of unresolved bindings is empty. It restores names only when the function
-and its dependencies need no other changes and the compiled public inputs
+of unresolved bindings is empty. It first selects the changes required by
+independently verified callers. It can then restore a name if the function
+and its dependencies need no further changes and the compiled public inputs
 match the original names in order.
 
 When a local reference changed targets before revision tracking began,

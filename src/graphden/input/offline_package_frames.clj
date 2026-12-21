@@ -705,8 +705,12 @@
                                      [id deps])))) roots)
         lifted (filter (partial covered? frames checked inherited bindings) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
-        labels (public-owners trial frames roots compatible? inputs)
-        support (keep frames (sort (into labels (mapcat checked owners))))
+        ;; Dependencies already selected for an independently checked root
+        ;; need no further edits to support a public name on another owner.
+        selected (set (mapcat checked owners))
+        remaining (apply dissoc frames selected)
+        labels (public-owners trial remaining roots compatible? inputs)
+        support (keep frames (sort (into labels selected)))
         edits (into {} (mapcat :edits) support)
         defaults (into {} (mapcat :defaults) support)
         constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)

@@ -448,3 +448,27 @@
                      (assoc before :slot-id (random-uuid))
                      (assoc before :ref-fn-id nil)]]
       (is (nil? (check (assoc-in ctx [:projected edge 1] (emit changed)) [changed after] [route]))))))
+
+
+(deftest only-an-independently-selected-helper-can-support-another-public-name
+  (let [[owner helper edge root] (repeatedly 4 random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        label {:id (random-uuid) :fn-id owner :public-root true :public-name "key" :scope-path [edge]}
+        reader {:id (random-uuid) :fn-id helper :expression-kind "projection"}
+        proposals {owner {:owner owner :routes [label] :events [event] :steps {edge event}}
+                   helper {:owner helper :routes [reader] :events [event] :steps {}}}
+        target {:fns {owner {:id owner} helper {:id helper}} :bindings {owner [{:ref-fn-id helper}]}}
+        stock (reduce #'frames/add-frame target (vals proposals))
+        ctx {:target target :stock stock :installed proposals}
+        issue {:id helper :code :rename-projection-required}
+        replay (fn [inputs exceptions]
+                 (with-redefs-fn {#'frames/candidate (fn [_ id] (proposals id))
+                                  #'frames/checked-inputs (fn [_ _ _ _ id] (inputs id))}
+                   #(#'frames/replay-frames ctx {:exceptions exceptions} {} {})))
+        ordered {owner :ordered helper :ordered}
+        accepted (replay ordered [issue])]
+    (is (empty? (:exceptions accepted)))
+    (is (= #{label reader} (set (get-in accepted [:additions :input-binding]))))
+    (is (empty? (:additions (replay ordered []))))
+    (is (empty? (:additions (replay {owner :ordered} [issue]))))
+    (is (= [reader] (get-in (replay {helper :ordered} [issue]) [:additions :input-binding])))))

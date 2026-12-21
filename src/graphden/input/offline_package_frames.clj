@@ -112,6 +112,18 @@
       after)))
 
 
+(defn- public-label-birth
+  "An output annotation can change independently of a public name.
+   Retain each local result declaration and check it again at compilation."
+  [{:keys [root target]} owner events routes]
+  (when (and (seq routes) (every? :public-root routes)
+             (every? #(or (nil? (:return-type-fn-id %)) (get-in target [:fns (:return-type-fn-id %)])) events)
+             (revisions/historical-function root (mapv #(assoc % :return-type-fn-id nil) events)))
+    (let [timeline (sort-by :created-at events)]
+      (when (= (:return-type-fn-id owner) (:return-type-fn-id (last timeline)))
+        (first timeline)))))
+
+
 (defn- original-events
   [{:keys [root histories] :as ctx} [owner members _ bindings items :as frame] routes]
   (let [events (into [] (mapcat (fn [[kind rows]]
@@ -119,6 +131,7 @@
                                           (or (revisions/single-root-event root events)
                                               (when (= :fn kind)
                                                 (or (revisions/historical-function root events)
+                                                    (public-label-birth ctx owner events routes)
                                                     (parameter-event ctx frame routes))))) rows)))
                      [[:fn [owner]] [:fn-slot members] [:binding bindings] [:item items]])]
     (when (every? some? events) events)))
@@ -569,6 +582,18 @@
         (throw error)))))
 
 
+(defn- checked-inputs
+  [{:keys [histories]} graph trial trusted id]
+  (when-let [match (input-match graph trial trusted id)]
+    (let [current (get-in trial [:fns id :return-type-fn-id])
+          earlier (disj (set (map :return-type-fn-id (get-in histories [:fn id]))) current)]
+      (when (every? (fn [result]
+                      (let [version (assoc-in trial [:fns id :return-type-fn-id] result)]
+                        (= match (input-match graph version trusted id))))
+                    earlier)
+        match))))
+
+
 (defn- member-version
   [stamp row]
   (merge row (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
@@ -645,7 +670,7 @@
                                                (compatible? id)
                                                (inherited-aliases? ctx trial frames id))
                                       id))) (:exceptions plan))
-        inputs (memoize (partial input-match graph trial trusted))
+        inputs (memoize (partial checked-inputs ctx graph trial trusted))
         checked (into {} (keep (fn [id]
                                  (when-let [deps (and (or (frames id) (inherited id)) (matched-closure trial compatible? id))]
                                    ;; Nested helpers may use a different display order.

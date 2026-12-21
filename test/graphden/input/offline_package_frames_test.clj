@@ -385,3 +385,30 @@
                      (assoc-in ctx [:target :fields slot :type-fn-id] (ids/primitive-fn-id :text))
                      (assoc-in ctx [:member-events member 0 :position] 1)]]
       (is (nil? (check changed))))))
+
+
+(deftest public-labels-check-each-result-declaration
+  (let [[owner root first-type second-type] (repeatedly 4 random-uuid)
+        birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"
+               :name "example" :return-type-fn-id first-type}
+        edit (assoc birth :id (random-uuid) :created-at #inst "2026-01-03" :return-type-fn-id second-type)
+        definition {:id owner :return-type-fn-id second-type}
+        trial {:fns {owner definition first-type {:id first-type} second-type {:id second-type}}}
+        ctx {:root root :target trial :histories {:fn {owner [edit birth]}}}
+        labels [{:public-root true :public-name "key"}]
+        accept #(#'frames/public-label-birth ctx definition % labels)]
+    (is (= birth (accept [edit birth])))
+    (is (nil? (#'frames/public-label-birth ctx definition [edit birth] [{:expression-kind "projection"}])))
+    (doseq [changed [(assoc edit :lambda-params ["key"])
+                     (assoc edit :branch-id (random-uuid))
+                     (assoc edit :created-at (:created-at birth))
+                     (assoc edit :name "other")
+                     (assoc edit :return-type-fn-id first-type)]]
+      (is (nil? (accept [birth changed]))))
+    (is (nil? (accept [(assoc birth :return-type-fn-id (random-uuid)) edit])))
+    (let [check (fn [results]
+                  (with-redefs-fn {#'frames/input-match (fn [_ t _ id] (results (get-in t [:fns id :return-type-fn-id])))}
+                    #(#'frames/checked-inputs ctx {} trial {} owner)))]
+      (is (= :ordered (check {first-type :ordered second-type :ordered})))
+      (is (nil? (check {first-type :named second-type :ordered})))
+      (is (nil? (check {second-type :ordered}))))))

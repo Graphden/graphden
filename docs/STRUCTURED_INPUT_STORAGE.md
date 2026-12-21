@@ -526,6 +526,12 @@ The first call exposes `:name`. The second reads that same input, so
 exposes the two positions independently as `:first` and `:second`.
 Passing `{:first "a" :second "b"}` produces `"A meets B"`.
 
+Two nested calls can also read a single public argument through different
+fields. For example, `{[:left :value] :display, [:right :key] [:project [:left :value]]}`
+exposes `:display` when you call the function directly. The second field must
+accept the first field’s type. Each field keeps its own ID. An enclosing
+function can still bind the two nested calls independently.
+
 ## Editing function inputs
 
 Select a function in the editor. **Remaining inputs** shows the fields

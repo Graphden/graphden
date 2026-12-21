@@ -1707,3 +1707,42 @@
     (is (= [(:id local) (:id regular)] (mapv :id (step [] []))))
     (let [outer (assoc reader :id (random-uuid) :fn-id (random-uuid))]
       (is (= [(:id outer) (:id regular)] (mapv :id (step [(random-uuid)] [outer])))))))
+
+
+(deftest shared-public-reader-can-use-a-distinct-field-of-another-call
+  (let [other (ids/slot-id consumer :other)
+        input (migration/input-type-record {:id consumer})
+        ref-id (ids/binding-id consumer other)
+        second-source (ids/fn-id module-path :second-source)
+        second-input (migration/input-type-record {:id second-source})
+        key-id (ids/slot-id second-source :key)
+        label {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [field]
+               :public-name "display" :public-root true :value-present false}
+        reader {:id (random-uuid) :fn-id consumer :scope-path [ref-id] :target-path [key-id]
+                :expression-kind "projection" :projection-scope-path [link] :projection-path [field]
+                :public-root true :value-present false}
+        text (ids/primitive-fn-id :text)
+        data (-> (graph)
+                 (assoc-in [:fn 2 :input-type-fn-id] (:id input))
+                 (assoc-in [:fn 1 :return-type-fn-id] text)
+                 (update :fn conj input second-input
+                         {:id second-source :namespace-id module-id :name "second-source" :parent-ids []
+                          :input-type-fn-id (:id second-input) :return-type-fn-id text})
+                 (update :slot conj {:id other :name "other" :type-fn-id text :required true}
+                         {:id key-id :name "key" :type-fn-id text :required true})
+                 (update :fn-slot conj (member (:id input) other 0) (member (:id second-input) key-id 0))
+                 (update :input-binding #(conj (subvec % 1) label reader
+                                               (assoc (second %) :id ref-id :target-path [other] :ref-fn-id second-source))))
+        snapshot (frozen data)
+        body (codec/checked-body snapshot paths consumer)
+        read-body (codec/installed-body-reader snapshot paths)
+        records (:records (read-body consumer body))
+        analyze #(analysis/analyze-input snapshot consumer {:scope %})]
+    (is (= {[:value :value] :display [:other :key] [:project [:value :value]]} (:public-names body)))
+    (is (= #{label reader} (set (map #(dissoc % :kind) (filter :public-root records)))))
+    (is (= snapshot (inputs/validate-view! snapshot)))
+    (is (= #{(:id reader) (:id label)} (set (map :id (:scoped-rows (analyze [consumer []]))))))
+    (is (empty? (:scoped-rows (analyze [(random-uuid) [(random-uuid)]]))))
+    (doseq [path [[key-id] [field field] []]]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (inputs/validate-view! (assoc-in snapshot [:bindings (:id reader) :projection-path] path)))))))

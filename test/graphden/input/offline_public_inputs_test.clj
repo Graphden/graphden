@@ -205,3 +205,30 @@
       (is (nil? (recover changed))))
     (is (nil? (inputs/projected-labels owner (assoc-in entries [0 :captured?] true) analysis)))
     (is (nil? (inputs/projected-labels owner (conj entries {:slot-id field :ext-name :other}) analysis)))))
+
+
+(deftest shared-public-argument-needs-every-nested-reader
+  (let [[owner left right a b] (repeatedly 5 random-uuid)
+        field (fn [edge slot type required]
+                {:kind :input-field :address [[owner [edge]] [slot]] :type type
+                 :whole-bindable? true :required required :required-now? required})
+        sites [{:uses [left] :slot-id a} {:uses [right] :slot-id b}]
+        routes {[:left :key] (field left a :any false)
+                [:right :key] (field right b :text true)}
+        recover (fn [rs readers]
+                  (with-redefs [env/supplied-reader-ownership (fn [_ id label]
+                                                                (when (= [owner :key] [id label]) {:readers readers}))]
+                    (inputs/supplied-labels owner [{:slot-id a :ext-name :key}]
+                                            {:status :checked :public-input {:routes rs}} {} {})))
+        [marker reader] (recover routes sites)]
+    (is (= ["key" [right] [b]] (mapv marker [:public-name :scope-path :target-path])))
+    (is (= [true "projection" [left] [a] [right] [b]]
+           (mapv reader [:public-root :expression-kind :scope-path :target-path :projection-scope-path :projection-path])))
+    (is (= [marker reader] (recover routes (reverse sites))))
+    (doseq [changed [(pop sites) (assoc-in sites [0 :callbacks] [[left]])
+                     (assoc-in sites [0 :slot-id] b) (assoc-in sites [1 :uses] [left])]]
+      (is (nil? (recover routes changed))))
+    (doseq [changed [(assoc-in routes [[:left :key] :type] :int)
+                     (assoc-in routes [[:left :key] :required] true)
+                     (assoc-in routes [[:right :key] :whole-bindable?] false)]]
+      (is (nil? (recover changed sites))))))

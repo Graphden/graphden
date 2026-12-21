@@ -61,6 +61,57 @@
             (sort-by key by-slot)))))
 
 
+(defn- supplied-group
+  [owner original uses links routes {:keys [ext-name slot-id]}]
+  (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
+        targets (set (map (partial aliases/terminal links uses owner) sites))
+        [leader & others] (sort-by (fn [{:keys [address type path]}]
+                                     [(= type :any) (not= [slot-id] (second address)) path]) routes)
+        [[_ source] path] (:address leader)]
+    (paths/prove!
+      (and (seq sites) (every? #(empty? (:callbacks %)) sites)
+           (= targets (set (map :address routes))) (= (count routes) (count targets))
+           (every? (fn [{[[root via] _] :address :as route}]
+                     (and (= owner root) (:whole-bindable? route)
+                          (= (inc (count via)) (count (:path route))))) routes)
+           (or (empty? others) (seq source))
+           (every? (fn [{[[_ via] _] :address :as route}]
+                     (and (seq via) (not= source via)
+                          (or (= (dissoc leader :address :path) (dissoc route :address :path))
+                              (and (= :any (:type route)) (false? (:required route))
+                                   (false? (:required-now? route)))))) others)))
+    {:leader leader
+     :readers (for [{[[_ via] target] :address} others]
+                {:id (migration/derived-id :public-reader owner via target)
+                 :fn-id owner :scope-path via :target-path target
+                 :public-root true :value-present false :expression-kind "projection"
+                 :projection-scope-path source :projection-path path})}))
+
+
+(defn supplied-labels
+  "Recover a single public argument read by several distinct nested fields.
+   Require exact addresses from the archived call. A typed reader can supply
+   optional untyped consumers, never the reverse."
+  [owner entries analysis original uses]
+  (let [routes (fields analysis)
+        groups (group-by (comp peek :path) routes)
+        ports (index-ports entries)]
+    (when (and ports (= :checked (:status analysis)) (< (count ports) (count routes))
+               (= (set (vals ports)) (set (keys groups))))
+      (try
+        (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+              shared (mapv #(supplied-group owner original uses links (groups (:ext-name %)) %) entries)
+              leaders (map :leader shared)
+              exposed (into {} (map (fn [{[_ [id]] :address :keys [path]}] [id (peek path)])) leaders)
+              selected (select-keys (get-in analysis [:public-input :routes]) (map :path leaders))]
+          (when-let [markers (labels owner exposed (assoc-in analysis [:public-input :routes] selected))]
+            (into markers (mapcat :readers) shared)))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                        (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+            (throw error)))))))
+
+
 (defn- projected-port
   [links ports {:keys [address path]}]
   (loop [todo [address] visited #{} matches #{}]

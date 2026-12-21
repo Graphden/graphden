@@ -50,7 +50,7 @@
                          (or (some? (:public-name row))
                              (and (= "projection" kind)
                                   (seq (:projection-scope-path row))
-                                  (= (:target-path row) (uuid-path (:projection-path row)))
+                                  (= 1 (count (uuid-path (:projection-path row))))
                                   (not-any? some? (map row [:description :required :terminal :type-override-fn-id]))))
                          (= 1 (count (:target-path row))))))
       (reject! :invalid-public-root))

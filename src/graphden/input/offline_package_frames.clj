@@ -1014,7 +1014,9 @@
     (let [entries (surface/public-free-entries id graph)]
       (when (and (seq entries) (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph))))
         (let [analysis (checked-analysis trial trusted id)
-              labels (public/projected-labels id entries analysis)
+              labels (or (public/projected-labels id entries analysis)
+                         (when-let [uses (:list-paths ctx)]
+                           (public/supplied-labels id entries analysis graph @uses)))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
               steps (into {} (map (fn [edge] [edge (label-step ctx edge)]))
                           (mapcat :scope-path labels))]
@@ -1291,6 +1293,22 @@
             (assoc (:frame checked) :local-delegate? true)))))))
 
 
+(defn- public-only
+  "A stock implementation may already match while its individual nested
+   readers still appear as separate inputs. Only the public call can change."
+  [{:keys [installed original] :as ctx} graph trial trusted id]
+  (let [owner (get-in trial [:fns id])
+        source (installed id)]
+    (when (and source (not (:org-id owner)) (not (:branch-local? owner))
+               (migration/same-edn? source (original id)))
+      (when-let [events (original-events ctx source nil)]
+        (let [frame {:owner id :input (:input-type-fn-id owner) :events events}
+              result (restore-input-names ctx graph trial trusted id frame)]
+          (when (and (= :ordered (:match result))
+                     (some :projection-path (get-in result [:frame :routes])))
+            result))))))
+
+
 (defn- replay-frames
   [{:keys [target stock installed] :as ctx} plan graph trusted]
   (let [direct (into {} (keep (fn [id]
@@ -1326,10 +1344,18 @@
                                                (inherited-aliases? (assoc ctx :verified-ancestor? verified-ancestor?)
                                                                    trial frames id))
                                       id))) (:exceptions plan))
+        exposed (into {} (keep (fn [{:keys [id code]}]
+                                 (when (and (= code :rename-projection-required)
+                                            (not (or (frames id) (inherited id)))
+                                            (matched-closure trial compatible? id))
+                                   (when-let [result (public-only ctx graph trial trusted id)]
+                                     [id result])))) (:exceptions plan))
+        frames (into frames (map (fn [[id result]] [id (:frame result)])) exposed)
         tested (memoize (fn [id]
-                          (if-let [match (checked-inputs ctx graph trial trusted id)]
-                            {:match match :frame (frames id)}
-                            (restore-input-names ctx graph trial trusted id (frames id)))))
+                          (or (exposed id)
+                              (if-let [match (checked-inputs ctx graph trial trusted id)]
+                                {:match match :frame (frames id)}
+                                (restore-input-names ctx graph trial trusted id (frames id))))))
         inputs (comp :match tested)
         checked (into {} (keep (fn [id]
                                  (when-let [deps (and (or (frames id) (inherited id)) (matched-closure trial compatible? id))]

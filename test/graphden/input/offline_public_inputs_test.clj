@@ -1,6 +1,7 @@
 (ns graphden.input.offline-public-inputs-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.offline-public-inputs :as inputs]
     [graphden.input.source-env-routes :as env]))
 
@@ -117,3 +118,24 @@
     (is (nil? (match (assoc-in inputs [0 :whole-bindable?] false) reads)))
     (is (nil? (match (assoc-in inputs [1 :type] [:union :null {:uri :text}]) reads)))
     (is (nil? (match inputs (assoc-in reads [0 :name] :other))))))
+
+
+(deftest scoped-bindings-can-leave-an-inherited-sibling-public
+  (let [[parent child input writer status headers edge] (repeatedly 7 random-uuid)
+        event {:fn-id child :change-revision 5}
+        definition {:id child :namespace-id (random-uuid) :name "success" :parent-ids [parent] :input-type-fn-id input}
+        literal {:id writer :fn-id child :scope-path [edge] :target-path [status] :expression-kind "value"
+                 :value-present true :value 200}
+        target {:fns {child definition} :members {input [{:slot-id status}]}
+                :bindings {parent [{:id edge :ref-fn-id (random-uuid)}] child [literal]}}
+        propose #(#'inputs/candidate % {} 5 event)]
+    (with-redefs [surface/public-free-entries (fn [_ _] [{:slot-id headers :ext-name :headers}])
+                  surface/surface-names (fn [_ _] {:accepted #{:headers}})]
+      (is (= {headers :headers} (propose target)))
+      (is (= {headers :headers} (propose (assoc-in target [:bindings child 0 :expression-kind] "projection"))))
+      (doseq [changed [(assoc-in target [:bindings child 0 :scope-path] [])
+                       (assoc-in target [:bindings child 0 :public-name] "existing")
+                       (assoc-in target [:bindings parent] [])
+                       (assoc-in target [:fns child :lambda-params] ["headers"])
+                       (assoc-in target [:members input] [{:slot-id headers}])]]
+        (is (nil? (propose changed)))))))

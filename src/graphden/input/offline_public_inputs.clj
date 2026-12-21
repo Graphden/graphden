@@ -225,6 +225,14 @@
         (throw error)))))
 
 
+(defn- inherited-bindings?
+  [target definition bindings]
+  (and (nil? (:lambda-params definition))
+       (some (comp seq :scope-path) bindings)
+       (every? #(#{"value" "projection"} (:expression-kind %)) bindings)
+       (some #(some :ref-fn-id (get-in target [:bindings %])) (:parent-ids definition))))
+
+
 (defn- candidate
   [target original latest stamp]
   (let [owner (:fn-id stamp)
@@ -235,6 +243,7 @@
                (:name definition) (:namespace-id definition) (nil? (:org-id definition))
                (seq (:parent-ids definition)) (seq members)
                (or (some :ref-fn-id bindings)
+                   (inherited-bindings? target definition bindings)
                    (and (empty? bindings) (= 1 (count (:parent-ids definition)))
                         (some #(some :ref-fn-id (get-in target [:bindings %])) (:parent-ids definition))))
                (not-any? :public-name bindings))
@@ -330,8 +339,11 @@
     (reduce
       (fn [plan [owner [stamp & older]]]
         (if-let [ports (when-not older (candidate target original latest stamp))]
-          (let [additions (propose target owner trusted ports evidence)]
-            (if (seq additions)
+          (let [additions (propose target owner trusted ports evidence)
+                inherited? (inherited-bindings? target (get-in target [:fns owner]) (get-in target [:bindings owner]))]
+            ;; A scoped binding can leave a sibling input exposed by the parent.
+            ;; Restore labels only, without introducing new readers or expressions.
+            (if (and (seq additions) (or (not inherited?) (every? :public-name additions)))
               (-> plan
                   (update-in [:additions :input-binding] into additions)
                   (update-in [:additions :input-binding-version] into (map (partial ordinary/projection-version stamp) additions)))

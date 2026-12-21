@@ -1,7 +1,10 @@
 (ns graphden.test-infra.public-inputs
   "Public input names shared by source inference and installed signatures."
   (:require
-    [clojure.test :refer [is]]))
+    [clojure.test :refer [is]]
+    [graphden.executor.compile-runtime :as runtime]
+    [graphden.packages.records.ids :as ids]
+    [graphden.test-infra.installed-stock :as installed]))
 
 
 (def branch-market-policy
@@ -90,12 +93,34 @@
    [:_mkv-package-name {:item {:package-name :text}} :text]])
 
 
+(def ^:private status-codes
+  {:ok-response 200 :not-modified-response 304 :unauthorized-response 401
+   :not-found-response 404 :method-not-allowed-response 405 :too-many-requests-response 429 :error-response 500})
+
+
+(defn exercise-responses!
+  "Call the status and content-type axes directly so a derived response
+   cannot hide a missing public name by pre-binding the other input."
+  [ctx]
+  (doseq [[n status] status-codes
+          :let [root (ids/fn-id "web.response" n)
+                prepared (installed/prepare ctx root)]
+          args [{:headers {"Content-Type" "x/y"} :body "b"} {:headers {} :body ""}]]
+    (is (= (assoc args :status status) (runtime/execute prepared root args)) (str n)))
+  (let [root (ids/fn-id "web.response" :json-content-type)
+        args {:status 201 :body "{}"}]
+    (is (= (assoc args :headers {"Content-Type" "application/json"})
+           (runtime/execute (installed/prepare ctx root) root args)))))
+
+
 (defn exercise!
   "Only use a native declaration when the function has no composition
    signature. Missing and ambiguous signatures must fail even for no inputs."
   [{:keys [structured-signatures base-fn-defs]}]
   (let [by-name (group-by :name (vals structured-signatures))]
     (doseq [group [branch-market-policy
+                   (zipmap (keys status-codes) (repeat #{:headers :body}))
+                   {:json-content-type #{:status :body}}
                    crud-apply-policy
                    explorer-view
                    history-presentation

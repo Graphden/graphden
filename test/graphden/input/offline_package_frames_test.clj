@@ -1825,3 +1825,70 @@
     (is (= {path id} (get-in result [:mapping :binding-origins])))
     (is (= [edge] (get-in result [:additions :input-binding 0 :scope-path])))
     (is (= [edge] (get-in result [:additions :input-binding-version 0 :scope-path])))))
+
+
+(deftest replacing-a-reference-with-an-alias-keeps-the-first-writer
+  (let [[owner root writer slot alias-id member-id reference] (repeatedly 7 random-uuid)
+        field {:id alias-id :source-slot-id slot}
+        member {:id member-id :slot-id alias-id}
+        row {:id writer :fn-id owner :scope-path [] :target-path [slot] :value-present false}
+        event {:fn-id owner :slot-id slot :binding-id writer :branch-id root :value-present false}
+        before (assoc event :id (random-uuid) :ref-fn-id reference :created-at (java.util.Date. 1))
+        after (assoc event :id (random-uuid) :created-at (java.util.Date. 3))
+        copy (migration/derived-id :membership owner member-id)
+        birth {:id (random-uuid) :slot-id alias-id :fn-id owner :fn-slot-id member-id
+               :branch-id root :created-at (java.util.Date. 2)}
+        emitted (assoc birth :id (random-uuid) :fn-id (migration/derived-id :input-type owner) :fn-slot-id copy)
+        versions (mapv #(migration/path-binding {} % true) [before after])
+        ctx {:root root :histories {:binding {writer [after before]} :fn-slot {member-id [birth]}}
+             :projected {writer versions} :member-events {copy [emitted]}
+             :origins {[[owner []] [slot]] writer}}
+        proposal #(#'frames/released-reference % owner member row field)
+        edit {:expression-kind "projection" :projection-scope-path [] :projection-path [alias-id]}]
+    (is (= {:version (:id after) :edit edit} (proposal ctx)))
+    (is (nil? (proposal (assoc ctx :origins {}))))
+    (is (nil? (proposal (assoc-in ctx [:projected writer 0 :ref-fn-id] (random-uuid)))))
+    (is (nil? (proposal (assoc-in ctx [:histories :binding writer 1 :branch-id] (random-uuid)))))
+    (is (nil? (proposal (update-in ctx [:histories :binding writer] conj before))))
+    (is (nil? (proposal (assoc-in ctx [:member-events copy 0 :created-at] (java.util.Date. 4)))))
+    (is (nil? (proposal (-> ctx
+                            (assoc-in [:member-events copy 0 :created-at] (:created-at after))
+                            (assoc-in [:histories :fn-slot member-id 0 :created-at] (:created-at after))))))
+    (with-redefs [frames/released-alias (fn [_ _ id]
+                                          (when (= id owner)
+                                            (assoc (proposal ctx) :writer writer
+                                                   :frame {:owner id :edits {writer edit}})))]
+      (let [issue {:code :rename-projection-required :id owner}
+            plan {:exceptions [issue] :additions {:input-binding-version versions}}
+            [updated result] (#'frames/release-aliases (assoc ctx :target {:bindings {owner [row]} :by-id {writer row}}) plan {})]
+        (is (empty? (:exceptions result)))
+        (is (= [(first versions) (merge (second versions) edit)]
+               (get-in result [:additions :input-binding-version]) (get-in updated [:projected writer])))
+        (is (= (merge row edit) (get-in updated [:target :by-id writer])))))))
+
+
+(deftest optional-inputs-still-have-to-match-under-each-return-annotation
+  (let [[owner root result member] (repeatedly 4 random-uuid)
+        before {:fn-id owner :branch-id root :id (random-uuid) :created-at (java.util.Date. 1)}
+        after (assoc before :id (random-uuid) :created-at (java.util.Date. 2) :return-type-fn-id result)
+        row {:id owner :return-type-fn-id result}
+        target {:fns {owner row result {:id result}}}
+        ctx {:root root :target target :histories {:fn {owner [before after]}}}
+        frame {:owner owner :defaults {member {:input-default {:value nil}}}
+               :routes [{:expression-kind "projection"}]}
+        propose (fn [candidate]
+                  (with-redefs [frames/candidate (fn [context id]
+                                                   (when (#'frames/public-label-birth context row
+                                                                                      (get-in context [:histories :fn id]) (:routes candidate))
+                                                     candidate))]
+                    (#'frames/optional-proposals ctx {} [owner])))]
+    (is (= {owner frame} (propose frame)))
+    (is (empty? (propose (dissoc frame :defaults))))
+    (is (empty? (propose (assoc-in frame [:routes 0 :expression-kind] "ref"))))
+    (is (nil? (#'frames/public-label-birth (assoc ctx :check-outputs? true) row
+                                           [(assoc before :name "different") (assoc after :name "current")] nil)))
+    (with-redefs [frames/input-match (fn [_ g _ id]
+                                       (if (get-in g [:fns id :return-type-fn-id]) :ordered :named))]
+      (is (nil? (#'frames/checked-inputs ctx {} target {} owner))))
+    (with-redefs [frames/input-match (constantly :ordered)]
+      (is (= :ordered (#'frames/checked-inputs ctx {} target {} owner))))))

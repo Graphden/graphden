@@ -223,10 +223,10 @@
 (defn- public-label-birth
   "An output annotation can change independently of a public name.
    Retain each local result declaration and check it again at compilation."
-  [{:keys [root target verified-ancestor?]} owner events routes]
+  [{:keys [root target verified-ancestor? check-outputs?]} owner events routes]
   (when (and (every? #(or (nil? (:return-type-fn-id %)) (get-in target [:fns (:return-type-fn-id %)])) events)
              (revisions/historical-function root (mapv #(assoc % :return-type-fn-id nil) events))
-             (or (and (seq routes) (every? :public-root routes))
+             (or check-outputs? (and (seq routes) (every? :public-root routes))
                  (and verified-ancestor? (verified-ancestor? (:id owner)))))
     (let [timeline (sort-by :created-at events)]
       (when (= (:return-type-fn-id owner) (:return-type-fn-id (last timeline)))
@@ -2222,20 +2222,113 @@
       plan)))
 
 
+(defn- released-reference
+  "An alias can replace a constant reference in a later version. Keep
+   the identity and the old reference intact. Only the empty writer at
+   the second timestamp may become a read of the new alias."
+  [{:keys [histories root projected member-events origins]} owner member row field]
+  (let [{:keys [id target-path]} row
+        events (get-in histories [:binding id])
+        [before after] (sort-by :created-at events)
+        birth (revisions/historical-event root (get-in histories [:fn-slot (:id member)]))
+        copy (migration/derived-id :membership owner (:id member))
+        emitted (revisions/historical-event root (member-events copy))
+        path [(:source-slot-id field)]]
+    (when (and (uuid? id) (uuid? (:id field)) (uuid? (:source-slot-id field)) birth emitted (= 2 (count events)) (every? #(revisions/historical-event root [%]) events)
+               (= id (:binding-id before) (:binding-id after) (get origins [[owner []] path]))
+               (= owner (:fn-id before) (:fn-id after) (:fn-id birth) (:fn-id row))
+               (= (:id member) (:fn-slot-id birth)) (= copy (:fn-slot-id emitted))
+               (= (migration/derived-id :input-type owner) (:fn-id emitted))
+               (= (:id field) (:slot-id member) (:slot-id birth) (:slot-id emitted))
+               (= (:created-at birth) (:created-at emitted))
+               (neg? (compare (:created-at before) (:created-at birth)))
+               (neg? (compare (:created-at birth) (:created-at after)))
+               (uuid? (:ref-fn-id before)) (not= (:id before) (:id after))
+               (= path target-path [(:slot-id before)] [(:slot-id after)])
+               (= (payload row) {:id id :fn-id owner :scope-path [] :target-path path :value-present false})
+               (migration/same-edn? (mapv #(migration/path-binding {} % true) [before after])
+                                    (vec (sort-by :created-at (projected id)))))
+      {:version (:id after)
+       :edit {:expression-kind "projection" :projection-scope-path [] :projection-path [(:id field)]}})))
+
+
+(defn- released-alias
+  [{:keys [installed original target stock graph] :as ctx} trusted owner]
+  (let [[_ members fields :as frame] (installed owner)
+        input (get-in target [:fns owner :input-type-fn-id])]
+    (when (and input frame (not (get-in target [:fns owner :branch-local?])) (migration/same-edn? frame (original owner)))
+      (some (fn [{:keys [source-slot-id id] :as field}]
+              (when (uuid? source-slot-id)
+                (let [member (some #(when (= id (:slot-id %)) %) members)
+                      row (some #(when (and (= [] (:scope-path %)) (= [source-slot-id] (:target-path %))) %)
+                                (get-in target [:bindings owner]))]
+                  (when-let [{:keys [edit] :as proposal} (and member row (released-reference ctx owner member row field))]
+                    (let [change {:owner owner :input input :edits {(:id row) edit}}
+                          trial (add-frame target change)]
+                      (when (and (migration/same-edn? (contract stock owner) (contract trial owner))
+                                 (= :ordered (checked-inputs ctx graph trial trusted owner)))
+                        (assoc proposal :frame change :writer (:id row))))))))
+            fields))))
+
+
+(defn- release-aliases
+  "Apply independently checked alias transitions before their callers.
+   Preserve the original identity row and all earlier versions."
+  [ctx plan trusted]
+  (let [found (into {} (keep (fn [{:keys [code id] :as issue}]
+                               (when (= :rename-projection-required code)
+                                 (when-let [change (released-alias ctx trusted id)]
+                                   [issue change])))) (:exceptions plan))
+        owners (set (map :id (keys found)))
+        accepted (into {} (filter (fn [[{:keys [id]}]]
+                                    (matched-closure (:target ctx) #(or (= id %) (not (owners %))) id)))
+                       found)
+        edits (into {} (map (juxt :version :edit)) (vals accepted))]
+    (if (seq edits)
+      [(-> ctx
+           (update :target #(reduce add-frame % (map :frame (vals accepted))))
+           (update :projected (fn [versions]
+                                (reduce (fn [m {:keys [writer]}]
+                                          (update m writer #(mapv (partial project edits :id) %)))
+                                        versions (vals accepted)))))
+       (-> plan
+           (assoc-in [:mapping :package-reference] (:pins *reference*))
+           (update-in [:additions :input-binding-version] #(mapv (partial project edits :id) %))
+           (update :exceptions #(filterv (complement accepted) %)))]
+      [ctx plan])))
+
+
+(defn- optional-proposals
+  "An output-only revision need not block an optional input. Keep these
+   proposals separate until every local output declaration has compiled
+   with the original ordered inputs, including any restored public names."
+  [{:keys [histories] :as ctx} frames roots]
+  (into {}
+        (keep (fn [id]
+                (when (and (not (frames id))
+                           (next (distinct (map :return-type-fn-id (get-in histories [:fn id])))))
+                  (let [{:keys [defaults routes] :as frame} (candidate (assoc ctx :check-outputs? true) id)]
+                    (when (and (seq defaults) (seq routes) (every? #(= "projection" (:expression-kind %)) routes))
+                      [id frame])))))
+        roots))
+
+
 (defn- replay-frames
   [{:keys [target stock] :as ctx} plan graph trusted]
   (let [frames (candidate-frames ctx graph trusted)
-        trial (reduce add-frame target (vals frames))
-        compatible? (memoize (fn [id]
-                               (and (get-in stock [:fns id]) (get-in trial [:fns id])
-                                    (or (:local-delegate? (frames id))
-                                        (migration/same-edn? (contract stock id) (contract trial id))))))
         bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
         roots (into #{} (keep (fn [{:keys [id code]}]
                                 (case code
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
                                   nil))) (:exceptions plan))
+        optional (optional-proposals ctx frames roots)
+        frames (merge frames optional)
+        trial (reduce add-frame target (vals frames))
+        compatible? (memoize (fn [id]
+                               (and (get-in stock [:fns id]) (get-in trial [:fns id])
+                                    (or (:local-delegate? (frames id))
+                                        (migration/same-edn? (contract stock id) (contract trial id))))))
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)
                                            (= :ordered (checked-inputs ctx graph trial trusted id)))))
@@ -2265,8 +2358,11 @@
                           (or (exposed id)
                               (if-let [match (checked-inputs ctx graph trial trusted id)]
                                 {:match match :frame (frames id)}
-                                (restore-input-names ctx graph trial trusted id (frames id))))))
-        inputs (comp :match tested)
+                                (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
+                                                     graph trial trusted id (frames id))))))
+        inputs (fn [id]
+                 (let [match (:match (tested id))]
+                   (when (or (not (optional id)) (= :ordered match)) match)))
         closure (fn [id]
                   (matched-closure trial (if (children id) #(or (= id %) (compatible? %)) compatible?) id))
         checked (into {} (keep (fn [id]
@@ -2285,7 +2381,7 @@
         ;; Dependencies already selected for an independently checked root
         ;; need no further edits to support a public name on another owner.
         selected (set (mapcat checked owners))
-        remaining (apply dissoc frames selected)
+        remaining (apply dissoc frames (concat selected (keys optional)))
         labels (public-owners trial (default-labels remaining roots compatible? tested) roots compatible? inputs)
         shared (shared-label-owners ctx graph trial trusted remaining roots compatible?)
         natives (keep (fn [[id frame]]
@@ -2351,7 +2447,7 @@
               ctx (if (identical? plan restored)
                     ctx
                     (assoc ctx :target (ordinary/index-target (revisions/structured-root source restored root) {})))
-              aligned (comparison-context ctx source)
+              [aligned restored] (release-aliases (comparison-context ctx source) restored trusted)
               patched (replay-frames aligned
                                      (cond-> restored
                                        (not (identical? plan restored)) (assoc-in [:mapping :package-reference] (:pins *reference*)))

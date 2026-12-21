@@ -189,3 +189,20 @@
                              [:fn 0 :name])))
         (is (= 2 (count @migration/*target-tables*)))))
     (is (nil? migration/*target-tables*))))
+
+
+(deftest list-operand-addresses-must-be-unambiguous-in-every-version
+  (let [[owner edge field item other] (repeatedly 5 random-uuid)
+        row {:id item :fn-id owner :scope-path [edge] :target-path [field]}
+        version (assoc row :id (random-uuid) :input-binding-id item)
+        plan {:mapping {:binding-origins {}}
+              :additions {:input-binding [row] :input-binding-version [version]}}
+        source {:binding-list-item [{:id item :binding-id edge}]}
+        replay #(#'offline/list-operand-origins source %)
+        origin #(migration/binding-origin (replay %) [owner [edge]] [field])]
+    (is (= item (origin plan)))
+    (is (= (replay plan) (replay (replay plan))))
+    (is (nil? (origin (assoc-in plan [:additions :input-binding-version 0 :scope-path] []))))
+    (is (nil? (origin (update-in plan [:additions :input-binding] conj (assoc row :id other)))))
+    (is (nil? (origin (assoc-in plan [:additions :input-binding 0 :id] other))))
+    (is (= other (origin (assoc-in plan [:mapping :binding-origins [[owner [edge]] [field]]] other))))))

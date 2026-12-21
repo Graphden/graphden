@@ -406,6 +406,33 @@
         inherited))))
 
 
+(defn- list-operand-origins
+  "Index original list items after rewrites have chosen their final
+   addresses. A generated tail has no original item. An address shared
+   across identities cannot be used to recover one of them by path."
+  [source plan]
+  (if-let [items (seq (:binding-list-item source))]
+    (let [authored (set (map :id items))
+          address (juxt (juxt :fn-id :scope-path) :target-path)
+          rows (get-in plan [:additions :input-binding])
+          operands (into {} (keep #(when (authored (:id %)) [(:id %) (address %)])) rows)
+          destinations (frequencies (map address rows))
+          moved (into #{} (keep (fn [{:keys [input-binding-id] :as event}]
+                                  (when-let [dest (operands input-binding-id)]
+                                    (when (not= dest (address event)) input-binding-id))))
+                      (get-in plan [:additions :input-binding-version]))]
+      (update-in plan [:mapping :binding-origins]
+                 (fn [origins]
+                   (let [known (set (vals origins))]
+                     (reduce-kv (fn [result id dest]
+                                  (if (or (known id) (moved id) (contains? result dest)
+                                          (not= 1 (destinations dest)))
+                                    result
+                                    (assoc result dest id)))
+                                origins operands)))))
+    plan))
+
+
 (defn- source-plan
   [source package-names]
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)
@@ -591,7 +618,7 @@
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]
-      (update plan :exceptions into collisions))))
+      (list-operand-origins source (update plan :exceptions into collisions)))))
 
 
 (defn artifact

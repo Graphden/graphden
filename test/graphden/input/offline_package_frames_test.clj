@@ -472,3 +472,32 @@
     (is (empty? (:additions (replay ordered []))))
     (is (empty? (:additions (replay {owner :ordered} [issue]))))
     (is (= [reader] (get-in (replay {helper :ordered} [issue]) [:additions :input-binding])))))
+
+
+(deftest nested-literal-preserves-history-and-needs-one-reader
+  (let [[owner root input writer slot edge] (repeatedly 6 random-uuid)
+        source {:id (random-uuid) :branch-id root :binding-id writer :fn-id owner :slot-id slot
+                :value-present true :value false :created-at #inst "2026-01-03"}
+        stored (-> source (dissoc :binding-id :branch-id :created-at) (assoc :id writer))
+        row (migration/path-binding {} stored false)
+        event (migration/path-binding {} source true)
+        step {:id (random-uuid) :input-binding-id edge :branch-id root :created-at #inst "2026-01-01"
+              :expression-kind "ref" :ref-fn-id (random-uuid)}
+        expected (assoc row :scope-path [edge])
+        trace {:complete? true :readers-by-origin {{:binding-id writer} [{:slot-id slot :uses [edge]}]}}
+        ctx {:root root :histories {:binding {writer [source]}} :projected {writer [event] edge [step]}
+             :origins {[[owner []] [slot]] writer} :target {:bindings {owner [row]}}
+             :fixed (delay (constantly true)) :list-paths (delay {})
+             :graph {:binding-by-fn-slot {[owner slot] stored}}}
+        check (fn [ctx target trace]
+                (with-redefs [routes/literal-reader-index (constantly trace)]
+                  (#'frames/nested-literal ctx input row target)))]
+    (is (= [writer {:scope-path [edge]}] (check ctx expected trace)))
+    (doseq [changed [(assoc-in ctx [:projected edge 0 :created-at] #inst "2026-01-04")
+                     (assoc-in ctx [:projected writer 0 :value] true)
+                     (assoc-in ctx [:origins [[owner [edge]] [slot]]] (random-uuid))
+                     (assoc-in ctx [:target :members input] [{:slot-id slot}])
+                     (update-in ctx [:histories :binding writer] conj source)]]
+      (is (nil? (check changed expected trace))))
+    (is (nil? (check ctx (assoc expected :value nil) trace)))
+    (is (nil? (check ctx expected (update-in trace [:readers-by-origin {:binding-id writer}] conj {:slot-id slot :uses []}))))))

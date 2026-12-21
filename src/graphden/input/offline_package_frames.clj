@@ -284,6 +284,34 @@
              (= expected (into #{} (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
 
 
+(defn- nested-literal
+  "An inherited reference can consume a literal written directly on the
+   caller. Move only the address, after tracing its single original use."
+  [{:keys [root histories projected target origins] :as ctx} input {:keys [fn-id id target-path] :as row} expected]
+  (let [scope (:scope-path expected)
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (projected id))
+        edit {:scope-path scope}]
+    (when (and source event (= [] (:scope-path row)) (vector? scope) (seq scope)
+               (= id (:binding-id source) (:input-binding-id event) (get origins [[fn-id []] target-path]))
+               (= fn-id (:fn-id source) (:fn-id event))
+               (= [(:slot-id source)] target-path)
+               (nil? (:org-id row)) (= "value" (:expression-kind row)) (true? (:value-present source))
+               (not-any? #(= target-path [(:slot-id %)]) (get-in target [:members input]))
+               (not (contains? origins [[fn-id scope] target-path]))
+               (not-any? #(and (= scope (:scope-path %)) (= target-path (:target-path %))) (get-in target [:bindings fn-id]))
+               (migration/same-edn? (migration/path-binding {} source true) event)
+               (migration/same-edn? (payload (merge row edit)) (payload expected))
+               (every? (fn [edge]
+                         (let [step (revisions/single-root-event root (projected edge))]
+                           (and (= "ref" (:expression-kind step)) (uuid? (:ref-fn-id step))
+                                (= edge (:input-binding-id step)) (not= edge id)
+                                (= (class (:created-at step)) (class (:created-at event)))
+                                (not (pos? (compare (:created-at step) (:created-at event))))))) scope)
+               (traced-ports? ctx source [expected]))
+      [id edit])))
+
+
 (defn- lexical-port
   "Keep the original physical port or prove every distinct reader of
    a non-local writer against the fixed installation."
@@ -465,6 +493,8 @@
                                  (cond
                                    (and (nil? (:expression-kind row)) (= "projection" (:expression-kind desired)))
                                    (direct-route ctx row desired)
+                                   (and desired (not= (:scope-path row) (:scope-path desired)))
+                                   (nested-literal ctx input row desired)
                                    (shared (:id row)) [(:id row) {:target-path (:target-path desired)}]
                                    (and desired (not= (:target-path row) (:target-path desired)))
                                    (native-port ctx input row desired))))) rows)]
@@ -651,7 +681,7 @@
     (let [{:keys [fn-id slot-id]} (bindings id)
           {:keys [members routes edits]} (frames fn-id)]
       (and (checked fn-id)
-           (or (get-in edits [id :target-path])
+           (or (get-in edits [id :target-path]) (seq (get-in edits [id :scope-path]))
                (and (some #(= slot-id (:slot-id %)) members)
                     (some #(and (= [] (:projection-scope-path %)) (= [slot-id] (:projection-path %))) routes)))))
     false))
@@ -716,7 +746,7 @@
         constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)
         address (juxt (juxt :fn-id :scope-path) :target-path)
         moves (keep (fn [[id edit]]
-                      (when (:target-path edit)
+                      (when (or (:target-path edit) (:scope-path edit))
                         (let [row (get-in target [:by-id id])]
                           [(address row) (address (merge row edit)) id]))) edits)]
     (if (seq support)

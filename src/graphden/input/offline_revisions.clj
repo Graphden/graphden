@@ -5,6 +5,7 @@
     [clojure.java.io :as io]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-reader-index :as reader-index]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.resolution :as resolution]))
 
@@ -382,9 +383,20 @@
                                                      :bindings (rows :binding)
                                                      :list-items (rows :binding-list-item)})
                              :namespace-paths paths)))
+            ;; Retired inline declarations supplement only earlier revisions.
+            ;; A latest-only check never pays to build the historical index.
+            historical (delay
+                         (let [rows (into {} (map (fn [kind]
+                                                    [kind (into (vec (source kind)) (get @archive kind))]))
+                                          (conj kinds :slot))]
+                           (reader-index/build rows histories
+                                               (fn [kind subset cut]
+                                                 (rows-at {kind subset} kind (histories kind) cut)))))
             graph (memoize (fn [revision]
-                             (build #(if (= :slot %) (:slot source) (rows-at source % (histories %) revision))
-                                    (when (< revision latest) @archive))))]
+                             (if (< revision latest)
+                               (assoc (@historical revision) :namespace-paths paths)
+                               (build #(if (= :slot %) (:slot source) (rows-at source % (histories %) revision))
+                                      nil))))]
         {:graph graph :cuts cuts :latest latest
          :retired-graph (delay (when (seq (:fn @archive)) (build source @archive)))
          :births (update-vals (histories :fn) #(apply min (map :change-revision %)))}))))

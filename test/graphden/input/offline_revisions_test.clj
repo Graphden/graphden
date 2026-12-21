@@ -1,6 +1,7 @@
 (ns graphden.input.offline-revisions-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.input.offline-revisions :as revisions]))
 
 
@@ -260,3 +261,45 @@
     (is (empty? (:input-binding (resolve-rows [other]))))
     (is (nil? (resolve-rows [event (assoc other :branch-id root)])))
     (is (empty? (:input-binding (resolve-rows [(assoc event :deleted-at #inst "2026-01-02")]))))))
+
+
+(deftest historical-index-matches-independent-snapshots
+  (let [[branch parent child slot member a b item other] (repeatedly 9 random-uuid)
+        event (fn [n fields]
+                (merge {:id (random-uuid) :branch-id branch :change-id (random-uuid)
+                        :change-revision n :created-at (java.util.Date. (long n))} fields))
+        address {:fn-id parent :slot-id slot}
+        source {:branch [{:id branch}]
+                :fn [{:id parent} {:id child :parent-ids [parent]}]
+                :fn-version [(event 1 {:fn-id child :constraint [:fn {} :int]})
+                             (event 3 {:fn-id child :deleted-at #inst "2026"})
+                             (event 4 {:fn-id child :constraint nil})
+                             (event 5 {:fn-id child :name "latest"})]
+                :slot [{:id slot :name "value"}]
+                :fn-slot [{:id member}]
+                :fn-slot-version [(event 1 (assoc address :fn-slot-id member :position 0))
+                                  (event 2 (assoc address :fn-slot-id member :position 1 :fn-id child))]
+                :binding [{:id a} (assoc address :id b)]
+                :binding-version [(event 1 (assoc address :binding-id a :value 1))
+                                  (event 2 (assoc address :binding-id a :fn-id child :value 2))
+                                  (event 3 (assoc address :binding-id a :deleted-at #inst "2026"))
+                                  (event 4 (assoc address :binding-id a :value 4))]
+                :binding-list-item [{:id item} {:id other :binding-id b :position 0}]
+                :binding-list-item-version [(event 1 {:item-id item :binding-id a :position 1})
+                                            (event 2 {:item-id item :binding-id b :position 0})
+                                            (event 3 {:item-id item :binding-id b :deleted-at #inst "2026"})]}
+        graph (:graph (revisions/reader-history source #{}))
+        without-caches #(apply dissoc % :namespace-paths (keys (lookups/per-fn-caches)))]
+    (doseq [cut [4 1 3 2 5]]
+      (let [rows (fn [kind id-key]
+                   (let [events (group-by id-key (source (keyword (str (name kind) "-version"))))]
+                     (#'revisions/rows-at source kind events cut)))
+            rebuilt (lookups/build-lookups {:fns (rows :fn :fn-id)
+                                            :slots (:slot source)
+                                            :fn-slots (rows :fn-slot :fn-slot-id)
+                                            :bindings (rows :binding :binding-id)
+                                            :list-items (rows :binding-list-item :item-id)})]
+        (is (= (without-caches rebuilt) (without-caches (graph cut))) (str "at revision " cut))))
+    (is (identical? (graph 2) (graph 2)))
+    (doseq [key (keys (lookups/per-fn-caches))]
+      (is (not (identical? (key (graph 2)) (key (graph 3))))))))

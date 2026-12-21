@@ -52,7 +52,7 @@
           fn-map)))
 
 
-(defn- per-fn-caches
+(defn per-fn-caches
   "Hot per-(fn-id) caches shared by the compile pipeline and the
    public-boundary surface views — same lifetime as `:chain-cache`,
    populated lazily so a deep walk / surface mapping runs once per

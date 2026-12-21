@@ -1818,22 +1818,30 @@
             result))))))
 
 
-(defn- replay-frames
-  [{:keys [target stock installed] :as ctx} plan graph trusted]
-  (let [direct (into {} (keep (fn [id]
+(defn- candidate-frames
+  "Resolve direct frames first. A dependent candidate can use only those
+   independent proofs, regardless of iteration order."
+  [{:keys [installed] :as ctx} graph trusted]
+  (let [owners (keys installed)
+        direct (into {} (keep (fn [id]
                                 (when-let [frame (or (candidate ctx id)
                                                      (replaced-native-port ctx trusted id)
                                                      (when (contains? trusted id)
                                                        (local-delegate ctx graph trusted id)))]
-                                  [id frame]))) (keys installed))
-        frames (into direct (keep (fn [id]
-                                    (when-let [frame (or (request-reader ctx direct id)
-                                                         (shared-port ctx id)
-                                                         (query-argument ctx direct id)
-                                                         (inherited-request ctx direct id)
-                                                         (inherited-retirement ctx direct id))]
-                                      [id frame])))
-                     (remove direct (keys installed)))
+                                  [id frame]))) owners)]
+    (into direct (keep (fn [id]
+                         (when-let [frame (or (request-reader ctx direct id)
+                                              (shared-port ctx id)
+                                              (query-argument ctx direct id)
+                                              (inherited-request ctx direct id)
+                                              (inherited-retirement ctx direct id))]
+                           [id frame])))
+          (remove direct owners))))
+
+
+(defn- replay-frames
+  [{:keys [target stock] :as ctx} plan graph trusted]
+  (let [frames (candidate-frames ctx graph trusted)
         trial (reduce add-frame target (vals frames))
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])

@@ -126,10 +126,40 @@
             (mapv inputs order)))))))
 
 
+(defn- declared-input-order
+  "Order declared and exported fields by their first use. Follow aliases
+   to the supplied input. A projection of a computed result does not move
+   the producer or any of its inputs ahead of its declaration."
+  [{:keys [fn-id scopes projections dependencies]} fields]
+  (when (and fn-id (next fields) (seq projections)
+             (every? #(and (= :input-field (:kind %)) (= fn-id (ffirst (:address %)))) fields))
+    (let [inputs (into {} (map (juxt :address identity)) fields)
+          links (into {} (map (juxt :from :source)) projections)
+          children (into {} (map (juxt :from :to)) dependencies)
+          addresses (fn [[_ path :as scope]]
+                      (map #(vector scope [(:id %)]) (get-in scopes [path :remaining-contract :fields])))]
+      (when (every? (fn [[from source]]
+                      (or (not (children source)) (some #{from} (addresses (first from)))))
+                    links)
+        (loop [pending (addresses [fn-id []]) seen #{} result []]
+          (if-let [at (first pending)]
+            (let [tail (rest pending)]
+              (if (seen at)
+                (recur tail seen result)
+                (recur (cond
+                         (and (links at) (not (children (links at)))) (cons (links at) tail)
+                         (children at) (concat (addresses (children at)) tail)
+                         :else tail)
+                       (conj seen at)
+                       (cond-> result (inputs at) (conj (inputs at))))))
+            (when (= (count fields) (count result) (count inputs))
+              result)))))))
+
+
 (defn- public-field-order
-  "Interleave exported inputs at their first use in the root declaration.
+  "Prefer complete operand or alias order. Otherwise interleave exports.
    A projection can read an alias before its declaration. Keep the order
-   within both groups, including ties at a shared reference. Preserve the
+   within both groups, including ties at a shared reference. In this fallback preserve the
    declaration-first presentation for callable inputs."
   [{:keys [scopes dependencies projections] :as graph} declared exports]
   (let [positions (zipmap (map :id (get-in scopes [[] :remaining-contract :fields])) (range))
@@ -150,38 +180,10 @@
         ordered? #(and (seq %) (every? some? %) (apply <= %))
         fields (into declared exports)]
     (or (when (seq exports) (list-input-order graph fields))
+        (declared-input-order graph fields)
         (when (and (ordered? local) (ordered? nested) (not-any? (comp types/callable-signature :type) fields))
           (mapv second (sort-by first (map vector (concat local nested) fields))))
         fields)))
-
-
-(defn- declared-input-order
-  "A root alias may be declared after the argument it supplies. Follow
-   projections in contract order, including nested consumers. A shared
-   reference result has its own evaluation order, so keep declaration
-   order when one is projected from the root."
-  [{:keys [fn-id scopes projections dependencies]} fields]
-  (when (and (next fields) (seq projections)
-             (every? #(and (= :input-field (:kind %)) (= [fn-id []] (first (:address %)))) fields))
-    (let [inputs (into {} (map (juxt :address identity)) fields)
-          links (into {} (map (juxt :from :source)) projections)
-          children (into {} (map (juxt :from :to)) dependencies)
-          addresses (fn [[_ path :as scope]]
-                      (map #(vector scope [(:id %)]) (get-in scopes [path :remaining-contract :fields])))]
-      (when-not (some #(and (= [fn-id []] (first %)) (children %)) (vals links))
-        (loop [pending (addresses [fn-id []]) seen #{} result []]
-          (if-let [at (first pending)]
-            (let [tail (rest pending)]
-              (if (seen at)
-                (recur tail seen result)
-                (recur (cond
-                         (links at) (cons (links at) tail)
-                         (children at) (concat (addresses (children at)) tail)
-                         :else tail)
-                       (conj seen at)
-                       (cond-> result (inputs at) (conj (inputs at))))))
-            (when (= (count fields) (count result) (count inputs))
-              result)))))))
 
 
 (defn project

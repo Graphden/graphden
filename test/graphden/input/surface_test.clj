@@ -277,3 +277,26 @@
     (is (= [[:source] [:argument]] (mapv :bind-path fields) (mapv :rename-path fields)))
     (is (= "A" (get-in bound [[[owner []] [alias-id]] :expression :value])))
     (is (= "B" (get-in bound [[[owner []] [argument]] :expression :value])))))
+
+
+(deftest shared-results-keep-their-producer-after-earlier-inputs
+  (let [[owner read-result read-local producer edge local-id first-id second-id alias-id] (repeatedly 9 random-uuid)
+        root [owner []]
+        child [owner [edge]]
+        field (fn [scope id] {:kind :input-field :address [scope [id]]})
+        local (field root local-id)
+        exported (field child alias-id)
+        other (field child second-id)
+        slots (fn [ids] {:remaining-contract {:fields (mapv #(hash-map :id %) ids)}})
+        graph {:fn-id owner
+               :scopes {[] (slots [read-result read-local producer local-id])
+                        [edge] (slots [first-id second-id alias-id])}
+               :dependencies [{:from [root [producer]] :to child}]
+               :projections [{:from [root [read-result]] :source [root [producer]]}
+                             {:from [root [read-local]] :source (:address local)}
+                             {:from [child [first-id]] :source (:address exported)}]}
+        order #(#'surface/public-field-order % [local] [other exported])]
+    (is (= [local exported other] (order graph)))
+    (is (= [exported other local] (order (update graph :projections #(vec (remove (comp #{(:address local)} :source) %))))))
+    (is (nil? (#'surface/declared-input-order graph [local exported (field child (random-uuid))])))
+    (is (nil? (#'surface/declared-input-order graph [local (assoc other :kind :reference-inputs)])))))

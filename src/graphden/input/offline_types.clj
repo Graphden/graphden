@@ -360,13 +360,31 @@
        (some #(<= (:change-revision %) cutoff) versions)))
 
 
+(defn- installed-record?
+  "On a branched snapshot the owner and field must have one root event
+   each. The physical field event supplies the declaration's actual stamp."
+  [branch membership birth owner-events]
+  (let [owner (revisions/single-root-event branch owner-events)
+        stamp (juxt :branch-id :change-id :change-revision :author-id :author-label)
+        fields [:fn-id :slot-id :position :input-default]]
+    (and owner (revisions/single-root-event branch [birth])
+         (= (:fn-id owner) (:fn-id membership))
+         (= (:id membership) (:fn-slot-id birth))
+         (= (stamp owner) (stamp birth))
+         (= (class (:created-at owner)) (class (:created-at birth)))
+         (not (pos? (compare (:created-at owner) (:created-at birth))))
+         (migration/same-edn? (mapv membership fields) (mapv birth fields)))))
+
+
 (defn missing-inline-records
   "Materialize an omitted anonymous record only from its published field shape
    and original physical type ID. Never replace an existing declaration."
   [{:keys [fields names]} source]
-  (let [[root & siblings] (:branch source)
-        branch (:id root)]
-    (when (and (uuid? branch) (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
+  (let [[root & more] (remove :base-branch-id (:branch source))
+        branch (:id root)
+        branched? (next (:branch source))]
+    (when (and (uuid? branch) (empty? more) (empty? (:branch-merge source))
+               (or (not branched?) (revisions/live-root source)))
       (let [fns (into {} (map (juxt :id identity)) (:fn source))
             fn-versions (group-by :fn-id (:fn-version source))
             member-versions (group-by :fn-slot-id (:fn-slot-version source))
@@ -377,13 +395,16 @@
                     (let [owner (:fn-id membership)
                           [birth & other] (member-versions (:id membership))
                           cutoff (:change-revision birth)]
-                      (when (and canonical? (map? type) (seq type) (not (fns type-id)) (not (fn-versions type-id))
+                      (when (and canonical? (map? type) (seq type) (= type-id (:type-fn-id row))
+                                 (not (fns type-id)) (not (fn-versions type-id))
                                  (= module (paths (:namespace-id (fns owner))))
                                  (not-any? :org-id [row membership (fns owner)])
                                  (= (:id membership) (ids/fn-slot-id owner (:id row))) (empty? other)
-                                 (immutable-born-row? membership [birth] branch cutoff [:fn-id :slot-id :position :input-default])
-                                 (some #(= (select-keys birth [:branch-id :change-id :change-revision])
-                                           (select-keys % [:branch-id :change-id :change-revision])) (fn-versions owner)))
+                                 (if branched?
+                                   (installed-record? branch membership birth (fn-versions owner))
+                                   (and (immutable-born-row? membership [birth] branch cutoff [:fn-id :slot-id :position :input-default])
+                                        (some #(= (select-keys birth [:branch-id :change-id :change-revision])
+                                                  (select-keys % [:branch-id :change-id :change-revision])) (fn-versions owner)))))
                         (try
                           (let [original (parse/inline-record-rows-for-return-type type names)
                                 declaration (precise/record-declaration {:namespace module :type type} original names type-id)
@@ -392,7 +413,9 @@
                                 references (into (into (persisted/references owner-row) (receipt/references owner-row))
                                                  (keep :type-fn-id) rows)]
                             (when (and (= type-id (:id owner-row)) (= 1 (count (filter #(= :fn (:kind %)) rows)))
-                                       (not-any? (fn [{:keys [kind id]}] ((stored kind) id)) rows)
+                                       (not-any? (fn [{:keys [kind id]}]
+                                                   (or ((stored kind) id)
+                                                       (and (= :fn-slot kind) (member-versions id)))) rows)
                                        (every? fns references))
                               {:type-id type-id :birth birth :rows rows}))
                           (catch clojure.lang.ExceptionInfo _ nil)))))
@@ -400,7 +423,7 @@
             witnessed (keep (fn [[_ candidates]]
                               (let [expected (:rows (first candidates))]
                                 (when (every? #(migration/same-edn? expected (:rows %)) candidates)
-                                  (first (sort-by (comp (juxt :change-revision :id) :birth) candidates)))))
+                                  (first (sort-by (comp (juxt (if branched? :created-at :change-revision) :id) :birth) candidates)))))
                             (group-by :type-id candidates))
             stamp (fn [row id-key birth]
                     (merge (dissoc row :namespace-id :parent-ids)

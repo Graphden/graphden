@@ -567,7 +567,9 @@ function positionInlineHost(host, anchorEl) {
     host.style.display = 'none';
     return;
   }
-  const zoom = (typeof gv !== 'undefined' && gv.ready()) ? gv.zoom() : 1;
+  // Input controls and their edit dialogs share screen coordinates.
+  // Keep the panel readable while its anchor follows the graph.
+  const zoom = !host.hasAttribute('data-structured-inputs') && typeof gv !== 'undefined' && gv.ready() ? gv.zoom() : 1;
   window.gdPositionPassivePopover(host, anchorEl, {scale: zoom});
 }
 
@@ -676,6 +678,7 @@ function attachInlineExpand(chipEl, rich, path, ctx) {
 
   const show = () => {
     const host = ensureInlineHost(path);
+    host.toggleAttribute('data-structured-inputs', !!c.inputDescriptor);
     if (groupName) {
       host.tabIndex = -1;
       host.setAttribute('role', 'group');

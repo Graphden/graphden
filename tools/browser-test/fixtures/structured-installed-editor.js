@@ -73,6 +73,10 @@ async function revealInputs(page, name) {
   await page.waitForFunction(() => window.gdGraphEditsReady());
   const disclosure = page.getByRole('button', {name, exact: true});
   if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.press('Enter');
+  const panelId = await disclosure.getAttribute('aria-controls');
+  const panel = page.locator('[id="' + panelId + '"]');
+  await panel.waitFor();
+  assert.equal(await panel.evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a), 1);
 }
 
 async function checkSeries(page, bookmark) {

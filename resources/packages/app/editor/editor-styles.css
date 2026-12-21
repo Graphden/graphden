@@ -6663,30 +6663,34 @@ button.gd-views-row:focus-visible { outline: 2px solid var(--accent); outline-of
   color: var(--accent);
 }
 
+.type-inline-host[data-structured-inputs] {
+  max-width: min(360px, var(--gd-passive-viewport-width, 100vw));
+  padding: 6px 10px;
+}
 /* Shared input rows get the inspector's text size and control spacing. */
-[data-inspector-inputs] {
+:is([data-inspector-inputs], [data-structured-inputs]) {
   font-size: 0.75rem;
   color: var(--gd-ink);
   overflow-wrap: anywhere;
 }
-[data-inspector-inputs] .type-inline-row { padding-block: 4px; }
-[data-inspector-inputs] .type-inline-label,
-[data-inspector-inputs] .structured-bound-value {
+:is([data-inspector-inputs], [data-structured-inputs]) .type-inline-row { padding-block: 4px; }
+:is([data-inspector-inputs], [data-structured-inputs]) .type-inline-label,
+:is([data-inspector-inputs], [data-structured-inputs]) .structured-bound-value {
   font-family: var(--gd-mono);
   font-size: 0.75rem;
 }
-[data-inspector-inputs] .arg-type-chip {
+:is([data-inspector-inputs], [data-structured-inputs]) .arg-type-chip {
   font-size: 0.6875rem;
   opacity: 1;
   max-width: 100%;
 }
-[data-inspector-inputs] button.arg-type-chip,
-[data-inspector-inputs] .type-inline-chip[role="button"] {
+:is([data-inspector-inputs], [data-structured-inputs]) button.arg-type-chip,
+:is([data-inspector-inputs], [data-structured-inputs]) .type-inline-chip[role="button"] {
   min-height: 26px;
   margin-block: 2px;
   padding-inline: 6px;
 }
-[data-inspector-inputs] [role="group"] > strong {
+:is([data-inspector-inputs], [data-structured-inputs]) [role="group"] > strong {
   display: block;
   margin-block: 8px 4px;
 }

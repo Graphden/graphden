@@ -439,6 +439,36 @@ function luminance(color) {
     assert.equal(runRecord.same, true);
     assert.equal(runRecord.opaque, true);
     console.log('PASS nested UUID and text map keys survive inspector save and reopen');
+    await page.evaluate(() => fixture.showRecord({
+      path: ['profile', 'tags'], type: ['set', 'keyword'],
+      'edit-value-format': 'tagged', 'edit-value': ['set', [['keyword', null, 'old']]],
+    }));
+    const editTags = panel.getByRole('button', {name: 'Edit profile.tags', exact: true});
+    await editTags.press('Enter');
+    const tagDialog = page.getByRole('dialog', {name: 'Edit profile.tags', exact: true});
+    const tags = tagDialog.getByRole('textbox');
+    assert.deepEqual(JSON.parse(await tags.inputValue()), [':old']);
+    await tags.fill('[":a", ":ns/b"]');
+    await tagDialog.getByRole('button', {name: 'Save', exact: true}).press('Enter');
+    await tagDialog.waitFor({state: 'hidden', timeout: 5000});
+    assert.deepEqual(await page.evaluate(() => fixture.updated.value),
+      ['set', [['keyword', null, 'a'], ['keyword', 'ns', 'b']]]);
+    await editTags.press('Enter');
+    assert.deepEqual(JSON.parse(await tags.inputValue()), [':a', ':ns/b']);
+    await page.keyboard.press('Escape');
+    const repeated = await page.evaluate(() => {
+      const host = document.createElement('div');
+      const leaf = structuredRunLeaf({name: 'tags', type: ['set', 'keyword'], 'tagged-input-kind': 'set'}, host, ['tags']);
+      leaf.fill(true, fixture.updated.value)();
+      const area = host.querySelector('textarea');
+      const result = {draft: JSON.parse(area.value), value: leaf.read(true).value};
+      area.value = '[":a", "a"]';
+      return {...result, rejected: leaf.read(true).error};
+    });
+    assert.deepEqual(repeated.draft, [':a', ':ns/b']);
+    assert.deepEqual(repeated.value, await page.evaluate(() => fixture.updated.value));
+    assert.match(repeated.rejected, /Duplicate set member/);
+    console.log('PASS set edit, reopen, Run and duplicate member validation');
     await panel.evaluate(host => {
       disposeInlineTypeBodies(host);
       host.remove();

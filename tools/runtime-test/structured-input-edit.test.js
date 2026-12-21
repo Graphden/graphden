@@ -190,6 +190,16 @@ async function run() {
   }
   assert.equal(ctx.structuredJsonDraft(['map', [record[1][0], record[1][0]]]), undefined);
   assert.equal(ctx.structuredJsonDraft(['vector', [['set', []]]]), undefined);
+  const setType = {tags: ['union', 'null', ['set', 'keyword']]};
+  const tags = {tags: [':a', ':ns/b']};
+  const setWire = ctx.structuredJsonCommand(tags, setType);
+  assert.equal(setWire['value-format'], 'tagged');
+  assert.equal(setWire.value[1][0][1][0], 'set');
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.structuredJsonDraft(setWire.value, setType))), tags);
+  assert.throws(() => ctx.structuredJsonCommand({tags: [':a', 'a']}, setType), /Duplicate set member/);
+  assert.throws(() => ctx.structuredJsonCommand({tags: {}}, setType), /JSON array/);
+  assert.equal(ctx.structuredJsonDraft(['vector', []], ['set', 'text']), undefined);
+  assert.equal(ctx.structuredJsonDraft(['set', []], ['list', 'text']), undefined);
   ctx.openStructuredInputPopover({}, target, 'edit', {...field, type: {name: 'text', details: ['list', 'any']},
     editValue: record, editValueFormat: 'tagged', editRef: null});
   let format;

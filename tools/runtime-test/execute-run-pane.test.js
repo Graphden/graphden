@@ -136,6 +136,8 @@ function boot({ effects = false } = {}) {
   const collectSlot = ctx.collectFormValue;
   vm.runInContext(FORMS, ctx);
   ctx.collectFormValue = collectSlot;
+  vm.runInContext(fs.readFileSync(path.join(__dirname,
+    '../../resources/packages/app/editor/editor-edit-structured-input.js'), 'utf8'), ctx);
   vm.runInContext(STRUCTURED, ctx);
   vm.runInContext(SRC, ctx);
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -168,7 +170,15 @@ function boot({ effects = false } = {}) {
       'tagged-input-kind': 'set'}, host, ['tags']);
     const area = host.querySelector('textarea');
     area.value = '[]';
-    assert(tags.read(true).error.includes('set'), 'ordinary list is not a set');
+    assert(JSON.stringify(tags.read(true).value) === '["set",[]]', 'empty set has explicit set transport');
+    area.value = '["red","red"]';
+    assert(tags.read(true).error.includes('Duplicate'), 'duplicate member refused');
+    tags.fill(true, ['set', [['string', 'red']]])();
+    assert(area.value === '["red"]', 'Repeat shows an array for a declared set');
+    assert(JSON.stringify(tags.read(true).value) === '["set",[["string","red"]]]', 'Repeat restores set transport');
+    host.querySelector('select').value = 'tagged';
+    area.value = '[]';
+    assert(tags.read(true).error.includes('set'), 'tagged mode rejects ordinary lists');
     area.value = '["set", []]';
     assert(tags.read(true).value[0] === 'set', 'empty set supplied');
   }

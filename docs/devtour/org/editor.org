@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~235 min
+[[file:index.org][index]] · ~236 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -422,13 +422,13 @@ The current root card opens the server's remaining input projection in the exist
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 139
-:MINS: 12.7
+:LINE: 155
+:MINS: 12.8
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. The field type determines which JSON values need wire tags. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:139]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:155]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 - same file :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
@@ -437,13 +437,13 @@ Uses the shared inline popover to bind, edit, remove or rename an input confirme
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredJsonCommand
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 47
-:MINS: 3.2
+:LINE: 52
+:MINS: 3.8
 :END:
 
-A UUID and a string look alike in JSON. A request header also needs a text key where a record would use a keyword. Follow the declared types down the draft to see when the editor encodes the whole value. Bind, Edit and Run use the same conversion for dictionaries.
+A UUID and a string look alike in JSON. A request header also needs a text key where a record would use a keyword. Follow the declared types down the draft to see when the editor encodes the whole value. Bind, Edit and Run use the same conversion for dictionaries. For a declared set, enter a JSON array. The editor tags the set and checks for repeated members after converting the elements.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:47]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:52]]
 - see also :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
@@ -452,13 +452,13 @@ A UUID and a string look alike in JSON. A request header also needs a text key w
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredJsonDraft
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 100
-:MINS: 2.5
+:LINE: 114
+:MINS: 2.6
 :END:
 
 Reopen a saved record with a UUID and a map of text headers. The editor displays ordinary JSON only when the declared type lets it recover every tag. When a map accepts arbitrary keys, a text key and a keyword may share a spelling. The editor keeps Tagged JSON in that case.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonDraft(node, type) {][resources/packages/app/editor/editor-edit-structured-input.js:100]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonDraft(node, type) {][resources/packages/app/editor/editor-edit-structured-input.js:114]]
 - see also :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]]
@@ -467,13 +467,13 @@ Reopen a saved record with a UUID and a map of text headers. The editor displays
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredScalarControl
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 379
+:LINE: 396
 :MINS: 3.8
 :END:
 
 The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:379]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:396]]
 - see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
 
@@ -580,13 +580,13 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 417
+:LINE: 431
 :MINS: 3.8
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. In a text field Enter runs the function and Shift+Enter inserts a line break. Repeat preserves the original line endings until the text changes. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:417]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:431]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
 - same file :: [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
@@ -595,13 +595,13 @@ The Run pane builds named record inputs from the authorized residual descriptor 
 :PROPERTIES:
 :CUSTOM_ID: editor/makeStructuredRepeat
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 489
+:LINE: 503
 :MINS: 2.0
 :END:
 
 Fetches a saved execution and a fresh subtree in parallel. Before restoring the inputs, compare the branch, graph hash and field IDs. A newer Repeat request, a change of selection or typing into the form can supersede the pending response.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:489]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:503]]
 - see also :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]]
 - same file :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 

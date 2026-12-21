@@ -25,9 +25,14 @@ function structuredJsonType(type) {
   return shape;
 }
 
+function structuredSetShape(type) {
+  const shape = structuredJsonType(type);
+  return Array.isArray(shape) && shape[0] === 'set';
+}
+
 function structuredJsonChild(shape, key) {
   if (Array.isArray(shape)) {
-    if (shape[0] === 'list') return shape[1];
+    if (shape[0] === 'list' || shape[0] === 'set') return shape[1];
     if (shape[0] === 'map') return shape[2];
   }
   if (!Array.isArray(shape) && shape && typeof shape === 'object' && Object.hasOwn(shape, key)) return shape[key];
@@ -51,6 +56,15 @@ function structuredJsonCommand(value, type) {
     if (depth > 64) throw new Error('Value is nested too deeply.');
     const shape = structuredJsonType(expected);
     if (item === null) return ['nil'];
+    if (Array.isArray(shape) && shape[0] === 'set') {
+      if (!Array.isArray(item)) throw new Error('Enter a JSON array for the set.');
+      tagged = true;
+      const members = item.map(child => encode(child, shape[1], depth + 1));
+      if (new Set(members.map(member => JSON.stringify(member))).size !== members.length) {
+        throw new Error('Duplicate set member.');
+      }
+      return ['set', members];
+    }
     if (shape === 'keyword') {
       const keyword = typeof item === 'string' && structuredKeyword(item);
       if (!keyword) throw new Error('Enter a keyword.');
@@ -114,7 +128,9 @@ function structuredJsonDraft(node, type) {
   if ((kind === 'string' && typeof data === 'string') || (kind === 'bool' && typeof data === 'boolean')
       || (kind === 'int' && Number.isSafeInteger(data))) return data;
   if (!Array.isArray(data)) return undefined;
-  if (kind === 'vector') {
+  const setShape = Array.isArray(shape) && shape[0] === 'set';
+  if ((kind === 'set') !== setShape) return undefined;
+  if (kind === 'vector' || kind === 'set') {
     const values = data.map(item => structuredJsonDraft(item, structuredJsonChild(shape)));
     return values.includes(undefined) ? undefined : values;
   }
@@ -152,7 +168,8 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const taggedOnly = nonNullTypes.length > 0 && nonNullTypes.every(member =>
     member === 'uuid' || (Array.isArray(member) && member[0] === 'set'));
   const encoded = field.editValueFormat === 'tagged';
-  const simple = encoded && ['map', 'vector'].includes(field.editValue?.[0])
+  const setShape = !rename && structuredSetShape(expectedType);
+  const simple = encoded && ['map', 'vector', 'set'].includes(field.editValue?.[0])
     ? structuredJsonDraft(field.editValue, expectedType) : undefined;
   const tagged = encoded && simple === undefined;
   const kind = rename ? 'text' : uuid ? 'uuid' : nullableKind || structuredRunValueKind(type);
@@ -163,7 +180,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const initialText = storedNull && nullableKind ? '' : uuid ? field.editValue?.[1] : valueKind === 'text' ? field.editValue
     : JSON.stringify(simple ?? field.editValue, null, compound ? 2 : 0);
   const {text = initialText ?? '',
-    nullValue = storedNull, format = tagged || (taggedOnly && !storedNull) ? 'tagged' : ''} = draft;
+    nullValue = storedNull, format = tagged || (taggedOnly && !setShape && !storedNull) ? 'tagged' : ''} = draft;
   const modeButtons = [];
   let formatControl;
   let nullOption;
@@ -236,7 +253,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         formatControl = document.createElement('select');
         formatControl.className = 'arg-value-edit-input';
         formatControl.setAttribute('aria-label', 'Value format for ' + label);
-        for (const [value, caption] of [['', 'JSON'], ['tagged', 'Tagged JSON']]) {
+        for (const [value, caption] of [['', setShape ? 'Set (JSON array)' : 'JSON'], ['tagged', 'Tagged JSON']]) {
           const option = document.createElement('option');
           option.value = value;
           option.textContent = caption;
@@ -247,7 +264,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         modeButtons.push(formatControl);
         if (taggedOnly) {
           const sample = nonNullTypes[0] === 'uuid' ? '["uuid", "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"]' : '["set", []]';
-          const updatePlaceholder = () => { control.placeholder = formatControl.value === 'tagged' ? sample : ''; };
+          const updatePlaceholder = () => { control.placeholder = formatControl.value === 'tagged' ? sample : setShape ? '[]' : ''; };
           formatControl.addEventListener('change', updatePlaceholder);
           updatePlaceholder();
         }

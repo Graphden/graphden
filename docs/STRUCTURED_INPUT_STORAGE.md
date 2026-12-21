@@ -625,6 +625,13 @@ to distinguish them. For example, `["map", [[["string", "name"], ["int", 1]]]]`
 contains a single text key. To use a keyword instead, replace
 `["string", "name"]` with `["keyword", null, "name"]`.
 
+For a field of type `[:set :keyword]`, choose **Set (JSON array)** and
+enter `[":red", ":theme/blue"]`. Bind, Edit and Run encode the array as
+a set of keywords. Repeat restores the array. Use `[]` for the empty set.
+The editor rejects `[":red", "red"]` because both spellings produce the
+same keyword. Use **Tagged JSON** when the declared type leaves the
+element type ambiguous.
+
 A reference can expose its own fields below the bound path. **Has
 configured inputs** means other bindings depend on that particular use
 of the reference. Remove those nested bindings before replacing or

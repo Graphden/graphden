@@ -94,18 +94,19 @@ function readStructuredValue(control, kind) {
   return result;
 }
 
-function structuredRunMapFormat(host, label, path) {
+function structuredRunFormat(host, label, path, setShape) {
   const format = document.createElement('select');
   format.className = 'arg-value-edit-input';
   format.setAttribute('aria-label', 'Value format for ' + path.join('.'));
-  format.add(new Option('JSON', 'json'));
-  format.add(new Option('Tagged JSON', 'tagged'));
+  for (const [value, caption] of [['json', setShape ? 'Set (JSON array)' : 'JSON'], ['tagged', 'Tagged JSON']]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = caption;
+    format.appendChild(option);
+  }
+  format.value = 'json';
   host.insertBefore(format, label);
   return format;
-}
-
-function isTaggedRunMap(value) {
-  return Array.isArray(value) && (value[0] === 'map' || value[0] === 'nil');
 }
 
 // Only replace JSON when a single non-null alternative has a typed control.
@@ -145,6 +146,7 @@ function structuredRunLeaf(field, host, path) {
   const type = dereferenceType(field.type);
   const nullableKind = modes?.length ? null : nullableStructuredKind(type);
   const tagged = field['tagged-input-kind'];
+  const setShape = tagged === 'set' && structuredSetShape(type);
   const nullableUuid = tagged === 'uuid' && Array.isArray(type) && type[0] === 'union' && type.includes('null');
   const kind = modes?.length ? 'scalar' : tagged === 'uuid' ? 'uuid'
     : nullableKind || structuredRunValueKind(field.type);
@@ -184,7 +186,16 @@ function structuredRunLeaf(field, host, path) {
     };
   }
 
-  const format = field['tagged-map-input?'] ? structuredRunMapFormat(host, label, path) : null;
+  const format = field['tagged-map-input?'] || setShape ? structuredRunFormat(host, label, path, setShape) : null;
+  const wireTag = setShape ? 'set' : 'map';
+  const encoded = value => Array.isArray(value) && (value[0] === wireTag || value[0] === 'nil');
+  const placeholder = () => {
+    if (setShape) control.placeholder = format.value === 'json' ? '[]' : '["set", []]';
+  };
+  if (setShape) {
+    format.addEventListener('change', placeholder);
+    placeholder();
+  }
 
   // An explicit empty string is a value. An optional empty text entry
   // needs a way to opt back out without submitting that empty value.
@@ -221,8 +232,8 @@ function structuredRunLeaf(field, host, path) {
     fill(present, value) {
       let raw = '';
       const useNull = present && value === null && !!nullOption;
-      const taggedMap = format && isTaggedRunMap(value);
-      const plain = taggedMap ? structuredJsonDraft(value, type) : undefined;
+      const taggedValue = format && encoded(value);
+      const plain = taggedValue ? structuredJsonDraft(value, type) : undefined;
       if (present && !useNull) {
         if (kind === 'json') raw = JSON.stringify(plain === undefined ? value : plain);
         else if (kind === 'uuid') {
@@ -244,7 +255,10 @@ function structuredRunLeaf(field, host, path) {
           nullOption.checked = useNull;
           setStructuredNull(control, useNull);
         }
-        if (format) format.value = taggedMap && plain === undefined ? 'tagged' : 'json';
+        if (format) {
+          format.value = taggedValue && plain === undefined ? 'tagged' : 'json';
+          placeholder();
+        }
         control.removeAttribute('aria-invalid');
         edited = present;
         if (include) {
@@ -261,13 +275,13 @@ function structuredRunLeaf(field, host, path) {
       if (nullOption?.checked) return {value: null};
       const {value, error} = readStructuredValue(control, kind);
       if (error) return fail(error);
-      if (tagged === 'set' && value !== null
+      if (tagged === 'set' && format?.value !== 'json' && value !== null
           && !(Array.isArray(value) && value.length === 2 && value[0] === 'set' && Array.isArray(value[1]))) {
         return fail('Enter a tagged set or null.');
       }
-      if (format?.value === 'tagged' && !isTaggedRunMap(value)) return fail('Enter a tagged map or nil.');
+      if (!setShape && format?.value === 'tagged' && !encoded(value)) return fail('Enter a tagged map or nil.');
       if (format?.value === 'json' && value !== null) {
-        if (typeof value !== 'object' || Array.isArray(value)) return fail('Enter a JSON object or null.');
+        if (!setShape && (typeof value !== 'object' || Array.isArray(value))) return fail('Enter a JSON object or null.');
         try {
           return {value: structuredJsonCommand(value, type).value};
         } catch (problem) {

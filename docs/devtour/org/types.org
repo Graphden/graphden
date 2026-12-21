@@ -7,7 +7,7 @@ Type expressions, compatibility, inference, and secret markings.
 
 after: executor
 
-[[file:index.org][index]] · ~146 min
+[[file:index.org][index]] · ~144 min
 
 * 1. bind-input
 :PROPERTIES:
@@ -577,13 +577,13 @@ Reports where a [[file:glossary.org::#term/ui-view][UiView]] enters an intention
 :PROPERTIES:
 :CUSTOM_ID: types/classify-literal
 :FILE: src/graphden/types/check/literals.clj
-:LINE: 39
-:MINS: 3.4
+:LINE: 68
+:MINS: 1.7
 :END:
 
 Infers a structural type from a literal Clojure value, including collections, records, and primitive values. [[file:glossary.org::#term/binding][Binding]] checks use this inferred type when checking concrete supplied values.
 
-- source :: [[file:../../../src/graphden/types/check/literals.clj::(defn classify-literal][src/graphden/types/check/literals.clj:39]]
+- source :: [[file:../../../src/graphden/types/check/literals.clj::(defn classify-literal][src/graphden/types/check/literals.clj:68]]
 
 * 44. check-binding!
 :PROPERTIES:

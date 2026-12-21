@@ -168,7 +168,7 @@
         proposed #(#'frames/lexical-port %1 input [member] [%2] row)
         port (proposed ctx route)
         frame {:members [member] :routes [route] :events [{:id owner :created-at #inst "2025-01-01"}]
-               :births {field (:event port)} :slots {field (:field port)} :projected {}}
+               :births {field (:event port)} :slots {field (:field port)} :steps {}}
         additions (:additions (#'frames/install {:mapping {:binding-origins {}}} frame))]
     (let [nested (assoc route :scope-path [(random-uuid)])]
       (is (= event (:event (proposed ctx nested))))
@@ -412,3 +412,39 @@
       (is (= :ordered (check {first-type :ordered second-type :ordered})))
       (is (nil? (check {first-type :named second-type :ordered})))
       (is (nil? (check {second-type :ordered}))))))
+
+
+(deftest retargeted-reference-dates-only-the-current-public-name
+  (let [[root owner edge field old child] (repeatedly 6 random-uuid)
+        before {:id (random-uuid) :branch-id root :binding-id edge :fn-id owner :slot-id field
+                :created-at #inst "2026-01-02" :ref-fn-id old}
+        after (assoc before :id (random-uuid) :created-at #inst "2026-01-03" :ref-fn-id child)
+        emit #(-> % (dissoc :binding-id :slot-id)
+                  (assoc :input-binding-id edge :expression-kind "ref" :scope-path [] :target-path [field]))
+        current {:id edge :ref-fn-id child}
+        ctx {:root root :target {:by-id {edge current}} :projected {edge [(emit after) (emit before)]}}
+        route {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [field]
+               :public-root true :public-name "key" :value-present false}
+        check #(#'frames/latest-label-reference %1 :binding current %2 %3)
+        latest (check ctx [after before] [route])
+        added (#'frames/install {:additions {:input-binding-version []}}
+                                {:events [(assoc before :created-at #inst "2026-01-01")]
+                                 :steps {edge latest} :routes [route]})]
+    (is (= (emit after) latest))
+    (is (= (:created-at after) (get-in added [:additions :input-binding-version 0 :created-at])))
+    (is (= latest (#'frames/latest-label-reference ctx :item current
+                                                   (mapv #(assoc (dissoc % :binding-id) :item-id edge) [before after])
+                                                   [route])))
+    (is (nil? (check ctx [before after] [(assoc route :expression-kind "projection")])))
+    (doseq [changed [(assoc-in ctx [:projected edge] [(emit after)])
+                     (assoc-in ctx [:target :by-id edge :ref-fn-id] old)
+                     (assoc-in ctx [:projected edge 1 :target-path] [(random-uuid)])
+                     (assoc-in ctx [:projected edge 1 :ref-fn-id] child)
+                     (assoc-in ctx [:projected edge 1 :author-label] "other")]]
+      (is (nil? (check changed [before after] [route]))))
+    (doseq [changed [(assoc before :branch-id (random-uuid))
+                     (assoc before :created-at (:created-at after))
+                     (assoc before :deleted-at (:created-at before))
+                     (assoc before :slot-id (random-uuid))
+                     (assoc before :ref-fn-id nil)]]
+      (is (nil? (check (assoc-in ctx [:projected edge 1] (emit changed)) [changed after] [route]))))))

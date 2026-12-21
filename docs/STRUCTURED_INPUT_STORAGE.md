@@ -200,6 +200,14 @@ of unresolved bindings is empty. It restores names only when the function
 and its dependencies need no other changes and the compiled public inputs
 match the original names in order.
 
+When a local reference changed targets before revision tracking began,
+the planner compares every original binding or list item version with
+its migrated version. The identity, timestamp, author and referenced
+function must match for each event. Only the reference target and event
+metadata may vary across versions. A public name on that path starts
+no earlier than the last change of target. Earlier references remain
+untouched. This rule cannot introduce a projection or a new value.
+
 For callback captures, the comparison includes the original Run form's
 free arguments. Each captured input must feed its original field through
 the same callback and retain its required or optional status. The planner

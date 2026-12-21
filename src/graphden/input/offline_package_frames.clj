@@ -124,11 +124,36 @@
         (first timeline)))))
 
 
+(defn- latest-label-reference
+  "A root label belongs to the current reference. Require an exact copy
+   of every local event and never carry the label across a retargeting."
+  [{:keys [root projected target]} kind {:keys [id ref-fn-id]} events routes]
+  (when (and (#{:binding :item} kind) (next events) (seq routes)
+             (every? #(and (:public-root %) (nil? (:expression-kind %))) routes))
+    (let [versions (projected id)
+          key-field (if (= kind :item) :item-id :binding-id)
+          stamp (juxt :id :created-at :author-id :author-label :ref-fn-id)
+          stable? (fn [rows]
+                    (apply = (map #(dissoc % :id :created-at :author-id :author-label :ref-fn-id) rows)))]
+      (when (and (= (count events) (count versions) (count (set (map :id events)))
+                    (count (set (map :created-at events))))
+                 (every? #(and (revisions/historical-event root [%]) (uuid? (:ref-fn-id %))) (concat events versions))
+                 (apply = (map (comp class :created-at) events))
+                 (every? #(= id (key-field %)) events)
+                 (every? #(and (= id (:input-binding-id %)) (= "ref" (:expression-kind %))) versions)
+                 (stable? events) (stable? versions)
+                 (= (set (map stamp events)) (set (map stamp versions))))
+        (let [current (last (sort-by :created-at versions))]
+          (when (= ref-fn-id (:ref-fn-id current) (get-in target [:by-id id :ref-fn-id]))
+            current))))))
+
+
 (defn- original-events
   [{:keys [root histories] :as ctx} [owner members _ bindings items :as frame] routes]
   (let [events (into [] (mapcat (fn [[kind rows]]
                                   (map #(let [events (get-in histories [kind (:id %)])]
                                           (or (revisions/single-root-event root events)
+                                              (latest-label-reference ctx kind % events routes)
                                               (when (= :fn kind)
                                                 (or (revisions/historical-function root events)
                                                     (public-label-birth ctx owner events routes)
@@ -150,11 +175,11 @@
 
 
 (defn- route-stamp
-  [events projected births row]
+  [events steps births row]
   (let [field (first (:projection-path row))
         source (when (empty? (:projection-scope-path row)) (some #(when (= field (:slot-id %)) %) events))
         path (concat (:scope-path row) (:projection-scope-path row))]
-    (last (sort-by (juxt :created-at :id) (cons (or (get births field) source (first events)) (map (comp first projected) path))))))
+    (last (sort-by (juxt :created-at :id) (cons (or (get births field) source (first events)) (map steps path))))))
 
 
 (defn- inherited-source?
@@ -461,12 +486,13 @@
                (not-any? (comp projected :id) routes))
       (when-let [events (original-events ctx (installed id) (when-not (or (seq added) (seq edits) (seq defaults) constraint) routes))]
         (let [references (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
-              steps (map #(revisions/single-root-event root (projected %)) references)
-              stamps (concat events steps)]
-          (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) steps)
+              latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)
+              steps (into {} (map (fn [id] [id (or (latest id) (revisions/single-root-event root (projected id)))])) references)
+              stamps (concat events (vals steps))]
+          (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
                      (apply = (map (comp class :created-at) stamps)))
             {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
-             :events events :projected projected :edits edits :slots slots
+             :events events :steps steps :edits edits :slots slots
              :births (into {} (map (juxt (comp :id :field) :event)) (vals shared))}))))))
 
 
@@ -602,7 +628,7 @@
 
 
 (defn- install
-  [plan {:keys [members routes events projected slots births]}]
+  [plan {:keys [members routes events steps slots births]}]
   (let [member-stamp (fn [row] (or (get births (:slot-id row)) (some #(when (= (:slot-id row) (:slot-id %)) %) events) (first events)))]
     (-> plan
         (cond-> (seq slots) (update-in [:additions :slot] into (ordered (vals slots))))
@@ -610,7 +636,7 @@
         (update-in [:additions :fn-slot-version] into (map #(member-version (member-stamp %) %) members))
         (update-in [:additions :input-binding] into routes)
         (update-in [:additions :input-binding-version] into
-                   (map #(ordinary/projection-version (route-stamp events projected births %) %) routes))
+                   (map #(ordinary/projection-version (route-stamp events steps births %) %) routes))
         (update-in [:mapping :binding-origins] into
                    (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) routes))))
 

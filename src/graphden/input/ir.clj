@@ -1907,6 +1907,39 @@
       source)))
 
 
+(defn- projected-input-literal?
+  "Follow checked projections to a whole literal saved on this owner.
+   The inferred literal can be narrower than the declared input. Keep
+   the declared validator at the read, including for an empty list."
+  [analysis expressions [[owner] :as address] expected]
+  (when (and (= :read (:op (expressions address)))
+             (or (types/record-type? expected) (types/list-type? expected))
+             (validatable-type? expected))
+    (loop [[[root scope] path :as at] address seen #{} actual nil]
+      (let [{:keys [op source type value nil-when-absent?]} (expressions at)
+            {:keys [binding-id origin-fn-id expected-type expression reference]}
+            (get-in analysis [:scopes scope :bindings at])
+            inferred (:actual-type reference)]
+        (when (and (= root owner) (not (seen at)) (= expected type expected-type)
+                   inferred (or (nil? actual) (= actual inferred)))
+          (case op
+            :read (when (and (not nil-when-absent?) source
+                             (= :projection (:mode reference) (:kind expression))
+                             (= source (:source reference) ((juxt :scope :path) expression)))
+                    (recur source (conj seen at) inferred))
+            :literal (let [row (get (::input-bindings analysis) binding-id)]
+                       (and (uuid? binding-id) (= binding-id (:id row))
+                            (= owner origin-fn-id (:fn-id row))
+                            (= scope (:scope-path row)) (= path (:target-path row))
+                            (= "value" (:expression-kind row)) (true? (:value-present row))
+                            (= value (:value row)) (= {:kind :value :value value} expression)
+                            (= :literal (:mode reference))
+                            (or (vector? value) (and (map? value) (not (record? value))))
+                            (= inferred (literals/classify-input-literal value))
+                            (types/subtype? inferred expected)))
+            nil))))))
+
+
 (defn- exact-record-projection-origin
   [analysis expressions address expected]
   (loop [at address seen #{}]
@@ -2465,7 +2498,9 @@
               (cond
                 (and (or (= [:value-type :field-read] [kind trigger])
                          (= [:container-type :container-materialization] [kind trigger]))
-                     (empty? additional-types) (projected-union-arm? expressions address expected-type))
+                     (empty? additional-types)
+                     (or (projected-union-arm? expressions address expected-type)
+                         (projected-input-literal? analysis expressions address expected-type)))
                 (assoc-in plan [:value-obligations address] [expected-type])
 
                 (or (and (= [:value-type :field-read] [kind trigger]) (contains? unconsumed address))

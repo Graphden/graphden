@@ -3006,3 +3006,41 @@
         [values sources] (arguments/route-sources {:root {:fields [node]}} {:item (input/record-view cells)})]
     (is (= (assoc (zipmap (map :address fields) (repeat nil)) address {}) values))
     (is (= (zipmap (map :address fields) (map cells names)) sources))))
+
+
+(deftest projected-input-literals-keep-the-declared-read-validator
+  (let [owner (random-uuid)
+        id (random-uuid)
+        scope [(random-uuid)]
+        target [(random-uuid)]
+        source [[owner scope] target]
+        consumer [[owner scope] [(random-uuid)]]
+        check (fn [value inferred expected change]
+                (let [row {:id id :fn-id owner :scope-path scope :target-path target
+                           :expression-kind "value" :value-present true :value value}
+                      bound {:binding-id id :origin-fn-id owner :expected-type expected
+                             :expression {:kind :value :value value} :reference {:mode :literal :actual-type inferred}}
+                      projection {:expected-type expected
+                                  :expression {:kind :projection :scope (first source) :path target}
+                                  :reference {:mode :projection :source source :actual-type inferred}}
+                      analysis {:scopes {scope {:bindings {consumer projection source bound}}}
+                                ::ir/input-bindings {id row}}
+                      expressions {consumer {:op :read :source source :type expected}
+                                   source {:op :literal :value value :type expected}}
+                      [a e] (change [analysis expressions])]
+                  (#'ir/projected-input-literal? a e consumer expected)))
+        uuid (random-uuid)
+        record (partial check {:id uuid} {:id :uuid} {:id [:union :null :uuid]})]
+    (is (record identity))
+    (is (check [] [:list :never] [:list [:map :keyword :any]] identity))
+    (is (not (check [1] [:list :int] [:list :text] identity)))
+    (is (not (check [1] [:list :never] [:list :text] identity)))
+    (doseq [[path value] [[[0 ::ir/input-bindings id :scope-path] []]
+                          [[0 ::ir/input-bindings id :target-path] []]
+                          [[0 ::ir/input-bindings id :value] {:id (random-uuid)}]
+                          [[0 ::ir/input-bindings id :fn-id] (random-uuid)]
+                          [[0 :scopes scope :bindings consumer :reference :actual-type] :any]
+                          [[0 :scopes scope :bindings consumer :reference :source] consumer]
+                          [[1 consumer :nil-when-absent?] true]
+                          [[1 source :op] :supplied]]]
+      (is (not (record #(assoc-in % path value))) (str path)))))

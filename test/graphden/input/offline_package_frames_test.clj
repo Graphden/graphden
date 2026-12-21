@@ -673,3 +673,46 @@
     (is (nil? (check (assoc-in ctx [:projected item 1 :change-id] (random-uuid)) route)))
     (is (nil? (check ctx (assoc route :scope-path [binding]))))
     (is (nil? (check ctx (assoc route :projection-scope-path [binding]))))))
+
+
+(deftest open-query-ports-require-a-single-verified-call-path
+  (let [[owner input root first-step second-step helper child] (repeatedly 7 random-uuid)
+        path [first-step second-step]
+        {:keys [members readers type field]} (query/template-ports owner input [] path)
+        stamp {:id (random-uuid) :branch-id root :created-at #inst "2026-01-03" :scope-path [] :expression-kind "ref"}
+        event (assoc stamp :input-binding-id first-step :fn-id owner :ref-fn-id helper)
+        nested (assoc stamp :id (random-uuid) :input-binding-id second-step :fn-id helper :ref-fn-id child)
+        ctx {:root root :target {:fns {child {:parent-ids [(ids/fn-id "web.crud" :query-param)]}}}
+             :stock {:fns {(:id type) type}} :member-events {}
+             :projected {first-step [event] second-step [nested]}}
+        check #(#'frames/query-template % owner input members readers)]
+    (is (= {:field field :type type :event event :parameter (:slot-id (second members))} (check ctx)))
+    (doseq [changed [(assoc-in ctx [:projected first-step 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected second-step 0 :created-at] #inst "2026-01-04")
+                     (assoc-in ctx [:projected first-step] [event event])
+                     (assoc-in ctx [:member-events (:id (second members))] [stamp])
+                     (assoc-in ctx [:target :fns child :parent-ids] [])]]
+      (is (nil? (check changed))))
+    (is (nil? (#'frames/query-template ctx owner input members (assoc-in readers [1 :scope-path] [second-step]))))))
+
+
+(deftest query-name-literal-must-share-the-parent-change
+  (let [[parent child id input parameter root] (repeatedly 6 random-uuid)
+        called {:id (random-uuid) :branch-id root :created-at #inst "2026-01-03"}
+        raw {:id id :fn-id child :slot-id parameter :value-present true :value "sort"}
+        version (assoc (merge raw called) :binding-id id)
+        definition {:id child :input-type-fn-id input :parent-ids [parent]}
+        definitions {child [definition [] [] [raw] []]}
+        frames {parent {:request {:event called :parameter parameter}}}
+        ctx {:root root :target {:fns {child definition} :bindings {child [(migration/path-binding {} raw false)]}}
+             :installed definitions :original definitions :origins {[[child []] [parameter]] id}
+             :histories {:fn {child [(assoc called :id (random-uuid) :fn-id child)]} :binding {id [version]}}
+             :projected {id [(migration/path-binding {} version true)]}}
+        check #(#'frames/query-argument % frames child)]
+    (is (= {:owner child :input input :argument id} (check ctx)))
+    (doseq [changed [(assoc ctx :origins {})
+                     (assoc-in ctx [:projected id 0 :value] "other")
+                     (assoc-in ctx [:target :fns child :parent-ids] [parent (random-uuid)])
+                     (assoc-in ctx [:original child 3 0 :value] "other")
+                     (assoc-in ctx [:projected id 0 :created-at] #inst "2026-01-02")]]
+      (is (nil? (check changed))))))

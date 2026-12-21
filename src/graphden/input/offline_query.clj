@@ -363,6 +363,31 @@
               {:path path :stamp stamp :request-paths request-paths :name-paths name-paths :pin pin})))))))
 
 
+(defn request-port
+  "Derive the nullable request port and its reader from the local query writer."
+  [owner input ports writer]
+  (let [field (request-field-id owner)
+        type-id (migration/derived-id :query-request-type request-type)]
+    {:type {:id type-id :constraint [:union :null [nominal/tag (str request-type)]] :parent-ids []}
+     :field {:id field :name "request" :type-fn-id type-id :required false}
+     :membership {:id (migration/derived-id :query-request-membership input field)
+                  :fn-id input :slot-id field :position (inc (reduce max -1 (keep :position ports)))
+                  :input-default {:value nil}}
+     :projection (projection owner [[] field] [[writer] [request-slot]])}))
+
+
+(defn template-ports
+  "Derive both exposed ports of an open query lookup and their readers."
+  [owner input ports path]
+  (let [{:keys [field type membership]} (request-port owner input ports (first path))
+        slot (:id field)]
+    {:field field :type type
+     :members [(assoc membership :id (ids/fn-slot-id input slot))
+               {:id (ids/fn-slot-id input name-slot) :fn-id input :slot-id name-slot :position (inc (:position membership))}]
+     :readers [(projection owner [[] slot] [path [request-slot]])
+               (projection owner [[] name-slot] [path [name-slot]])]}))
+
+
 (defn- replay-open-query-wrapper
   [plan {:keys [graph] :as context} owner prove]
   (let [input (:id (migration/input-type-record {:id owner}))
@@ -376,13 +401,8 @@
       (let [descendant-ids (filterv #(and (not= owner %) (some #{owner} (lookups/inheritance-chain* % graph)))
                                     (keys (:fn-map graph)))]
         (if-let [{:keys [path stamp request-paths name-paths pin]} (when (seq descendant-ids) (prove context owner descendant-ids))]
-          (let [position (inc (reduce max -1 (map :position existing)))
-                slot {:id field :name "request" :type-fn-id request-record :required false}
-                members [{:id (ids/fn-slot-id input field) :fn-id input :slot-id field
-                          :position position :input-default {:value nil}}
-                         {:id (ids/fn-slot-id input name-slot) :fn-id input :slot-id name-slot :position (inc position)}]
-                projections (into [(projection owner [[] field] [path [request-slot]])
-                                   (projection owner [[] name-slot] [path [name-slot]])]
+          (let [{slot :field :keys [members readers]} (template-ports owner input existing path)
+                projections (into readers
                                   (concat (map (partial projection owner [[] field]) (sort request-paths))
                                           (map (partial projection owner [[] name-slot]) (sort name-paths))))
                 addressed (set (map (juxt :fn-id :scope-path :target-path) projections))
@@ -406,19 +426,6 @@
               plan))
           plan))
       plan)))
-
-
-(defn request-port
-  "Derive the nullable request port and its reader from the local query writer."
-  [owner input ports writer]
-  (let [field (request-field-id owner)
-        type-id (migration/derived-id :query-request-type request-type)]
-    {:type {:id type-id :constraint [:union :null [nominal/tag (str request-type)]] :parent-ids []}
-     :field {:id field :name "request" :type-fn-id type-id :required false}
-     :membership {:id (migration/derived-id :query-request-membership input field)
-                  :fn-id input :slot-id field :position (inc (reduce max -1 (keep :position ports)))
-                  :input-default {:value nil}}
-     :projection (projection owner [[] field] [[writer] [request-slot]])}))
 
 
 (defn install-request-type

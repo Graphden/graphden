@@ -573,6 +573,31 @@
         {:type type :field field :event birth}))))
 
 
+(defn- query-template
+  [{:keys [root target stock histories projected member-events]} owner input added routes]
+  (when (and (= 2 (count added) (count routes)) (some :input-default added))
+    (let [path (:scope-path (first routes))
+          steps (mapv #(revisions/single-root-event root (projected %)) path)
+          event (first steps)
+          ports (get-in target [:members input])
+          {:keys [field type members readers]} (query/template-ports owner input ports path)
+          names (map #(get-in target [:fields (:slot-id %) :name]) ports)
+          step (last steps)
+          stamp (juxt :created-at :change-revision :change-id)]
+      (when (and event (= path (mapv :input-binding-id steps))
+                 (= (map :fn-id steps) (cons owner (map :ref-fn-id (butlast steps))))
+                 (every? #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %))
+                               (= (stamp event) (stamp %))) steps)
+                 (= [(ids/fn-id "web.crud" :query-param)] (get-in target [:fns (:ref-fn-id step) :parent-ids]))
+                 (= (ordered members) (ordered added)) (= (ordered readers) (ordered routes))
+                 (not-any? #{"request" "param-name"} names)
+                 (not-any? #(member-events (:id %)) members)
+                 (not (get-in target [:fields (:id field)]))
+                 (not (get-in target [:fns (:id type)])) (not (get-in histories [:fn (:id type)]))
+                 (= type (payload (get-in stock [:fns (:id type)]))))
+        {:field field :type type :event event :parameter (:slot-id (second members))}))))
+
+
 (defn- candidate
   [{:keys [target stock original installed root projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -602,7 +627,8 @@
                                  (when-let [port (:slot-id (defaults id))]
                                    [port (assoc (get-in target [:fields slot-id]) :id port :required false)])))
                       existing)
-        request (request-port ctx id input added routes)
+        request (or (request-port ctx id input added routes)
+                    (query-template ctx id input added routes))
         ports (cond-> (vals shared) request (conj request))
         slots (into aliases (map (juxt :id identity)) (map :field ports))
         readers (set (map :reader (vals shared)))
@@ -645,7 +671,8 @@
                      (apply = (map (comp class :created-at) stamps)))
             {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
              :events events :steps steps :edits edits :slots slots :request request
-             :births (into {} (map (juxt (comp :id :field) :event)) ports)}))))))
+             :births (cond-> (into {} (map (juxt (comp :id :field) :event)) ports)
+                       (:parameter request) (assoc (:parameter request) (:event request)))}))))))
 
 
 (defn- add-frame
@@ -827,6 +854,30 @@
           :fn-slot-id (:id row)}))
 
 
+(defn- query-argument
+  "A literal can occupy the name port introduced on its parent in the
+   same change. The child already writes to that exact field."
+  [{:keys [root installed original histories projected target origins] :as ctx} frames owner]
+  (let [[parent & others] (get-in target [:fns owner :parent-ids])
+        {:keys [event parameter]} (get-in frames [parent :request])]
+    (when (and parameter (empty? others))
+      (let [[row & more] (get-in target [:bindings owner])
+            id (:id row)
+            source (revisions/single-root-event root (get-in histories [:binding id]))
+            writer (revisions/single-root-event root (projected id))]
+        (when (and row (empty? more) source writer (= owner (:fn-id source) (:fn-id row))
+                   (= id (origins [[owner []] [parameter]]) (:binding-id source))
+                   (= [parameter] (:target-path row)) (= [] (:scope-path row))
+                   (= "value" (:expression-kind row)) (string? (:value row))
+                   (= (:value row) (:value source)) (= parameter (:slot-id source))
+                   (= (select-keys event [:created-at :change-id :change-revision])
+                      (select-keys writer [:created-at :change-id :change-revision]))
+                   (migration/same-edn? (migration/path-binding {} source true) writer)
+                   (migration/same-edn? (installed owner) (original owner))
+                   (original-events ctx (installed owner) nil))
+          {:owner owner :input (get-in target [:fns owner :input-type-fn-id]) :argument id})))))
+
+
 (defn- inherited-request
   "Introduce the inherited port when both owner and parent reader exist.
    If a child wrote the old address earlier, preserve that historical write
@@ -888,7 +939,8 @@
     (let [{:keys [fn-id slot-id]} (bindings id)
           {:keys [members routes edits]} (frames fn-id)]
       (and (checked fn-id)
-           (or (get-in edits [id :target-path]) (seq (get-in edits [id :scope-path]))
+           (or (= id (:argument (frames fn-id)))
+               (get-in edits [id :target-path]) (seq (get-in edits [id :scope-path]))
                (and (some #(= slot-id (:slot-id %)) members)
                     (some #(and (= [] (:projection-scope-path %)) (= [slot-id] (:projection-path %))) routes)))))
     false))
@@ -927,7 +979,9 @@
   [{:keys [target stock installed] :as ctx} plan graph trusted]
   (let [direct (into {} (keep (fn [id] (when-let [frame (candidate ctx id)] [id frame]))) (keys installed))
         frames (into direct (keep (fn [id]
-                                    (when-let [frame (inherited-request ctx direct id)] [id frame])))
+                                    (when-let [frame (or (query-argument ctx direct id)
+                                                         (inherited-request ctx direct id))]
+                                      [id frame])))
                      (remove direct (keys installed)))
         trial (reduce add-frame target (vals frames))
         compatible? (memoize (fn [id]

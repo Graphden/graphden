@@ -1234,6 +1234,19 @@
         nil))))
 
 
+(defn- supplied-selection-keys?
+  "An inherited sequence field loses element precision. Keep the keyword
+   list validator at select-keys, where the projected value is consumed."
+  [analysis expressions scopes [scope path :as address] source expected]
+  (let [id (ids/fn-id "core.collections" :select-keys)]
+    (and (= [:list :keyword] expected (get-in expressions [address :type])
+            (get-in analysis [:scopes (second scope) :bindings address :expected-type]))
+         (= [(ids/slot-id id :ks)] path)
+         (= {:op :supplied :type :sequence} (expressions source))
+         (list-domain/native? analysis scopes scope id
+                              '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{}))))
+
+
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
@@ -1269,7 +1282,8 @@
                                (stored-list-read analysis expressions scopes source type))
                       expected))
                   :supplied (when (or (supplied-read-type expression domain)
-                                      (supplied-read-type expression expected))
+                                      (supplied-read-type expression expected)
+                                      (supplied-selection-keys? analysis expressions scopes address source expected))
                               expected)
                   nil))))))))
 

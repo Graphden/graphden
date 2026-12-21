@@ -3166,3 +3166,36 @@
                           [[2 scope :root-entry :effects] #{:db}]
                           [[3 :additional-types] [:jsonb]]]]
       (is (not (valid? (assoc-in fixture at changed)))))))
+
+
+(deftest projected-selection-keys-keep-the-narrow-read-check
+  (let [[owner step slot alias-id] (repeatedly 4 random-uuid)
+        root [owner []]
+        scope [owner [step]]
+        id (ids/fn-id "core.collections" :select-keys)
+        abi {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:m :ks])
+             :root-entry {:fn-id id :namespace "core.collections" :name :select-keys :effects #{}
+                          :args '{:m [:union :null [:map a :any]] :ks [:list :keyword]}
+                          :return [:map :keyword :any]}}
+        domain [:list :keyword]
+        source [root [slot]]
+        intermediate [scope [alias-id]]
+        addr [scope [(ids/slot-id id :ks)]]
+        read-from (fn [[at path :as src]]
+                    {:expected-type domain :expression {:kind :projection :scope at :path path}
+                     :reference {:mode :projection :source src}})
+        analysis {:scopes {[step] {:signature-source abi :bindings {addr (read-from intermediate) intermediate (read-from source)}}}}
+        expressions {source {:op :supplied :type :sequence}
+                     intermediate {:op :read :type domain :source source}
+                     addr {:op :read :type domain :source intermediate}}
+        check (fn [a e s] (#'ir/projected-stored-list-read a e {scope s} addr domain))
+        result (check analysis expressions abi)]
+    (is (= domain result))
+    (is (= [:a :b] (validator/validate! result [:a :b])))
+    (is (thrown? clojure.lang.ExceptionInfo (doall (validator/validate! result [:a "b"]))))
+    (is (nil? (check analysis (assoc-in expressions [source :type] :any) abi)))
+    (is (nil? (check analysis (assoc-in expressions [source :optional-native-read?] true) abi)))
+    (is (nil? (check analysis (assoc-in expressions [intermediate :nil-when-absent?] true) abi)))
+    (is (nil? (check analysis (assoc-in expressions [addr :type] [:list :text]) abi)))
+    (is (nil? (check analysis expressions (assoc-in abi [:root-entry :effects] #{:db}))))
+    (is (nil? (check (assoc-in analysis [:scopes [step] :bindings intermediate :reference :source] addr) expressions abi)))))

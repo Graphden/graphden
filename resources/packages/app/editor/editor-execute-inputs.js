@@ -76,18 +76,16 @@ function readStructuredValue(control, kind) {
   if (result.error) return result;
   if (kind === 'int' && !exactStructuredInteger(control.value, result.value)) return {error: 'Enter an integer within the supported range.'};
   if (kind === 'number' && !Number.isFinite(result.value)) return {error: 'Enter a finite number.'};
-  if (kind === 'json' || kind === 'any') {
-    const pending = [result.value];
-    while (pending.length) {
-      const current = pending.pop();
-      if (typeof current === 'number' && !Number.isFinite(current)) return {error: 'Enter a finite number.'};
-      // A nested integer can already have been rounded by JSON.parse.
-      // Refuse the draft before sending a different value to Preview or Run.
-      if (Number.isInteger(current) && !Number.isSafeInteger(current)) {
-        return {error: 'Enter an integer within the supported range.'};
-      }
-      if (current && typeof current === 'object') {
-        for (const item of Object.values(current)) pending.push(item);
+  if ((kind === 'json' || kind === 'any') && typeof result.value !== 'string') {
+    // The draft has already parsed. Check the original numeric tokens because
+    // JSON.parse can turn a nonzero fraction into a safe integer, even zero.
+    const tokens = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+    for (const [raw] of control.value.matchAll(tokens)) {
+      if (raw.startsWith('"')) continue;
+      const number = Number(raw);
+      if (!Number.isFinite(number)) return {error: 'Enter a finite number.'};
+      if (Number.isInteger(number) && !exactStructuredInteger(raw, number)) {
+        return {error: 'Enter an integer within the supported range or a representable fraction.'};
       }
     }
   }

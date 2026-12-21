@@ -647,6 +647,9 @@ enter the fraction as a JSON number, for example
 When reopening stored values, the editor keeps **Tagged JSON** for
 single-precision floats, integral doubles and negative zero so that
 editing another field preserves the original number type and sign.
+Bind, Edit and Run reject JSON numbers that round from a fraction to an
+integer in the browser. For example, `1e-500` would silently become zero.
+Numbers inside quoted strings keep their original spelling.
 
 When list elements need tags, Run wraps the encoded vector in an object
 with a single `tagged-list` key. The server recognizes this object only

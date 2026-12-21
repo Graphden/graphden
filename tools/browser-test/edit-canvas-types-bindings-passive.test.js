@@ -474,10 +474,13 @@ function luminance(color) {
       const area = host.querySelector('textarea');
       area.value = '[{"id":"1c60852a-f25e-4e50-a599-078ede2f0de3","ratio":-0.125}]';
       const sent = leaf.read(true).value;
+      area.value = area.value.replace('-0.125', '1e-500');
+      const rejected = leaf.read(true).error;
       area.value = '';
       leaf.fill(true, sent)();
-      return {sent, draft: JSON.parse(area.value), repeated: leaf.read(true).value};
+      return {sent, rejected, draft: JSON.parse(area.value), repeated: leaf.read(true).value};
     });
+    assert.match(rows.rejected, /representable fraction/);
     assert.deepEqual(rows.draft, [{id: '1c60852a-f25e-4e50-a599-078ede2f0de3', ratio: -0.125}]);
     assert.deepEqual(rows.sent, {'tagged-list': ['vector', [
       ['map', [[['keyword', null, 'id'], ['uuid', rows.draft[0].id]], [['keyword', null, 'ratio'], ['float', '-0.125']]]],

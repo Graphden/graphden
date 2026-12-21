@@ -300,6 +300,12 @@ async function run() {
   assert.match(ctx.readStructuredValue({value: '{"profile":[1e500]}'}, 'json').error, /finite/);
   assert.equal(ctx.readStructuredValue({value: '1.75'}, 'number').value, 1.75);
   for (const kind of ['json', 'any']) {
+    for (const raw of ['1e-500', '1.0000000000000001', '9007199254740990.1']) {
+      assert.match(ctx.readStructuredValue({value: '{"rows":[{"count":' + raw + '}]}'}, kind).error, /integer/);
+    }
+    const quoted = ['1e-500', 'quote "9007199254740993"', 'slash \\', {x: 0.125}];
+    assert.equal(JSON.stringify(ctx.readStructuredValue({value: JSON.stringify(quoted)}, kind).value), JSON.stringify(quoted));
+    assert.equal(ctx.readStructuredValue({value: '[0e-500,1200e-2]'}, kind).value[1], 12);
     assert.match(ctx.readStructuredValue({value: '{"count":[9007199254740993]}'}, kind).error, /integer/);
     assert.match(ctx.readStructuredValue({value: '["int",-9007199254740993]'}, kind).error, /integer/);
     assert.equal(ctx.readStructuredValue({value: '{"count":9007199254740991}'}, kind).value.count, Number.MAX_SAFE_INTEGER);

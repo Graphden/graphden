@@ -457,16 +457,60 @@
                         (alias-read? (get-in trial [:bindings parent]) field))) aliases))))
 
 
+(defn- projected-capture?
+  "Check the actual callback boundary and physical reader, including each
+   occurrence when several paths consume one declared argument."
+  [target owner fields {:keys [ext-name slot-id via optional?]}]
+  (let [{:keys [address origin-field-id whole-bindable? required]} (fields ext-name)
+        reads (filter #(and (= "projection" (:expression-kind %))
+                            (= [] (:projection-scope-path %)) (= [origin-field-id] (:projection-path %)))
+                      (get-in target [:bindings owner]))]
+    (and (uuid? slot-id) (uuid? via) (uuid? origin-field-id)
+         whole-bindable? (= address [[owner []] [origin-field-id]])
+         (boolean? optional?) (= required (not optional?))
+         (seq reads)
+         (every? (fn [row]
+                   (and (= [slot-id] (:target-path row))
+                        (some #(= via (get-in target [:by-id % :ref-fn-id])) (:scope-path row))))
+                 reads))))
+
+
+(defn- captured-inputs?
+  "The original Run form includes closed-over callback inputs that the
+   ordinary name walk omits. Keep the order of ordinary arguments and
+   the order of captures within their respective groups."
+  [target owner before entries fields]
+  (let [captures (filter :captured? entries)
+        names (mapv :name fields)
+        captured (mapv :ext-name captures)
+        distinct-names (set names)
+        by-name (into {} (map (juxt :name identity)) fields)]
+    (and (seq captures) (= (count entries) (count names) (count distinct-names))
+         (= (:names before) (mapv :ext-name (remove :captured? entries)))
+         (= distinct-names (set (map :ext-name entries)))
+         (= (:accepted before) (set (:names before)))
+         (= (:names before) (filterv (:accepted before) names))
+         (= captured (filterv (set captured) names))
+         (every? (partial projected-capture? target owner by-name) captures))))
+
+
 (defn- input-match
   [graph target trusted id]
   (try
     (let [result (compile/compile-stored (view/collect-frozen id target) id trusted)
           analysis (:analysis result)
-          names (mapv :name (get-in analysis [:public-input :root :fields]))
+          fields (get-in analysis [:public-input :root :fields])
+          names (mapv :name fields)
           before (surface/surface-names id graph)]
-      (when (and (= :checked (:status analysis)) (= (count names) (count (:names before)))
-                 (= (:accepted before) (set names)))
-        (if (= names (:names before)) :ordered :named)))
+      (when (= :checked (:status analysis))
+        (cond
+          (and (= (count names) (count (:names before))) (= (:accepted before) (set names)))
+          (if (= names (:names before)) :ordered :named)
+
+          (and (> (count names) (count (:names before)))
+               (nil? (get-in graph [:fn-map id :lambda-params]))
+               (captured-inputs? target id before (surface/public-free-entries id graph) fields))
+          :captured)))
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
         (throw error)))))
@@ -553,7 +597,7 @@
                                  (when-let [deps (and (or (frames id) (inherited id)) (matched-closure trial compatible? id))]
                                    ;; Nested helpers may use a different display order.
                                    ;; Their accepted names and callable parameters must be unchanged.
-                                   (when (and (= :ordered (inputs id)) (every? inputs (filter frames deps)))
+                                   (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames deps)))
                                      [id deps])))) roots)
         lifted (filter (partial covered? frames checked inherited bindings) (:exceptions plan))
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))

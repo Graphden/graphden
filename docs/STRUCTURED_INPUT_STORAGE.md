@@ -193,6 +193,12 @@ of unresolved bindings is empty. It restores names only when the function
 and its dependencies need no other changes and the compiled public inputs
 match the original names in order.
 
+For callback captures, the comparison includes the original Run form's
+free arguments. Each captured input must feed its original field through
+the same callback and retain its required or optional status. The planner
+checks the order of ordinary inputs and the order of captures separately.
+This rule excludes functions with positional parameters.
+
 The planner takes timestamps and authors from local events. It checks the
 resulting contracts through all references, parents and resolvers, then
 compiles the affected roots and checks their public inputs. A changed input

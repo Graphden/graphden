@@ -300,3 +300,30 @@
                      (assoc-in ctx [:target :fields alias-id :type-fn-id] (random-uuid))
                      (dissoc ctx :origins)]]
       (is (nil? (check changed))))))
+
+
+(deftest callback-inputs-retain-their-original-readers
+  (let [[owner callback port edge local] (repeatedly 5 random-uuid)
+        before {:names [:rows] :accepted #{:rows}}
+        capture {:ext-name :stamp :slot-id port :captured? true :via callback :optional? false}
+        entries [{:ext-name :rows} capture]
+        fields [{:name :stamp :origin-field-id local :address [[owner []] [local]] :whole-bindable? true :required true}
+                {:name :rows}]
+        route {:scope-path [edge] :target-path [port] :expression-kind "projection"
+               :projection-path [local] :projection-scope-path []}
+        target {:by-id {edge {:ref-fn-id callback}} :bindings {owner [route]}}
+        match? #(#'frames/captured-inputs? %1 owner before %2 %3)]
+    (is (match? target entries fields))
+    (is (match? target (assoc-in entries [1 :optional?] true) (assoc-in fields [0 :required] false)))
+    (doseq [changed [(assoc-in target [:by-id edge :ref-fn-id] (random-uuid))
+                     (assoc-in target [:bindings owner 0 :projection-scope-path] [edge])
+                     (update-in target [:bindings owner] conj (assoc route :target-path [(random-uuid)]))
+                     (assoc-in target [:bindings owner] [])]]
+      (is (not (match? changed entries fields))))
+    (doseq [changed [(assoc-in entries [1 :via] (random-uuid))
+                     (assoc-in entries [1 :optional?] true)
+                     (assoc-in entries [1 :captured?] false)
+                     (conj entries capture)]]
+      (is (not (match? target changed fields))))
+    (is (not (match? target entries (assoc-in fields [0 :address] [[owner [edge]] [local]]))))
+    (is (not (match? target entries (assoc-in fields [1 :name] :other))))))

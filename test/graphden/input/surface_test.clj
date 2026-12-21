@@ -235,3 +235,45 @@
     (is (nil? (#'surface/list-input-order (update graph :projections rest) [method-field path-field handler-field])))
     (is (nil? (#'surface/list-input-order (assoc-in graph [:projections 2 :source] [child [physical]])
                                           [method-field path-field handler-field])))))
+
+
+(deftest projected-declarations-follow-first-use-without-changing-addresses
+  (let [[owner physical argument callback edge nested] (repeatedly 6 random-uuid)
+        root [owner []]
+        child [owner [edge]]
+        arg {:address [root [argument]] :kind :input-field :name :arg}
+        handler {:address [root [callback]] :kind :input-field :name :handler :type [:fn {:arg :text} :text]}
+        projection {:from [root [physical]] :source (:address handler)}
+        graph {:fn-id owner :scopes {[] {:remaining-contract {:fields (mapv #(hash-map :id %) [physical argument callback])}}}
+               :projections [projection]}
+        order #(#'surface/declared-input-order % [arg handler])
+        via (-> graph
+                (assoc :dependencies [{:from [root [physical]] :to child}])
+                (assoc-in [:scopes [edge] :remaining-contract :fields] [{:id nested}])
+                (assoc-in [:projections 0 :from] [child [nested]]))]
+    (is (= [handler arg] (order graph)))
+    (is (= [handler arg] (order via)))
+    (is (nil? (order (update via :projections conj {:from [child [argument]] :source [root [physical]]}))))
+    (is (nil? (order (update-in graph [:scopes [] :remaining-contract :fields] #(filterv (fn [x] (not= argument (:id x))) %)))))
+    (is (nil? (order (dissoc graph :projections))))))
+
+
+(deftest inspector-uses-projected-argument-order-and-original-bind-paths
+  (let [[owner input first-slot argument alias-id writer] (repeatedly 6 random-uuid)
+        text (:text (ids/primitive-fn-ids))
+        ids [first-slot argument alias-id]
+        ctx (context/build-context
+              {:fns {owner {:input-type-fn-id input}}
+               :members {input (mapv (fn [id position] {:slot-id id :position position}) ids (range))}
+               :fields (into {} (map (fn [id label] [id {:id id :name label :required true :type-fn-id text}])
+                                     ids ["first" "argument" "source"]))
+               :bindings {writer {:id writer :fn-id owner :scope-path [] :target-path [first-slot]
+                                  :expression-kind "projection" :projection-scope-path [] :projection-path [alias-id]}}})
+        graph (analysis/analyze-effective-input ctx owner {:check-expression check/check-input-binding})
+        public (:public-input graph)
+        fields (:fields (structured/project-analysis graph true))
+        bound (surface/bind-input ctx public {:source "A" :argument "B"} options)]
+    (is (= [:source :argument] (mapv :name fields)))
+    (is (= [[:source] [:argument]] (mapv :bind-path fields) (mapv :rename-path fields)))
+    (is (= "A" (get-in bound [[[owner []] [alias-id]] :expression :value])))
+    (is (= "B" (get-in bound [[[owner []] [argument]] :expression :value])))))

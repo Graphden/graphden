@@ -155,6 +155,35 @@
         fields)))
 
 
+(defn- declared-input-order
+  "A root alias may be declared after the argument it supplies. Follow
+   projections in contract order, including nested consumers. A shared
+   reference result has its own evaluation order, so keep declaration
+   order when one is projected from the root."
+  [{:keys [fn-id scopes projections dependencies]} fields]
+  (when (and (next fields) (seq projections)
+             (every? #(and (= :input-field (:kind %)) (= [fn-id []] (first (:address %)))) fields))
+    (let [inputs (into {} (map (juxt :address identity)) fields)
+          links (into {} (map (juxt :from :source)) projections)
+          children (into {} (map (juxt :from :to)) dependencies)
+          addresses (fn [[_ path :as scope]]
+                      (map #(vector scope [(:id %)]) (get-in scopes [path :remaining-contract :fields])))]
+      (when-not (some #(and (= [fn-id []] (first %)) (children %)) (vals links))
+        (loop [pending (addresses [fn-id []]) seen #{} result []]
+          (if-let [at (first pending)]
+            (let [tail (rest pending)]
+              (if (seen at)
+                (recur tail seen result)
+                (recur (cond
+                         (links at) (cons (links at) tail)
+                         (children at) (concat (addresses (children at)) tail)
+                         :else tail)
+                       (conj seen at)
+                       (cond-> result (inputs at) (conj (inputs at))))))
+            (when (= (count fields) (count result) (count inputs))
+              result)))))))
+
+
 (defn project
   "Produce a nested typed surface with authored names and explicit route kinds.
    A bound ref at :left exposes a :reference-inputs group, never a reopened
@@ -170,7 +199,9 @@
             root (if (seq @exports)
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
-                   root)]
+                   (if-let [fields (declared-input-order graph (:fields root))]
+                     (assoc root :fields fields)
+                     root))]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root
          :routes (route-ledger root)
          :scope-contracts (into {} (map (fn [[path node]]

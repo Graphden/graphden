@@ -1159,6 +1159,12 @@
         trial {:by-id {binding row} :bindings {owner [row]}}
         check #(#'frames/public-owners %1 {owner %2} #{} #{owner} {owner :ordered})]
     (is (= #{owner} (check trial frame)))
+    (let [unlabelled (assoc frame :routes [])]
+      (is (= #{owner} (check trial unlabelled)))
+      (is (empty? (check trial (dissoc unlabelled :constraint))))
+      (is (empty? (check trial (assoc unlabelled :members [{:slot-id slot}]))))
+      (is (empty? (check trial (assoc unlabelled :request {:field slot}))))
+      (is (empty? (#'frames/public-owners trial {owner unlabelled} #{} #{owner} {owner :named}))))
     (is (empty? (#'frames/public-owners trial {owner frame} #{owner} #{owner} {owner :ordered})))
     (is (empty? (#'frames/public-owners trial {owner frame} #{} #{owner} {owner :named})))
     (doseq [changed [(assoc-in frame [:constraint 2 0 0] (str (random-uuid)))

@@ -1927,12 +1927,18 @@
     false))
 
 
+(defn- only-public-names?
+  [{:keys [routes members edits defaults slots constraint retirement request transition input-revision]}]
+  (and (not (or retirement request transition input-revision))
+       (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
+       (not-any? seq [members edits defaults slots]) (nil? constraint)))
+
+
 (defn- label-frame?
   "Public names apply only at the root of a call. Restoring one must not
    require changing the implementation of the owner or any of its helpers."
-  [{:keys [routes members edits defaults slots constraint retirement]}]
-  (and (nil? retirement) (seq routes) (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
-       (not-any? seq [members edits defaults slots]) (nil? constraint)))
+  [frame]
+  (and (seq (:routes frame)) (only-public-names? frame)))
 
 
 (defn- shared-label-frame?
@@ -2000,11 +2006,11 @@
 
 (defn- typed-labels?
   "An unbound sequence annotation stores only the physical sequence ID.
-   Restore its element type with the public labels when the pinned package
+   Restore its element type even without new labels when the pinned package
    proves the same port and the complete amended surface checks."
   [trial owner {:keys [constraint] :as frame}]
   (when (and (receipt/binding-domains? constraint) (empty? (second constraint))
-             (label-frame? (dissoc frame :constraint)))
+             (only-public-names? (dissoc frame :constraint)))
     (let [[{:keys [id scope target fk domain] :as entry} & more] (receipt/bindings constraint)
           row (get-in trial [:by-id id])]
       (and entry (empty? more) (types/list-type? domain)

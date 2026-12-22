@@ -171,7 +171,12 @@
 
 (defn- publish-subset!
   [verified packages output]
-  (let [{:keys [closure release]} (extract verified packages)]
+  ;; Reachability from public declarations can omit unreferenced stock
+  ;; rows. Preserve the verified installation for an exact ordered match.
+  (let [original (:original verified)
+        {:keys [closure release]} (if (= packages (get-in original [:release :receipt :package-names]))
+                                    original
+                                    (extract verified packages))]
     (replay/publish-fresh! output closure release)))
 
 

@@ -945,8 +945,10 @@ clojure -J-Xmx6g -M:dev:input-source-migration stage-subset \
 
 The command verifies the source image, receipt, modules and signatures.
 It keeps the selected module bytes, function identities, fields, bindings
-and version rows. References to excluded packages stop extraction. The
-new release must link and match its own image before publication. Keep the
+and version rows. References to excluded packages stop extraction. An
+exact match for the full ordered package vector preserves the original
+verified files and pins, including stock rows outside the dependency
+closure. The new release must link and match its own image before publication. Keep the
 returned package vector and three new pins separately for verification
 and testing. This command handles fresh installations only. Upgrading a
 database with user changes still requires its own historical snapshot.

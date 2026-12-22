@@ -276,3 +276,21 @@
               (is (thrown? clojure.lang.ExceptionInfo (subset/stage-tests! args)))
               (is (= 2 (count @checks)))))))
       (finally (fs/delete-tree temp)))))
+
+
+(deftest full-package-selection-keeps-unreferenced-stock-rows
+  (let [packages ["core" "web"]
+        receipt {:package-names packages :catalog {:slot [{:id (random-uuid)}]}}
+        original {:closure {:payload (byte-array [1 2]) :sha256 "layout"}
+                  :release {:receipt receipt :snapshot {:slot (get-in receipt [:catalog :slot])}}}
+        verified {:original original}]
+    (with-redefs-fn {#'replay/publish-fresh! (fn [output closure release] [output closure release])
+                     #'subset/extract (fn [checked selected]
+                                        (is (identical? verified checked))
+                                        {:closure :derived :release selected})}
+      #(do
+         (is (= ["out" (:closure original) (:release original)]
+                (#'subset/publish-subset! verified packages "out")))
+         (doseq [selection [["core"] ["web" "core"]]]
+           (is (= ["out" :derived selection]
+                  (#'subset/publish-subset! verified selection "out"))))))))

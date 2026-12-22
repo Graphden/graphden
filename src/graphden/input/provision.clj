@@ -65,14 +65,17 @@
   (let [read! #(artifact/read-one (io/reader (io/file directory %) :encoding "UTF-8"))
         image (read! "image.edn")
         _ (fresh/verify-image! image image-pin)
-        catalog (stock/installed-catalog (read! "receipt.edn") receipt-pin (vec packages)
+        receipt (read! "receipt.edn")
+        catalog (stock/installed-catalog receipt receipt-pin (vec packages)
                                          (get-in image [:branch 0 :id]))]
     (stock/verify-image-catalog! image catalog)
     (let [{:keys [payload files]} (layout/read-directory (io/file directory "modules"))
           linked (layout/load-sources payload layout-pin files)]
       (stock/verify-linked! catalog (:graph linked))
       (loader/verify-linked-declarations! linked)
-      {:image image :catalog catalog :files files :linked linked})))
+      {:image image :catalog catalog :files files :linked linked
+       :original {:closure {:files files :payload payload :sha256 layout-pin :installation-digest receipt-pin}
+                  :release {:snapshot image :fingerprint image-pin :receipt receipt}}})))
 
 
 (defn verify-release-command!

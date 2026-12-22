@@ -38,20 +38,22 @@
 
 
 (defn- same-readers?
-  [graph root-only? list-paths {:keys [fn-id binding-id slot-id ref-fn-id callback-sites]} expected]
+  [graph root-only? list-paths {:keys [fn-id binding-id slot-id ref-fn-id callback-sites] ::keys [operand]} expected]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
     (when (and (= binding-id (:id writer)) (= ref-fn-id (:ref-fn-id writer)))
       (let [trace (routes/reference-reader-index graph fn-id writer {})
             readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))]
         (and (:complete? trace) (contains? (:frame-fn-ids trace) fn-id)
              (every? root-only? (mapcat #(lookups/inheritance-chain* % graph) (:frame-fn-ids trace)))
-             (every? (fn [reader]
-                       (and (nil? (:item-id reader))
-                            (if callback-sites
-                              (= (get callback-sites (scoped/replay-address list-paths [(:uses reader) [(:slot-id reader)]]))
-                                 (callback-site graph reader))
-                              (empty? (:callbacks reader))))) readers)
-             (= expected (into #{} (map #(scoped/replay-address list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
+             (if operand
+               (= (if (seq expected) [operand] []) (vec readers))
+               (and (every? (fn [reader]
+                              (and (nil? (:item-id reader))
+                                   (if callback-sites
+                                     (= (get callback-sites (scoped/replay-address list-paths [(:uses reader) [(:slot-id reader)]]))
+                                        (callback-site graph reader))
+                                     (empty? (:callbacks reader))))) readers)
+                    (= expected (into #{} (map #(scoped/replay-address list-paths [(:uses %) [(:slot-id %)]])) readers)))))))))
 
 
 (defn- stable-addresses?
@@ -106,9 +108,37 @@
          (stable-addresses? ctx source (into {} (map #(vector % (reader-start ctx source %))) addresses)))))
 
 
-(defn stable-callbacks?
-  "Prove the complete set of physical readers and callback boundaries at
-   each historical cut, including readers outside the callback."
+(defn- stable-operand?
+  "A list item reading an alias becomes a projection inside its
+   constructor. Verify the operand event and its complete reader history."
+  [{:keys [histories root projected target list-paths] :as ctx} source
+   [{:keys [item-id item-owner item-position slot-id callbacks uses] :as reader} & others]
+   [{:keys [scope-path target-path]} & more]]
+  (when (and item-id (empty? others) (empty? more) (empty? callbacks) (seq scope-path))
+    (let [birth (revisions/single-root-event root (get-in histories [:item item-id]))
+          event (revisions/single-root-event root (projected item-id))
+          edge (:binding-id birth)
+          [prefix] (scoped/replay-address @list-paths [uses [slot-id]])
+          address [scope-path target-path]
+          start (reader-start ctx source address)
+          row {:fn-id item-owner :scope-path [edge] :target-path target-path
+               :projection-path [slot-id] :projection-scope-path [] :expression-kind "projection" :value-present false}]
+      (and birth event start (= (class start) (class (:created-at birth)))
+           (= item-id (:item-id birth)) (= item-position (:position birth))
+           (= slot-id (:slot-id source)) (= item-owner (:fn-id reader))
+           (= (:value birth) {:as (:name reader)}) (not (:literal birth)) (nil? (:ref-fn-id birth))
+           (= scope-path (conj prefix edge)) (= item-owner (get-in target [:by-id edge :fn-id]))
+           (migration/same-edn? (merge row (select-keys birth [:author-id :author-label]) {:id item-id})
+                                (get-in target [:by-id item-id]))
+           (migration/same-edn? (merge row (dissoc birth :item-id :binding-id :position :literal :value :ref-fn-id)
+                                       {:input-binding-id item-id}) event)
+           (stable-addresses? ctx (assoc source ::operand reader)
+                              {address (if (pos? (compare start (:created-at birth))) start (:created-at birth))})))))
+
+
+(defn stable-nested?
+  "Prove a terminal list operand or the complete set of physical readers
+   and callback boundaries at each historical cut."
   [{:keys [graph list-paths] :as ctx} {:keys [fn-id binding-id slot-id] :as source} analysis leaves]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
     (when (= binding-id (:id writer))
@@ -116,11 +146,13 @@
             readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))
             address #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])
             sites (into {} (map (juxt address (partial callback-site graph))) readers)]
-        (and (:complete? trace) (some (comp seq :callbacks) readers)
-             (= (count readers) (count sites) (count leaves))
-             (= (set (keys sites)) (set (map (juxt :scope-path :target-path) leaves)))
-             (every? #(or (empty? (:callbacks %)) (callback-reader? graph analysis fn-id (first (address %)) %)) readers)
-             (stable-inherited? ctx (assoc source :callback-sites sites) leaves))))))
+        (and (:complete? trace)
+             (or (stable-operand? ctx source readers leaves)
+                 (and (some (comp seq :callbacks) readers)
+                      (= (count readers) (count sites) (count leaves))
+                      (= (set (keys sites)) (set (map (juxt :scope-path :target-path) leaves)))
+                      (every? #(or (empty? (:callbacks %)) (callback-reader? graph analysis fn-id (first (address %)) %)) readers)
+                      (stable-inherited? ctx (assoc source :callback-sites sites) leaves))))))))
 
 
 (defn single-reference

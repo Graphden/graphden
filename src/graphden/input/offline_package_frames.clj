@@ -2011,7 +2011,7 @@
                   (if (matching-ports? ctx source leaves)
                     (or (and fixed (@fixed fn-id source))
                         (reader-history/stable-inherited? ctx source leaves))
-                    (reader-history/stable-callbacks? ctx source analysis leaves))))))))
+                    (reader-history/stable-nested? ctx source analysis leaves))))))))
 
 
 (defn- covered?

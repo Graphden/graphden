@@ -187,3 +187,37 @@
       (is (check graph))
       (is (not (check (assoc-in graph [:fn-map target :lambda-params] ["changed"]))))
       (is (not (check (assoc-in graph [:trace :readers-by-origin {:binding-id id} 0 :callbacks] [])))))))
+
+
+(deftest a-list-alias-becomes-a-reader-at-the-original-operand-event
+  (let [[owner root id edge item ref-id slot field] (repeatedly 8 random-uuid)
+        [birth active end] [#inst "2026-01-01" #inst "2026-01-02" #inst "2026-01-03"]
+        source {:fn-id owner :slot-id slot :binding-id id :ref-fn-id ref-id :created-at birth}
+        step {:id (random-uuid) :branch-id root :created-at birth :input-binding-id edge
+              :expression-kind "ref" :ref-fn-id (random-uuid)}
+        stamp {:id (random-uuid) :branch-id root :created-at active}
+        operand (assoc stamp :binding-id edge :item-id item :position 2 :value {:as :result})
+        reader {:uses [] :slot-id slot :name :result :fn-id owner :item-id item :item-owner owner :item-position 2}
+        row {:id item :fn-id owner :scope-path [edge] :target-path [field] :expression-kind "projection"
+             :value-present false :projection-path [slot] :projection-scope-path []}
+        event (merge (dissoc row :id) stamp {:input-binding-id item})
+        visible {:fn-map {owner {:id owner :parent-ids []}}
+                 :binding-by-fn-slot {[owner slot] {:id id :ref-fn-id ref-id}}
+                 :trace {:complete? true :frame-fn-ids #{owner} :readers-by-origin {{:binding-id id} [reader]}}}
+        hidden (assoc-in visible [:trace :readers-by-origin] {})
+        timeline {:cuts (sorted-set birth active end) :root-only? #{owner} :graph {birth hidden active visible end visible}}
+        ctx {:graph visible :root root :timeline (delay timeline) :list-paths (delay {})
+             :histories {:item {item [operand]}} :projected {edge [step] item [event]}
+             :target {:by-id {item row edge {:fn-id owner}}}}
+        check #(history/stable-nested? % source {} [{:scope-path [edge] :target-path [field]}])]
+    (with-redefs [routes/reference-reader-index (fn [g _ _ _] (:trace g))]
+      (is (check ctx))
+      (doseq [changed [(assoc ctx :timeline (delay (assoc-in timeline [:graph birth] visible)))
+                       (assoc ctx :timeline (delay (assoc-in timeline [:graph active] hidden)))
+                       (update-in ctx [:histories :item item] conj operand)
+                       (assoc-in ctx [:histories :item item 0 :position] 1)
+                       (assoc-in ctx [:histories :item item 0 :value] {:as :another})
+                       (assoc-in ctx [:projected item 0 :created-at] birth)
+                       (assoc-in ctx [:target :by-id item :projection-path] [(random-uuid)])
+                       (assoc-in ctx [:target :by-id item :target-path] [(random-uuid)])]]
+        (is (not (check changed)))))))

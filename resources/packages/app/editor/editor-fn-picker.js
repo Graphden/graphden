@@ -322,7 +322,9 @@ function openFnPicker(opts) {
   // The reader chose a row: pick it, or — for a row the checker rejects —
   // open the explainer. Callers can check a picked ref in their own preview.
   // Other callers wait for an in-flight verdict before explaining a mismatch.
+  let choice = 0;
   async function choose(c, rowEl) {
+    const request = ++choice;
     if (fnPickerEl !== el) return;
     let cur = c;
     if (fixedCandidates && c.compatible === false) {
@@ -331,10 +333,10 @@ function openFnPicker(opts) {
     }
     if (opts.waitForCompatibility !== false && expected && !serverLoaded && !serverFailed && loadPromise) {
       await loadPromise;
-      if (fnPickerEl !== el) return;
+      if (fnPickerEl !== el || request !== choice) return;
       cur = candidates.find((x) => x.qualified === c.qualified) || c;
     }
-    if (expected && serverLoaded && cur.compatible === false) explainAndOfferAnyway(cur, rowEl);
+    if (expected && serverLoaded && cur.compatible === false) explainAndOfferAnyway(cur, rowEl, request);
     else pickFn(cur);
   }
 
@@ -361,9 +363,22 @@ function openFnPicker(opts) {
   // `/api/types/compatible` verdict. Mounts into the singleton
   // `.mismatch-explainer` element so dismissal + anchor positioning reuse
   // the mismatch-explainer machinery. Offers "Pick anyway".
-  async function explainAndOfferAnyway(c, anchorRow) {
-    if (fnPickerEl !== el) return;
-    if (!expected || !c.id) { pickFn(c); return; }
+  async function explainAndOfferAnyway(c, anchorRow, request) {
+    // A failed explanation must never count as consent to bind a mismatch.
+    const current = () => fnPickerEl === el && request === choice;
+    function unavailable() {
+      if (!current()) return;
+      status.textContent = c.qualified + ' is incompatible. Details unavailable. ';
+      const confirm = document.createElement('button');
+      confirm.type = 'button';
+      confirm.className = 'mismatch-explainer-btn';
+      confirm.textContent = 'Pick anyway';
+      confirm.addEventListener('click', () => { if (current()) pickFn(c); });
+      status.appendChild(confirm);
+    }
+    if (typeof hideMismatchExplainer === 'function') hideMismatchExplainer();
+    if (!expected || !c.id) return unavailable();
+    status.textContent = 'Loading type mismatch for ' + c.qualified + '…';
     const params = new URLSearchParams({
       expected: JSON.stringify(expected),
       'candidate-fn-id': c.id,
@@ -371,17 +386,16 @@ function openFnPicker(opts) {
     let html;
     try {
       const r = await authFetch('/partials/fn-picker-incompat?' + params.toString());
-      if (!r.ok) { pickFn(c); return; }
+      if (!r.ok) return unavailable();
       html = await r.text();
     } catch (_) {
-      pickFn(c);
-      return;
+      return unavailable();
     }
-    if (fnPickerEl !== el) return;
+    if (!current()) return;
     const ex = (typeof ensureMismatchExplainerEl === 'function')
                ? ensureMismatchExplainerEl()
                : null;
-    if (!ex) { pickFn(c); return; }
+    if (!ex) return unavailable();
     ex.innerHTML = html;
     const close = ex.querySelector('[data-explainer-close]');
     if (close && typeof hideMismatchExplainer === 'function') {
@@ -391,13 +405,14 @@ function openFnPicker(opts) {
       });
     }
     const pickBtn = ex.querySelector('[data-pick-fn-id]');
-    if (pickBtn) {
-      pickBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (typeof hideMismatchExplainer === 'function') hideMismatchExplainer();
-        pickFn(c);
-      });
-    }
+    if (pickBtn?.dataset.pickFnId !== c.id) return unavailable();
+    pickBtn.addEventListener('click', (e) => {
+      if (!current()) return;
+      e.stopPropagation();
+      if (typeof hideMismatchExplainer === 'function') hideMismatchExplainer();
+      pickFn(c);
+    });
+    status.textContent = c.qualified + ' is incompatible.';
     ex.classList.add('visible');
     ex.style.display = '';
     if (typeof anchorBelowClamped === 'function') {
@@ -720,6 +735,7 @@ function openFnPicker(opts) {
     clearTimeout(_pickerSearchTimer); unsubscribeTypeFormatting(); graphPicker?.dispose();
   };
   search.addEventListener('input', () => {
+    choice += 1;
     activeIdx = 0;
     render();
     const seq = ++_pickerSearchSeq;

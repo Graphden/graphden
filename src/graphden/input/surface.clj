@@ -144,6 +144,33 @@
           (get-in scopes [[] :declaration-order]))))
 
 
+(defn- forwarded-inputs?
+  "Nested uses of the same declared names do not establish aliases.
+   Preserve independent declarations, including a required argument
+   inherited from outside this call before its local optional fallback."
+  [ctx {:keys [fn-id projections]} fields]
+  (when (and (next fields) (seq projections))
+    (let [reads (group-by :source projections)
+          slots (mapv (comp first second :address) fields)
+          sources (mapv #(get-in ctx [:fields % :source-slot-id]) slots)
+          independent? (or (every? nil? sources)
+                           (and (= [true false] (mapv :required fields))
+                                (nil? (second sources))
+                                (not (some #{(first sources)} slots))))]
+      (and independent?
+           (every? (fn [{:keys [kind address name]}]
+                     (let [[[owner path] [slot :as target-path]] address
+                           callers (reads address)]
+                       (and (= :input-field kind) (= owner fn-id) (= [] path) (seq callers)
+                            (= 1 (count target-path)) (keyword? name)
+                            (= (clojure.core/name name) (get-in ctx [:fields slot :name]))
+                            (every? (fn [{[[root via] [id :as target]] :from}]
+                                      (and (= root owner) (seq via) (= 1 (count target))
+                                           (= (clojure.core/name name) (get-in ctx [:fields id :name]))))
+                                    callers))))
+                   fields)))))
+
+
 (defn- paired-input-order
   "When two names select different readers, present the local alias
    before its inherited source without changing either address."
@@ -263,7 +290,8 @@
             root (if (seq @exports)
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
-                   (if-let [fields (when-not (record-inputs? ctx graph (:fields root))
+                   (if-let [fields (when-not (or (record-inputs? ctx graph (:fields root))
+                                                 (forwarded-inputs? ctx graph (:fields root)))
                                      (or (paired-input-order ctx graph (:fields root))
                                          (alias-default-order ctx graph (:fields root))
                                          (declared-input-order graph (:fields root))))]

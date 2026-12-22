@@ -349,3 +349,25 @@
     (is (nil? (order {} fields)))
     (is (nil? (order ctx (conj fields (field (random-uuid))))))
     (is (nil? (order ctx (assoc-in fields [1 :kind] :reference-inputs))))))
+
+
+(deftest nested-forwarding-preserves-the-declared-order-without-renaming
+  (let [[owner first-id second-id child a b] (repeatedly 6 random-uuid)
+        root [owner []]
+        scope [owner [child]]
+        fields [{:kind :input-field :address [root [first-id]] :name :parsed}
+                {:kind :input-field :address [root [second-id]] :name :resolved}]
+        ctx {:fields {first-id {:name "parsed"} a {:name "parsed"} second-id {:name "resolved"} b {:name "resolved"}}}
+        graph {:fn-id owner :projections [{:from [scope [b]] :source [root [second-id]]}
+                                          {:from [scope [a]] :source [root [first-id]]}]}
+        check #(#'surface/forwarded-inputs? %1 %2 fields)]
+    (is (check ctx graph))
+    (is (not (check (assoc-in ctx [:fields a :name] "alias") graph)))
+    (is (not (check (assoc-in ctx [:fields second-id :source-slot-id] a) graph)))
+    (let [args (mapv #(assoc %1 :required %2) fields [true false])
+          inherited #(assoc-in ctx [:fields first-id :source-slot-id] %)]
+      (is (#'surface/forwarded-inputs? (inherited (random-uuid)) graph args))
+      (is (not (#'surface/forwarded-inputs? (inherited second-id) graph args)))
+      (is (not (#'surface/forwarded-inputs? (inherited (random-uuid)) graph (vec (reverse args))))))
+    (is (not (check ctx (update graph :projections pop))))
+    (is (not (check ctx (assoc-in graph [:projections 1 :from] [root [a]]))))))

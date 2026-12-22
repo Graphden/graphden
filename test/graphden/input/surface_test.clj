@@ -371,3 +371,19 @@
       (is (not (#'surface/forwarded-inputs? (inherited (random-uuid)) graph (vec (reverse args))))))
     (is (not (check ctx (update graph :projections pop))))
     (is (not (check ctx (assoc-in graph [:projections 1 :from] [root [a]]))))))
+
+
+(deftest direct-argument-precedes-a-shared-capture-in-the-same-child
+  (let [[owner arg state source edge inner a b] (repeatedly 8 random-uuid)
+        root [owner []]
+        fields [{:kind :input-field :address [root [arg]] :name :item}
+                {:kind :input-field :address [root [state]] :name :context}]
+        ctx {:fields {arg {:source-slot-id source} a {:name "context"} b {:name "context"}}}
+        reads [{:from [[owner [edge]] [source]] :source [root [arg]]}
+               {:from [[owner [inner]] [a]] :source [root [state]]}
+               {:from [[owner [edge inner]] [b]] :source [root [state]]}]
+        check #(#'surface/shared-capture? ctx {:fn-id owner :projections %} fields)]
+    (is (check reads))
+    (is (not (check (pop reads))))
+    (is (not (check (assoc-in reads [2 :from 0 1] [inner edge]))))
+    (is (not (check (assoc-in reads [0 :from 1] [b]))))))

@@ -171,6 +171,29 @@
                    fields)))))
 
 
+(defn- shared-capture?
+  "An argument can supply its original reader in a child that also
+   captures a field from the caller. A sibling reading the same field
+   does not put the capture ahead of the declared argument."
+  [ctx {:keys [fn-id projections]} [argument capture & more]]
+  (let [root [fn-id []]
+        slot (fn [field] (first (second (:address field))))
+        source (get-in ctx [:fields (slot argument) :source-slot-id])]
+    (when (and capture (empty? more) source
+               (every? #(and (= :input-field (:kind %)) (= [root [(slot %)]] (:address %)))
+                       [argument capture]))
+      (let [reads (group-by :source projections)
+            [{[[owner via] path] :from} & others] (reads (:address argument))
+            uses (map :from (reads (:address capture)))]
+        (and (= owner fn-id) (= 1 (count via)) (= path [source]) (empty? others)
+             (some (fn [[[_ route]]] (and (= 1 (count route)) (not= route via))) uses)
+             (some (fn [[[_ route]]] (and (next route) (= (first via) (first route)))) uses)
+             (every? (fn [[[id route] [field :as target]]]
+                       (and (= id owner) (seq route) (= 1 (count target))
+                            (= (name (:name capture)) (get-in ctx [:fields field :name]))))
+                     uses))))))
+
+
 (defn- paired-input-order
   "When two names select different readers, present the local alias
    before its inherited source without changing either address."
@@ -291,7 +314,8 @@
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
                    (if-let [fields (when-not (or (record-inputs? ctx graph (:fields root))
-                                                 (forwarded-inputs? ctx graph (:fields root)))
+                                                 (forwarded-inputs? ctx graph (:fields root))
+                                                 (shared-capture? ctx graph (:fields root)))
                                      (or (paired-input-order ctx graph (:fields root))
                                          (alias-default-order ctx graph (:fields root))
                                          (declared-input-order graph (:fields root))))]

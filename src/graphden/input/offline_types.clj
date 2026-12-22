@@ -368,6 +368,37 @@
          (migration/same-edn? (mapv (assoc original :constraint before) shape) (mapv row shape)))))
 
 
+(defn- revised-nominal
+  "Some installations kept the original type in the base row and
+   published a replacement in the journal. Encode only that event."
+  [branch versions fns row history original shape references]
+  (when (and (uuid? branch) (string? (:name row)) (nil? (:org-id row))
+             (nil? (:anonymous-hash row)) (seq references)
+             (= 2 (count history)) (every? #(revisions/historical-event branch [%]) history))
+    (let [[before after] (sort-by :created-at history)
+          identity-fields (remove #{:constraint} shape)
+          available? (fn [id]
+                       (when-let [event (revisions/historical-event branch (versions id))]
+                         (and (= (:name (fns id)) (:name event))
+                              (neg? (compare (:created-at event) (:created-at after))))))]
+      (when (and (not= (:id before) (:id after))
+                 (neg? (compare (:created-at before) (:created-at after)))
+                 (migration/same-edn? (mapv row shape) (mapv before shape))
+                 (migration/same-edn? (mapv row identity-fields) (mapv after identity-fields))
+                 (stored-type-body? original after shape)
+                 (every? available? references))
+        after))))
+
+
+(defn- unchanged-nominal?
+  [branch original row shape history]
+  (and (or (stored-type-body? original row shape)
+           (historical-host-domain? branch original row shape history))
+       (every? #(and (nil? (:deleted-at %))
+                     (migration/same-edn? (mapv row shape) (mapv % shape)))
+               history)))
+
+
 (defn canonical-nominals
   "Resolve published legacy structural types and callable fields to
    exact stored type IDs. Require an authored body or its published host predecessor."
@@ -386,12 +417,7 @@
                         history (versions id)
                         shape (cond-> shape (:anonymous-hash original) (into [:namespace-id :org-id]))]
                     (when (and row (empty? (:parent-ids row)) (not (memberships id))
-                               (seq history)
-                               (or (stored-type-body? original row shape)
-                                   (historical-host-domain? branch original row shape history))
-                               (every? #(and (nil? (:deleted-at %))
-                                             (migration/same-edn? (mapv row shape) (mapv % shape)))
-                                       history))
+                               (seq history))
                       (try
                         (let [encoded (first (persisted/encode-rows [original] names ns-label))
                               body (:constraint encoded)
@@ -399,15 +425,18 @@
                           (when (and (not (migration/same-edn? (:constraint row) body))
                                      (= (attest-nominals aliases (:constraint original)) references)
                                      (every? fns references))
-                            [(assoc row :constraint body)
-                             (mapv #(assoc % :constraint body) history)]))
+                            (if (unchanged-nominal? branch original row shape history)
+                              [(assoc row :constraint body)
+                               (mapv #(assoc % :constraint body) history)]
+                              (when-let [event (revised-nominal branch versions fns row history original shape references)]
+                                [nil [(assoc event :constraint body)]]))))
                         (catch clojure.lang.ExceptionInfo _ nil)))))
         changed (keep (fn [[_ candidates]]
                         (let [results (mapv rewrite candidates)
                               result (first results)]
                           (when (and result (every? #(migration/same-edn? result %) (rest results))) result)))
                       (group-by (comp :id first) (published-nominal-rows domains paths fns source)))]
-    {:fn (mapv first changed)
+    {:fn (into [] (keep first) changed)
      :fn-version (into [] (mapcat second) changed)}))
 
 

@@ -313,3 +313,34 @@
     (doseq [changed [[stamp stamp] [(assoc stamp :branch-id (random-uuid))]
                      [(dissoc stamp :change-revision :change-id)]]]
       (is (not (proof [boot] changed))))))
+
+
+(deftest revised-type-only-encodes-the-attested-later-event
+  (let [module "offline-revised"
+        declarations [{:namespace module :name :message :union [:null :text]}
+                      {:namespace module :name :result :union [:message :int]}]
+        source (original declarations)
+        owner (ids/fn-id module :result)
+        ref-id (ids/fn-id module :message)
+        row (some #(when (= owner (:id %)) %) (:fn source))
+        prior [:union :old-message :int]
+        events (into {} (map (fn [v] [(:fn-id v) (dissoc v :change-id :change-revision)])) (:fn-version source))
+        before (assoc (events owner) :constraint prior)
+        after (assoc (events owner) :id (random-uuid) :created-at (java.util.Date. 3))
+        message (events ref-id)
+        base (-> source
+                 (assoc :ns [{:id (:namespace-id row) :name module}])
+                 (update :fn #(mapv (fn [r] (if (= owner (:id r)) (assoc r :constraint prior) r)) %)))
+        domains (offline-types/package-fields {:base-fn-defs {} :fn-defs declarations} base)
+        rewrite (fn [& history] (offline-types/canonical-nominals domains (assoc base :fn-version history)))
+        changes (rewrite after message before)]
+    (is (empty? (:fn changes)))
+    (is (= [(assoc after :constraint [:union [nominal/tag (str ref-id)] :int])] (:fn-version changes)))
+    (doseq [events [[before after]
+                    [before after (assoc message :created-at (:created-at after))]
+                    [before after (assoc message :name "other")]
+                    [before message (assoc after :branch-id (random-uuid))]
+                    [before message (assoc after :constraint [:union :message :text])]
+                    [(assoc before :constraint :int) message after]
+                    [before message (assoc after :deleted-at (java.util.Date. 4))]]]
+      (is (empty? (:fn-version (apply rewrite events)))))))

@@ -1985,3 +1985,26 @@
                      (assoc-in ctx [:target :fns (input parent) :constraint] nil)
                      (assoc-in ctx [:target :fields slot :org-id] (random-uuid))]]
       (is (nil? (check changed))))))
+
+
+(deftest revised-output-projections-require-one-complete-reader-change
+  (let [[owner root a b field] (repeatedly 5 random-uuid)
+        before {:fn-id owner :branch-id root :id (random-uuid) :created-at (java.util.Date. 1)}
+        after (assoc before :id (random-uuid) :created-at (java.util.Date. 2)
+                     :change-id (random-uuid) :change-revision 7 :return-type-fn-id (random-uuid))
+        stamp (select-keys after [:change-id :change-revision :branch-id])
+        route {:id (random-uuid) :fn-id owner :value-present false :expression-kind "projection"
+               :projection-path [field] :projection-scope-path [] :target-path [(random-uuid)] :scope-path [a b]}
+        frame {:owner owner :routes [route] :steps {a stamp b stamp}}
+        checked? #(#'frames/revised-projections? [after before] %)]
+    (is (checked? frame))
+    (doseq [changed [(update frame :steps dissoc b)
+                     (assoc-in frame [:steps a :change-id] (random-uuid))
+                     (assoc-in frame [:steps b :branch-id] (random-uuid))
+                     (assoc-in frame [:steps b :change-revision] 8)
+                     (assoc-in frame [:routes 0 :projection-scope-path] [a])
+                     (assoc-in frame [:routes 0 :expression-kind] "ref")
+                     (assoc frame :edits {a {:slot-id field}})
+                     (assoc frame :members [{:slot-id field}])]]
+      (is (not (checked? changed))))
+    (is (not (#'frames/revised-projections? [before] frame)))))

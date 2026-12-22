@@ -2409,6 +2409,23 @@
       [ctx plan])))
 
 
+(defn- revised-projections?
+  "All paths were introduced by the same numbered change as the last
+   owner event. Preserve earlier result declarations and all local writers."
+  [history {:keys [routes steps defaults members edits slots constraint retirement request]}]
+  (let [latest (last (sort-by :created-at history))
+        stamp (juxt :branch-id :change-id :change-revision)
+        expected (stamp latest)]
+    (and (uuid? (:change-id latest)) (pos-int? (:change-revision latest))
+         (not (or constraint retirement request))
+         (every? empty? [defaults members edits slots])
+         (seq steps) (seq routes)
+         (every? #(and (= [] (:projection-scope-path %)) (route? %)
+                       (= "projection" (:expression-kind %))
+                       (every? (fn [id] (= expected (stamp (get steps id)))) (:scope-path %)))
+                 routes))))
+
+
 (defn- optional-proposals
   "An output-only revision need not block an optional input. Keep these
    proposals separate until every local output declaration has compiled
@@ -2419,7 +2436,8 @@
                 (when (and (not (frames id))
                            (next (distinct (map :return-type-fn-id (get-in histories [:fn id])))))
                   (let [{:keys [defaults routes] :as frame} (candidate (assoc ctx :check-outputs? true) id)]
-                    (when (and (seq defaults) (seq routes) (every? #(= "projection" (:expression-kind %)) routes))
+                    (when (or (and (seq defaults) (seq routes) (every? #(= "projection" (:expression-kind %)) routes))
+                              (revised-projections? (get-in histories [:fn id]) frame))
                       [id frame])))))
         roots))
 

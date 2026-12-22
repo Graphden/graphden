@@ -98,6 +98,17 @@
            false))))
 
 
+(defn- same-nested-call?
+  "Compare the rows visible to a nested invocation. The original owner
+   still needs its full contract when invoked as the root."
+  [stock trial id]
+  (let [hidden? #(and (= id (:fn-id %)) (true? (:public-root %)) (route? %))
+        visible (fn [index]
+                  (contract (update-in index [:bindings id] (partial remove hidden?)) id))]
+    (and (get-in stock [:fns id]) (get-in trial [:fns id])
+         (migration/same-edn? (visible stock) (visible trial)))))
+
+
 (defn- retained-reference
   "Prove the two legacy slot IDs name the same converted call. Both
    packages must already agree on the complete structured destination."
@@ -2684,8 +2695,11 @@
         inputs (fn [id]
                  (let [match (:match (tested id))]
                    (when (or (not (optional id)) (= :ordered match)) match)))
+        nested? (memoize (fn [id]
+                           (or (compatible? id)
+                               (and (not (frames id)) (same-nested-call? stock trial id)))))
         closure (fn [id]
-                  (matched-closure trial (if (children id) #(or (= id %) (compatible? %)) compatible?) id))
+                  (matched-closure trial #(if (= id %) (or (children id) (compatible? id)) (nested? %)) id))
         checked (into {} (keep (fn [id]
                                  (when-let [deps (and (or (frames id) (inherited id)) (closure id))]
                                    ;; Nested helpers may use a different display order.

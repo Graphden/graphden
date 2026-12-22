@@ -2101,3 +2101,22 @@
     (is (not (check graph (assoc-in analysis [:projections 0 :source] [[owner []] [field]]) reader)))
     (is (not (check graph analysis (assoc reader :uses [edge (random-uuid)]))))
     (is (not (check graph analysis (assoc reader :callbacks [[owner port primary edge]]))))))
+
+
+(deftest nested-contract-excludes-only-the-helpers-own-public-routes
+  (let [[owner input edge slot] (repeatedly 4 random-uuid)
+        index {:members {} :fields {} :bindings {} :fns {owner {:id owner :input-type-fn-id input} input {:id input}}}
+        label {:id (random-uuid) :fn-id owner :public-root true :scope-path [edge]
+               :target-path [slot] :public-name "arg" :value-present false}
+        link (assoc (dissoc label :public-name) :expression-kind "projection"
+                    :projection-scope-path [] :projection-path [slot])
+        add #(assoc-in index [:bindings owner] [%])
+        same? #'frames/same-nested-call?]
+    (is (same? index (add label) owner))
+    (is (same? (add link) index owner))
+    (is (not= (#'frames/contract index owner) (#'frames/contract (add label) owner)))
+    (is (not (same? index (add (dissoc link :public-root)) owner)))
+    (is (not (same? index (add (assoc label :fn-id (random-uuid))) owner)))
+    (is (not (same? index (add (assoc label :scope-path [])) owner)))
+    (is (not (same? index (assoc-in (add link) [:fns input :constraint] "changed") owner)))
+    (is (not (same? index {} owner)))))

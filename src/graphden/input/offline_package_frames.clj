@@ -1025,8 +1025,19 @@
     (zipmap (concat (map :slot-id members) (mapcat :projection-path routes)) (repeat latest))))
 
 
+(defn- route-steps
+  "Resolve every reference on both sides of a route at its verified version."
+  [{:keys [root projected] :as proof} routes events additive? labels-only?]
+  (let [references (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
+        latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)]
+    (into {} (map (fn [id]
+                    [id (or (latest id) (revisions/single-root-event root (projected id))
+                            (when additive? (current-step proof routes id))
+                            (when labels-only? (current-label-step proof routes id)))])) references)))
+
+
 (defn- candidate
-  [{:keys [target stock original installed root projected] :as ctx} id]
+  [{:keys [target stock original installed projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
         input (:input-type-fn-id owner)
         local (get-in target [:fns input])
@@ -1107,13 +1118,7 @@
                                                     (or (and (empty? defaults) (nil? constraint))
                                                         (every? #(= "projection" (:expression-kind %)) routes)))
                                            routes))]
-        (let [references (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
-              latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)
-              steps (into {} (map (fn [id]
-                                    [id (or (latest id) (revisions/single-root-event root (projected id))
-                                            (when additive? (current-step proof routes id))
-                                            (when (and routes-only? (empty? added) (not additive?))
-                                              (current-label-step proof routes id)))])) references)
+        (let [steps (route-steps proof routes events additive? (and routes-only? (empty? added) (not additive?)))
               stamps (concat events (vals steps))]
           (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
                      (apply = (map (comp class :created-at) stamps)))

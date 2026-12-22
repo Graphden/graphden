@@ -482,7 +482,7 @@
       (is (nil? (accept [birth changed]))))
     (is (nil? (accept [(assoc birth :return-type-fn-id (random-uuid)) edit])))
     (let [check (fn [results]
-                  (with-redefs-fn {#'frames/input-match (fn [_ t _ id] (results (get-in t [:fns id :return-type-fn-id])))}
+                  (with-redefs-fn {#'frames/input-match (fn [_ t _ id _] (results (get-in t [:fns id :return-type-fn-id])))}
                     #(#'frames/checked-inputs ctx {} trial {} owner)))]
       (is (= :ordered (check {first-type :ordered second-type :ordered})))
       (is (nil? (check {first-type :named second-type :ordered})))
@@ -1893,7 +1893,7 @@
     (is (empty? (propose (assoc-in frame [:routes 0 :expression-kind] "ref"))))
     (is (nil? (#'frames/public-label-birth (assoc ctx :check-outputs? true) row
                                            [(assoc before :name "different") (assoc after :name "current")] nil)))
-    (with-redefs [frames/input-match (fn [_ g _ id]
+    (with-redefs [frames/input-match (fn [_ g _ id _]
                                        (if (get-in g [:fns id :return-type-fn-id]) :ordered :named))]
       (is (nil? (#'frames/checked-inputs ctx {} target {} owner))))
     (with-redefs [frames/input-match (constantly :ordered)]

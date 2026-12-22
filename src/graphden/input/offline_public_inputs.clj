@@ -113,6 +113,35 @@
     links))
 
 
+(defn shared-optional-capture?
+  "Every archived read must reach the same optional field after list
+   expansion. No projection may enter or leave this group of readers."
+  [owner original uses analysis {:keys [ext-name slot-id via captured? optional?]} field]
+  (when (and captured? (true? optional?) (uuid? via) (uuid? slot-id)
+             (= :checked (:status analysis)) (= :input-field (:kind field))
+             (= ext-name (:name field)) (= slot-id (:origin-field-id field))
+             (:whole-bindable? field) (false? (:required field)) (false? (:required-now? field)))
+    (try
+      (let [sites (env/captured-readers original owner ext-name)
+            links (supplied-links owner analysis)
+            readers (into #{} (map (fn [site]
+                                     (let [[route path] (scoped/replay-address uses [(:uses site) [(:slot-id site)]])]
+                                       [[owner route] path]))) sites)
+            source (:address field)]
+        (and (next sites) (= (count readers) (count sites)) (contains? readers source)
+             (= 1 (count (set (map :callbacks sites))))
+             (every? (fn [site]
+                       (and (= ext-name (:name site)) (= slot-id (:slot-id site))
+                            (= via (get-in site [:callbacks 0 2]))
+                            (= source (aliases/terminal links uses owner site))))
+                     sites)
+             (every? (fn [[from to]] (= (contains? readers from) (contains? readers to))) links)))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                      (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+          (throw error))))))
+
+
 (defn supplied-labels
   "Recover a single public argument read by several distinct nested fields.
    Require exact addresses from the archived call. A typed reader can supply

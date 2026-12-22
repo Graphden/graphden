@@ -244,8 +244,9 @@
 
 (deftest shared-argument-traces-hidden-optional-reads-to-an-ancestor
   (let [[owner left right middle child slot] (repeatedly 6 random-uuid)
-        route (fn [edge] {:kind :input-field :address [[owner [edge]] [slot]] :type :any
-                          :whole-bindable? true :required false :required-now? false})
+        route (fn [edge]
+                {:kind :input-field :address [[owner [edge]] [slot]] :type :any
+                 :whole-bindable? true :required false :required-now? false})
         path [left middle child]
         from [[owner path] [slot]]
         source (:address (route left))
@@ -267,3 +268,27 @@
                      (assoc-in analysis [:input-routes 0 :source] [[owner [left]] [middle]])
                      (assoc-in analysis [:input-routes 0 :source] [[right [left]] [slot]])]]
       (is (nil? (recover changed))))))
+
+
+(deftest shared-optional-capture-follows-all-operand-addresses
+  (let [[owner callback port edge operand list-id foreign] (repeatedly 7 random-uuid)
+        entry {:ext-name :fallback :slot-id port :via callback :captured? true :optional? true}
+        source [[owner [edge]] [port]]
+        from [[owner [edge list-id operand]] [port]]
+        field {:kind :input-field :address source :name :fallback :origin-field-id port
+               :whole-bindable? true :required false :required-now? false}
+        reader {:uses [edge] :slot-id port :name :fallback :callbacks [[owner port callback edge]]}
+        sites [reader (update reader :uses conj operand)]
+        paths {operand {:path [list-id operand]}}
+        links [{:from from :source source}]
+        check (fn [sites paths links field]
+                (with-redefs [env/captured-readers (fn [& _] sites)]
+                  (inputs/shared-optional-capture? owner {} paths {:status :checked :projections links} entry field)))]
+    (is (check sites paths links field))
+    (is (not (check sites {} links field)))
+    (is (not (check (conj sites reader) paths links field)))
+    (is (not (check (assoc-in sites [1 :callbacks 0 2] foreign) paths links field)))
+    (is (not (check sites paths (conj links {:from [[owner [foreign]] [port]] :source source}) field)))
+    (is (not (check sites paths (conj links {:from source :source from}) field)))
+    (is (not (check sites paths [] field)))
+    (is (not (check sites paths links (assoc field :required true))))))

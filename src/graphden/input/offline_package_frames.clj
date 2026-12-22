@@ -1361,7 +1361,7 @@
   "The original Run form includes closed-over callback inputs that the
    ordinary name walk omits. Keep the order of ordinary arguments and
    the order of captures within their respective groups."
-  [target owner before entries fields]
+  [target owner before entries fields & [shared?]]
   (let [captures (filter :captured? entries)
         names (mapv :name fields)
         captured (mapv :ext-name captures)
@@ -1373,7 +1373,8 @@
          (= (:accepted before) (set (:names before)))
          (= (:names before) (filterv (:accepted before) names))
          (= captured (filterv (set captured) names))
-         (every? (partial projected-capture? target owner by-name) captures))))
+         (every? #(or (projected-capture? target owner by-name %)
+                      (and shared? (shared? % (by-name (:ext-name %))))) captures))))
 
 
 (defn- direct-capture?
@@ -1551,7 +1552,7 @@
 
 
 (defn- input-match
-  [graph target trusted id]
+  [graph target trusted id list-paths]
   (when-let [analysis (checked-analysis target trusted id)]
     (let [fields (get-in analysis [:public-input :root :fields])
           names (mapv :name fields)
@@ -1564,7 +1565,9 @@
           (and (> (count names) (count (:names before)))
                (nil? (get-in graph [:fn-map id :lambda-params]))
                (let [entries (surface/public-free-entries id graph)]
-                 (or (captured-inputs? target id before entries fields)
+                 (or (captured-inputs? target id before entries fields
+                                       (when list-paths
+                                         #(public/shared-optional-capture? id graph @list-paths analysis %1 %2)))
                      (and (= 1 (count names))
                           (= names (mapv :ext-name entries))
                           (or (captured-port graph id entries analysis)
@@ -1573,13 +1576,13 @@
 
 
 (defn- checked-inputs
-  [{:keys [histories]} graph trial trusted id]
-  (when-let [match (input-match graph trial trusted id)]
+  [{:keys [histories list-paths]} graph trial trusted id]
+  (when-let [match (input-match graph trial trusted id list-paths)]
     (let [current (get-in trial [:fns id :return-type-fn-id])
           earlier (disj (set (map :return-type-fn-id (get-in histories [:fn id]))) current)]
       (when (every? (fn [result]
                       (let [version (assoc-in trial [:fns id :return-type-fn-id] result)]
-                        (= match (input-match graph version trusted id))))
+                        (= match (input-match graph version trusted id list-paths))))
                     earlier)
         match))))
 
@@ -2800,7 +2803,7 @@
                                        (assoc-in [:fns id :return-type-fn-id] (:id row)))]
                          (and (migration/same-edn? (payload row) (payload (get-in ctx [:stock :fns (:id row)])))
                               (migration/same-edn? (contract (:stock ctx) id) (contract trial id))
-                              (= :ordered (input-match graph trial trusted id)))))
+                              (= :ordered (input-match graph trial trusted id nil)))))
               restored (native-returns/replay source ctx plan trusted verify)
               ctx (if (identical? plan restored)
                     ctx

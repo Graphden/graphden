@@ -968,3 +968,37 @@ Every selection must be covered by the approved source release. If any
 selection fails validation, the command leaves the destination unpublished.
 The generated manifest contains absolute paths for this test run. Keep it
 with the disposable databases and use independent pins for deployment.
+
+### Running the suite from a converted checkout
+
+Run these commands from a checkout with the full stock conversion applied
+and an empty `tools/legacy-input-modules.edn` map. To build without a
+pre-existing release, use a clone containing the original Git revision
+listed in `scripts/structured_input_original.clj`. The command needs Docker,
+JDK 21, Clojure CLI, Babashka and space for the temporary release and eight
+test installations. Create the parent of the new destination first.
+
+```sh
+mkdir -p target
+bb -cp scripts -m structured-input-test-releases target/stock-tests
+export GRAPHDEN_TEST_RELEASES="$PWD/target/stock-tests/releases.edn"
+bb test-unit
+```
+
+The helper captures a fresh PostgreSQL container, checks the package order
+and the digest of the sorted stock function IDs, then stages the capture
+in a temporary directory. It accepts no database address or user snapshot.
+Only this disposable test capture uses its generated proposal. Existing
+databases and deployments still require independent admission and pins.
+
+For a faster build, pass an approved full source manifest as the second
+argument. This skips capture and compilation of the original packages.
+
+```sh
+bb -cp scripts -m structured-input-test-releases target/stock-tests /private/source-release.edn
+```
+
+Both paths compare the complete module inventory and file contents with
+the checkout before running `stage-tests`. The manifest covers seven smaller
+package sets and the full development installation. Reuse it at the same
+absolute path while the package sources and release remain unchanged.

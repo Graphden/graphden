@@ -2077,3 +2077,27 @@
                      (assoc frame :transition {:id (random-uuid)})
                      (update frame :routes conj {:expression-kind "projection"})]]
       (is (= #{owner helper other} (required changed))))))
+
+
+(deftest a-second-handler-must-read-the-exact-captured-input
+  (let [[owner primary port target edge list-id item child slot field] (repeatedly 10 random-uuid)
+        source [[owner []] [slot]]
+        path [edge list-id item]
+        callback [[owner []] [port]]
+        binding {:binding-id edge :expression {:kind :ref :fn-id target} :reference {:mode :graph-callable}}
+        graph {:items-by-binding {list-id [{:id item :binding-id list-id :ref-fn-id child}]}}
+        entry {:ext-name :path :via primary :slot-id slot}
+        reader {:uses [edge item] :name :path :callbacks [[owner port target edge]] :fn-id child :slot-id field}
+        analysis {:public-input {:routes {[:path] {:type :text}}}
+                  :scopes {[] {:bindings {callback binding}} [edge] {:fn-id target} path {:fn-id child}}
+                  :projections [{:source source :from [[owner path] [field]] :actual-type :text}]
+                  :dependencies [{:from [[owner [edge]] [port]] :to [owner [edge list-id]] :mode :value :binding-id list-id}
+                                 {:from [[owner [edge list-id]] [port]] :to [owner path] :mode :value :binding-id item}]}
+        check #(#'frames/projected-handler-read? %1 owner %2 entry %3)]
+    (is (check graph analysis reader))
+    (is (not (check {} analysis reader)))
+    (is (not (check (assoc-in graph [:items-by-binding list-id 0 :ref-fn-id] primary) analysis reader)))
+    (is (not (check graph (assoc-in analysis [:dependencies 0 :mode] :graph-callable) reader)))
+    (is (not (check graph (assoc-in analysis [:projections 0 :source] [[owner []] [field]]) reader)))
+    (is (not (check graph analysis (assoc reader :uses [edge (random-uuid)]))))
+    (is (not (check graph analysis (assoc reader :callbacks [[owner port primary edge]]))))))

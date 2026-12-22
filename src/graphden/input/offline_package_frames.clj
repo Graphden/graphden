@@ -1430,6 +1430,52 @@
             []))))))
 
 
+(defn- original-handler-path
+  "Recover the archived edges, dropping a constructor step only for the
+   original operand of that exact list. Every step must be a value call."
+  [graph owner analysis path]
+  (let [edges (into {} (map (juxt :to identity)) (:dependencies analysis))]
+    (reduce
+      (fn [uses index]
+        (let [prefix (subvec path 0 index)
+              edge (nth path index)
+              to (conj prefix edge)
+              {:keys [mode binding-id from]} (edges [owner to])
+              items (get-in graph [:items-by-binding edge])
+              operand (get path (inc index))]
+          (cond
+            (not (and (= :value mode) (= edge binding-id) (= [owner prefix] (first from)))) (reduced nil)
+            (empty? items) (conj uses edge)
+            (some #(and (= operand (:id %)) (= edge (:binding-id %)) (uuid? (:ref-fn-id %))
+                        (= (:ref-fn-id %) (get-in analysis [:scopes (conj to operand) :fn-id]))) items) uses
+            :else (reduced nil))))
+      [(first path)] (range 1 (count path)))))
+
+
+(defn- projected-handler-read?
+  "A second callback can read the captured argument through an explicit
+   projection from the same public root as the direct capture."
+  [graph owner analysis {:keys [ext-name slot-id via]} reader]
+  (let [[[caller port target edge] & others] (:callbacks reader)
+        source [[owner []] [slot-id]]
+        [link & extra] (filter #(= source (:source %)) (:projections analysis))
+        [[root path] field] (:from link)
+        callback [[owner []] [port]]
+        binding (get-in analysis [:scopes [] :bindings callback])
+        domain (get-in analysis [:public-input :routes [ext-name] :type])]
+    (and (= owner root caller) (empty? others) (not= target via)
+         (every? uuid? [target port edge (:slot-id reader) (:fn-id reader)])
+         (nil? (:item-id reader)) (= ext-name (:name reader))
+         (vector? path) (next path) (seq (:uses reader))
+         (= edge (first path) (:binding-id binding))
+         (= :graph-callable (get-in binding [:reference :mode]))
+         (= {:kind :ref :fn-id target} (:expression binding))
+         (= target (get-in analysis [:scopes [edge] :fn-id]))
+         (= (:fn-id reader) (get-in analysis [:scopes path :fn-id]))
+         (= field [(:slot-id reader)]) (empty? extra) domain (= domain (:actual-type link))
+         (= (:uses reader) (original-handler-path graph owner analysis path)))))
+
+
 (defn- captured-port
   "Match a required callback argument by every original call path. The
    compiled capture must read the same physical field from its caller.
@@ -1440,6 +1486,9 @@
                (= :checked (:status analysis))
                (= {:names [] :accepted #{}} (surface/surface-names owner graph)))
       (let [sites (routes/captured-readers graph owner ext-name)
+            sites (if (= 2 (count sites))
+                    (remove (partial projected-handler-read? graph owner analysis entry) sites)
+                    sites)
             reads (filter #(and (= :capture (:role %)) (= [slot-id] (second (:from %)))) (:input-routes analysis))
             addresses (set (map (fn [{:keys [uses]}] [[owner uses] [slot-id]]) sites))
             fields (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))

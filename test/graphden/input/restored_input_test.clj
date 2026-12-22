@@ -26,8 +26,9 @@
         prepared (parse/prepare-module forms {} {})
         rows (parse/parse-prepared-module prepared)
         by (group-by :kind rows)
-        old (lookups/build-lookups {:fns (:fn by) :slots (:slot by) :fn-slots (:fn-slot by)
-                                    :bindings (:binding by) :list-items (:binding-list-item by)})
+        source {:fns (:fn by) :slots (:slot by) :fn-slots (:fn-slot by)
+                :bindings (:binding by) :list-items (:binding-list-item by)}
+        old (lookups/build-lookups source)
         old (assoc old ::writers/incoming (delay (writers/incoming-uses old)))
         legacy (eager/compile-all (assoc old :base-fns (registry/compute-base-fns-map natives)))
         signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
@@ -48,7 +49,7 @@
             frozen (:context (snapshot/freeze-invocation (:package result) root signatures))
             cold (compiled/compile-stored (context/build-context (select-keys frozen [:fns :fields :members :bindings]))
                                           root (update-vals signatures (fn [s] {:signature s :impl (get impls (:fn-id s))})))
-            programs [(fn [args] (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom {})} root args))
+            programs [(fn [args] (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom source)} root args))
                       #((:invoke built) % {}) #((:invoke cold) % {}) #((:invoke staged) % {})]]
         (is (= (get-in old [:slot-map slot]) (get-in frozen [:fields slot])))
         (is (= {:id writer :ref-fn-id (ids/fn-id module :read) :scope-path []}

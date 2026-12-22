@@ -61,8 +61,9 @@
            prepared (parse/prepare-module declarations {} {})
            rows (parse/parse-prepared-module prepared)
            by-kind (group-by :kind rows)
-           raw (lookups/build-lookups {:fns (:fn by-kind) :slots (:slot by-kind) :fn-slots (:fn-slot by-kind)
-                                       :bindings (:binding by-kind) :list-items (:binding-list-item by-kind)})
+           source {:fns (:fn by-kind) :slots (:slot by-kind) :fn-slots (:fn-slot by-kind)
+                   :bindings (:binding by-kind) :list-items (:binding-list-item by-kind)}
+           raw (lookups/build-lookups source)
            raw (assoc raw ::writers/incoming (delay (writers/incoming-uses raw)))
            signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
            impls (into {} (map (fn [[name {module-ns :namespace :keys [impl]}]] [(ids/fn-id module-ns name) impl])) natives)
@@ -72,7 +73,7 @@
            result (cert/verify-plan prepared declarations {:definitions [] :legacy-graph raw} signatures)
            entry (first (filter #(= root (:identity %)) (get-in result [:plan :definitions])))]
        {:root root :skip (uuid :skip) :calls calls :value value :items items :entry entry :result result :prepared prepared :raw raw :signatures signatures :impls impls
-        :legacy (fn [args] (vec (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom {})} root args)))}))))
+        :legacy (fn [args] (vec (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom source)} root args)))}))))
 
 
 (defn runtimes

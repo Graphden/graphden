@@ -54,8 +54,9 @@
            prepared (parse/prepare-module declarations {} {})
            rows (parse/parse-prepared-module prepared)
            grouped (group-by :kind rows)
-           raw (lookups/build-lookups {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
-                                       :bindings (:binding grouped) :list-items (:binding-list-item grouped)})
+           source {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
+                   :bindings (:binding grouped) :list-items (:binding-list-item grouped)}
+           raw (lookups/build-lookups source)
            signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
            impls (into {} (map (fn [[name impl]] [(ids/fn-id module name) impl])) impls-by-name)
            root (ids/fn-id module :root)
@@ -65,7 +66,7 @@
            entry (first (filter #(= root (:identity %)) (get-in result [:plan :definitions])))]
        {:root root :calls calls :value value :consume-ref? consume-ref? :declarations declarations :prepared prepared :raw raw :signatures signatures
         :impls impls :result result :entry entry
-        :legacy (fn [args] (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom {})} root args))}))))
+        :legacy (fn [args] (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom source)} root args))}))))
 
 
 (defn programs

@@ -403,3 +403,18 @@
     (is (= [c a b] (order (update-in graph [:scopes [] :bindings] dissoc :b))))
     (is (= [c a b] (order (assoc-in graph [:scopes [] :bindings :b :origin-fn-id] owner))))
     (is (= [c a b] (order (assoc-in graph [:scopes [] :declaration-order] [parent]))))))
+
+
+(deftest inherited-call-consuming-a-child-result-keeps-its-position
+  (let [[owner parent direct inherited slot] (repeatedly 5 random-uuid)
+        field (fn [edge] {:address [[owner [edge]] [(random-uuid)]] :kind :input-field})
+        child (field direct)
+        outer (field inherited)
+        source [[owner []] [slot]]
+        graph {:fn-id owner :scopes {[] {:declaration-order [parent owner]
+                                         :bindings {source {:binding-id direct :origin-fn-id owner}
+                                                    :b {:binding-id inherited :origin-fn-id parent}}}}}
+        order #(#'surface/exported-call-order (assoc graph :projections [%]) [outer child])]
+    (is (nil? (order {:from (:address outer) :source source})))
+    (is (= [child outer] (order {:from (:address child) :source source})))
+    (is (= [child outer] (order {:from (:address outer) :source [[owner []] [(random-uuid)]]})))))

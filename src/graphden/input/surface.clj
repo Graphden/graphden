@@ -270,18 +270,24 @@
 
 (defn- exported-call-order
   "When a child supplies an inherited argument through its own call,
-   expose that call's inputs before the remaining parent calls. Keep
-   the existing order within each declaration."
-  [{:keys [fn-id scopes]} exports]
+   expose that call's inputs before independent parent calls. If the
+   parent reads the child result, use the declared traversal instead."
+  [{:keys [fn-id scopes projections]} exports]
   (when (and fn-id (next exports) (every? #(= :input-field (:kind %)) exports))
     (let [{:keys [bindings declaration-order]} (get scopes [])
           origins (into {} (map (juxt :binding-id :origin-fn-id)) (vals bindings))
           ranks (zipmap (reverse declaration-order) (range))
           rank (fn [{[[root [edge]] _] :address}]
                  (when (and (= fn-id root) edge) (ranks (origins edge))))
-          positions (mapv rank exports)]
+          positions (mapv rank exports)
+          exported (set (map #(get-in % [:address 0 1 0]) exports))
+          coupled? (fn [{:keys [from source]}]
+                     (let [consumer (get-in from [0 1 0])
+                           producer (get-in bindings [source :binding-id])]
+                       (and (exported consumer) (exported producer)
+                            (= fn-id (origins producer)) (not= fn-id (origins consumer)))))]
       (when (and (= fn-id (last declaration-order)) (every? some? positions)
-                 (some zero? positions) (some pos? positions))
+                 (some zero? positions) (some pos? positions) (not-any? coupled? projections))
         (vec (sort-by rank exports))))))
 
 

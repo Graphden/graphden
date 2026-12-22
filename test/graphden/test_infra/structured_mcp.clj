@@ -42,6 +42,12 @@
                    (when (:ok receipt)
                      (propose (merge (assoc params :phase "apply")
                                      (select-keys receipt [:expected-state :expected-version]))))))]
+    (let [result (mcp-tool! request origin token "list-branches" {})
+          rows (:branches result)
+          matches (filter #(= branch-name (:name %)) rows)]
+      (is (true? (:ok result)))
+      (is (= (:count result) (count rows)))
+      (is (= [(str (:id branch))] (mapv :id matches))))
     (let [guide (slurp (io/resource "packages/mcp/mcp/ai-context.md"))
           example (second (re-find #"(?s)```clojure\n(.*?)\n```" guide))
           id (ids/fn-id "demo.labels" :greeting)

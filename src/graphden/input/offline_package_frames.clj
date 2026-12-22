@@ -6,8 +6,10 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-forwarded-defaults :as forwarded]
+    [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-optional-routes :as optional-routes]
     [graphden.input.offline-ordinary-captures :as ordinary]
@@ -1342,7 +1344,7 @@
     (if-let [id (peek todo)]
       (cond
         (seen id) (recur (pop todo) seen)
-        (not (compatible? id)) nil
+        (not (and (compatible? id) (inline-secret/missing-leaf-safe? target id))) nil
         :else
         (let [edges (get-in target [:bindings id])
               deps (concat (get-in target [:fns id :parent-ids]) (keep :ref-fn-id edges) (keep :resolver-fn-id edges))]
@@ -1838,6 +1840,29 @@
                                (named-parameters? params entries
                                                   (get-in (checked-analysis named trusted id) [:public-input :root :fields]))))
                   {:match match :frame (-> frame (update :routes into labels) (update :steps merge steps))})))))))))
+
+
+(defn- nested-callback
+  "A helper can export captured arguments in another order. Certify only
+   its named use as a dependency, never resolve the root's own issue here."
+  [{:keys [list-paths installed projected] :as ctx} graph trial trusted owner frame]
+  (when (and list-paths frame (seq (:routes frame)))
+    (let [entries (surface/public-free-entries owner graph)]
+      (when (and (some :captured? entries) (some (complement :captured?) entries))
+        (let [check #(public/nested-callback-labels owner entries (checked-analysis % trusted owner) graph @list-paths)
+              labels (check trial)
+              steps (into {} (map (fn [id] [id (label-step ctx id)])) (mapcat :scope-path labels))
+              occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings owner])))]
+          (when (and labels (original-events ctx (installed owner) nil)
+                     (every? #(= (:return-type-fn-id %) (get-in trial [:fns owner :return-type-fn-id]))
+                             (get-in ctx [:histories :fn owner]))
+                     (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
+                                    (occupied [(:scope-path %) (:target-path %)])) labels)
+                     (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                     (apply = (map (comp class :created-at) (concat (:events frame) (vals steps))))
+                     (or (empty? labels)
+                         (= [] (check (add-frame trial {:owner owner :routes labels :input (:input frame)})))))
+            {:match :named :frame (-> frame (update :routes into labels) (update :steps merge steps))}))))))
 
 
 (defn- member-version
@@ -2885,7 +2910,8 @@
                                 (or (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
                                                          graph trial trusted id (frames id))
                                     (when-not (optional id)
-                                      (restore-alias-default ctx graph trial trusted id (frames id))))))))
+                                      (or (restore-alias-default ctx graph trial trusted id (frames id))
+                                          (nested-callback ctx graph trial trusted id (frames id)))))))))
         inputs (fn [id]
                  (let [match (:match (tested id))]
                    (when (or (not (optional id)) (= :ordered match)) match)))
@@ -2925,9 +2951,52 @@
     (install-support target plan support lifted)))
 
 
+(defn- original-item-stamp
+  [{:keys [histories root projected] :as ctx} {:keys [item-id] :as reader}]
+  (let [birth (revisions/historical-event root (get-in histories [:item item-id]))
+        row (revisions/historical-event root (projected item-id))]
+    (when (and birth row (= item-id (:item-id birth) (:input-binding-id row)) (= (:id birth) (:id row))
+               (= (:created-at birth) (:created-at row)) (original-item? ctx reader))
+      row)))
+
+
+(defn- installed-chain
+  [{:keys [target stock fixed projected graph] :as ctx} trial trusted]
+  (when-let [{:keys [owner readers projections]} (branch-chain/installed-arguments ctx)]
+    (when (and fixed
+               (not-any? (comp (:by-id trial) :id) projections))
+      (let [initial (add-frame trial {:owner owner :input (get-in trial [:fns owner :input-type-fn-id])
+                                      :routes projections})
+            defaults (branch-chain/installed-defaults graph (checked-analysis initial trusted owner))
+            routes (into projections defaults)
+            steps (route-steps ctx routes [] false false)
+            items (map (partial original-item-stamp ctx) readers)
+            stamps (concat items (vals steps))]
+        (when (and (seq defaults) (every? some? stamps)
+                   (every? #(= "ref" (:expression-kind %)) (vals steps))
+                   (not-any? #(or (get-in target [:by-id (:id %)]) (projected (:id %))) routes)
+                   (every? #(migration/same-edn? % (get-in stock [:by-id (:id %)])) routes)
+                   (apply = (map (comp class :created-at) stamps)))
+          (let [last-step (last (sort-by (juxt :created-at :id) stamps))
+                proof (update-in ctx [:stock :bindings owner] #(remove (set defaults) %))
+                frame (candidate proof owner)
+                complete (assoc frame :routes (vec (sort-by :id routes)) :steps steps
+                                :adapter-stamps (zipmap (map :id routes) (repeat last-step)))]
+            (when (and frame (= (set projections) (set (:routes frame)))
+                       (not-any? seq (map frame [:edits :members :slots :defaults]))
+                       (not-any? frame [:constraint :retirement :request])
+                       (every? #(not (pos? (compare (:created-at %) (:created-at last-step)))) (:events frame))
+                       (@fixed owner last-step)
+                       (= :ordered (checked-inputs ctx graph (add-frame trial complete) trusted owner)))
+              complete)))))))
+
+
 (defn- replay-frames
   [ctx plan graph trusted]
-  (apply-frames ctx plan graph trusted (candidate-frames ctx graph trusted) (:exceptions plan)))
+  (let [frames (candidate-frames ctx graph trusted)
+        trial (reduce add-frame (:target ctx) (vals frames))
+        chain (installed-chain ctx trial trusted)]
+    (apply-frames ctx plan graph trusted (cond-> frames chain (assoc (:owner chain) chain)) (:exceptions plan))))
 
 
 (defn- missing-projections

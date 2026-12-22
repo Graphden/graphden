@@ -323,3 +323,29 @@
     (is (empty? (recover analysis (assoc entry :optional? false) sites)))
     (is (empty? (recover analysis entry (rest sites))))
     (is (empty? (recover analysis entry (assoc-in sites [1 :callbacks] [[owner slot parent child]]))))))
+
+
+(deftest nested-callback-checks-every-reader-and-reference
+  (let [[owner target edge port x y] (repeatedly 6 random-uuid)
+        call [[owner []] [port]]
+        binding {:binding-id edge :expression {:kind :ref :fn-id target}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        field (fn [scope slot] {:kind :input-field :address [[owner scope] [slot]] :whole-bindable? true})
+        analysis {:status :checked :scopes {[] {:fn-id owner :bindings {call binding}} [edge] {:fn-id target}}
+                  :public-input {:routes {[:x] (field [] x) [:y] (field [edge] y)}}}
+        entries [{:ext-name :x :slot-id x} {:ext-name :y :slot-id y :via target :captured? true}]
+        site {:fn-id target :uses [edge] :slot-id y :callbacks [[owner port target edge]]}
+        check (fn [a sites]
+                (with-redefs [surface/surface-names (constantly {:names [:x]})
+                              env/captured-readers (constantly sites)
+                              env/supplied-reader-ownership (constantly {:readers [{:fn-id owner :uses [] :slot-id x}]})]
+                  (inputs/nested-callback-labels owner entries a {} {})))]
+    (is (= [] (check analysis [site])))
+    (doseq [sites [[] [site (assoc site :slot-id x)] [(assoc site :callbacks [])]
+                   [(assoc site :uses [])] [(assoc site :fn-id owner)]]]
+      (is (nil? (check analysis sites))))
+    (doseq [invalid [(assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false)
+                     (assoc-in analysis [:scopes [] :bindings call :binding-id] port)
+                     (assoc-in analysis [:public-input :routes [:z :y]] (field [] y))
+                     (assoc-in analysis [:public-input :routes [:y]] (field [] y))]]
+      (is (nil? (check invalid [site]))))))

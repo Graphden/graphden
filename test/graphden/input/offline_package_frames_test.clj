@@ -2301,3 +2301,32 @@
     (is (not (check (assoc-in ctx [:installed owner 0 :lambda-params] ["item"]) trial :ordered)))
     (is (not (check ctx (assoc-in trial [:bindings owner 0 :projection-path] [b]) :ordered)))
     (is (not (check ctx (assoc-in trial [:members input 1 :position] 0) :ordered)))))
+
+
+(deftest original-list-operand-needs-its-own-version
+  (let [[root owner item slot binding] (repeatedly 5 random-uuid)
+        birth {:id (random-uuid) :branch-id root :item-id item :binding-id binding :position 0
+               :created-at (java.util.Date. 1)}
+        version (-> birth (dissoc :item-id) (assoc :input-binding-id item))
+        reader {:item-id item :item-owner owner :item-position 0 :slot-id slot}
+        ctx {:root root :histories {:item {item [birth]}}
+             :target {:by-id {item {:fn-id owner :scope-path [binding] :expression-kind "projection"
+                                    :projection-scope-path [] :projection-path [slot]}}}}
+        stamp (fn [versions] (#'frames/original-item-stamp (assoc ctx :projected {item versions}) reader))]
+    (is (= version (stamp [version])))
+    (doseq [versions [[] [version version] [(assoc version :created-at (java.util.Date. 0))]
+                      [(assoc version :id item)] [(assoc version :input-binding-id slot)]
+                      [(assoc version :change-id (random-uuid))]]]
+      (is (nil? (stamp versions))))))
+
+
+(deftest optional-leaf-lookup-cannot-feed-a-strict-uuid
+  (let [owner (ids/fn-id "app.secrets" :_list-secrets-row-is-pure-secret?)
+        lookup (ids/fn-id "app.secrets" :_list-secrets-leaf-id)
+        leaf #uuid "294eb5c5-8acb-5b52-930f-3f085b5c86b2"
+        graph {:bindings {owner [{:target-path [leaf] :ref-fn-id lookup}]}}
+        closure (fn [type-id]
+                  (#'frames/matched-closure (assoc-in graph [:fields leaf :type-fn-id] type-id)
+                                            (constantly true) owner))]
+    (is (nil? (closure (ids/fn-id "core.types" :uuid))))
+    (is (= #{owner lookup} (closure (ids/fn-id "core.refinements" :nullable-uuid))))))

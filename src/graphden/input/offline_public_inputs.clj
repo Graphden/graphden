@@ -155,6 +155,59 @@
           (throw error))))))
 
 
+(defn- checked-site?
+  [analysis owner uses entry {:keys [fn-id callbacks slot-id item-id] :as site}]
+  (let [[via] (scoped/replay-address uses [(:uses site) [slot-id]])
+        [[caller port target edge] & others] callbacks
+        prefix (vec (take-while #(not= edge %) via))
+        call [[owner prefix] [port]]
+        binding (get-in analysis [:scopes prefix :bindings call])]
+    (and (nil? item-id) (= slot-id (:slot-id entry)) (= fn-id (get-in analysis [:scopes via :fn-id]))
+         (if (:captured? entry)
+           (and (empty? others) (every? uuid? [caller port target edge])
+                (= target (:via entry)) (< (count prefix) (count via))
+                (= caller (get-in analysis [:scopes prefix :fn-id]))
+                (= target (get-in analysis [:scopes (conj prefix edge) :fn-id]))
+                (= edge (:binding-id binding))
+                (= {:kind :ref :fn-id target} (:expression binding))
+                (= :graph-callable (get-in binding [:reference :mode]))
+                (true? (get-in binding [:reference :capture-resolved?])))
+           (empty? callbacks)))))
+
+
+(defn nested-callback-labels
+  "Prove named calls with a mix of ordinary and captured fields. Resolve
+   every original read to its one public address through the checked
+   callback and projection chain. This does not certify display order."
+  [owner entries analysis original uses]
+  (let [ordinary (remove :captured? entries)
+        names (mapv :ext-name entries)
+        routes (fields analysis)
+        by-name (into {} (map (juxt (comp peek :path) identity)) routes)]
+    (when (and (= :checked (:status analysis)) (seq ordinary) (some :captured? entries)
+               (nil? (get-in original [:fn-map owner :lambda-params]))
+               (= (mapv :ext-name ordinary) (:names (surface/surface-names owner original)))
+               (= (count routes) (count by-name) (count names) (count (set names)))
+               (= (set names) (set (keys by-name))))
+      (try
+        (let [links (supplied-links owner analysis)
+              matches? (fn [{:keys [ext-name captured?] :as entry}]
+                         (let [sites (if captured?
+                                       (env/captured-readers original owner ext-name)
+                                       (:readers (env/supplied-reader-ownership original owner ext-name)))
+                               address (:address (by-name ext-name))]
+                           (and (seq sites) (every? (partial checked-site? analysis owner uses entry) sites)
+                                (every? #(= address (aliases/terminal links uses owner %)) sites))))]
+          (when (every? matches? entries)
+            (if (every? #(and (:whole-bindable? %) (= 1 (count (:path %)))) routes)
+              []
+              (labels owner (into {} (map (fn [[n {[_ [id]] :address}]] [id n])) by-name) analysis))))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                        (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+            (throw error)))))))
+
+
 (defn shared-optional-capture?
   "Every archived read must reach the same optional field after list
    expansion. No projection may enter or leave this group of readers."

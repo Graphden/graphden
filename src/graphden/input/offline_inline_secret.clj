@@ -268,6 +268,18 @@
 (def ^:private leaf-writer (ids/binding-id predicate leaf))
 
 
+(defn missing-leaf-safe?
+  "With web.vault absent the lookup returns nil. A required UUID at
+   that call site rejects ordinary rows before the predicate can run."
+  [target id]
+  (or (not= predicate id)
+      (not-any? #(and (= [leaf] (:target-path %))
+                      (= (secret :_list-secrets-leaf-id) (:ref-fn-id %))
+                      (not= (ids/fn-id "core.refinements" :nullable-uuid)
+                            (or (:type-override-fn-id %) (get-in target [:fields leaf :type-fn-id]))))
+                (get-in target [:bindings id]))))
+
+
 (defn- list-reads
   "Follow physical readers, keeping the Item aliases separate from
    the four optional Fn-row reads with the same archived field name."

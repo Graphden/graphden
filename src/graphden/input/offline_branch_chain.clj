@@ -67,17 +67,22 @@
          data))
 
 
+(defn- initial-rows
+  [list-uses readers]
+  (mapv (fn [{:keys [uses slot-id]}]
+          (let [[scope path] (scoped/replay-address list-uses [uses [slot-id]])]
+            (row :branch-initial-reader scope path
+                 {:expression-kind "projection" :value-present false
+                  :projection-scope-path [] :projection-path [branch-port]})))
+        (sort-by :slot-id readers)))
+
+
 (defn- initial-reads
   [source projected branch readers]
   (let [bindings (into {} (map (juxt :id identity)) projected)
         appends (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
         list-uses (scoped/list-uses source bindings appends branch)]
-    (mapv (fn [{:keys [uses slot-id]}]
-            (let [[scope path] (scoped/replay-address list-uses [uses [slot-id]])]
-              (row :branch-initial-reader scope path
-                   {:expression-kind "projection" :value-present false
-                    :projection-scope-path [] :projection-path [branch-port]})))
-          (sort-by :slot-id readers))))
+    (initial-rows list-uses readers)))
 
 
 (defn- required-defaults
@@ -188,3 +193,21 @@
                     (throw error))))))
           plan)
       plan)))
+
+
+(defn installed-arguments
+  "Derive both original branch readers from the installed graph, before
+   examining the independently generated package routes."
+  [{:keys [graph list-paths]}]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner input-port]])]
+    (when (and writer list-paths (unchanged-native-uses? graph))
+      (when-let [readers (seq (original-readers graph owner writer))]
+        {:owner owner :readers readers
+         :projections (initial-rows @list-paths readers)}))))
+
+
+(defn installed-defaults
+  "Only the two unbound native lookups can acquire their implicit nil."
+  [graph analysis]
+  (when (= :checked (:status analysis))
+    (required-defaults graph analysis)))

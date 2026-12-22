@@ -3,11 +3,18 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.ir :as ir]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]
     [graphden.types.validator :as validator]))
 
 
 (deftest stored-constant-records-retain-their-validator
   (doseq [[value type invalid] [[{:ok true :executions []}
+                                 {:ok :bool :executions [:list :never]}
+                                 {:ok true :executions false}]
+                                [{:ok true :executions []}
+                                 {:ok :bool :executions [:list :never]}
+                                 {:ok true :executions [1]}]
+                                [{:ok true :executions [1 "second"]}
                                  {:ok :bool :executions [:list :any]}
                                  {:ok true :executions false}]
                                 [{:copy {:next "Next"} :lessons [{:title "First"} {:draft? true}]}
@@ -28,6 +35,7 @@
           expressions {address {:op :literal :type type :value value}}
           check #(#'ir/stored-record-operand-type %1 %2 %3 address type)
           entry {:kind :value-type :trigger :field-read :expected-type type :address address}]
+      (is (= type (literals/classify-input-literal value)))
       (is (= type (#'ir/read-validator analysis expressions {scope abi} {} entry)))
       (is (= value (validator/validate! type value)))
       (is (thrown? clojure.lang.ExceptionInfo (validator/validate! type invalid)))

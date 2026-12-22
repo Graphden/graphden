@@ -308,3 +308,59 @@
     (doseq [marker [{:as :other :type :text} {:as :path :type :int} {:as :path :type :text :required false}]]
       (let [changed [(assoc edit :value marker) birth]]
         (is (= changed (replay ctx changed)))))))
+
+
+(deftest positional-reader-and-reference-exchange-roles-at-one-stamp
+  (let [{:keys [root-branch fragments] :as base} (fixture)
+        [edge {:keys [owner-id target-id items]}] (first fragments)
+        [a b] (map :id items)
+        target (random-uuid)
+        field (ids/slot-id owner-id :name)
+        member (fn [owner label]
+                 (let [slot (ids/slot-id owner label)]
+                   {:id (ids/fn-slot-id owner slot) :fn-id owner :slot-id slot :position 0}))
+        ports [(member owner-id :name) (member target :item)]
+        graph {:slot-map (into {} (map (fn [{:keys [slot-id]} label]
+                                         [slot-id {:id slot-id :name label :required false :type-fn-id (ids/primitive-fn-id :any)}])
+                                       ports ["name" "item"]))
+               :fn-slots-by-fn (group-by :fn-id ports)}
+        events (into {} (map (fn [m]
+                               [(:id m) [(assoc m :id (random-uuid) :branch-id root-branch
+                                                :created-at #inst "2025-12-30")]]) ports))
+        changes (fn [id start end]
+                  (let [event (dissoc (first (get-in base [:item-versions id])) :value)]
+                    [(merge event start) (merge event end {:id (random-uuid) :created-at #inst "2026-01-02"})]))
+        marker {:value {:as :name}}
+        reference {:ref-fn-id target}
+        ctx (-> base
+                (assoc :graph graph :member-events events :item-versions {a (changes a reference marker)
+                                                                          b (changes b marker reference)})
+                (assoc-in [:fields target-id :type] [:list :any])
+                (assoc-in [:fields target-id :type-id] (types/resolve-type-ref [:list :any] {}))
+                (assoc-in [:fragments edge :items]
+                          [{:id a :position 0 :kind :ref :fn-id target}
+                           {:id b :position 1 :kind :projection :source-id field :source-marker {:as :name}}]))
+        replay #(#'lists/lower-chain % [edge])
+        rows (replay ctx)
+        versions (filter #(= :input-binding-version (:kind %)) rows)
+        sorted #(sort-by :created-at (filter % versions))
+        operands (sorted #(#{a b} (:input-binding-id %)))
+        labels (sorted :public-name)]
+    (is (= [[edge a] [edge b]] (mapv :scope-path labels)))
+    (is (= ["item" "item"] (mapv :public-name labels)))
+    (is (= (set (map (juxt :id :item-id :created-at) (mapcat val (:item-versions ctx))))
+           (set (map (juxt :id :input-binding-id :created-at) operands))))
+    (is (every? #(= [edge] (:scope-path %)) operands))
+    (is (= ["ref" "projection" "projection" "ref"]
+           (mapv :expression-kind (mapcat (fn [id] (sorted #(= id (:input-binding-id %)))) [a b]))))
+    (is (every? :required (filter #(= "ref" (:expression-kind %)) operands)))
+    (is (every? #(= [field] (:projection-path %)) (filter #(= "projection" (:expression-kind %)) operands)))
+    (doseq [changed [(update-in ctx [:item-versions b] pop)
+                     (assoc-in ctx [:item-versions b 1 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:item-versions a 1 :position] 1)
+                     (assoc-in ctx [:item-versions b 1 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:item-versions a 1 :value] {:as :other})
+                     (assoc-in ctx [:item-versions b 1 :author-label] "other")
+                     (assoc-in ctx [:graph :slot-map field :required] true)
+                     (assoc ctx :member-events {})]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))

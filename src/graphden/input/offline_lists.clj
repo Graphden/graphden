@@ -8,6 +8,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-list-permutations :as permutations]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-list :as source-list]
     [graphden.packages.records.ids :as ids]
@@ -385,11 +386,14 @@
           batches (unstamped-batches branch chain binding-versions item-versions)
           _ (when-not (or identity-only? batches)
               (chain-history root-branch chain binding-versions item-versions))
-          rows (records/materialize-chain chain field names)]
+          swap (when (and (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))
+                          (> (count old-items) (count (:items (first chain)))))
+                 (permutations/replay ctx chain field names old-items))
+          rows (or (:rows swap) (records/materialize-chain chain field names))]
       (or (replaced-empty-list root-branch chain rows old-edges old-items batches)
           (historical-close root-branch chain field names old-edges old-items batches)
           (let [edges (records/replay-binding-versions chain rows old-edges)
-                items (records/replay-item-versions chain rows old-items)]
+                items (records/replay-item-versions chain rows (or (:ordinary swap) old-items))]
             (concat rows
                     (constructor-history chain field names rows old-edges batches)
                     (map #(assoc % :kind :input-binding-version) (concat edges items))))))))
@@ -429,7 +433,7 @@
                                {:fragment (retain-reference-types authored-context local binding raw)
                                 :chains (keep (comp not-empty vec :list-binding-ids) resolved)})))
         sources (into {} (map (juxt :id read-one)) appends)
-        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch :identity-owners :member-events])
+        context (merge contracts (select-keys authored-context [:binding-versions :item-versions :root-branch :identity-owners :member-events :graph])
                        {:fragments (update-vals sources :fragment)})
         chains (into (sorted-set) (mapcat :chains) (vals sources))
         results (mapv (fn [ids] (attempt (peek ids) #(hash-map :ids ids :rows (vec (lower-chain context ids))))) chains)

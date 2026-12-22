@@ -1863,6 +1863,40 @@
       event)))
 
 
+(defn- reordered-aliases?
+  "Named aliases may be stored in a different order than in a later
+   installation. Compare only nested calls, after checking every copied
+   membership, its projection and the original public order."
+  [{:keys [installed original stock graph] :as ctx} trial trusted owner]
+  (let [[row ports fields :as local] (get installed owner)
+        [_ prior :as approved] (get original owner)
+        input (get-in trial [:fns owner :input-type-fn-id])
+        declared (into {} (map (juxt :id :position)) prior)
+        copied #(migration/derived-id :membership owner (:id %))
+        positions (into {} (map (juxt copied :position)) ports)
+        expected (into {} (map (juxt copied :position)) prior)
+        before (get-in stock [:members input])
+        after (get-in trial [:members input])]
+    (when (and (:member-events ctx) (:memberships ctx) (next ports) (nil? (:lambda-params row)) (= owner (:id row))
+               (= (count ports) (count fields) (count prior) (count positions) (count declared))
+               (every? nat-int? (vals positions))
+               (= (count positions) (count (set (vals positions))))
+               (= (set (vals positions)) (set (vals declared))) (not= positions expected)
+               (migration/same-edn? (assoc local 1 (mapv #(assoc % :position (declared (:id %))) ports)) approved)
+               (= expected (select-keys (into {} (map (juxt :id :position)) before) (keys expected)))
+               (every? (fn [{:keys [slot-id position] :as port}]
+                         (let [id (copied port)
+                               member (some #(when (= id (:id %)) %) after)
+                               field (get-in trial [:fields slot-id])]
+                           (and (uuid? (:source-slot-id field))
+                                (alias-read? (filter #(= [] (:scope-path %)) (get-in trial [:bindings owner])) field)
+                                (= slot-id (:slot-id member)) (= position (:position member))
+                                (copied-port-event ctx owner member)))) ports))
+      (let [adjust #(if-let [position (positions (:id %))] (assoc % :position position) %)]
+        (and (same-nested-call? (assoc-in stock [:members input] (mapv adjust before)) trial owner)
+             (= :ordered (checked-inputs ctx graph trial trusted owner)))))))
+
+
 (defn- replaced-native-port
   "A later local declaration can replace an inherited argument in place.
    Retire the redundant generated membership only at that declaration.
@@ -2857,7 +2891,9 @@
                    (when (or (not (optional id)) (= :ordered match)) match)))
         nested? (memoize (fn [id]
                            (or (compatible? id)
-                               (and (not (frames id)) (same-nested-call? stock trial id)))))
+                               (and (not (frames id))
+                                    (or (same-nested-call? stock trial id)
+                                        (reordered-aliases? ctx trial trusted id))))))
         closure (fn [id]
                   (matched-closure trial #(if (= id %) (or (children id) (compatible? id)) (nested? %)) id))
         checked (into {} (keep (fn [id]

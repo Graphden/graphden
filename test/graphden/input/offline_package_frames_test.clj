@@ -2264,3 +2264,40 @@
       (is (not (check ctx changed [reader]))))
     (doseq [readers [[] [reader reader] [(assoc reader :slot-id (random-uuid))] [(assoc reader :item-id id)]]]
       (is (not (check ctx analysis readers))))))
+
+
+(deftest nested-alias-order-requires-a-bijection-and-intact-projections
+  (let [[owner root a b x y] (repeatedly 6 random-uuid)
+        row {:id owner}
+        input (migration/derived-id :input-type owner)
+        port (fn [id position] {:id (random-uuid) :fn-id owner :slot-id id :position position})
+        ports [(port a 0) (port b 1)]
+        fields [{:id a :source-slot-id x} {:id b :source-slot-id y}]
+        swap #(mapv (fn [r] (update r :position (partial - 1))) %)
+        member #(assoc % :fn-id input :id (migration/derived-id :membership owner (:id %)))
+        stamp #(assoc % :fn-slot-id (:id %) :branch-id root :created-at #inst "2026-02-01" :id (random-uuid))
+        original (mapv stamp ports)
+        event (fn [port birth]
+                (assoc birth :fn-slot-id (:id (member port)) :fn-id input
+                       :id (migration/derived-id :membership-version owner (:id birth))))
+        projection (fn [{:keys [id source-slot-id]}]
+                     {:id (random-uuid) :fn-id owner :scope-path [] :target-path [source-slot-id]
+                      :expression-kind "projection" :projection-scope-path [] :projection-path [id]})
+        trial {:fns {owner (assoc row :input-type-fn-id input) input {:id input}}
+               :members {input (mapv member ports)} :bindings {owner (mapv projection fields)}
+               :fields (into {} (map (juxt :id identity)) fields)}
+        ctx {:root root :installed {owner [row ports fields]} :original {owner [row (swap ports) fields]}
+             :stock (update-in trial [:members input] swap)
+             :memberships (zipmap (map (comp :id member) ports) ports)
+             :histories {:fn-slot (group-by :fn-slot-id original)}
+             :member-events (group-by :fn-slot-id (map event ports original))}
+        check (fn [ctx target outcome]
+                (with-redefs-fn {#'frames/checked-inputs (constantly outcome)}
+                  #(#'frames/reordered-aliases? ctx target {} owner)))]
+    (is (check ctx trial :ordered))
+    (is (not (check ctx trial :named)))
+    (is (not (check (dissoc ctx :member-events) trial :ordered)))
+    (is (not (check (assoc-in ctx [:original owner 1 0 :position] 0) trial :ordered)))
+    (is (not (check (assoc-in ctx [:installed owner 0 :lambda-params] ["item"]) trial :ordered)))
+    (is (not (check ctx (assoc-in trial [:bindings owner 0 :projection-path] [b]) :ordered)))
+    (is (not (check ctx (assoc-in trial [:members input 1 :position] 0) :ordered)))))

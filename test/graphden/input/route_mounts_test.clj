@@ -4,6 +4,7 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.input.compile :as compiled]
+    [graphden.input.method-defaults :as defaults]
     [graphden.input.read-view :as view]
     [graphden.input.route-mounts :as mounts]
     [graphden.input.stock-source :as stock]
@@ -205,3 +206,35 @@
       (is (= [:child [6 4]] ((mount :child 6 (with-meta base {:change true}) policy))))
       (is (= [:child [7 5]] ((mount :child 7 base (with-meta policy {})))))
       (is (= [:child [8 6]] ((mount :child 8 base (with-meta policy {}))))))))
+
+
+(deftest method-defaults-require-the-original-native-switch-and-selector
+  (let [owner (random-uuid)
+        root (ids/fn-id "test.codec" :decode)
+        slot (ids/slot-id root :flag)
+        selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+        carrier [[owner []] [(random-uuid)]]
+        closure {:raw-envelope-parameters [:request :flag] :call-sites [{:target carrier}]}
+        edge (random-uuid)
+        address [[owner []] [slot]]
+        field (fn [key] [[owner [edge]] [(ids/slot-id selector-id key)]])
+        scopes {[] {:signature-source {:base-fn-id root :argument-paths {:flag [slot]}}
+                    :bindings {address {:host-selector? true :expected-type :bool :binding-id edge
+                                        :expression {:kind :ref :fn-id selector-id}}}}
+                [edge] {:signature-source {:base-fn-id selector-id}
+                        :bindings {(field :envelope) {:expression {:kind :projection :scope (first carrier) :path (second carrier)}}
+                                   (field :preferred) {:expression {:kind :value :value :flag}}
+                                   (field :secondary) {:expression {:kind :value :value slot}}
+                                   (field :fallback) {:expression {:kind :value :value nil}}}}}
+        options (fn [value]
+                  (defaults/switches {:decode {:namespace "test.codec"
+                                               :args {:flag {:required false :type :bool :value value}}}}))
+        check #(defaults/envelope (options true) % closure)]
+    (is (= {:flag true} (check scopes)))
+    (is (= {:flag false} (defaults/envelope (options false) scopes closure)))
+    (is (nil? (defaults/envelope {} scopes closure)))
+    (is (nil? (check (assoc-in scopes [[] :signature-source :base-fn-id] (random-uuid)))))
+    (is (nil? (check (assoc-in scopes [[] :bindings address :host-selector?] false))))
+    (is (nil? (check (assoc-in scopes [[edge] :bindings (field :fallback) :expression :value] false))))
+    (is (nil? (check (assoc-in scopes [[edge] :bindings (field :secondary) :expression :value] (random-uuid)))))
+    (is (nil? (check (assoc-in scopes [[edge] :bindings (field :envelope) :expression :path] [(random-uuid)]))))))

@@ -10,6 +10,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
+    [graphden.input.method-defaults :as defaults]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
@@ -146,23 +147,24 @@
 
 
 (defn- method-handler-abis
-  [{:keys [fn-id closures scopes]}]
+  [{:keys [fn-id closures scopes] :as analysis}]
   (when (owned/owned-fn-id? fn-id)
     (let [handlers (into []
-                         (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters]}]]
+                         (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters] :as closure}]]
                                  (when (and (= owner fn-id) (= [method-handler-port] field)
                                             (seq raw-envelope-parameters) (apply distinct? raw-envelope-parameters))
                                    (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
                                          target (:fn-id expression)
-                                         parameters (set raw-envelope-parameters)]
+                                         parameters (set raw-envelope-parameters)
+                                         switches (defaults/envelope (::defaults/switches analysis) scopes closure)]
                                      (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target)
-                                                (or (method-envelope-parameters parameters)
+                                                (or switches (method-envelope-parameters parameters)
                                                     (and (= #{:branch-row :request :default} parameters)
                                                          (= target (branch-comparison-handlers owner)))
                                                     (and (= owner (ids/fn-id "app.routes" :api-secret-delete))
                                                          (= target (ids/fn-id "app.secrets" :delete-secret-handler))
                                                          (= [:request :default :target-fn-id] raw-envelope-parameters))))
-                                       [target raw-envelope-parameters])))))
+                                       (cond-> [target raw-envelope-parameters] switches (conj switches)))))))
                          closures)]
       (when-not (= (count handlers) (count (set handlers))) (reject! fn-id))
       (seq handlers))))
@@ -177,14 +179,14 @@
                                       {:graphden.executor/keys [fn-id lambda-params]} (meta handler)]
                                 :when (fn? handler)]
                             [[fn-id lambda-params] method key handler]))
-        mounted (reduce (fn [method-entries [_ parameters :as abi]]
-                          (let [[[_ method key handler] & others] (entries abi)]
+        mounted (reduce (fn [method-entries [target parameters switches]]
+                          (let [[[_ method key handler] & others] (entries [target parameters])]
                             (when-not (and handler (empty? others)) (reject! owner))
                             (assoc-in method-entries [method key]
                                       (with-meta
                                         (fn [_]
                                           (when-not *application-request* (reject! owner))
-                                          (handler (cond-> {:request *application-request*}
+                                          (handler (cond-> (assoc switches :request *application-request*)
                                                      (some #{:storage-query} parameters) (assoc :storage-query backend))))
                                         (meta handler)))))
                         method-entries handlers)]
@@ -248,7 +250,7 @@
       (:program entry)
       (let [{:keys [analysis invoke]} (compile/compile-boot-stored base frozen target)
             program {:invoke invoke :input (:public-input analysis)
-                     :handlers (when application? (method-handler-abis analysis))}]
+                     :handlers (when application? (method-handler-abis (assoc analysis ::defaults/switches (::defaults/switches (meta base)))))}]
         (when cache
           (swap! cache assoc target {:base base :source source :program program}))
         program))))

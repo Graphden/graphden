@@ -5,6 +5,7 @@
     [cheshire.core :as json]
     [clojure.edn :as edn]
     [clojure.java.io :as io]
+    [clojure.string :as str]
     [clojure.test :as test :refer [is]]
     [graphden.auth.provider :as auth]
     [graphden.executor.context :as context]
@@ -35,6 +36,10 @@
   (:import
     (java.io
       File)
+    (java.net
+      URLEncoder)
+    (java.nio.charset
+      StandardCharsets)
     (java.util.concurrent
       TimeUnit)))
 
@@ -60,6 +65,20 @@
         (throw (ex-info "Check tools/browser-test dependencies and GD_LESSON_CHROMIUM" {})))
       (finally
         (when (Process/.isAlive process) (Process/.destroyForcibly process))))))
+
+
+(defn- check-picker!
+  [origin token]
+  (doseq [[expected id prefix] [["int" (ids/fn-id "core.strings" :str-upper) ":text"]
+                                [["fn" {"request" "ring-request-shape"} "ring-response-shape"]
+                                 (ids/fn-id "web.response" :text-ok-response) "[:fn "]]]
+    (let [wire (URLEncoder/encode (json/generate-string expected) StandardCharsets/UTF_8)
+          uri (str "/partials/fn-picker-incompat?expected=" wire "&candidate-fn-id=" id)
+          {:keys [status body]} (request origin token :get uri {:content-type "application/json"})
+          got (second (re-find #"mismatch-row-got.*?mismatch-explainer-value\x22>([^<]*)<" (str body)))]
+      (is (= 200 status))
+      (is (str/starts-with? (str got) prefix))
+      (is (str/includes? (str body) (str "data-pick-fn-id=\"" id "\""))))))
 
 
 (defn- check-editor!
@@ -112,6 +131,7 @@
       (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router branch-router})
       (browser/with-server handler
                            (fn [origin]
+                             (check-picker! origin token)
                              (check-editor! origin token (:storage ctx))
                              (check-series! origin token (:storage ctx))
                              (mcp/exercise! request origin token (:storage ctx))))

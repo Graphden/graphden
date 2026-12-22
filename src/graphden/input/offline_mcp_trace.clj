@@ -63,7 +63,7 @@
   (package/verify-with-packages
     domains
     #(mounted/replay source plan history original trusted
-                     {:operations {trace true} :labels [:request :storage-query] :observe-at proposal
+                     {:operations {trace true} :labels [:storage-query :request] :observe-at proposal
                       :partitions (fn [id context]
                                     (when (= route id)
                                       (let [parts (scopes/partitions context id)]

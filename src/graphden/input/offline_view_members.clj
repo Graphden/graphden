@@ -75,7 +75,8 @@
               base (reduce #(defaults idx %1 %2 axes) plan [members parsed (app :_explorer-members)])
               candidate (mounted/replay source base history original trusted
                                         {:operations {members true parsed true} :companions {convert true}
-                                         :labels {members axes parsed [:request] convert [:item]}
+                                         :labels {members [:name :views :uses :effects :kinds :problems :namespaces :exclude :unused]
+                                                  parsed [:request] convert [:item]}
                                          :observe-at proposal :version-kind :view-filter})]
           (if (identical? candidate base) plan candidate))
         (catch clojure.lang.ExceptionInfo error
@@ -134,9 +135,8 @@
         (let [base (defaults (ordinary/index-target source plan) plan explorer (concat filters [:uses-all :also-all]))
               candidate (mounted/replay source base history original trusted
                                         {:operations {explorer true evaluation true}
-                                         :labels {evaluation (into (vec filters) identities)
-                                                  explorer [:also-all :exclude :namespaces :problems :name :unused
-                                                            :uses-all :also :uses :effects :kinds]}
+                                         :labels [:name :effects :kinds :problems :namespaces :exclude :unused
+                                                  :uses :uses-all :also :also-all]
                                          :observe-at explorer-proposal :version-kind :explorer-identity})]
           (if (identical? candidate base) plan candidate))
         (catch clojure.lang.ExceptionInfo error

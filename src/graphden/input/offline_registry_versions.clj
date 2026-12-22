@@ -23,6 +23,14 @@
    (registry :_upd-materialized?) [:pkg-version :spec :pkg-name]})
 
 
+;; Membership positions above describe the stored record. The editor
+;; places the version alias after the specification that supplies it.
+(def ^:private public-labels
+  (assoc labels pin [:pkg-name :spec :pkg-version]
+         (registry :_pkgv-missing) [:pkg-name :spec :pkg-version]
+         (registry :_upd-materialized?) [:pkg-name :spec :pkg-version]))
+
+
 (defn- check-readers!
   [idx graph uses a id leaves]
   (let [links (into {} (map (juxt :from :source)) (:projections a))
@@ -109,7 +117,7 @@
   [source plan history original trusted]
   (let [group (dissoc labels pin)]
     (mounted/replay source plan history original trusted
-                    {:operations group :labels labels :version-kind :registry-lookup-version
+                    {:operations group :labels public-labels :version-kind :registry-lookup-version
                      :observe-at (fn [idx graph uses archived roots]
                                    (mapv (partial proposal idx graph uses archived roots) (keys group)))})))
 
@@ -173,6 +181,6 @@
 (defn replay-pin
   [source plan history original trusted]
   (mounted/replay source plan history original trusted
-                  {:operations (select-keys labels [pin]) :labels labels :version-kind :pin-request-version
+                  {:operations (select-keys labels [pin]) :labels public-labels :version-kind :pin-request-version
                    :observe-at (fn [idx graph uses archived roots]
                                  [(pin-proposal idx graph uses archived roots)])}))

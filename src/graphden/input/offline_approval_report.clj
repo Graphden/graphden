@@ -52,4 +52,6 @@
   [source plan history original trusted]
   (mounted/replay source plan history original trusted
                   {:operations {report true status true} :observe-at proposal
-                   :labels arguments :version-kind :approval-report-input}))
+                   :labels {report [:approvals :stamp :target-branch-id :approver-ids :author-id :allow-self?]
+                            status arguments}
+                   :version-kind :approval-report-input}))

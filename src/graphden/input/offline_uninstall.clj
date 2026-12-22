@@ -182,5 +182,5 @@
   [source plan history original trusted]
   (mounted/replay source plan history original trusted
                   {:operations {removal true action true}
-                   :labels {removal [:pkg-name :pin-row] action [:pin-row :request]}
+                   :labels {removal [:pkg-name :pin-row] action [:request :pin-row]}
                    :version-kind :uninstall-row-version :observe-at row-inputs}))

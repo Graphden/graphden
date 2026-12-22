@@ -189,7 +189,7 @@
         (prove! (= [:service] (mapv :name (get-in (checked current trusted missing) [:public-input :root :fields]))))
         (doseq [id (keys calls)]
           (doseq [row (get-in current [:bindings id])] (inputs/validate-row! storage row))
-          (prove! (= [:body :auth-value :timeout-ms :service :path :headers]
+          (prove! (= public-fields
                      (mapv :name (get-in (checked current trusted id) [:public-input :root :fields])))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
                                               (not (and (= code :rename-projection-required) (family id)))) %))))

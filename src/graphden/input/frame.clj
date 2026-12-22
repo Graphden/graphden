@@ -138,7 +138,12 @@
         external (when (and detachable? (seq retained))
                    (update-vals (select-keys frame [:cells :present :input-sources :supplied])
                                 #(select-keys % retained)))
-        group (when original-mapped-callback? (Object.))]
+        group (when original-mapped-callback? (Object.))
+        ;; Only active callbacks access this invocation's table. The
+        ;; lifetime check confines them to the owning thread.
+        entries (or (::entries frame) (IdentityHashMap.))
+        active-parent (cond-> (assoc frame ::callback-group group ::entries entries)
+                        invocation-local-memo? (assoc :invocation-local-memo? true))]
     (eager/tagged-callable
       target-id (or raw-envelope-parameters parameters)
       (fn [args]
@@ -149,9 +154,7 @@
               ;; The native fix state can contain deferred values. Capture its
               ;; identity for this callback without inspecting its fields.
               input-sources (merge (opaque-callback-cells plan supplied) input-sources)
-              parent (when active?
-                       (cond-> (assoc frame ::callback-group group)
-                         invocation-local-memo? (assoc :invocation-local-memo? true)))
+              parent (when active? active-parent)
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               worker (when (and (not active?) (:worker-inputs plan))
                        (worker-parent frame (:worker-inputs plan) ctx))
@@ -235,11 +238,28 @@
           required program))
 
 
+(defn- entry-presence
+  "Presence and the required set depend only on address membership.
+   Retain one successful shape per layout, never its values. A new parent
+   presence map invalidates even an otherwise identical entry."
+  [{:keys [presence-program record-rules required-addresses] :as layout} supplied inherited entries]
+  (let [[parent addresses previous] (when entries (IdentityHashMap/.get entries layout))]
+    (if (and previous (identical? inherited parent) (= (count supplied) (count addresses))
+             (every? #(contains? supplied %) addresses))
+      previous
+      (let [present (ir/present-addresses presence-program supplied inherited)
+            required (required-on-entry (or record-rules presence-program) required-addresses supplied)
+            missing (filterv #(not (get present %)) required)]
+        (when (seq missing) (ir/reject! :missing-required-input {:addresses missing}))
+        (when entries (IdentityHashMap/.put entries layout [inherited (vec (keys supplied)) present]))
+        present))))
+
+
 (defn- instantiate-frame
   [ir validators scope supplied input-sources parent external ctx]
   (when-not (map? supplied) (ir/reject! :address-map-required {}))
   (let [inherited (or parent external)
-        {:keys [scopes parameters record-inputs presence-program record-rules required-addresses resolver-values]} (get-in ir [:frame-layouts scope])
+        {:keys [scopes parameters record-inputs presence-program resolver-values] :as layout} (get-in ir [:frame-layouts scope])
         _ (when-not (every? (fn [[address value]]
                               (or (contains? parameters address)
                                   (and (contains? record-inputs address)
@@ -252,44 +272,42 @@
                             supplied)
             (ir/reject! :unknown-supplied-address {}))
         supplied (if resolver-values (into supplied resolver-values) supplied)
-        present (ir/present-addresses presence-program supplied (:present inherited {}))
-        required (required-on-entry (or record-rules presence-program) required-addresses supplied)
-        missing (filterv #(not (get present %)) required)]
-    (when (seq missing) (ir/reject! :missing-required-input {:addresses missing}))
-    (let [frozen (volatile! nil)
-          cell (fn [cells {:keys [address]}]
-                 (let [read-value (fn []
-                                    (when parent (check-callback-lifetime! (:lifetime parent) scope))
-                                    (let [value (resolve-expression @frozen address ctx)]
-                                      (if-let [check (get validators address)] (check value) value)))]
-                   (assoc! cells address (input/field-cell read-value))))
-          cells (persistent! (reduce cell (transient (:cells inherited {})) presence-program))
-          frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
-                         :input-sources (into (:input-sources inherited {}) input-sources)
-                         :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
-                         :invocation-local-memo? (:invocation-local-memo? parent)
-                         :lifetime (if parent (:lifetime parent)
-                                       (when (seq (:closures ir))
-                                         {:thread (Thread/currentThread) :open? (volatile! true)}))}
-                  (::layout-reads ir)
-                  (assoc :layout-bodies (or (:layout-bodies parent) (IdentityHashMap.)))
-                  (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
-                  ;; The authored registry lookup has no arguments. Its reads
-                  ;; in recursive form callbacks share their request's memo.
-                  (seq (::memo/form-registry-reads ir))
-                  (assoc :form-registry-key (or (:form-registry-key parent) (Object.))))
-          ;; An authored Hub Try can read the same request before and inside a
-          ;; callback. Keep its equal compiled arguments within this root call.
-          frame (cond-> frame
-                  (seq (::memo/registry-hub-scopes ir))
-                  (assoc :registry-hub-request-key (or (:registry-hub-request-key parent) (Object.))))
-          frame (if (:invocation-local-memo? frame)
-                  frame
-                  (assoc frame :input-keys (if parent
-                                             (memo/scope-key-reader frame)
-                                             (memo/scope-keys frame))))]
-      (vreset! frozen frame)
-      frame)))
+        present (entry-presence layout supplied (:present inherited {}) (::entries parent))
+        frozen (volatile! nil)
+        cell (fn [cells {:keys [address]}]
+               (let [read-value (fn []
+                                  (when parent (check-callback-lifetime! (:lifetime parent) scope))
+                                  (let [value (resolve-expression @frozen address ctx)]
+                                    (if-let [check (get validators address)] (check value) value)))]
+                 (assoc! cells address (input/field-cell read-value))))
+        cells (persistent! (reduce cell (transient (:cells inherited {})) presence-program))
+        frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
+                       :input-sources (into (:input-sources inherited {}) input-sources)
+                       :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
+                       :invocation-local-memo? (:invocation-local-memo? parent)
+                       :lifetime (if parent (:lifetime parent)
+                                     (when (seq (:closures ir))
+                                       {:thread (Thread/currentThread) :open? (volatile! true)}))}
+                (::layout-reads ir)
+                (assoc :layout-bodies (or (:layout-bodies parent) (IdentityHashMap.)))
+                (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
+                ;; The authored registry lookup has no arguments. Its reads
+                ;; in recursive form callbacks share their request's memo.
+                (seq (::memo/form-registry-reads ir))
+                (assoc :form-registry-key (or (:form-registry-key parent) (Object.))))
+        ;; An authored Hub Try can read the same request before and inside a
+        ;; callback. Keep its equal compiled arguments within this root call.
+        frame (cond-> frame
+                (::entries parent) (assoc ::entries (::entries parent))
+                (seq (::memo/registry-hub-scopes ir))
+                (assoc :registry-hub-request-key (or (:registry-hub-request-key parent) (Object.))))
+        frame (if (:invocation-local-memo? frame)
+                frame
+                (assoc frame :input-keys (if parent
+                                           (memo/scope-key-reader frame)
+                                           (memo/scope-keys frame))))]
+    (vreset! frozen frame)
+    frame))
 
 
 (defn instantiate

@@ -490,3 +490,60 @@
                      (assoc-in f [:present via] false)]]
       (is (not (same? changed))))
     (is (not-any? realized? (vals (:cells f))))))
+
+
+(deftest callback-entry-reuses-only-address-presence
+  (let [scope [:root [:map]] callback [[:root []] [:reader]] item [scope [:item]]
+        plan {:parameters [:item] :scope scope :call-sites [{:name :item :address item}]}
+        calls (atom [])
+        make-callback (fn []
+                        (#'frames/lexical-callable
+                         {:ir {:closures {callback plan}
+                               :scopes {scope {:argument-paths {:item [:item]}}}
+                               :expressions {item {:op :supplied :type :any}}
+                               :frame-layouts {scope {:scopes [scope] :parameters #{item} :required-addresses #{item}
+                                                      :presence-program [{:address item :kind :supplied}]}}}
+                          :validators {item (fn [value] (swap! calls conj value) value)}
+                          :lifetime {:thread (Thread/currentThread) :open? (volatile! true)}}
+                         callback :reader {}))]
+    (with-redefs [frames/invoke-scope (fn [local _ _]
+                                        (let [cell (get-in local [:cells item])]
+                                          [(:present local) cell @cell @cell]))]
+      (let [invoke (make-callback)
+            [a first-cell & values] (invoke false)
+            [b second-cell & more] (invoke nil)
+            [c] ((make-callback) true)]
+        (is (identical? a b))
+        (is (not (identical? a c)))
+        (is (not (identical? first-cell second-cell)))
+        (is (= [false false] values))
+        (is (= [nil nil] more))
+        (is (= [false nil true] @calls))))))
+
+
+(deftest callback-entry-rechecks-equal-sized-address-sets
+  (let [cache (java.util.IdentityHashMap.)
+        layout {:presence-program [{:address :a :kind :supplied} {:address :b :kind :supplied}]
+                :required-addresses #{:a}}
+        check #(#'frames/entry-presence layout % {} cache)
+        valid (check {:a nil})]
+    (is (= {:a true :b false} valid))
+    (dotimes [_ 2]
+      (is (= :missing-required-input
+             (try (check {:b true}) (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))
+    (is (identical? valid (check {:a false})))
+    (is (= {:a true :b true} (check {:a nil :b nil})))
+    (is (= valid (check {:a true})))))
+
+
+(deftest nested-entry-presence-follows-the-inherited-sources
+  (let [entries (java.util.IdentityHashMap.)
+        layout {:presence-program [{:address :copy :kind :any-present :sources [:outer]}]}
+        check #(#'frames/entry-presence %1 {} %2 entries)
+        visible {:outer true}
+        initial (check layout visible)]
+    (is (true? (:copy initial)))
+    (is (identical? initial (check layout visible)))
+    (is (false? (:copy (check layout {:outer false}))))
+    (is (true? (:copy (check layout visible))))
+    (is (false? (:copy (check (assoc-in layout [:presence-program 0 :sources] [:other]) visible))))))

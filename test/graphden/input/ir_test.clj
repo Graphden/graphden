@@ -3298,3 +3298,23 @@
     (is (nil? (check analysis (assoc-in expressions [address :nil-when-absent?] true))))
     (is (nil? (check analysis (assoc-in expressions [source :optional-native-read?] true))))
     (is (nil? (check analysis (assoc-in expressions [source :type] :any))))))
+
+
+(deftest direct-callback-export-requires-the-sole-local-leaf
+  (let [[owner port edge field] (repeatedly 4 random-uuid)
+        creator [[owner []] [port]]
+        scope [owner [edge]]
+        target [scope [field]]
+        leaf {:id field :public-root true :name :url}
+        analysis {:scopes {[] {:bindings {creator {:reference {:mode :graph-callable}}}}
+                           [edge] {:remaining-contract {:fields [leaf]}}}}
+        route {:kind :input-field :address target :whole-bindable? true :name :url}
+        prove (fn [fields path params]
+                (with-redefs [surface/input-at-scope (fn [_ _] {:fields fields})]
+                  (#'ir/exported-capture? analysis {creator {:scope scope}} creator scope params target path [:url])))]
+    (is (prove [route] [] #{}))
+    (is (not (prove [route] nil #{})))
+    (is (not (prove [route] [] #{:url})))
+    (is (not (prove [route route] [] #{})))
+    (is (not (prove [(assoc route :address creator)] [] #{})))
+    (is (not (prove [(assoc route :name :other)] [] #{})))))

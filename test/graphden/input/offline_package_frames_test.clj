@@ -2008,3 +2008,38 @@
                      (assoc frame :members [{:slot-id field}])]]
       (is (not (checked? changed))))
     (is (not (#'frames/revised-projections? [before] frame)))))
+
+
+(deftest shared-callback-read-is-proven-at-both-physical-addresses
+  (let [[owner port edge via slot child second-edge other] (repeatedly 8 random-uuid)
+        entry {:ext-name :url :slot-id slot :via via :captured? true :optional? false}
+        leader {:name :url :callbacks [[owner port via edge]] :uses [edge] :slot-id slot :fn-id via}
+        reader (assoc leader :uses [edge second-edge] :slot-id other :fn-id child)
+        source [[owner [edge]] [slot]]
+        dest [[owner [edge second-edge]] [other]]
+        field {:kind :input-field :required true :whole-bindable? true :type :text :address source}
+        binding {:binding-id edge :expression {:kind :ref :fn-id via}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        analysis {:status :checked
+                  :scopes {[] {:fn-id owner :bindings {[[owner []] [port]] binding}}
+                           [edge] {:fn-id via} [edge second-edge] {:fn-id child}}
+                  :dependencies [{:from [[owner [edge]] [port]] :to [owner [edge second-edge]]
+                                  :mode :value :target-fn-id child :binding-id second-edge}]
+                  :public-input {:routes {[:body :url] field [:body :nested :url] (assoc field :address dest)}}}
+        linked (-> analysis
+                   (assoc-in [:public-input :routes] {[:url] field})
+                   (assoc :projections [{:source source :from dest :required? true :actual-type :text}]))
+        check (fn [a r]
+                (with-redefs [surface/surface-names (fn [_ _] {:names [] :accepted #{}})
+                              routes/captured-readers (fn [& _] #{leader r})]
+                  (#'frames/shared-callback-labels {} owner [entry] a)))]
+    (let [[label link] (check analysis reader)]
+      (is (= "url" (:public-name label)))
+      (is (= [[edge] [slot] [edge second-edge] [other]]
+             ((juxt :projection-scope-path :projection-path :scope-path :target-path) link))))
+    (is (= [] (check linked reader)))
+    (is (nil? (check (assoc-in linked [:projections 0 :source] dest) reader)))
+    (is (nil? (check (assoc-in analysis [:dependencies 0 :binding-id] (random-uuid)) reader)))
+    (is (nil? (check (assoc-in analysis [:public-input :routes [:body :nested :url] :type] :int) reader)))
+    (is (nil? (check analysis (assoc reader :callbacks []))))
+    (is (nil? (check analysis (assoc reader :name :other))))))

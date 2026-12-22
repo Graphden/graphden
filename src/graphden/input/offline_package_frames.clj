@@ -1379,6 +1379,57 @@
          (true? (get-in binding [:reference :capture-resolved?])))))
 
 
+(defn- callback-child?
+  [owner analysis leader {:keys [callbacks uses fn-id item-id slot-id]}]
+  (and (nil? item-id) (uuid? slot-id) (= (:callbacks leader) callbacks)
+       (seq uses) (= (:uses leader) (pop uses))
+       (= fn-id (get-in analysis [:scopes uses :fn-id]))
+       (some #(and (= :value (:mode %)) (= [owner uses] (:to %))
+                   (= [owner (:uses leader)] (first (:from %)))
+                   (= fn-id (:target-fn-id %)) (= (peek uses) (:binding-id %)))
+             (:dependencies analysis))))
+
+
+(defn- shared-callback-labels
+  "One external argument is read by the callback itself and its immediate
+   children. Verify all original addresses before and after projection."
+  [graph owner [entry & more] analysis]
+  (let [{:keys [ext-name slot-id via captured? optional?]} entry]
+    (when (and captured? (empty? more) (false? optional?) (uuid? via) (uuid? slot-id)
+               (= :checked (:status analysis))
+               (= {:names [] :accepted #{}} (surface/surface-names owner graph)))
+      (let [sites (routes/captured-readers graph owner ext-name)
+            [leader & extra] (filter (partial direct-capture? owner analysis via slot-id) sites)
+            children (remove #{leader} sites)
+            address (fn [{:keys [uses slot-id]}] [[owner uses] [slot-id]])
+            source (address leader)
+            targets (set (map address children))
+            fields (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
+            exposed (set (map :address fields))
+            links (filter #(targets (:from %)) (:projections analysis))
+            domain (:type (first fields))]
+        (when (and leader (empty? extra) (seq children) (= (count targets) (count children))
+                   (every? #(= ext-name (:name %)) sites)
+                   (every? (partial callback-child? owner analysis leader) children)
+                   domain (= (count exposed) (count fields))
+                   (every? #(and (:whole-bindable? %) (:required %) (= domain (:type %))) fields))
+          (cond
+            (and (= exposed (conj targets source)) (empty? links))
+            (let [one (update-in analysis [:public-input :routes]
+                                 #(into {} (filter (fn [[_ r]] (= source (:address r)))) %))]
+              (when-let [labels (public/labels owner {slot-id ext-name} one)]
+                (into labels (map (fn [[[_ via] target]]
+                                    {:id (migration/derived-id :public-reader owner via target)
+                                     :fn-id owner :scope-path via :target-path target
+                                     :public-root true :value-present false :expression-kind "projection"
+                                     :projection-scope-path (:uses leader) :projection-path [slot-id]}))
+                      (sort targets))))
+
+            (and (= exposed #{source}) (= targets (set (map :from links))) (= (count targets) (count links))
+                 (every? #(and (:required? %) (= domain (:actual-type %)) (= source (:source %))) links))
+            []))))))
+
+
 (defn- captured-port
   "Match a required callback argument by every original call path. The
    compiled capture must read the same physical field from its caller.
@@ -1456,7 +1507,8 @@
                  (or (captured-inputs? target id before entries fields)
                      (and (= 1 (count names))
                           (= names (mapv :ext-name entries))
-                          (captured-port graph id entries analysis)))))
+                          (or (captured-port graph id entries analysis)
+                              (= [] (shared-callback-labels graph id entries analysis)))))))
           :captured)))))
 
 
@@ -1582,6 +1634,7 @@
                         analysis)
               labels (into readers (or (when-let [ports (captured-port graph id entries exposed)]
                                          (captured-labels id ports exposed))
+                                       (shared-callback-labels graph id entries exposed)
                                        (public/projected-labels id entries exposed)
                                        (when-let [uses (:list-paths ctx)]
                                          (public/supplied-labels id entries exposed graph @uses))))

@@ -3470,11 +3470,13 @@
   "A public-root export flattens the caller's route, but the callback still
    addresses the leaf through its own residual input. Check both identities."
   [analysis expressions address scope parameters [target-scope path :as target] value-path leaf-path]
-  (when (and (= 1 (count leaf-path)) (seq value-path)
+  (when (and (= 1 (count leaf-path))
              (not (parameters (first leaf-path)))
              (= scope (get-in expressions [address :scope]))
              (= :graph-callable (get-in analysis [:scopes (second (first address)) :bindings address :reference :mode]))
-             (ancestor-scope? scope target-scope))
+             (if (seq value-path)
+               (ancestor-scope? scope target-scope)
+               (and (vector? value-path) (= scope target-scope))))
     (let [field (descriptor/find-node (get-in analysis [:scopes (second target-scope) :remaining-contract]) path)
           local (surface/input-at-scope analysis (second scope))
           route (reduce (fn [node k] (some #(when (= k (:name %)) %) (:fields node)))
@@ -3482,6 +3484,7 @@
       (and (true? (:public-root field))
            (= [(or (some-> (:public-name field) keyword) (:name field))] leaf-path)
            (= 1 (count (:fields local)))
+           (or (seq value-path) (= (:name field) (:name route) (first leaf-path)))
            (not (parameters (:name (first (:fields local)))))
            (= [:input-field target true] ((juxt :kind :address :whole-bindable?) route))))))
 

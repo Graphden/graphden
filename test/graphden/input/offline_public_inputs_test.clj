@@ -240,3 +240,30 @@
                      (assoc-in routes [[:left :key] :required] true)
                      (assoc-in routes [[:right :key] :whole-bindable?] false)]]
       (is (nil? (recover changed sites))))))
+
+
+(deftest shared-argument-traces-hidden-optional-reads-to-an-ancestor
+  (let [[owner left right middle child slot] (repeatedly 6 random-uuid)
+        route (fn [edge] {:kind :input-field :address [[owner [edge]] [slot]] :type :any
+                          :whole-bindable? true :required false :required-now? false})
+        path [left middle child]
+        from [[owner path] [slot]]
+        source (:address (route left))
+        link {:role :dependency-input :required? false :from from :source source :via child}
+        analysis {:status :checked :hidden-input-addresses #{from} :input-routes [link]
+                  :public-input {:routes {[:left :key] (route left) [:right :key] (route right)}}}
+        recover (fn [a]
+                  (with-redefs [env/supplied-reader-ownership
+                                (constantly {:readers [{:uses path :slot-id slot} {:uses [right] :slot-id slot}]})]
+                    (inputs/supplied-labels owner [{:slot-id slot :ext-name :key}] a {} {})))]
+    (is (= [[left] [right]] (mapv :scope-path (recover analysis))))
+    (doseq [changed [(dissoc analysis :hidden-input-addresses)
+                     (assoc analysis :input-routes [link link])
+                     (assoc analysis :projections [{:from from :source source}])
+                     (assoc-in analysis [:input-routes 0 :role] :callback)
+                     (assoc-in analysis [:input-routes 0 :required?] true)
+                     (assoc-in analysis [:input-routes 0 :via] middle)
+                     (assoc-in analysis [:input-routes 0 :source] [[owner [middle]] [slot]])
+                     (assoc-in analysis [:input-routes 0 :source] [[owner [left]] [middle]])
+                     (assoc-in analysis [:input-routes 0 :source] [[right [left]] [slot]])]]
+      (is (nil? (recover changed))))))

@@ -91,6 +91,25 @@
                  :projection-scope-path source :projection-path path})}))
 
 
+(defn- supplied-links
+  "A hidden optional dependency may read the same slot from an ancestor
+   without an explicit projection. Trace only unambiguous whole-field reads."
+  [owner analysis]
+  (let [explicit (map (juxt :from :source) (:projections analysis))
+        forwarded (for [{:keys [role required? from source via]
+                         [[root child] field] :from [[parent scope] target] :source} (:input-routes analysis)
+                        :when (and (= :dependency-input role) (false? required?)
+                                   (contains? (:hidden-input-addresses analysis) from)
+                                   (= owner root parent) (= field target)
+                                   (= 1 (count field)) (uuid? (first field))
+                                   (vector? child) (vector? scope) (uuid? via) (= via (peek child))
+                                   (< (count scope) (count child)) (= scope (subvec child 0 (count scope))))]
+                    [from source])
+        links (into (into {} explicit) forwarded)]
+    (paths/prove! (= (count links) (+ (count explicit) (count forwarded))))
+    links))
+
+
 (defn supplied-labels
   "Recover a single public argument read by several distinct nested fields.
    Require exact addresses from the archived call. A typed reader can supply
@@ -102,7 +121,7 @@
     (when (and ports (= :checked (:status analysis)) (< (count ports) (count routes))
                (= (set (vals ports)) (set (keys groups))))
       (try
-        (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        (let [links (supplied-links owner analysis)
               shared (mapv #(supplied-group owner original uses links (groups (:ext-name %)) %) entries)
               leaders (map :leader shared)
               exposed (into {} (map (fn [{[_ [id]] :address :keys [path]}] [id (peek path)])) leaders)

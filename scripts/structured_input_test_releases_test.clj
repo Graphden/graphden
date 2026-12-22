@@ -63,6 +63,15 @@
                            (is (= 1 (count @calls))))))))
 
 
+(deftest compiler-checkout-test
+  (fs/with-temp-dir [root {}]
+                    (let [directory (#'releases/checkout-compiler! root)
+                          git (fn [& args] (:out (apply process/shell {:out :string :dir directory} "git" args)))]
+                      (is (= (str @#'releases/compiler-revision "\n") (git "rev-parse" "HEAD")))
+                      (is (= "" (git "status" "--porcelain")))
+                      (is (fs/regular-file? (fs/path directory "scripts/structured_input_original.clj"))))))
+
+
 (deftest disposable-source-test
   (fs/with-temp-dir [root {}]
                     (let [pins {:sha256 "layout" :image-fingerprint "image" :installation-digest "installation"}
@@ -73,10 +82,11 @@
                                          (is (= ["capture" (path "capture") @#'releases/packages] [command capture names]))
                                          (fs/create-dir capture)
                                          (spit (fs/file capture "proposal.edn") "{:test true}"))
+                                       #'releases/checkout-compiler! (fn [dir] (str (fs/path dir "compiler")))
                                        #'releases/check-capture! #(is (= {:test true} %))
                                        #'process/shell
                                        (fn [options & args]
-                                         (is (= {:out :string} options))
+                                         (is (= {:dir (path "compiler") :out :string} options))
                                          (is (= ["bb" "scripts/structured_input_original.clj" "stage-fresh"
                                                  (path "capture/snapshot.edn.gz") (path "capture/proposal.edn")
                                                  (path "release")] args))

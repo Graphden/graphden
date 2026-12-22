@@ -976,7 +976,8 @@ with the disposable databases and use independent pins for deployment.
 Run these commands from a checkout with the full stock conversion applied
 and an empty `tools/legacy-input-modules.edn` map. To build without a
 pre-existing release, use a clone containing the original Git revision
-listed in `scripts/structured_input_original.clj`. The command needs Docker,
+listed in `scripts/structured_input_original.clj` and the stock generator
+revision pinned in `scripts/structured_input_test_releases.clj`. The command needs Docker,
 JDK 21, Clojure CLI, Babashka and space for the temporary release and eight
 test installations. Create the parent of the new destination first.
 
@@ -989,7 +990,10 @@ bb test-unit
 
 The helper captures a fresh PostgreSQL container, checks the package order
 and the digest of the sorted stock function IDs, then stages the capture
-in a temporary directory. It accepts no database address or user snapshot.
+using the same offline compiler revision that produced the converted modules.
+The compiler runs in a temporary local clone. The current checkout verifies
+the resulting release and runs the tests. The helper accepts no database
+address or user snapshot.
 Only this disposable test capture uses its generated proposal. Existing
 databases and deployments still require independent admission and pins.
 

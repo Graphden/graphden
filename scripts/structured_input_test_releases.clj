@@ -32,6 +32,20 @@
       (throw (ex-info "Unexpected disposable package inventory" {})))))
 
 
+(def ^:private compiler-revision "3b4e1487567ddbfce2c74bcf5972e8ef7f885d8c")
+
+
+(defn- checkout-compiler!
+  [temp]
+  ;; Use the same offline generator as the reviewed files. The current
+  ;; checkout still verifies the release and runs every test.
+  (let [directory (str (fs/path temp "compiler"))
+        options {:extra-env {"GIT_NO_REPLACE_OBJECTS" "1"}}]
+    (process/shell options "git" "clone" "--local" "--shared" "--no-checkout" "--quiet" "." directory)
+    (process/shell options "git" "-C" directory "checkout" "--quiet" "--detach" compiler-revision)
+    directory))
+
+
 (defn- build-source!
   [temp]
   (let [capture (str (fs/path temp "capture"))
@@ -41,7 +55,8 @@
     (original/run-original! (into ["capture" capture] packages))
     (check-capture! (edn/read-string (slurp approval)))
     (let [args ["bb" "scripts/structured_input_original.clj" "stage-fresh" (str (fs/path capture "snapshot.edn.gz")) approval release]
-          result (edn/read-string (:out (apply process/shell {:out :string} args)))
+          options {:dir (checkout-compiler! temp) :out :string}
+          result (edn/read-string (:out (apply process/shell options args)))
           pins (select-keys result [:sha256 :image-fingerprint :installation-digest])]
       (when-not (= :complete (:status result))
         (throw (ex-info "Test installation failed" {})))

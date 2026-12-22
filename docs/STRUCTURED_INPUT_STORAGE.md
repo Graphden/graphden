@@ -194,10 +194,17 @@ can use a lexical field when it still targets the same physical port.
 When the readers target different fields, the planner traces every use in
 the original graph and expands list items into their constructor paths.
 The resulting addresses must match the entire set of proposed readers.
-A change to the original dependencies or an ambiguous list history blocks
-that reconstruction. If a parent forwards a caller’s value through
-intermediate inputs, the planner follows the projections to the final
-calls and compares their addresses with the original readers.
+An ambiguous list history blocks that reconstruction.
+
+If a parent forwards a caller’s reference through intermediate inputs,
+the planner follows the projections to the final calls. When dependencies
+have changed, it compares the complete set of original reader addresses
+with those calls at every root timestamp from the writer’s creation.
+Each reference along the projected paths must have a single root version
+already present at creation. A temporary change to any reader, a callback,
+or a reader on another branch prevents this proof. For example, if two
+calls read the same value today but only one read it at creation, the
+planner leaves the reference unresolved.
 
 For a reference with one receiver, the planner can check the original
 reads at each root timestamp. This includes changes that were later

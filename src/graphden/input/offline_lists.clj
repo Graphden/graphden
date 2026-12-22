@@ -360,7 +360,7 @@
       versions)))
 
 
-(defn- lower-chain
+(defn- lower-fragments
   [{:keys [fields names fragments binding-versions item-versions root-branch identity-owners] :as ctx} ids]
   (let [chain (mapv fragments ids)
         field (fields (:target-id (first chain)))]
@@ -397,6 +397,44 @@
             (concat rows
                     (constructor-history chain field names rows old-edges batches)
                     (map #(assoc % :kind :input-binding-version) (concat edges items))))))))
+
+
+(defn- later-prefix
+  "An existing append becomes a continuation when its parent acquires
+   an append on the same field. Only the child edge changes address."
+  [{:keys [fragments root-branch binding-versions graph] :as ctx} [parent child]]
+  (let [prefix (fragments parent)
+        suffix (fragments child)
+        start (revisions/historical-event root-branch (binding-versions parent))
+        edits (binding-versions child)
+        at (:created-at start)]
+    (when (and (uuid? root-branch) start (seq edits)
+               (= :append-only (:tail prefix) (:tail suffix))
+               (= [(:owner-id prefix)] (get-in graph [:fn-map (:owner-id suffix) :parent-ids]))
+               (every? #(and (revisions/historical-event root-branch [%])
+                             (= (class at) (class (:created-at %)))
+                             (not= at (:created-at %))) edits)
+               (neg? (compare (:created-at (earliest edits)) at)))
+      (let [linked (second (:bindings (builder/link-fragments [prefix suffix])))
+            address (select-keys linked [:scope-path :target-path])
+            rows (lower-fragments ctx [child])
+            moved (fn [row]
+                    (cond
+                      (and (= :input-binding (:kind row)) (= child (:id row))) linked
+                      (and (= child (:input-binding-id row)) (pos? (compare (:created-at row) at)))
+                      (merge row address)
+                      :else row))
+            transition (merge linked (select-keys start [:branch-id :created-at :author-id :author-label])
+                              {:input-binding-id child
+                               :id (migration/derived-id :list-prefix-transition child (:id start))})]
+        (concat (lower-fragments ctx [parent]) (map moved rows)
+                [(assoc transition :kind :input-binding-version)])))))
+
+
+(defn- lower-chain
+  [ctx ids]
+  (or (when (= 2 (count ids)) (later-prefix ctx ids))
+      (lower-fragments ctx ids)))
 
 
 (defn- unique-rows

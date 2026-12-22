@@ -364,3 +364,40 @@
                      (assoc-in ctx [:graph :slot-map field :required] true)
                      (assoc ctx :member-events {})]]
       (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))
+
+
+(deftest a-later-parent-append-moves-only-the-child-edge-at-the-parent-event
+  (let [{:keys [fragments binding-versions root-branch] :as ctx} (fixture)
+        [[child {:keys [owner-id target-id]}]] (seq fragments)
+        parent-owner (random-uuid)
+        parent (ids/binding-id parent-owner target-id)
+        prefix {:fn-id parent-owner :slot-id target-id :list-append true :id parent}
+        birth (assoc prefix :id (random-uuid) :branch-id root-branch :binding-id parent
+                     :created-at (java.util.Date. 1800000000000) :author-label "install")
+        parent-item {:id (random-uuid) :position 0 :binding-id parent :value "prefix"}
+        operand (assoc parent-item :id (random-uuid) :item-id (:id parent-item) :branch-id root-branch
+                       :created-at (java.util.Date. 1800000000001))
+        first-edge (dissoc (first (binding-versions child)) :list-closed)
+        next-edge (assoc first-edge :id (random-uuid) :created-at (java.util.Date. 1800000000002))
+        items (mapv #(assoc (first %) :id (:item-id (first %))) (sort-by (comp :position first) (vals (:item-versions ctx))))
+        prior (builder/resolved-fragment (assoc first-edge :id child) items)
+        added (builder/resolved-fragment prefix [parent-item])
+        source (-> ctx
+                   (assoc :fragments {parent added child prior} :binding-versions {parent [birth] child [next-edge first-edge]})
+                   (assoc-in [:graph :fn-map owner-id :parent-ids] [parent-owner])
+                   (assoc-in [:item-versions (:id parent-item)] [operand]))
+        replay #(#'lists/lower-chain % [parent child])
+        rows (replay source)
+        [a b c :as edits] (sort-by :created-at (filter #(= child (:input-binding-id %)) rows))
+        path (juxt :scope-path :target-path)]
+    (is (= 3 (count edits)))
+    (is (= [(:id first-edge) (:id next-edge)] (mapv :id [a c])))
+    (is (= [[] [target-id]] (path a)))
+    (is (= [[parent] [(:tail-id added)]] (path b) (path c) (path (some #(when (= child (:id %)) %) rows))))
+    (is (= (mapv birth [:created-at :author-label :branch-id]) (mapv b [:created-at :author-label :branch-id])))
+    (is (not-any? :change-revision rows))
+    (is (= rows (replay source)))
+    (doseq [changed [(assoc-in source [:graph :fn-map owner-id :parent-ids] [])
+                     (assoc-in source [:binding-versions parent 0 :branch-id] (random-uuid))
+                     (assoc-in source [:binding-versions child 0 :created-at] (:created-at birth))]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))

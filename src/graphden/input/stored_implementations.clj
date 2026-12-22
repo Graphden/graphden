@@ -68,11 +68,24 @@
                    fields))))
 
 
+(defn- abbreviated-callback-list?
+  "Before normalization a four-part callback in a list stored the
+   sequence FK. Require the exact boot argument and its erased shape."
+  [ctx physical node rich]
+  (when (and (types/list-type? rich) (= :sequence (:type node))
+             (= (:id node) (get-in physical [:arguments (:name node) :field-id]))
+             (uuid? (:id node)))
+    (let [elem (types/list-elem rich)]
+      (and (types/fn-type? elem) (= 5 (count elem)) (= :unknown (types/fn-execution elem))
+           (native/compatible? ctx node [:list (subvec elem 0 4)])))))
+
+
 (defn- compatible-abi-node?
   [ctx physical node rich]
   (or (native/compatible? ctx node rich)
       (and physical
            (or (matching-record-storage? node rich)
+               (abbreviated-callback-list? ctx physical node rich)
                (when-let [receipt (get-in physical [:nested-fields (:type-id node)])]
                  (let [fields (:fields node)]
                    (and (types/record-type? rich)

@@ -397,3 +397,24 @@
         ctx (assoc (context/build-context changed) :aliases {:aliased-any :any})]
     (is (= :implementation-signature-mismatch
            (code #(implementations/resolve-closure ctx owner trusted))))))
+
+
+(deftest abbreviated-callback-lists-require-the-published-argument
+  (let [callback [:fn {} :null]
+        base-def {:name :service :args {:tasks {:type [:list callback]}} :return-type callback}
+        child-def {:name :closed :parent :service}
+        {:keys [base owner rows trusted]}
+        (fixture base-def child-def (fn [_ _] (throw (ex-info "Unexpected invocation" {}))))
+        declarations (mapv #(assoc % :namespace "stored-native-fixture") [base-def child-def])
+        boot-rows (parse/parse-prepared-module (parse/prepare-module declarations {} {}))
+        signature (get-in trusted [base :signature])
+        signed (get (native-abi/with-physical-abis {base signature} boot-rows) base)
+        resolve-row #(implementations/resolve-closure (context/build-context rows) owner
+                                                      (assoc-in trusted [base :signature] %))]
+    (is (= [:list [:fn {} :null :any :unknown]] (get-in signed [:args :tasks])))
+    (is (= (ids/primitive-fn-id :sequence) (get-in signed [:physical-abi :arguments :tasks :type-id])))
+    (is (map? (resolve-row signed)))
+    (doseq [invalid [signature
+                     (assoc-in signed [:physical-abi :arguments :tasks :field-id] (random-uuid))
+                     (assoc-in signed [:args :tasks 1 4] #{:jvm-server})]]
+      (is (= :implementation-signature-mismatch (code #(resolve-row invalid)))))))

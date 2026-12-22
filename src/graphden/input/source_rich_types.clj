@@ -72,6 +72,17 @@
         (authored-callable-field? rows-by-id type-id type named-ids))))
 
 
+(defn callback-list-field?
+  "An abbreviated callback list stores a sequence field and a separate
+   anonymous declaration for its element. Verify both parser outputs."
+  [rows-by-id type-id type named-ids]
+  (when (and (types/list-type? type) (= (ids/primitive-fn-id :sequence) type-id))
+    (let [elem (types/list-elem type)]
+      (and (types/fn-type? elem) (#{3 4} (count elem))
+           (= type-id (records/resolve-type-ref type named-ids))
+           (callable-field? rows-by-id (records/resolve-type-ref elem named-ids) elem named-ids)))))
+
+
 (defn closed-callable-shape?
   [type]
   (and (or (callable-shape? type) (and (types/fn-type? type) (format/projection-input-type? type)))

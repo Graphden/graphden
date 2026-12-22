@@ -859,6 +859,7 @@
                                           (precise/corrected-source-field? type-rows named-ids entry field)
                                           (and (uuid? type-id) (= type-id (get named-ids type)))
                                           (rich/callable-field? type-rows type-id type named-ids)
+                                          (rich/callback-list-field? type-rows type-id type named-ids)
                                           (rich/inline-record-return? type-rows type-id type type-ids)))))
                            (:fields contract)))
       (reject! :rich-type-source-required (:id owner)))))

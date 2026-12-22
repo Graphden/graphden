@@ -91,19 +91,22 @@
                  :projection-scope-path source :projection-path path})}))
 
 
+(defn hidden-dependency?
+  "Only a hidden whole-field read of the same ancestor slot forwards its value."
+  [owner hidden {:keys [role from via] [[root child] field] :from [[parent path] target] :source}]
+  (and (= :dependency-input role) (contains? hidden from)
+       (= owner root parent) (= 1 (count field)) (= field target) (uuid? (first field))
+       (vector? child) (vector? path) (uuid? via) (= via (peek child))
+       (< (count path) (count child)) (= path (subvec child 0 (count path)))))
+
+
 (defn- supplied-links
   "A hidden optional dependency may read the same slot from an ancestor
    without an explicit projection. Trace only unambiguous whole-field reads."
   [owner analysis]
   (let [explicit (map (juxt :from :source) (:projections analysis))
-        forwarded (for [{:keys [role required? from source via]
-                         [[root child] field] :from [[parent scope] target] :source} (:input-routes analysis)
-                        :when (and (= :dependency-input role) (false? required?)
-                                   (contains? (:hidden-input-addresses analysis) from)
-                                   (= owner root parent) (= field target)
-                                   (= 1 (count field)) (uuid? (first field))
-                                   (vector? child) (vector? scope) (uuid? via) (= via (peek child))
-                                   (< (count scope) (count child)) (= scope (subvec child 0 (count scope))))]
+        forwarded (for [{:keys [required? from source] :as route} (:input-routes analysis)
+                        :when (and (false? required?) (hidden-dependency? owner (:hidden-input-addresses analysis) route))]
                     [from source])
         links (into (into {} explicit) forwarded)]
     (paths/prove! (= (count links) (+ (count explicit) (count forwarded))))

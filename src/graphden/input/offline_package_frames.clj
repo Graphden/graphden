@@ -1814,6 +1814,26 @@
                   (get (captured-port graph fn-id (surface/public-free-entries fn-id graph) analysis) slot-id)))))))
 
 
+(defn- inherited-links
+  "A dependency can consume a declared field directly without materializing
+   a projection. Include only hidden reads of that same field from an ancestor."
+  [owner {:keys [input-routes projections hidden-input-addresses]}]
+  (into projections (filter (partial public/hidden-dependency? owner hidden-input-addresses)) input-routes))
+
+
+(defn- same-writer-event?
+  "A restored type annotation can repeat the declared field type. No other
+   part of the archived writer or its event may change."
+  [ctx source event writer]
+  (let [original (migration/path-binding {} source true)
+        declared (:type-override-fn-id writer)]
+    (or (migration/same-edn? original event)
+        (and (nil? (:type-override-fn-id original))
+             (= declared (get-in ctx [:stock :by-id (:id writer) :type-override-fn-id]))
+             (declared-type? ctx writer)
+             (migration/same-edn? (assoc original :type-override-fn-id declared) event)))))
+
+
 (defn- inherited-reads?
   [{:keys [root histories projected origins fixed] :as ctx} trial trusted {:keys [fn-id id slot-id ref-fn-id]}]
   (let [source (revisions/single-root-event root (get-in histories [:binding id]))
@@ -1824,9 +1844,9 @@
          (= fn-id (:fn-id source) (:fn-id writer)) (= slot-id (:slot-id source))
          (= ref-fn-id (:ref-fn-id source) (:ref-fn-id writer))
          (= "ref" (:expression-kind writer)) (= [] (:scope-path writer)) (= [slot-id] (:target-path writer))
-         (migration/same-edn? (migration/path-binding {} source true) event)
+         (same-writer-event? ctx source event writer)
          (when-let [analysis (checked-analysis trial trusted fn-id)]
-           (let [leaves (projection-leaves fn-id [slot-id] (:projections analysis))]
+           (let [leaves (projection-leaves fn-id [slot-id] (inherited-links fn-id analysis))]
              (and (seq leaves)
                   (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
                               (= ref-fn-id (:target-fn-id %))) (:dependencies analysis))
@@ -2486,6 +2506,21 @@
     (install-support target plan support lifted)))
 
 
+(defn- installed-inherited-read?
+  "A previous stage may already have restored the exact member and writer.
+   Recheck the installed contract and all historical readers without adding rows."
+  [{:keys [target stock graph] :as ctx} trusted {:keys [code id]}]
+  (when (= :cross-reference-input code)
+    (let [{:keys [fn-id target-path]} (get-in target [:by-id id])
+          input (get-in target [:fns fn-id :input-type-fn-id])
+          writer (get-in graph [:binding-by-fn-slot [fn-id (first target-path)]])]
+      (and input (= id (:id writer)) (uuid? (:ref-fn-id writer))
+           (some #(= target-path [(:slot-id %)]) (get-in target [:members input]))
+           (migration/same-edn? (contract stock fn-id) (contract target fn-id))
+           (= :ordered (checked-inputs ctx graph target trusted fn-id))
+           (inherited-reads? ctx target trusted writer)))))
+
+
 (defn- replay-receivers
   [ctx source plan trusted]
   (if-let [resolved (revisions/structured-root source plan (:root ctx))]
@@ -2495,6 +2530,7 @@
                          :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
                          :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
                          :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
+          plan (update plan :exceptions #(filterv (complement (partial installed-inherited-read? updated trusted)) %))
           receivers (receiver-moves updated trusted (:exceptions plan))]
       (install-support target plan (sort-by :owner (vals receivers)) (keys receivers)))
     plan))

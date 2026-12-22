@@ -1915,3 +1915,37 @@
       (is (nil? (restore graph trial (assoc frame :routes [row])))))
     (with-redefs [surface/surface-names (constantly {:names [:primary]})]
       (is (nil? (restore graph trial frame))))))
+
+
+(deftest inherited-writer-traces-hidden-required-and-optional-reads
+  (let [[owner first-use last-use slot] (repeatedly 4 random-uuid)
+        field (fn [path] [[owner path] [slot]])
+        source (field [])
+        inner (field [first-use])
+        leaf (field [first-use last-use])
+        graph {:hidden-input-addresses #{inner leaf}
+               :input-routes [{:from inner :source source :role :dependency-input :via first-use :required? true}
+                              {:from leaf :source inner :role :dependency-input :via last-use :required? false}]}
+        leaves #(#'frames/projection-leaves owner [slot] (#'frames/inherited-links owner %))]
+    (is (= [{:scope-path [first-use last-use] :target-path [slot]}] (leaves graph)))
+    (is (= [{:scope-path [first-use] :target-path [slot]}] (leaves (assoc-in graph [:input-routes 1 :role] :capture))))
+    (is (empty? (leaves (dissoc graph :hidden-input-addresses))))
+    (is (empty? (leaves (assoc-in graph [:input-routes 0 :via] last-use))))))
+
+
+(deftest installed-writer-can-only-repeat-the-archived-field-type
+  (let [[owner slot edge ref-id domain] (repeatedly 5 random-uuid)
+        field {:id slot :type-fn-id domain :name "status"}
+        source {:id (random-uuid) :binding-id edge :fn-id owner :slot-id slot :value-present false :ref-fn-id ref-id}
+        original (migration/path-binding {} source true)
+        event (assoc original :type-override-fn-id domain)
+        writer {:id edge :target-path [slot] :type-override-fn-id domain}
+        ctx {:stock {:fields {slot field} :by-id {edge writer}}
+             :target {:fields {slot field} :fns {domain {:id domain}}}}
+        same? #(#'frames/same-writer-event? %1 source %2 writer)]
+    (is (same? ctx original))
+    (is (same? ctx event))
+    (is (not (same? ctx (assoc event :ref-fn-id domain))))
+    (is (not (same? ctx (assoc event :created-at #inst "2025-01-01"))))
+    (is (not (same? (assoc-in ctx [:target :fields slot :type-fn-id] ref-id) event)))
+    (is (not (same? (update ctx :stock dissoc :by-id) event)))))

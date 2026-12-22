@@ -2,6 +2,7 @@
   "Keep one test execution batch when a response reads its results repeatedly."
   (:require
     [graphden.input.list-read-domain :as domain]
+    [graphden.input.package-identity :as package]
     [graphden.input.scoped-program-memo :as scoped]
     [graphden.input.test-selection-abi :as test-selection]
     [graphden.packages.owned :as owned]
@@ -40,7 +41,7 @@
                           (domain/native? analysis scopes scope fn-id args return #{:db})))) effectful))))
 
 
-(defn reads
+(defn- handler-reads
   "The checked response readers share the authoritative batch in this request."
   [{:keys [closures expressions scopes] :as plan} analysis]
   (when (and (= route (:fn-id analysis)) (owned/owned-fn-id? route) (owned/owned-fn-id? handler))
@@ -67,3 +68,70 @@
                                                   (partial approved? analysis plan)) copies)]
               (when (and (every? some? programs) (apply = programs))
                 (zipmap copies (repeat (:fn-ids inputs)))))))))))
+
+
+(defn- request-program
+  "One copy of the batch can own the public request record while its
+   siblings read that same record. Compare all copies with this sole
+   supplied input represented by a common external cell. The executing
+   plan retains its record, presence checks and every field validator."
+  [{:keys [expressions whole-record-inputs] :as plan} analysis]
+  (let [routes (get-in analysis [:public-input :routes])
+        {:keys [address required whole-bindable?]} (get routes [:request])
+        {:keys [op fields type]} (expressions address)
+        leaves (set (map second fields))
+        external [[(:fn-id analysis) []] [::request]]]
+    (when (and required whole-bindable? (= :record op) (= :any (get whole-record-inputs address))
+               (seq fields) (= (count leaves) (count fields))
+               (= (conj leaves address) (into #{} (keep #(when (= :input-field (:kind %)) (:address %))) (vals routes)))
+               (every? (fn [[field child]]
+                         (and (= child (get-in routes [[:request field] :address]))
+                              (= :supplied (:op (expressions child))))) fields)
+               (not-any? #(or (leaves (:source %)) (leaves (:default-source %)) (= address (:default-source %)))
+                         (vals expressions)))
+      (let [without-leaves #(apply dissoc % leaves)
+            redirect #(if (= address (:source %)) (assoc % :source external) %)
+            cells (assoc (update-vals (without-leaves expressions) redirect)
+                         address {:op :read :source external :type type})]
+        [external
+         (-> plan
+             (assoc :expressions cells)
+             (update :value-obligations without-leaves)
+             (update :container-obligations without-leaves)
+             (update :host-input-domains without-leaves)
+             (update :whole-record-inputs #(dissoc (without-leaves %) address)))
+         (assoc-in analysis [:public-input :routes] {})]))))
+
+
+(defn- direct-reads
+  [{:keys [expressions scopes closures] :as plan} analysis]
+  (let [owner (:fn-id analysis)
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        copies (into [] (keep (fn [[_ {:keys [op target-id scope]}]]
+                                (when (= [:invoke results] [op target-id]) scope))) calls)]
+    (when (and (next copies)
+               (not-any? (fn [copy] (some #(scoped/inside? (:scope %) copy) (vals closures))) copies))
+      (when-let [[external adjusted model] (request-program plan analysis)]
+        (let [fields (for [[[scope :as address] {:keys [op target-id]}] calls
+                           :when (and (= scope [owner []]) (= :invoke op) (package/known? target-id))
+                           field [:fn-ids :timeout-ms :platform?]
+                           :when (test-selection/request-field-read? analysis expressions scopes address field)]
+                       [field address])
+              inputs (into {} fields)]
+          (when (= 3 (count fields) (count inputs))
+            (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+                  anchors (conj (set (vals inputs)) external)
+                  programs (mapv #(scoped/program model adjusted % anchors creators
+                                                  (partial approved? analysis plan)) copies)]
+              (when (and (every? some? programs) (apply = programs))
+                (zipmap copies (repeat (:fn-ids inputs)))))))))))
+
+
+(defn reads
+  "Share only identical batches within the current request."
+  [plan analysis]
+  (or (handler-reads plan analysis)
+      (let [base (app-test :_tests-run-apply)]
+        (when (and (some #(= base (:origin-fn-id %)) (vals (get-in analysis [:scopes [] :bindings])))
+                   (package/known? (:fn-id analysis)) (package/known? base))
+          (direct-reads plan analysis)))))

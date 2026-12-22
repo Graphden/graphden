@@ -1170,7 +1170,11 @@
              :installed {owner frame} :original {owner frame}}
         route {:id (random-uuid) :fn-id reader :scope-path [edge item] :target-path [field] :value-present false
                :expression-kind "projection" :projection-scope-path [] :projection-path [(random-uuid)]}
-        check #(#'frames/current-step %1 [%2] item)]
+        check #(#'frames/current-step %1 [%2] item)
+        paths (fn [ctx row] @(:list-paths (#'frames/current-reader-paths (assoc ctx :list-paths (delay {})) [row])))]
+    (is (= {item {:path [edge item]}} (paths ctx route)))
+    (is (empty? (paths ctx (assoc route :scope-path [item]))))
+    (is (empty? (paths (update-in ctx [:projected item] pop) route)))
     (let [row (assoc (dissoc (emit after) :input-binding-id :created-at :branch-id) :id item)
           pinned (-> ctx (assoc-in [:target :by-id item] row) (assoc-in [:stock :by-id item] row))
           label (-> route (dissoc :expression-kind :projection-path :projection-scope-path)

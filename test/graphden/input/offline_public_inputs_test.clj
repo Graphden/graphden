@@ -292,3 +292,34 @@
     (is (not (check sites paths (conj links {:from source :source from}) field)))
     (is (not (check sites paths [] field)))
     (is (not (check sites paths links (assoc field :required true))))))
+
+
+(deftest optional-reader-can-bypass-a-shadowing-nil-only-at-its-proven-address
+  (let [[owner first-edge parent child slot] (repeatedly 5 random-uuid)
+        path [parent child]
+        from [[owner path] [slot]]
+        source [[owner [parent]] [slot]]
+        field {:kind :input-field :address [[owner [first-edge]] [slot]] :type :any
+               :whole-bindable? true :required false :required-now? false}
+        link {:role :dependency-input :required? false :from from :source source :via child :actual-type :null}
+        analysis {:status :checked :hidden-input-addresses #{from} :input-routes [link]
+                  :scopes {[parent] {:bindings {source {:expression {:kind :value :value nil}}}}}
+                  :public-input {:routes {[:left :key] field}}}
+        entry {:slot-id slot :ext-name :key :optional? true}
+        sites [{:uses [first-edge] :slot-id slot} {:uses path :slot-id slot}]
+        recover (fn [model entry readers]
+                  (with-redefs [env/supplied-reader-ownership (constantly {:readers readers})]
+                    (inputs/optional-input-readers owner [entry] model {} {})))]
+    (is (= [{:scope-path path :target-path [slot] :projection-scope-path [first-edge] :projection-path [slot]}]
+           (mapv #(select-keys % [:scope-path :target-path :projection-scope-path :projection-path])
+                 (recover analysis entry sites))))
+    (doseq [changed [(dissoc analysis :hidden-input-addresses)
+                     (assoc-in analysis [:input-routes 0 :required?] true)
+                     (assoc-in analysis [:input-routes 0 :source] from)
+                     (assoc-in analysis [:public-input :routes [:left :key] :required] true)
+                     (assoc-in analysis [:scopes [parent] :bindings source :expression :value] false)
+                     (assoc-in analysis [:public-input :routes [:left :key] :type] :text)]]
+      (is (empty? (recover changed entry sites))))
+    (is (empty? (recover analysis (assoc entry :optional? false) sites)))
+    (is (empty? (recover analysis entry (rest sites))))
+    (is (empty? (recover analysis entry (assoc-in sites [1 :callbacks] [[owner slot parent child]]))))))

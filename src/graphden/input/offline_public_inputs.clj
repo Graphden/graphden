@@ -113,6 +113,48 @@
     links))
 
 
+(defn- optional-readers
+  [owner original uses analysis {:keys [ext-name slot-id optional? captured?]}]
+  (when (and optional? (not captured?) (uuid? slot-id))
+    (let [[field & more] (filter #(= ext-name (peek (:path %))) (fields analysis))
+          [[root via] path :as address] (:address field)
+          shadowed (into #{}
+                         (keep (fn [{:keys [from source actual-type required?] :as route}]
+                                 (when (and (= path (second from)) (= :null actual-type) (false? required?)
+                                            (hidden-dependency? owner (:hidden-input-addresses analysis) route)
+                                            (= {:kind :value :value nil}
+                                               (get-in analysis [:scopes (second (first source)) :bindings source :expression])))
+                                   from)))
+                         (:input-routes analysis))]
+      (when (and (seq shadowed) (empty? more) (= owner root) (seq via) (= [slot-id] path)
+                 (= :any (:type field)) (:whole-bindable? field)
+                 (false? (:required field)) (false? (:required-now? field)))
+        (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
+              links (apply dissoc (supplied-links owner analysis) shadowed)
+              ends (into #{} (map (partial aliases/terminal links uses owner)) sites)
+              missing (disj ends address)]
+          (when (and (ends address) (seq missing) (every? shadowed missing)
+                     (not-any? (comp seq :callbacks) sites))
+            (for [[[_ scope] target] missing]
+              {:id (migration/derived-id :public-reader owner scope target) :fn-id owner
+               :scope-path scope :target-path target :public-root true :value-present false
+               :expression-kind "projection" :projection-scope-path via :projection-path path})))))))
+
+
+(defn optional-input-readers
+  "An ancestor's explicit nil can hide a distinct optional input on a
+   descendant. Redirect only the actual supplied reads of that input,
+   leaving the ancestor literal itself untouched."
+  [owner entries analysis original uses]
+  (when (and (= :checked (:status analysis)) (index-ports entries))
+    (try
+      (into [] (mapcat (partial optional-readers owner original uses analysis)) entries)
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                      (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+          (throw error))))))
+
+
 (defn shared-optional-capture?
   "Every archived read must reach the same optional field after list
    expansion. No projection may enter or leave this group of readers."

@@ -1701,6 +1701,18 @@
         (get-in scopes [[] :bindings])))
 
 
+(defn- current-reader-paths
+  "Expand an edited operand only for a projection through the verified
+   current target. The same step must date the resulting reader."
+  [{:keys [histories list-paths] :as ctx} routes]
+  (let [items (for [route routes
+                    [edge id] (partition 2 1 (:scope-path route))
+                    :when (and (next (get-in histories [:item id]))
+                               (current-step (assoc ctx :current-projections? true) routes id))]
+                [id {:path [edge id]}])]
+    (if (seq items) (assoc ctx :list-paths (delay (into @list-paths items))) ctx)))
+
+
 (defn- shared-reference-readers
   "A root reference can already feed one dependency while another still
    exposes a differently identified field. Require the exact union of
@@ -1726,7 +1738,8 @@
       (when (and writer (empty? more) (= "ref" (:expression-kind writer)) (uuid? (:ref-fn-id writer))
                  (string? field) (seq reads) (seq missing)
                  (= (:ref-fn-id writer) (get-in ctx [:graph :binding-by-fn-slot [owner slot] :ref-fn-id]))
-                 (matching-ports? ctx {:fn-id owner :binding-id (:id writer) :slot-id slot} (concat reads missing)))
+                 (matching-ports? (current-reader-paths ctx missing)
+                                  {:fn-id owner :binding-id (:id writer) :slot-id slot} (concat reads missing)))
         missing))))
 
 
@@ -1792,7 +1805,10 @@
       (when (and (seq entries) (or (and (= 1 (count entries)) (:captured? (first entries)))
                                    (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph)))))
         (let [analysis (checked-analysis trial trusted id)
-              readers (ordered (mapcat #(shared-reference-readers ctx trial id analysis (:slot-id %)) (:members frame)))
+              shared (mapcat #(shared-reference-readers ctx trial id analysis (:slot-id %)) (:members frame))
+              optional (when-let [uses (:list-paths ctx)]
+                         (public/optional-input-readers id entries analysis graph @uses))
+              readers (ordered (concat shared optional))
               exposed (if (seq readers)
                         (checked-analysis (add-frame trial {:owner id :routes readers :input (:input frame)}) trusted id)
                         analysis)
@@ -1803,8 +1819,12 @@
                                        (when-let [uses (:list-paths ctx)]
                                          (public/supplied-labels id entries exposed graph @uses))))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
-              steps (into {} (map (fn [edge] [edge (label-step ctx edge)]))
-                          (mapcat :scope-path labels))]
+              steps (into {} (map (fn [edge]
+                                    [edge (or (label-step ctx edge)
+                                              (when (and (some #{edge} (mapcat :scope-path shared))
+                                                         (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))
+                                                (current-step (assoc ctx :current-projections? true) shared edge)))]))
+                          (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))]
           (when (and (seq labels) (original-events ctx (installed id) nil)
                      (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
                                     (occupied [(:scope-path %) (:target-path %)])) labels)

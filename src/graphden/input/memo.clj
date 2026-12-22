@@ -486,6 +486,20 @@
       [fallback (mapv checks [coll key fallback])])))
 
 
+(defn- host-read-key
+  "Forwarding an already guarded callable through the same contract
+   adds no new condition. Keep the original frame and host identity."
+  [ir address type source-key]
+  (let [checks (get-in ir [:value-obligations address])
+        container (get-in ir [:container-obligations address])]
+    (if (and (= ::host-read (first source-key)) (= type (second source-key))
+             (= [type] checks (nth source-key 3)) (host/host-contract? type)
+             (nil? container) (nil? (nth source-key 4))
+             (not (get-in ir [:expressions address :nil-when-absent?])))
+      source-key
+      [::host-read type source-key checks container])))
+
+
 (defn scope-key-reader
   "Return a function that computes keys for scopes as they are invoked.
    For target S, local computations use authored binding identity plus their
@@ -528,8 +542,7 @@
                                                  (#{:value ::postgres-json-row} (first source-key))
                                                  [(first source-key) type (last source-key)]
                                                  (#{::host-input ::host-read} (first source-key))
-                                                 [::host-read type source-key (get-in ir [:value-obligations address])
-                                                  (get-in ir [:container-obligations address])]
+                                                 (host-read-key ir address type source-key)
                                                  ;; An unchecked hop to the same external invocation cell
                                                  ;; cannot distinguish two reads of one computed scalar.
                                                  (and (= :cell (first source-key))

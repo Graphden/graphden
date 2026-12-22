@@ -395,6 +395,45 @@
     (is (not-any? realized? (vals (:cells f))))))
 
 
+(defn- check-query-count
+  [model left right]
+  (let [id (random-uuid)
+        field-keys (memo/scope-keys model)
+        reads (atom 0)
+        query (fn [ctx scope]
+                (eager/invoke-compiled {:target-id id :effects #{:db} :input-key (field-keys scope)}
+                                       (fn [_] (swap! reads inc)) ctx))
+        run (fn [] (mapv (partial query (eager/invocation-context {})) [left right]))]
+    (is (= [1 1] (run)))
+    (is (= [2 2] (run)))))
+
+
+(deftest identical-callable-guards-do-not-split-a-shared-query
+  (let [slot (random-uuid)
+        [owner direct relay nested] (mapv #(vector :root [%]) (range 4))
+        supplied [owner [slot]]
+        mid [relay [slot]]
+        via [nested [slot]]
+        type [:fn {:query :jsonb} [:list :jsonb] :any :unknown]
+        read-from (fn [source] {:op :read :type type :source source})
+        model (-> (frame {supplied {:op :supplied :type type} mid (read-from supplied)
+                          [direct [slot]] (read-from supplied) via (read-from mid)}
+                         {direct {:func [slot]} nested {:func [slot]}})
+                  (assoc :supplied {supplied identity})
+                  (assoc-in [:ir :value-obligations] {mid [type] via [type] [direct [slot]] [type]}))
+        same? (fn [fixture] (let [ks (memo/scope-keys fixture)] (= (ks direct) (ks nested))))]
+    (is (same? model))
+    (check-query-count model direct nested)
+    (doseq [changed [(assoc-in model [:ir :value-obligations mid] [])
+                     (assoc-in model [:ir :value-obligations via] [type :any])
+                     (assoc-in model [:ir :container-obligations mid] [:map])
+                     (assoc-in model [:ir :expressions via :memo-read-checks] [:check])
+                     (assoc-in model [:ir :expressions via :nil-when-absent?] true)
+                     (assoc-in model [:ir :expressions via :type] :any)]]
+      (is (not (same? changed))))
+    (is (not-any? realized? (vals (:cells model))))))
+
+
 (deftest a-projected-outer-writer-retains-its-declaring-cell-lifetime
   (let [a [:root [:a]] b [:root [:b]]
         left-a [:root [:a :left]] left-b [:root [:b :left]]
@@ -473,14 +512,7 @@
                 (let [field-keys (memo/scope-keys model)]
                   (= (field-keys left) (field-keys right))))]
     (is (same? f))
-    (let [field-keys (memo/scope-keys f)
-          reads (atom 0)
-          query (fn [ctx scope]
-                  (eager/invoke-compiled {:target-id id :effects #{:db} :input-key (field-keys scope)}
-                                         (fn [_] (swap! reads inc)) ctx))
-          run (fn [] (mapv (partial query (eager/invocation-context {})) [left right]))]
-      (is (= [1 1] (run)))
-      (is (= [2 2] (run))))
+    (check-query-count f left right)
     (doseq [changed [(assoc-in f [:ir :expressions via :source] other)
                      (assoc-in f [:ir :expressions via :type] :any)
                      (assoc-in f [:ir :expressions via :nil-when-absent?] true)

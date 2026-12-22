@@ -186,13 +186,17 @@
 (defn- declared-input-order
   "Order declared and exported fields by their first use. Follow aliases
    to the supplied input. A projection of a computed result does not move
-   the producer or any of its inputs ahead of its declaration."
-  [{:keys [fn-id scopes projections dependencies]} fields]
+   the producer or any of its inputs ahead of its declaration. A deferred
+   callback reads captures only after its caller receives its inputs.
+   When all inputs are callbacks, their uses inside the body establish
+   their relative order."
+  [{:keys [fn-id scopes projections dependencies closures]} fields]
   (when (and fn-id (next fields) (seq projections)
              (every? #(and (= :input-field (:kind %)) (= fn-id (ffirst (:address %)))) fields))
     (let [inputs (into {} (map (juxt :address identity)) fields)
           links (into {} (map (juxt :from :source)) projections)
           children (into {} (map (juxt :from :to)) dependencies)
+          deferred (when-not (every? (comp types/callable-signature :type) fields) closures)
           addresses (fn [[_ path :as scope]]
                       (map #(vector scope [(:id %)]) (get-in scopes [path :remaining-contract :fields])))]
       (when (every? (fn [[from source]]
@@ -205,6 +209,7 @@
                 (recur tail seen result)
                 (recur (cond
                          (and (links at) (not (children (links at)))) (cons (links at) tail)
+                         (contains? deferred at) tail
                          (children at) (concat (addresses (children at)) tail)
                          :else tail)
                        (conj seen at)

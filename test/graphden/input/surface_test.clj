@@ -1,6 +1,6 @@
 (ns graphden.input.surface-test
   (:require
-    [clojure.test :refer [deftest is]]
+    [clojure.test :refer [deftest is testing]]
     [graphden.crud.structured-input :as structured]
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
@@ -253,6 +253,12 @@
                 (assoc-in [:projections 0 :from] [child [nested]]))]
     (is (= [handler arg] (order graph)))
     (is (= [handler arg] (order via)))
+    (testing "a deferred callback cannot move its capture before a caller argument"
+      (is (= [arg handler] (order (assoc via :closures {[root [physical]] {}})))))
+    (testing "callback inputs used together keep their order inside the deferred body"
+      (let [other (assoc arg :type (:type handler))]
+        (is (= [handler other] (#'surface/declared-input-order
+                                (assoc via :closures {[root [physical]] {}}) [other handler])))))
     (is (nil? (order (update via :projections conj {:from [child [argument]] :source [root [physical]]}))))
     (is (nil? (order (update-in graph [:scopes [] :remaining-contract :fields] #(filterv (fn [x] (not= argument (:id x))) %)))))
     (is (nil? (order (dissoc graph :projections))))))

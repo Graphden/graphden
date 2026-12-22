@@ -241,10 +241,11 @@
   (let [structural-aliases (when field-domains (types/structural-aliases field-domains source))
         form-aliases (select-keys structural-aliases annotations/form-parser-fields)
         structural-aliases (apply dissoc structural-aliases annotations/form-parser-fields)
+        row-fields (when field-domains (types/function-row-additions field-domains source))
         nominals (when field-domains
                    (merge-with into (types/canonical-nominals field-domains source)
-                               (types/canonical-record-domains field-domains source)))
-        inline-records (when field-domains (types/missing-inline-records field-domains source))
+                               (types/canonical-record-domains field-domains (merge-with into source row-fields))))
+        inline-records (when field-domains (merge-with into row-fields (types/missing-inline-records field-domains source)))
         canonical (if (or nominals (seq inline-records))
                     (migration/target-snapshot source {:changes nominals :additions inline-records})
                     source)

@@ -229,6 +229,66 @@
           native-definitions)))
 
 
+(defn function-row-additions
+  "Extend the published storage record alongside the new input type FK.
+   Require a single untouched installation of every predecessor field.
+   A partial record or an edited membership cannot establish the schema."
+  [{:keys [declarations names]} source]
+  (let [[definition & others] (filter #(= (:fn-id %) (:fn-row-shape names)) declarations)
+        owner (:fn-id definition)
+        [root & branches] (remove :base-branch-id (:branch source))]
+    (when (and owner (empty? others) root (empty? branches) (empty? (:branch-merge source))
+               (= owner (ids/fn-id (:namespace definition) :fn-row-shape))
+               (map? (:type definition))
+               (= {:id :uuid :input-type-fn-id :nullable-uuid :return-type-fn-id :nullable-uuid :parent-ids [:list :uuid]}
+                  (select-keys (:type definition) [:id :input-type-fn-id :return-type-fn-id :parent-ids])))
+      (let [rows (group-by :kind (parse/parse-fn-def definition names))
+            field (ids/slot-id owner :input-type-fn-id)
+            slot (some #(when (= field (:id %)) (dissoc % :kind)) (:slot rows))
+            member (some #(when (= field (:slot-id %)) (dissoc % :kind)) (:fn-slot rows))
+            fields (into {} (map (juxt :id identity)) (:slot source))
+            fns (into {} (map (juxt :id identity)) (:fn source))
+            record (fns owner)
+            nullable (fns (:type-fn-id slot))
+            versions (group-by :fn-id (:fn-version source))
+            birth #(revisions/historical-event (:id root) (versions %))
+            stored (filterv #(= owner (:fn-id %)) (:fn-slot source))
+            prior (remove #(= field (:slot-id %)) (:fn-slot rows))
+            member-shape (juxt :fn-id :slot-id :position :input-default)
+            slot-shape (juxt :id :name :type-fn-id :required :source-slot-id :org-id)
+            lineage (group-by :fn-slot-id (:fn-slot-version source))
+            events (mapv #(revisions/historical-event (:id root) (lineage (:id %))) stored)
+            stamp (first (sort-by :id events))
+            unmodified? (fn [row]
+                          (let [event (birth (:id row))
+                                body (juxt :name :base-fn-id :return-type-fn-id :input-type-fn-id :constraint :element-fn-id)]
+                            (and event (empty? (:parent-ids row)) (nil? (:org-id row))
+                                 (not-any? row [:base-fn-id :return-type-fn-id :input-type-fn-id :element-fn-id])
+                                 (= (body row) (body event)) (not-any? event [:author-id :author-label])
+                                 (not (pos? (compare (:created-at event) (:created-at stamp)))))))]
+        (when (and slot member stamp (every? some? events)
+                   (unmodified? record) (unmodified? nullable)
+                   (= [:union :null :uuid] (:constraint nullable)) (nil? (:constraint record))
+                   (= (:namespace definition) (get (ns-path/path-map (:ns source)) (:namespace-id record)))
+                   (= (:name record) (name (:name definition)))
+                   (= (count prior) (count stored) (:position member))
+                   (not (fields field)) (empty? (lineage (:id member)))
+                   (not-any? #(or (= field (:slot-id %)) (= owner (:fn-id %)))
+                             (concat (:binding source) (:binding-version source)))
+                   (not-any? #(some #{owner} (:parent-ids %)) (:fn source))
+                   (not-any? #(= field (:slot-id %)) (:fn-slot-version source))
+                   (not-any? #(or (= (:id member) (:id %)) (= field (:slot-id %))) (:fn-slot source))
+                   (= (set (map (juxt :id member-shape) prior)) (set (map (juxt :id member-shape) stored)))
+                   (every? #(= (slot-shape %) (slot-shape (fields (:id %)))) (remove #(= field (:id %)) (:slot rows)))
+                   (every? (fn [[row event]]
+                             (and (not-any? event [:author-id :author-label])
+                                  (nil? (:org-id row)) (= (:created-at stamp) (:created-at event))
+                                  (= (member-shape row) (member-shape event)))) (map vector stored events)))
+          {:slot [slot] :fn-slot [member]
+           :fn-slot-version [(assoc member :id (migration/derived-id :storage-input-field (:id member) (:id stamp))
+                                    :fn-slot-id (:id member) :branch-id (:id root) :created-at (:created-at stamp))]})))))
+
+
 (defn canonical-record-domains
   "Restore published structural field domains on unchanged record identities."
   [{:keys [names] :as domains} source]

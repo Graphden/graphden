@@ -62,6 +62,25 @@
        :stamps (into {} (mapcat (fn [{:keys [rows step]}] (map #(vector (:id %) step) rows))) groups)})))
 
 
+(defn inherited-reader
+  "Reverse one checked optional lookup to its archived receiver.
+   The complete generated lookup must still be present on the sole parent."
+  [ctx trial {:keys [fn-id slot-id]} [{:keys [scope-path target-path]} & more]]
+  (when (and (seq scope-path) (empty? more))
+    (let [[parent & others] (get-in trial [:fns fn-id :parent-ids])
+          edge (get-in trial [:by-id (peek scope-path)])
+          rows (filterv (comp seq :scope-path) (get-in trial [:bindings parent]))
+          lookup (ids/fn-id "core.collections" :get)]
+      (when (and parent (empty? others) (= parent (:fn-id edge)) (= lookup (:ref-fn-id edge))
+                 (= [slot-id] (:target-path edge)) (= (pop scope-path) (:scope-path edge))
+                 (= [(ids/slot-id lookup :default)] target-path)
+                 (= 4 (count rows)) (some #{edge} rows)
+                 (some #(and (= scope-path (:scope-path %)) (= target-path (:target-path %))
+                             (= [slot-id] (:projection-path %))) rows)
+                 (adapters ctx parent rows))
+        [{:scope-path (:scope-path edge) :target-path [slot-id]}]))))
+
+
 (defn- local-projection
   [{:keys [target histories projected root origins]} owner field]
   (let [slot (:source-slot-id field)

@@ -41,7 +41,7 @@
   [graph isolated? list-paths {:keys [fn-id binding-id slot-id ref-fn-id callback-sites] ::keys [operand]} expected]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
     (when (and (= binding-id (:id writer)) (= ref-fn-id (:ref-fn-id writer)))
-      (let [trace (routes/reference-reader-index graph fn-id writer {})
+      (let [trace (routes/historical-reference-readers graph fn-id writer)
             readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))]
         (and (:complete? trace) (contains? (:frame-fn-ids trace) fn-id)
              (every? isolated? (mapcat #(lookups/inheritance-chain* % graph) (:frame-fn-ids trace)))

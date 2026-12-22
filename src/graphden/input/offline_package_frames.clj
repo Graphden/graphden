@@ -2177,7 +2177,11 @@
                     (matching-ports? ctx source leaves)
                     (or (and fixed (@fixed fn-id source))
                         (reader-history/stable-inherited? ctx source leaves))
-                    :else (reader-history/stable-nested? ctx source analysis leaves))))))))
+                    :else
+                    (or (when-let [original (optional-routes/inherited-reader ctx trial source leaves)]
+                          (and (matching-ports? ctx source original)
+                               (reader-history/stable-inherited? ctx source original)))
+                        (reader-history/stable-nested? ctx source analysis leaves)))))))))
 
 
 (defn- covered?

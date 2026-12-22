@@ -62,6 +62,24 @@
                  (into {} (map #(vector % (if (= :positional (:kind value)) (assoc value :parameter %) value))) parameters) positional)}))
 
 
+(defn- historical-arguments
+  "An empty list cannot read a lexical writer, even during an install
+   where a declared parameter has no operand yet. Continue visiting the
+   actual frame for isolation checks. Never infer a callable signature."
+  [graph owner env binding parameter]
+  (try
+    (invoke-callback graph owner env binding binding parameter)
+    (catch clojure.lang.ExceptionInfo error
+      (let [{:keys [type fn-id]} (ex-data error)]
+        (if (and (= :compile/invalid-lambda-params type) (= fn-id (:ref-id binding))
+                 (get-in graph [:fn-map fn-id])
+                 (empty? (bindings/collect-env-bindings fn-id graph))
+                 (let [[single & more] (bindings/collect-bindings fn-id graph)]
+                   (and (= :seq (:kind single)) (empty? more) (empty? (:items single)))))
+          {:arguments env}
+          (throw error))))))
+
+
 (defn- callback-invocation
   [graph owner env binding value]
   (let [row (or (lookups/closest-binding-for-slot owner (:slot-id binding) graph) binding)]
@@ -275,12 +293,12 @@
   ([graph owner supplied entry requested-path subtree? focus]
    (origin-index* graph owner supplied entry requested-path subtree? focus false))
   ([graph owner supplied entry requested-path subtree? focus forwarding?]
-   (let [{:keys [callback-map-sample]} entry
+   (let [{:keys [callback-map-sample] ::keys [historical-read?]} entry
          ;; The offline cleanup pass separately verifies both reverse
          ;; lookups and cleanup phases before sampling this larger closure.
          state-limit (if (and callback-map-sample (::cleanup? entry)) 16384 8192)
          callback-probes (when callback-map-sample (volatile! 0))
-         {entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied (dissoc entry :callback-map-sample ::cleanup?))
+         {entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied (dissoc entry :callback-map-sample ::cleanup? ::historical-read?))
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
                                  (delay (try
@@ -358,7 +376,9 @@
                  (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
                    (if (and (:is-fn binding) (not (:produces-callable? binding)))
                      (let [{:keys [arguments base-arguments sparse? parameters positional]}
-                           (invoke-callback graph fid env binding binding parameter)
+                           (if historical-read?
+                             (historical-arguments graph fid env binding parameter)
+                             (invoke-callback graph fid env binding binding parameter))
                            [sample-edge sample-parameters sample-positional sample-arguments] callback-map-sample
                            sampled? (and callback-probes (= sample-edge edge)
                                          (= sample-parameters parameters)
@@ -604,6 +624,18 @@
   (when (and (uuid? (:id binding)) (bindings/ref-binding? binding)
              (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
     (origin-index* graph owner supplied {:mode :named} nil false [:ref (:id binding)] true)))
+
+
+(defn historical-reference-readers
+  "Only for checking the lifetime of an already verified reference.
+   A historical empty list can establish absence of reads, not callability."
+  [graph owner binding]
+  (let [trace (reference-reader-index graph owner binding {})]
+    (if (= :compile/invalid-lambda-params (some-> trace :answers ::origins :error ex-data :type))
+      (select-keys (origin-index* graph owner {} {:mode :named ::historical-read? true}
+                                  nil false [:ref (:id binding)] true)
+                   [:complete? :frame-fn-ids :readers-by-origin])
+      trace)))
 
 
 (defn reference-initializer-index

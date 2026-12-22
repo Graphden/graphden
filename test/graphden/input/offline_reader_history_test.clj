@@ -1,6 +1,7 @@
 (ns graphden.input.offline-reader-history-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.bindings :as bindings]
     [graphden.input.migration :as migration]
     [graphden.input.offline-reader-history :as history]
     [graphden.input.source-env-routes :as routes]))
@@ -221,3 +222,24 @@
                        (assoc-in ctx [:target :by-id item :projection-path] [(random-uuid)])
                        (assoc-in ctx [:target :by-id item :target-path] [(random-uuid)])]]
         (is (not (check changed)))))))
+
+
+(deftest historical-empty-list-cannot-consume-a-reference
+  (let [id (random-uuid)
+        env {:name "example"}
+        check (fn [native writers error-id]
+                (with-redefs-fn
+                  {#'bindings/collect-bindings (constantly native)
+                   #'bindings/collect-env-bindings (constantly writers)
+                   #'routes/invoke-callback (fn [& _]
+                                              (throw (ex-info "incomplete callback"
+                                                              {:type :compile/invalid-lambda-params :fn-id error-id})))}
+                  #(#'routes/historical-arguments {:fn-map {id {:id id}}} (random-uuid) env {:ref-id id} {})))
+        empty-list {:kind :seq :items []}]
+    (is (= {:arguments env} (check [empty-list] [] id)))
+    (doseq [[native writers target] [[[empty-list] [] (random-uuid)]
+                                     [[empty-list] [{}] id]
+                                     [[empty-list {:kind :free}] [] id]
+                                     [[(assoc empty-list :items [{}])] [] id]
+                                     [[{:kind :free}] [] id]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check native writers target))))))

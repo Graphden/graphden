@@ -51,3 +51,26 @@
     (is (not (check (assoc-in ctx [:projected writer 0 :created-at] (java.util.Date. 3)))))
     (is (not (check (assoc-in ctx [:target :bindings owner 0 :scope-path] []))))
     (is (not (check (assoc-in ctx [:projected writer 0 :branch-id] (random-uuid)))))))
+
+
+(deftest lookup-default-recovers-only-the-exact-original-receiver
+  (let [[root owner edge receiver] (repeatedly 4 random-uuid)
+        parent (ids/fn-id "app.registry" :resolve-package-version)
+        field (ids/slot-id (ids/fn-id "app.registry" :_anon-8776c103bf99015e) :pkg-name)
+        slot (ids/slot-id (ids/fn-id "core.collections" :assoc) :value)
+        event {:id (random-uuid) :branch-id root :input-binding-id edge :expression-kind "ref"
+               :ref-fn-id receiver :created-at (java.util.Date. 4)}
+        ctx {:root root :target {:by-id {edge {:ref-fn-id receiver}}
+                                 :fields {field {:id field :name "pkg-name" :source-slot-id slot :required false
+                                                 :type-fn-id (ids/primitive-fn-id :text)}}}
+             :projected {edge [event]}}
+        rows (aliases/optional-value-rows (partial #'routes/row parent) [edge] [field] field)
+        trial {:fns {owner {:parent-ids [parent]}} :by-id (into {} (map (juxt :id identity)) rows)
+               :bindings {parent rows}}
+        leaf (select-keys (last rows) [:scope-path :target-path])
+        check #(routes/inherited-reader ctx %1 {:fn-id owner :slot-id field} %2)]
+    (is (= [{:scope-path [edge] :target-path [field]}] (check trial [leaf])))
+    (is (nil? (check trial [leaf leaf])))
+    (is (nil? (check trial [(assoc leaf :target-path [slot])])))
+    (is (nil? (check (assoc-in trial [:bindings parent 1 :value] {:missing 42}) [leaf])))
+    (is (nil? (check (update-in trial [:fns owner :parent-ids] conj receiver) [leaf])))))

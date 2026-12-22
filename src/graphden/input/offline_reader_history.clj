@@ -22,14 +22,15 @@
 
 
 (defn- stable-addresses?
-  [{:keys [timeline list-paths]} source addresses active]
+  [{:keys [timeline list-paths]} source starts]
   (when-let [{:keys [graph cuts root-only?]} (and timeline @timeline)]
     (let [birth (:created-at source)]
-      (and (contains? cuts birth) (contains? cuts active)
-           (not (neg? (compare active birth)))
+      (and (contains? cuts birth)
+           (every? #(and % (contains? cuts %) (not (neg? (compare % birth)))) (vals starts))
            (every? (fn [cut]
-                     (same-readers? (graph cut) root-only? @list-paths source
-                                    (if (neg? (compare cut active)) #{} addresses)))
+                     (let [active (into #{} (keep (fn [[address start]]
+                                                    (when-not (neg? (compare cut start)) address))) starts)]
+                       (same-readers? (graph cut) root-only? @list-paths source active)))
                    (subseq cuts >= birth))))))
 
 
@@ -37,24 +38,39 @@
   "Check every timestamp, including the interval before the list operand
    selecting a reader existed. A reverted edit still counts as a change."
   [ctx source route active]
-  (stable-addresses? ctx source #{[(:scope-path route) (:target-path route)]} active))
+  (stable-addresses? ctx source {[(:scope-path route) (:target-path route)] active}))
+
+
+(defn- reader-start
+  [{:keys [root projected histories list-paths]} source [via path]]
+  (let [birth (:created-at source)
+        stamp (juxt :change-id :change-revision :author-id :author-label)]
+    (when (and (seq via) (= 1 (count path)))
+      (reduce
+        (fn [start [previous id]]
+          (let [step (revisions/single-root-event root (projected id))
+                at (:created-at step)]
+            (if (and step (= id (:input-binding-id step)) (= "ref" (:expression-kind step))
+                     (uuid? (:ref-fn-id step)) (= (class birth) (class at))
+                     (or (not (pos? (compare at birth)))
+                         (let [item (revisions/single-root-event root (get-in histories [:item id]))]
+                           (and previous item (= previous (:binding-id item)) (= id (:item-id item))
+                                (= [previous id] (get-in @list-paths [id :path]))
+                                (= at (:created-at item)) (= (:ref-fn-id step) (:ref-fn-id item))
+                                (= (stamp source) (stamp step) (stamp item))))))
+              (if (pos? (compare at start)) at start)
+              (reduced nil))))
+        birth (partition 2 1 (cons nil via))))))
 
 
 (defn stable-inherited?
-  "Require all inherited reads from the writer's birth. Every edge on
-   each projected path must already exist and keep its only root version."
-  [{:keys [root projected] :as ctx} source leaves]
-  (let [birth (:created-at source)
-        addresses (into #{} (map (juxt :scope-path :target-path)) leaves)]
+  "An inherited reader starts only when its whole path exists. A list
+   operand from the same change can arrive after the writer. Replay the
+   exact set of active readers at every cut, including partial lists."
+  [ctx source leaves]
+  (let [addresses (into #{} (map (juxt :scope-path :target-path)) leaves)]
     (and (seq leaves) (= (count leaves) (count addresses))
-         (every? (fn [[via path]] (and (seq via) (= 1 (count path)))) addresses)
-         (every? (fn [id]
-                   (let [step (revisions/single-root-event root (projected id))]
-                     (and step (= id (:input-binding-id step)) (= "ref" (:expression-kind step))
-                          (uuid? (:ref-fn-id step)) (= (class birth) (class (:created-at step)))
-                          (not (pos? (compare (:created-at step) birth))))))
-                 (distinct (mapcat first addresses)))
-         (stable-addresses? ctx source addresses birth))))
+         (stable-addresses? ctx source (into {} (map #(vector % (reader-start ctx source %))) addresses)))))
 
 
 (defn single-reference

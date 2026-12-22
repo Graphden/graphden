@@ -109,3 +109,38 @@
                        (update-in ctx [:projected other] conj (step other))
                        (update ctx :projected dissoc edge)]]
         (is (not (check changed timeline leaves)))))))
+
+
+(deftest each-list-reader-starts-with-its-own-operand
+  (let [[owner root id edge a b ref-id slot] (repeatedly 8 random-uuid)
+        [birth first-cut last-cut] [#inst "2026-01-01" #inst "2026-01-02" #inst "2026-01-03"]
+        source {:fn-id owner :slot-id slot :binding-id id :ref-fn-id ref-id :created-at birth}
+        step (fn [via at]
+               {:id (random-uuid) :branch-id root :created-at at :input-binding-id via
+                :expression-kind "ref" :ref-fn-id (random-uuid)})
+        steps {edge [(step edge birth)] a [(step a first-cut)] b [(step b last-cut)]}
+        item (fn [via]
+               [(assoc (select-keys (first (steps via)) [:branch-id :created-at :ref-fn-id])
+                       :id (random-uuid) :item-id via :binding-id edge)])
+        visible (fn [items]
+                  {:fn-map {owner {:id owner :parent-ids []}}
+                   :binding-by-fn-slot {[owner slot] {:id id :ref-fn-id ref-id}}
+                   :trace {:complete? true :frame-fn-ids #{owner}
+                           :readers-by-origin {{:binding-id id} (mapv #(hash-map :uses [%] :slot-id slot) items)}}})
+        timeline {:cuts (sorted-set birth first-cut last-cut) :root-only? #{owner}
+                  :graph {birth (visible []) first-cut (visible [a]) last-cut (visible [a b])}}
+        leaves (mapv #(hash-map :scope-path [edge %] :target-path [slot]) [a b])
+        ctx {:root root :timeline (delay timeline) :projected steps :histories {:item {a (item a) b (item b)}}
+             :list-paths (delay {a {:path [edge a]} b {:path [edge b]}})}
+        check #(history/stable-inherited? % source leaves)]
+    (with-redefs [routes/reference-reader-index (fn [g _ _ _] (:trace g))]
+      (is (check ctx))
+      (doseq [changed [(assoc ctx :timeline (delay (assoc-in timeline [:graph first-cut] (visible [a b]))))
+                       (assoc ctx :timeline (delay (assoc-in timeline [:graph first-cut] (visible []))))
+                       (assoc-in ctx [:histories :item a 0 :binding-id] (random-uuid))
+                       (assoc-in ctx [:histories :item b 0 :ref-fn-id] (random-uuid))
+                       (assoc-in ctx [:projected b 0 :created-at] first-cut)
+                       (assoc-in ctx [:projected a 0 :author-id] "other")
+                       (assoc ctx :list-paths (delay {a {:path [edge b]} b {:path [edge b]}}))
+                       (update-in ctx [:histories :item a] into (item a))]]
+        (is (not (check changed)))))))

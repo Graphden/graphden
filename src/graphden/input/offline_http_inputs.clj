@@ -70,7 +70,12 @@
 (defn replay
   [source plan history original trusted]
   (let [labels {application [:m :func :request :storage-query] response [:m :func :request]
-                dispatch [:base-handler :request] branch [:base-handler :request] cached [:else :base-handler :request]}]
+                dispatch [:request :base-handler] branch [:request :base-handler] cached [:else :base-handler :request]}
+        ;; The forwarding pass can already prove the branch wrapper. It
+        ;; still participates in every segment and revision check.
+        pending? (some #(and (= branch (:id %)) (= :rename-projection-required (:code %))) (:exceptions plan))]
     (mounted/replay source plan history original trusted
-                    {:operations labels :labels labels :observe-at proposal :collect segment
+                    {:operations (if pending? labels (dissoc labels branch))
+                     :companions (when-not pending? (select-keys labels [branch]))
+                     :labels labels :observe-at proposal :collect segment
                      :verify-analysis verify-segment :version-kind :http-input})))

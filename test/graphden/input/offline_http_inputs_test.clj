@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-http-inputs :as http]
+    [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -20,3 +21,23 @@
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in routes [[:m :default] :required] true))))
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc routes [:m :func] (routes [:func])))))
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in routes [[:request] :address] [[owner []] [handler]]))))))
+
+
+(deftest middleware-verifies-the-wrapper-even-when-forwarding-already-resolved-it
+  (let [wrapper (ids/fn-id "web.branch-router" :branch-routing-wrap)
+        handler (ids/fn-id "app.server" :_branch-routed-handler)
+        issue (fn [id] {:code :rename-projection-required :entity :fn :id id})
+        source {:branch [{:id (random-uuid)}]}
+        check (fn [ids]
+                (let [plan {:exceptions (mapv issue ids)}]
+                  (with-redefs [mounted/restore (fn [_ _ _ _ _ family] family)]
+                    (http/replay source plan {:graph identity} identity {}))))
+        group [handler (ids/fn-id "web.ring-adapter" :router-ring-response)
+               (ids/fn-id "app.server" :_app-ring-response) (ids/fn-id "app.server" :_app-cached)]
+        partial-group (check group)
+        all (check (conj group wrapper))]
+    (is (= (:operations all) (merge (:operations partial-group) (:companions partial-group))))
+    (is (= (set group) (set (keys (:operations partial-group)))))
+    (is (= [:request :base-handler] (get-in partial-group [:companions wrapper]) (get-in all [:labels handler])))
+    (is (= (:labels all) (:labels partial-group)))
+    (is (= (mapv issue (rest group)) (:exceptions (check (rest group)))))))

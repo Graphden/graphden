@@ -609,10 +609,74 @@
     (reduce-kv (fn [index id birth] (or (local-map-writer index id birth fixed) index)) ctx births)))
 
 
+(defn- imported-keys?
+  "JSON object keys may have become simple keywords at import. Require
+   a one-to-one mapping at every depth, including objects inside arrays."
+  [expected current]
+  (cond
+    (map? expected)
+    (let [key-name #(if (simple-keyword? %) (name %) %)
+          names (map key-name (keys expected))]
+      (and (map? current) (= (count current) (count expected) (count (set names)))
+           (every? string? names)
+           (every? (fn [[k v]]
+                     (let [source (if (contains? expected k) k (key-name k))]
+                       (and (contains? expected source) (imported-keys? (get expected source) v))))
+                   current)
+           (= (count current) (count (set (map key-name (keys current)))))))
+
+    (vector? expected)
+    (and (vector? current) (= (count current) (count expected))
+         (every? true? (map imported-keys? expected current)))
+
+    :else (migration/same-edn? expected current)))
+
+
+(defn- local-map-item
+  "Match an immovable list operand only in the comparison index. An
+   import without a revision is never used as the birth of a new row."
+  [{:keys [target stock installed original root projected] :as ctx} id events]
+  (let [{:keys [value fn-id target-path] :as row} (get-in target [:by-id id])
+        route (get-in stock [:by-id id])]
+    (when (and (or (map? value) (vector? value)) (not= value (:value route))
+               (imported-keys? (:value route) value))
+      (let [{:keys [binding-id position]} (first events)
+            parent (get-in target [:by-id binding-id])
+            owner (:fn-id parent)
+            item #(some (fn [item] (when (= id (:id item)) item)) (get-in % [owner 4]))
+            declared (item original)
+            local (item installed)
+            align #(if (= id (:id %)) (assoc % :value value) %)]
+        (when (and (uuid? fn-id) (= fn-id (:ref-fn-id parent)) (nat-int? position)
+                   (= 1 (count target-path)) (uuid? (first target-path))
+                   (= id (:id declared) (:id local)) (= binding-id (:binding-id local)) (= position (:position local))
+                   (not (:literal local)) (nil? (:ref-fn-id local))
+                   (migration/same-edn? (:value route) (:value declared))
+                   (migration/same-edn? value (:value local))
+                   (migration/same-edn? (align declared) local)
+                   (= {:id id :fn-id fn-id :scope-path [] :target-path target-path
+                       :expression-kind "value" :value-present true :value value}
+                      (payload row) (payload (align route)))
+                   (= (count events) (count (set (map :created-at events))) (count (set (map :id events))))
+                   (apply = (map (comp class :created-at) events))
+                   (revisions/historical-event root [(first (sort-by :created-at events))])
+                   (every? #(and (= id (:item-id %)) (= binding-id (:binding-id %)) (= position (:position %))
+                                 (nil? (:literal %)) (nil? (:ref-fn-id %)) (migration/same-edn? value (:value %))
+                                 (or (revisions/single-root-event root [%])
+                                     (and (uuid? (:change-id %)) (nil? (:change-revision %))
+                                          (revisions/historical-event root [(dissoc % :change-id)])))) events)
+                   (migration/same-edn? (sort-by :id (map (partial projected-item-version fn-id target-path) events))
+                                        (sort-by :id (projected id))))
+          (-> ctx
+              (update-in [:stock :by-id id] align)
+              (update-in [:stock :bindings fn-id] #(mapv align %))))))))
+
+
 (defn- comparison-context
   "Keep local map keys when matching generated projections."
   [ctx source]
-  (let [local (align-references (local-map-writers ctx source))]
+  (let [items (reduce-kv (fn [c id events] (or (local-map-item c id events) c)) ctx (get-in ctx [:histories :item]))
+        local (align-references (local-map-writers items source))]
     (assoc local :stock (aligned-stock local))))
 
 

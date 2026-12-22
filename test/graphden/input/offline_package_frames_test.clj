@@ -2194,3 +2194,37 @@
                    {:constraint [:other]} {:edits {edge {:scope-path []}}}
                    {:routes [(assoc route :projection-scope-path [edge])]}]]
       (is (= plan (replay ctx prior (merge proposal delta)))))))
+
+
+(deftest imported-object-operands-keep-all-local-versions
+  (let [[owner root builder edge field id] (repeatedly 6 random-uuid)
+        value [:div {:style {:hidden false :color nil}}]
+        declared [:div {:style {"hidden" false "color" nil}}]
+        item {:id id :binding-id edge :position 0 :value value}
+        row {:id id :fn-id builder :scope-path [] :target-path [field]
+             :expression-kind "value" :value-present true :value value}
+        route (assoc row :value declared)
+        birth (assoc item :id (random-uuid) :branch-id root :item-id id :created-at #inst "2026-01-03")
+        late (assoc birth :id (random-uuid) :change-id (random-uuid) :created-at #inst "2026-01-04")
+        emit #(#'frames/projected-item-version builder [field] %)
+        ctx {:root root :target {:by-id {id row edge {:id edge :fn-id owner :ref-fn-id builder}}}
+             :original {owner [{} [] [] [] [(assoc item :value declared)]]}
+             :installed {owner [{} [] [] [] [item]]}
+             :stock {:bindings {builder [route]} :by-id {id route}}
+             :histories {:item {id [late birth]}} :projected {id [(emit birth) (emit late)]}}
+        check #(#'frames/local-map-item % id (get-in % [:histories :item id]))]
+    (is (= (assoc ctx :stock {:bindings {builder [row]} :by-id {id row}}) (check ctx)))
+    (doseq [changed [(assoc late :value [:div {}]) (assoc late :branch-id (random-uuid))
+                     (assoc late :created-at (:created-at birth)) (assoc late :position 1)
+                     (assoc late :id (:id birth)) (assoc late :literal true) (assoc late :deleted-at #inst "2026-01-05")]]
+      (is (nil? (check (-> ctx
+                           (assoc-in [:histories :item id 0] changed)
+                           (assoc-in [:projected id 1] (emit changed)))))))
+    (is (nil? (check (update-in ctx [:projected id] pop))))
+    (is (nil? (check (assoc-in ctx [:target :by-id id :target-path] [(random-uuid)]))))
+    (is (nil? (check (assoc-in ctx [:original owner 4 0 :position] 1))))
+    (is (not (#'frames/imported-keys? {"a" nil :a false} {:a false "a" nil})))
+    (is (not (#'frames/imported-keys? {"a" false "b" false} {:a false "a" false})))
+    (is (not (#'frames/imported-keys? {"a" 1} {:ns/a 1})))
+    (is (not (#'frames/imported-keys? {"a" 1} {:a 1.0})))
+    (is (not (#'frames/imported-keys? [{"a" "v"}] (list {:a "v"}))))))

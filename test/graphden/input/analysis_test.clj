@@ -119,3 +119,21 @@
       (is (thrown? clojure.lang.ExceptionInfo (analysis/with-use-bindings stored {owner [existing]})))
       (is (thrown? clojure.lang.ExceptionInfo
             (analysis/analyze-input (analysis/with-use-bindings stored {owner [row]}) owner))))))
+
+
+(deftest nested-map-alias-does-not-expose-a-second-callback-parameter
+  (let [[owner edge source inherited] (repeatedly 4 random-uuid)
+        ctx {:fields {source {:source-slot-id inherited}}}
+        domain [:union :null [:map :keyword :any]]
+        contract {:fields [{:id source :type domain} {:id inherited :type domain}]}
+        row {:id (random-uuid) :fn-id owner :origin-fn-id owner
+             :scope-path [] :target-path [inherited] :value-present false
+             :projection-scope-path [] :projection-path [source]}
+        nested (fn [c d r] (#'analysis/nested-alias-binding c d [edge] r))]
+    (is (= row (#'analysis/nested-alias-binding ctx contract [] row)))
+    (is (= (assoc row :expression-kind "projection") (nested ctx contract row)))
+    (is (= row (nested {} contract row)))
+    (is (= row (nested ctx (assoc-in contract [:fields 0 :type] :any) row)))
+    (doseq [changed [(assoc row :origin-fn-id edge) (assoc row :scope-path [edge])
+                     (assoc row :projection-scope-path [edge]) (assoc row :expression-kind "value")]]
+      (is (= changed (nested ctx contract changed))))))

@@ -323,3 +323,23 @@
     (is (= [[:b] [:c]] (mapv :bind-path fields) (mapv :rename-path fields)))
     (is (= "B" (get-in bound [[[owner []] [b]] :expression :value])))
     (is (= "C" (get-in bound [[[owner []] [c]] :expression :value])))))
+
+
+(deftest declared-default-alias-precedes-the-inherited-control
+  (let [[owner local-field parent] (repeatedly 3 random-uuid)
+        field (fn [id]
+                {:kind :input-field :address [[owner []] [id]]
+                 :type [:union :null [:map :keyword :any]] :required false :required-now? false})
+        ctx {:fields {local-field {:source-slot-id parent}}}
+        graph {:fn-id owner :scopes {[] {:remaining-contract
+                                         {:fields [{:id parent :default-source (:address (field local-field))} {:id local-field}]}}}}
+        order (fn [c fields] (#'surface/alias-default-order c graph fields))
+        fields [(field parent) (field local-field)]]
+    (is (= (reverse fields) (order ctx fields)))
+    (is (= (reverse fields) (order ctx (reverse fields))))
+    (is (= (reverse fields) (order ctx (update fields 0 assoc :required true :required-now? true))))
+    (is (nil? (order ctx (assoc-in fields [1 :required-now?] true))))
+    (is (nil? (order ctx (assoc-in fields [1 :type] :any))))
+    (is (nil? (order {} fields)))
+    (is (nil? (order ctx (conj fields (field (random-uuid))))))
+    (is (nil? (order ctx (assoc-in fields [1 :kind] :reference-inputs))))))

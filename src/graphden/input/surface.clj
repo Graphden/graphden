@@ -143,6 +143,28 @@
           (get-in scopes [[] :declaration-order]))))
 
 
+(defn- alias-default-order
+  "Present a declared alias before the inherited field it supplies by default.
+   The inherited field remains independently bindable, including explicit nil."
+  [ctx {:keys [fn-id scopes]} fields]
+  (when (= 2 (count fields))
+    (let [scope [fn-id []]
+          by-address (into {} (map (juxt :address identity)) fields)]
+      (some (fn [{:keys [id default-source]}]
+              (let [preferred (by-address [scope [id]])
+                    local-field (by-address default-source)]
+                (when (and preferred local-field (not= preferred local-field)
+                           (= :input-field (:kind preferred) (:kind local-field))
+                           (= [:union :null [:map :keyword :any]] (:type local-field) (:type preferred))
+                           (false? (:required local-field)) (false? (:required-now? local-field))
+                           (= scope (first default-source)) (= 1 (count (second default-source)))
+                           (= id (get-in ctx [:fields (first (second default-source)) :source-slot-id])))
+                  ;; Both names can be omitted. The optional alias supplies
+                  ;; nil in that case, even if the inherited reader is required.
+                  [local-field (assoc preferred :required false :required-now? false)])))
+            (get-in scopes [[] :remaining-contract :fields])))))
+
+
 (defn- declared-input-order
   "Order declared and exported fields by their first use. Follow aliases
    to the supplied input. A projection of a computed result does not move
@@ -219,7 +241,8 @@
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
                    (if-let [fields (when-not (record-inputs? ctx graph (:fields root))
-                                     (declared-input-order graph (:fields root)))]
+                                     (or (alias-default-order ctx graph (:fields root))
+                                         (declared-input-order graph (:fields root))))]
                      (assoc root :fields fields)
                      root))]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root

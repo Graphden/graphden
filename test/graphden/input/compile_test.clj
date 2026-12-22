@@ -1312,3 +1312,32 @@
       (is (nil? (domain analysis changed expected))))
     (is (nil? (domain analysis expr (assoc expected 2 :text))))
     (is (nil? (domain analysis expr (assoc expected 3 #{}))))))
+
+
+(deftest optional-map-alias-honors-present-nil-without-opening-the-callback
+  (let [domain [:union :null [:map :keyword :any]]
+        definitions {:root {:input {:callback [:fn {:item domain} :any #{}]} :return :any
+                            :bindings {[:callback] {:ref :child :id :callback-use}}}
+                     :child {:input {:row domain :item domain} :return :any :optional #{[:item]}}}
+        functions {:root (fn [args _] ((runtime/resolve-arg args :callback) {:n 1}))
+                   :child (fn [args _] (runtime/resolve-arg args :row))}
+        inherited (fixture/field-path :child [:row])
+        source (fixture/field-path :child [:item])
+        edge (fixture/id :row-default)
+        ctx (-> (:context (fixture/model definitions :root))
+                (assoc-in [:fields (first source) :source-slot-id] (first inherited))
+                (assoc-in [:bindings edge] {:id edge :fn-id (fixture/id :child) :scope-path [] :target-path inherited
+                                            :value-present false :projection-scope-path [] :projection-path source}))
+        options {:context ctx :implementations (fixture/implementations definitions functions)}
+        analyze #(analysis/analyze-effective-input ctx (fixture/id %) {:check-expression check/check-input-binding})
+        child (analyze :child)
+        direct (compile/compile-named child options)
+        parent (analyze :root)]
+    (is (= [[:item false] [:row false]]
+           (mapv (juxt :name :required-now?) (get-in child [:public-input :root :fields]))))
+    (is (= {:n 1} (invoke direct {:item {:n 1}} {})))
+    (is (= {:n 2} (invoke direct {:item {:n 1} :row {:n 2}} {})))
+    (is (nil? (invoke direct {:item {:n 1} :row nil} {})))
+    (is (nil? (invoke direct {} {})))
+    (is (empty? (get-in parent [:public-input :root :fields])))
+    (is (= {:n 1} (invoke (compile/compile-named parent options) {} {})))))

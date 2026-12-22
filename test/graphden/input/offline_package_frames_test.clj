@@ -1892,3 +1892,26 @@
       (is (nil? (#'frames/checked-inputs ctx {} target {} owner))))
     (with-redefs [frames/input-match (constantly :ordered)]
       (is (= :ordered (#'frames/checked-inputs ctx {} target {} owner))))))
+
+
+(deftest inherited-alias-preserves-a-separately-supplied-parent
+  (let [[owner parent slot local-field edge domain] (repeatedly 6 random-uuid)
+        edit {:expression-kind "projection" :projection-scope-path [] :projection-path [local-field]}
+        frame {:owner owner :edits {edge edit}}
+        graph {:fn-map {owner {:parent-ids [parent]}}
+               :slot-map {local-field {:id local-field :name "primary" :type-fn-id domain :source-slot-id slot :required false}
+                          slot {:id slot :name "inherited" :type-fn-id domain}}
+               :fn-slots-by-fn {owner [{:slot-id local-field}]}
+               :bindings-by-fn {owner [{:id edge :slot-id slot :value-present false}]}}
+        row (merge edit {:id edge :scope-path [] :target-path [slot] :value-present false})
+        trial {:bindings {owner [row]}}
+        restore (fn [g t f] (#'frames/inherited-alias-default g t owner f))]
+    (with-redefs [surface/surface-names (constantly {:names [:primary :inherited]})]
+      (is (= (assoc-in frame [:edits edge :expression-kind] nil) (restore graph trial frame)))
+      (is (nil? (restore (assoc-in graph [:slot-map local-field :required] true) trial frame)))
+      (is (nil? (restore (assoc-in graph [:slot-map local-field :source-slot-id] owner) trial frame)))
+      (is (nil? (restore graph (assoc-in trial [:bindings owner 0 :value-present] true) frame)))
+      (is (nil? (restore graph (update-in trial [:bindings owner] conj row) frame)))
+      (is (nil? (restore graph trial (assoc frame :routes [row])))))
+    (with-redefs [surface/surface-names (constantly {:names [:primary]})]
+      (is (nil? (restore graph trial frame))))))

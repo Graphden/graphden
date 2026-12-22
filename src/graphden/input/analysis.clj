@@ -124,6 +124,23 @@
   (variables/map-descriptor-types (partial types/resolve substitution) node))
 
 
+(defn- nested-alias-binding
+  "The public caller may override the inherited map by name. A nested use
+   receives the declared alias as its single parameter, just as a projection
+   would. Unrelated defaults and explicitly scoped bindings stay local."
+  [ctx contract path {:keys [target-path projection-path fn-id origin-fn-id] :as row}]
+  (if (and (seq path) (rows/default-source? row)
+           (= [] (:scope-path row) (:projection-scope-path row))
+           (= 1 (count target-path) (count projection-path)) (not= target-path projection-path)
+           (= (first target-path) (get-in ctx [:fields (first projection-path) :source-slot-id]))
+           (= [:union :null [:map :keyword :any]]
+              (:type (descriptor/find-node contract target-path))
+              (:type (descriptor/find-node contract projection-path)))
+           (= origin-fn-id fn-id))
+    (assoc row :expression-kind "projection")
+    row))
+
+
 (defn analyze-input
   "Analyze a declared input and its local rows. Supply the real checker as
    :check-expression (graphden.types.check/check-input-binding). Its absence
@@ -166,6 +183,7 @@
                           (lists/certified-terminal-row ctx fn-id scope contract implementation))
              local (->> owned
                         (filterv #(empty? (:scope-path %)))
+                        (mapv (partial nested-alias-binding ctx contract (second scope)))
                         (callback-map/with-forwarding ctx scope)
                         (alias-reads/with-precedence ctx scope))
              terminal-overridden? (when terminal

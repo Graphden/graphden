@@ -3062,7 +3062,7 @@
 
 
 (defn- sibling-default?
-  "An optional field may fall back to a supplied UUID in the same frame.
+  "Allow a supplied UUID or an identically typed nullable keyword map as a fallback.
    The source cannot itself have a fallback or point outside that frame."
   [expressions [scope path :as address] [owner fields :as source]]
   (let [cell (expressions source)
@@ -3070,8 +3070,9 @@
     (and (= scope owner) (= 1 (count path) (count fields)) (not= path fields)
          (= :supplied (:op target) (:op cell))
          (not (contains? cell :default)) (nil? (:default-source cell))
-         (= [:union :null :uuid] (:type cell))
-         (contains? #{:any [:union :null :uuid]} (:type target)))))
+         (or (and (= [:union :null :uuid] (:type cell))
+                  (contains? #{:any [:union :null :uuid]} (:type target)))
+             (= [:union :null [:map :keyword :any]] (:type cell) (:type target))))))
 
 
 (defn- references!

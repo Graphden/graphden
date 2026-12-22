@@ -1529,6 +1529,42 @@
         missing))))
 
 
+(defn- inherited-alias-default
+  "An archived rename can leave both the alias and the inherited name
+   public. Preserve the original binding as a default, not a forced read."
+  [graph trial id frame]
+  (let [[{:keys [target-path projection-path] :as row} & more] (get-in trial [:bindings id])
+        local-field (first projection-path)
+        field (get-in graph [:slot-map local-field])
+        parent (get-in graph [:slot-map (first target-path)])
+        original (first (get-in graph [:bindings-by-fn id]))
+        edit (get-in frame [:edits (:id row)])]
+    (when (and row (empty? more) (empty? (:routes frame)) (empty? (:transition frame))
+               (= 1 (count (:edits frame))) (= 1 (count (get-in graph [:fn-map id :parent-ids])))
+               (nil? (get-in graph [:fn-map id :lambda-params]))
+               (= [local-field] (mapv :slot-id (get-in graph [:fn-slots-by-fn id])))
+               (= [(:id row)] (mapv :id (get-in graph [:bindings-by-fn id])))
+               (false? (:value-present original))
+               (not-any? some? (map original [:value :type-override-fn-id :ref-fn-id :resolver-fn-id :required
+                                              :terminal :list-closed :list-append :override-kind]))
+               (= target-path [(:source-slot-id field)] [(:id parent)] [(:slot-id original)])
+               (uuid? (:type-fn-id field)) (= (:type-fn-id field) (:type-fn-id parent))
+               (= projection-path [(:id field)]) (false? (:required field))
+               (= [] (:scope-path row)) (false? (:value-present row))
+               (= edit {:expression-kind "projection" :projection-scope-path [] :projection-path projection-path})
+               (= [(keyword (:name field)) (keyword (:name parent))] (:names (surface/surface-names id graph))))
+      (assoc-in frame [:edits (:id row) :expression-kind] nil))))
+
+
+(defn- restore-alias-default
+  [ctx graph trial trusted id frame]
+  (when-let [amended (inherited-alias-default graph trial id frame)]
+    (when (and (original-events ctx (get-in ctx [:installed id]) nil)
+               (revisions/single-root-event (:root ctx) (get-in ctx [:projected (ffirst (:edits amended))]))
+               (= :ordered (checked-inputs ctx graph (add-frame trial amended) trusted id)))
+      {:match :ordered :frame amended})))
+
+
 (defn- restore-input-names
   "An inherited reader can expose a group instead of the original names.
    Add only unoccupied public names, then compile the exact amended frame."
@@ -2413,8 +2449,10 @@
                           (or (exposed id)
                               (if-let [match (checked-inputs ctx graph trial trusted id)]
                                 {:match match :frame (frames id)}
-                                (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
-                                                     graph trial trusted id (frames id))))))
+                                (or (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
+                                                         graph trial trusted id (frames id))
+                                    (when-not (optional id)
+                                      (restore-alias-default ctx graph trial trusted id (frames id))))))))
         inputs (fn [id]
                  (let [match (:match (tested id))]
                    (when (or (not (optional id)) (= :ordered match)) match)))

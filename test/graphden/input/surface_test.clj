@@ -387,3 +387,19 @@
     (is (not (check (pop reads))))
     (is (not (check (assoc-in reads [2 :from 0 1] [inner edge]))))
     (is (not (check (assoc-in reads [0 :from 1] [b]))))))
+
+
+(deftest direct-exports-precede-inherited-calls
+  (let [[owner parent direct inherited] (repeatedly 4 random-uuid)
+        field (fn [edge] {:address [[owner [edge]] [(random-uuid)]] :kind :input-field})
+        a (field direct)
+        b (field direct)
+        c (field inherited)
+        graph {:fn-id owner :scopes {[] {:declaration-order [parent owner]
+                                         :bindings {:a {:binding-id direct :origin-fn-id owner}
+                                                    :b {:binding-id inherited :origin-fn-id parent}}}}}
+        order #(#'surface/public-field-order % [] [c a b])]
+    (is (= [a b c] (order graph)))
+    (is (= [c a b] (order (update-in graph [:scopes [] :bindings] dissoc :b))))
+    (is (= [c a b] (order (assoc-in graph [:scopes [] :bindings :b :origin-fn-id] owner))))
+    (is (= [c a b] (order (assoc-in graph [:scopes [] :declaration-order] [parent]))))))

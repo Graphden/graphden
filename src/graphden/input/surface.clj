@@ -268,6 +268,23 @@
               result)))))))
 
 
+(defn- exported-call-order
+  "When a child supplies an inherited argument through its own call,
+   expose that call's inputs before the remaining parent calls. Keep
+   the existing order within each declaration."
+  [{:keys [fn-id scopes]} exports]
+  (when (and fn-id (next exports) (every? #(= :input-field (:kind %)) exports))
+    (let [{:keys [bindings declaration-order]} (get scopes [])
+          origins (into {} (map (juxt :binding-id :origin-fn-id)) (vals bindings))
+          ranks (zipmap (reverse declaration-order) (range))
+          rank (fn [{[[root [edge]] _] :address}]
+                 (when (and (= fn-id root) edge) (ranks (origins edge))))
+          positions (mapv rank exports)]
+      (when (and (= fn-id (last declaration-order)) (every? some? positions)
+                 (some zero? positions) (some pos? positions))
+        (vec (sort-by rank exports))))))
+
+
 (defn- public-field-order
   "Prefer complete operand or alias order. Otherwise interleave exports.
    A projection can read an alias before its declaration. Keep the order
@@ -292,6 +309,7 @@
         ordered? #(and (seq %) (every? some? %) (apply <= %))
         fields (into declared exports)]
     (or (when (seq exports) (list-input-order graph fields))
+        (when (empty? declared) (exported-call-order graph exports))
         (declared-input-order graph fields)
         (when (and (ordered? local) (ordered? nested) (not-any? (comp types/callable-signature :type) fields))
           (mapv second (sort-by first (map vector (concat local nested) fields))))

@@ -21,19 +21,40 @@
              (= expected (into #{} (map #(scoped/replay-address list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
 
 
-(defn stable?
-  "Check every timestamp, including the interval before the list operand
-   selecting a reader existed. A reverted edit still counts as a change."
-  [{:keys [timeline list-paths]} source route active]
+(defn- stable-addresses?
+  [{:keys [timeline list-paths]} source addresses active]
   (when-let [{:keys [graph cuts root-only?]} (and timeline @timeline)]
-    (let [birth (:created-at source)
-          address [(:scope-path route) (:target-path route)]]
+    (let [birth (:created-at source)]
       (and (contains? cuts birth) (contains? cuts active)
            (not (neg? (compare active birth)))
            (every? (fn [cut]
                      (same-readers? (graph cut) root-only? @list-paths source
-                                    (if (neg? (compare cut active)) #{} #{address})))
+                                    (if (neg? (compare cut active)) #{} addresses)))
                    (subseq cuts >= birth))))))
+
+
+(defn stable?
+  "Check every timestamp, including the interval before the list operand
+   selecting a reader existed. A reverted edit still counts as a change."
+  [ctx source route active]
+  (stable-addresses? ctx source #{[(:scope-path route) (:target-path route)]} active))
+
+
+(defn stable-inherited?
+  "Require all inherited reads from the writer's birth. Every edge on
+   each projected path must already exist and keep its only root version."
+  [{:keys [root projected] :as ctx} source leaves]
+  (let [birth (:created-at source)
+        addresses (into #{} (map (juxt :scope-path :target-path)) leaves)]
+    (and (seq leaves) (= (count leaves) (count addresses))
+         (every? (fn [[via path]] (and (seq via) (= 1 (count path)))) addresses)
+         (every? (fn [id]
+                   (let [step (revisions/single-root-event root (projected id))]
+                     (and step (= id (:input-binding-id step)) (= "ref" (:expression-kind step))
+                          (uuid? (:ref-fn-id step)) (= (class birth) (class (:created-at step)))
+                          (not (pos? (compare (:created-at step) birth))))))
+                 (distinct (mapcat first addresses)))
+         (stable-addresses? ctx source addresses birth))))
 
 
 (defn single-reference

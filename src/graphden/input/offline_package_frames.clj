@@ -1784,13 +1784,14 @@
          (= ref-fn-id (:ref-fn-id source) (:ref-fn-id writer))
          (= "ref" (:expression-kind writer)) (= [] (:scope-path writer)) (= [slot-id] (:target-path writer))
          (migration/same-edn? (migration/path-binding {} source true) event)
-         fixed (@fixed fn-id source)
          (when-let [analysis (checked-analysis trial trusted fn-id)]
            (let [leaves (projection-leaves fn-id [slot-id] (:projections analysis))]
              (and (seq leaves)
                   (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
                               (= ref-fn-id (:target-fn-id %))) (:dependencies analysis))
-                  (matching-ports? ctx source leaves)))))))
+                  (matching-ports? ctx source leaves)
+                  (or (and fixed (@fixed fn-id source))
+                      (reader-history/stable-inherited? ctx source leaves))))))))
 
 
 (defn- covered?

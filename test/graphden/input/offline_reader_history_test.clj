@@ -80,3 +80,32 @@
                      (update-in ctx [:projected id] conj writer)
                      (assoc-in ctx [:target :by-id id :ref-fn-id] (random-uuid))]]
       (is (nil? (check changed))))))
+
+
+(deftest inherited-readers-must-coexist-throughout-the-writers-history
+  (let [[owner root id edge other ref-id slot] (repeatedly 7 random-uuid)
+        [birth middle end] [#inst "2026-01-01" #inst "2026-01-02" #inst "2026-01-03"]
+        source {:fn-id owner :slot-id slot :binding-id id :ref-fn-id ref-id :created-at birth}
+        leaves (mapv #(hash-map :scope-path [%] :target-path [slot]) [edge other])
+        readers (mapv #(hash-map :uses [%] :slot-id slot) [edge other])
+        step (fn [via]
+               {:id (random-uuid) :branch-id root :created-at birth :input-binding-id via
+                :expression-kind "ref" :ref-fn-id (random-uuid)})
+        visible {:fn-map {owner {:id owner :parent-ids []}}
+                 :binding-by-fn-slot {[owner slot] {:id id :ref-fn-id ref-id}}
+                 :trace {:complete? true :frame-fn-ids #{owner} :readers-by-origin {{:binding-id id} readers}}}
+        timeline {:cuts (sorted-set birth middle end) :root-only? #{owner}
+                  :graph {birth visible middle visible end visible}}
+        ctx {:root root :list-paths (delay {}) :projected {edge [(step edge)] other [(step other)]}}
+        check #(history/stable-inherited? (assoc %1 :timeline (delay %2)) source %3)]
+    (with-redefs [routes/reference-reader-index (fn [g _ _ _] (:trace g))]
+      (is (check ctx timeline leaves))
+      (is (not (check ctx timeline (conj leaves (first leaves)))))
+      (is (not (check ctx timeline (pop leaves))))
+      (is (not (check ctx (update-in timeline [:graph middle :trace :readers-by-origin {:binding-id id}] pop) leaves)))
+      (is (not (check ctx (update timeline :root-only? disj owner) leaves)))
+      (doseq [changed [(assoc-in ctx [:projected edge 0 :created-at] middle)
+                       (assoc-in ctx [:projected other 0 :branch-id] (random-uuid))
+                       (update-in ctx [:projected other] conj (step other))
+                       (update ctx :projected dissoc edge)]]
+        (is (not (check changed timeline leaves)))))))

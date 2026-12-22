@@ -17,6 +17,7 @@
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-test-selection :as selection]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as history]
@@ -2052,8 +2053,29 @@
     (or (migration/same-edn? original event)
         (and (nil? (:type-override-fn-id original))
              (= declared (get-in ctx [:stock :by-id (:id writer) :type-override-fn-id]))
-             (declared-type? ctx writer)
+             (or (declared-type? ctx writer)
+                 (= [(:id writer) declared] (:checked-annotation ctx)))
              (migration/same-edn? (assoc original :type-override-fn-id declared) event)))))
+
+
+(defn- direct-writer-capture?
+  "Trace a single lexical reference directly into the caller's callback.
+   Require the same physical port, resolved closure and unchanged family."
+  [{:keys [graph fixed]} {:keys [fn-id slot-id binding-id] :as event} analysis]
+  (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])
+        trace (routes/reference-reader-index graph fn-id writer {})
+        [reader & more] (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))
+        [[_ port target edge] & others] (:callbacks reader)
+        site [[fn-id []] [port]]
+        closure (get-in analysis [:closures site])
+        capture {:from [[fn-id [edge]] [slot-id]] :source [[fn-id []] [slot-id]]
+                 :via edge :role :capture :required? true}]
+    (and fixed (= binding-id (:id writer)) (:complete? trace) reader (empty? more)
+         (= [edge] (:uses reader)) (empty? others) (direct-capture? fn-id analysis target slot-id reader)
+         (= [capture] (:captures closure)) (empty? (:external-captures closure))
+         (= [capture] (map #(dissoc % :actual-type)
+                           (filter #(= (:source capture) (:source %)) (:input-routes analysis))))
+         (@fixed fn-id event))))
 
 
 (defn- inherited-reads?
@@ -2069,13 +2091,14 @@
          (same-writer-event? ctx source event writer)
          (when-let [analysis (checked-analysis trial trusted fn-id)]
            (let [leaves (projection-leaves fn-id [slot-id] (inherited-links fn-id analysis))]
-             (and (seq leaves)
-                  (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
+             (and (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
                               (= ref-fn-id (:target-fn-id %))) (:dependencies analysis))
-                  (if (matching-ports? ctx source leaves)
+                  (cond
+                    (empty? leaves) (direct-writer-capture? ctx source analysis)
+                    (matching-ports? ctx source leaves)
                     (or (and fixed (@fixed fn-id source))
                         (reader-history/stable-inherited? ctx source leaves))
-                    (reader-history/stable-nested? ctx source analysis leaves))))))))
+                    :else (reader-history/stable-nested? ctx source analysis leaves))))))))
 
 
 (defn- covered?
@@ -2935,22 +2958,26 @@
           {:keys [before image]} *reference*
           graph (assoc (lookups/build-lookups {:fns (:fn live) :slots (:slot live) :fn-slots (:fn-slot live)
                                                :bindings (:binding live) :list-items (:binding-list-item live)})
-                       :namespace-paths (path/path-map (:ns source)))]
-      (if-let [resolved (revisions/structured-root source plan root)]
+                       :namespace-paths (path/path-map (:ns source)))
+          fixed (delay (revisions/fixed-reader-family source root))
+          stock (ordinary/index-target image {})
+          checked (selection/installed-index source plan trusted root fixed stock)
+          prepared (:plan checked plan)]
+      (if-let [resolved (revisions/structured-root source prepared root)]
         (let [target (ordinary/index-target resolved {})
               lists (delay (let [ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
                              (merge (scoped/list-uses source (:by-id target) ids root)
                                     (scoped/historical-list-uses source (:by-id target) ids root))))
               ctx {:graph graph :timeline (delay (revisions/root-reader-timeline source root))
-                   :fixed (delay (revisions/fixed-reader-family source root)) :list-paths lists
+                   :fixed fixed :checked-annotation (:annotation checked) :list-paths lists
                    :versioned (set (map :fn-id (concat (:fn-version source) (:binding-version source) (:fn-slot-version source))))
-                   :target target :stock (ordinary/index-target image {})
+                   :target target :stock stock
                    :original (local-frames before (:ns before)) :installed (local-frames live (:ns source))
-                   :memberships (get-in plan [:mapping :memberships])
-                   :origins (get-in plan [:mapping :binding-origins])
-                   :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
-                   :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
-                   :root root :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+                   :memberships (get-in prepared [:mapping :memberships])
+                   :origins (get-in prepared [:mapping :binding-origins])
+                   :member-events (group-by :fn-slot-id (get-in prepared [:additions :fn-slot-version]))
+                   :input-events (group-by :fn-id (get-in prepared [:additions :fn-version]))
+                   :root root :projected (group-by :input-binding-id (get-in prepared [:additions :input-binding-version]))
                    :histories {:fn (group-by :fn-id (:fn-version source))
                                :fn-slot (group-by :fn-slot-id (:fn-slot-version source))
                                :binding (group-by :binding-id (:binding-version source))
@@ -2962,8 +2989,8 @@
                          (and (migration/same-edn? (payload row) (payload (get-in ctx [:stock :fns (:id row)])))
                               (migration/same-edn? (contract (:stock ctx) id) (contract trial id))
                               (= :ordered (input-match graph trial trusted id nil)))))
-              restored (native-returns/replay source ctx plan trusted verify)
-              ctx (if (identical? plan restored)
+              restored (native-returns/replay source ctx prepared trusted verify)
+              ctx (if (identical? prepared restored)
                     ctx
                     (assoc ctx :target (ordinary/index-target (revisions/structured-root source restored root) {})))
               [aligned restored] (release-aliases (comparison-context ctx source) restored trusted)

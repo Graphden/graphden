@@ -28,8 +28,8 @@
         (throw error)))))
 
 
-(defn replay-index
-  [source plan trusted]
+(defn- replay-checked-index
+  [source plan trusted root stable?]
   (let [[writer & more] (filter #(= [requested-index index-id] ((juxt :slot-id :ref-fn-id) %)) (:binding source))
         owner (:fn-id writer)
         [version & later] (filter #(= (:id writer) (:binding-id %)) (:binding-version source))
@@ -37,11 +37,12 @@
         [original-filter] (filter #(= owner (:id %)) (:fn source))
         [pred & other] (filter #(= [owner (ids/slot-id filter-id :pred)] ((juxt :fn-id :slot-id) %)) (:binding source))]
     (if (and writer (empty? more) version (empty? later) (nil? (:deleted-at version))
-             (= (:branch-id version) (get-in source [:branch 0 :id]))
+             (= (:branch-id version) root)
              (uuid? (:change-id version)) (pos-int? (:change-revision version)) (nil? (:org-id writer))
              (= [owner requested-index index-id false nil nil nil nil nil] (mapv writer fields) (mapv version fields))
              (= [filter-id] (:parent-ids original-filter)) (nil? (:org-id original-filter))
-             (= predicate (:ref-fn-id pred)) (empty? other))
+             (= predicate (:ref-fn-id pred)) (empty? other)
+             (stable? owner version))
       (let [index (ordinary/index-target source plan)
             id (:id writer)
             [row & duplicates] (filter #(= id (:id %)) (get-in plan [:additions :input-binding]))
@@ -68,3 +69,23 @@
                 (update-in [:additions :input-binding-version] (partial attach :input-binding-id))))
           plan))
       plan)))
+
+
+(defn replay-index
+  [source plan trusted]
+  (replay-checked-index source plan trusted (get-in source [:branch 0 :id]) (constantly true)))
+
+
+(defn installed-index
+  "Prove the installed producer and its callback already existed at the
+   writer event. Only return the generated annotation for that exact row."
+  [source plan trusted root fixed stock]
+  (let [candidate (replay-checked-index source plan trusted root
+                                        (fn [owner version] (@fixed owner version)))]
+    (when-not (identical? plan candidate)
+      (let [type-id (migration/derived-id :archived-requested-index-domain contract)
+            [row & more] (filter #(= type-id (:type-override-fn-id %)) (get-in candidate [:additions :input-binding]))
+            id (:id row)]
+        (when (and row (empty? more) (= type-id (get-in stock [:by-id id :type-override-fn-id]))
+                   (= contract (get-in stock [:fns type-id :constraint])))
+          {:plan candidate :annotation [id type-id]})))))

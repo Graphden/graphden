@@ -147,6 +147,7 @@
     [graphden.input.offline-view-members :as view-members]
     [graphden.input.offline-view-save :as view-save]
     [graphden.input.offline-whole-export :as whole-export]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
@@ -615,7 +616,9 @@
                      (registry-install/replay-shared-installs source projected trusted)))
                  plan)
           plan (if (and packages (package-frames/enabled?))
-                 (with-schema #(package-frames/replay source plan (native-links/stored-native-roots packages)))
+                 (package-identity/verify-with-packages
+                   field-domains
+                   (fn [] (with-schema #(package-frames/replay source plan (native-links/stored-native-roots packages)))))
                  plan)
           plan (if archived-domains
                  (with-schema #(identity-lists/replay source plan archived-domains (native-links/stored-native-roots packages)))

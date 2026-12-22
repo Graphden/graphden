@@ -2228,3 +2228,35 @@
     (is (not (#'frames/imported-keys? {"a" 1} {:ns/a 1})))
     (is (not (#'frames/imported-keys? {"a" 1} {:a 1.0})))
     (is (not (#'frames/imported-keys? [{"a" "v"}] (list {:a "v"}))))))
+
+
+(deftest direct-callback-writer-requires-one-resolved-lexical-capture
+  (let [[owner callback port edge slot id] (repeatedly 6 random-uuid)
+        source [[owner []] [slot]]
+        destination [[owner [edge]] [slot]]
+        site [[owner []] [port]]
+        writer {:id id :fn-id owner :slot-id slot :ref-fn-id (random-uuid)}
+        event {:fn-id owner :slot-id slot :binding-id id}
+        reader {:fn-id callback :slot-id slot :uses [edge] :callbacks [[owner port callback edge]]}
+        capture {:from destination :source source :role :capture :via edge :required? true}
+        ctx {:graph {:binding-by-fn-slot {[owner slot] writer}} :fixed (delay #(and (= owner %1) (= event %2)))}
+        analysis {:closures {site {:captures [capture]}}
+                  :scopes {[] {:fn-id owner
+                               :bindings {site {:binding-id edge :expression {:kind :ref :fn-id callback}
+                                                :reference {:mode :graph-callable :capture-resolved? true}}}}
+                           [edge] {:fn-id callback}}
+                  :input-routes [(assoc capture :actual-type :text)]}
+        check (fn [ctx a readers]
+                (with-redefs [routes/reference-reader-index
+                              (constantly {:complete? true :readers-by-origin {{:binding-id id} readers}})]
+                  (#'frames/direct-writer-capture? ctx event a)))]
+    (is (check ctx analysis [reader]))
+    (is (not (check (assoc ctx :fixed (delay (constantly false))) analysis [reader])))
+    (doseq [changed [(assoc-in analysis [:input-routes 0 :from] source)
+                     (assoc-in analysis [:closures site :captures 0 :via] (random-uuid))
+                     (assoc-in analysis [:closures site :external-captures] [capture])
+                     (assoc-in analysis [:scopes [] :bindings site :reference :capture-resolved?] false)
+                     (update analysis :input-routes conj capture)]]
+      (is (not (check ctx changed [reader]))))
+    (doseq [readers [[] [reader reader] [(assoc reader :slot-id (random-uuid))] [(assoc reader :item-id id)]]]
+      (is (not (check ctx analysis readers))))))

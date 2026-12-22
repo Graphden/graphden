@@ -313,6 +313,19 @@
       version? (-> (assoc :input-binding-id (:binding-id row)) (dissoc :binding-id)))))
 
 
+(defn- binding-versions
+  [renamed rows]
+  (reduce (fn [versions row]
+            (let [id (:binding-id row)
+                  projected (path-binding renamed row true)]
+              (if-let [birth (get-in renamed [id :projection-birth])]
+                (conj versions (path-binding {} row true)
+                      (merge projected (select-keys birth version-stamps)
+                             {:id (derived-id :rename-projection (:id row) (:id birth))}))
+                (conj versions projected))))
+          [] rows))
+
+
 (defn identity-mapping
   "Shared identity mapping for legacy memberships and authored bindings."
   [memberships bindings]
@@ -361,7 +374,7 @@
         additions {:fn descriptors :fn-version descriptor-versions
                    :fn-slot copied-members :fn-slot-version copied-versions
                    :input-binding (into (mapv #(path-binding renamed % false) (:binding snapshot)) (map :row) forwards)
-                   :input-binding-version (into (mapv #(path-binding renamed % true) (:binding-version snapshot)) (mapcat :versions) forwards)}]
+                   :input-binding-version (into (binding-versions renamed (:binding-version snapshot)) (mapcat :versions) forwards)}]
     {:format :graphden/structured-input-storage-v2
      :source-fingerprint (fingerprint snapshot)
      :exceptions problems :changes changes :additions additions

@@ -357,3 +357,68 @@
                       (assoc-in retired [:fn-version 0 :return-type-fn-id] (random-uuid))
                       (assoc-in retired [:fn-version 0 :lambda-params] ["body"])]]
       (is (some #(= :rename-atomic-origin-required (:code %)) (:exceptions (migration/plan snapshot)))))))
+
+
+(defn- editor-rename
+  []
+  (let [source (fixture)
+        binding (-> (first (:binding source))
+                    (assoc :id (random-uuid))
+                    (dissoc :type-override-fn-id))
+        owner (:fn-id binding)
+        alias-id (ids/slot-id owner :body)]
+    (-> source
+        (dissoc :binding-version :fn-slot-version)
+        (assoc :binding [binding])
+        (update :slot #(mapv (fn [s]
+                               (cond-> (assoc s :required true)
+                                 (= alias-id (:id s)) (dissoc :description))) %)))))
+
+
+(deftest editor-rename-retains-the-required-native-field
+  (let [source (editor-rename)
+        binding (first (:binding source))
+        alias-id (ids/slot-id (:fn-id binding) :body)
+        result (migration/plan source)
+        [row] (get-in result [:additions :input-binding])]
+    (is (empty? (:exceptions result)))
+    (is (= (:id binding) (:id row)))
+    (is (= [alias-id] (:projection-path row)))
+    (is (= [(:slot-id binding)] (:target-path row)))
+    (is (empty? (get-in result [:additions :input-binding-version])))
+    (doseq [changed [(update source :slot #(mapv (fn [s] (cond-> s (= (:slot-id binding) (:id s)) (assoc :required false))) %))
+                     (assoc-in source [:binding 0 :type-override-fn-id] (ids/primitive-fn-id :text))
+                     (update source :binding conj (assoc binding :id (random-uuid)))]]
+      (is (some #(= :rename-projection-required (:code %)) (:exceptions (migration/plan changed)))))))
+
+
+(deftest editor-rename-on-a-fork-starts-when-the-name-appears
+  (let [source (editor-rename)
+        binding (first (:binding source))
+        owner (:fn-id binding)
+        alias-id (ids/slot-id owner :body)
+        member (first (filter #(= alias-id (:slot-id %)) (:fn-slot source)))
+        root (random-uuid)
+        fork (random-uuid)
+        stamp (fn [at] {:id (random-uuid) :branch-id fork :created-at at :author-label "editor"})
+        writer (merge binding (stamp #inst "2026-01-02") {:binding-id (:id binding)})
+        field (merge member (stamp #inst "2026-01-03") {:fn-slot-id (:id member)})
+        snapshot (assoc source :branch [{:id root} {:id fork :base-branch-id root}]
+                        :fn-version [(assoc (stamp #inst "2026-01-01") :fn-id owner)]
+                        :binding-version [writer] :fn-slot-version [field])
+        result (migration/plan snapshot)
+        [before after] (get-in result [:additions :input-binding-version])]
+    (is (empty? (:exceptions result)))
+    (is (= (migration/path-binding {} writer true) before))
+    (is (= [alias-id] (:projection-path after)))
+    (is (= (:created-at field) (:created-at after)))
+    (is (= fork (:branch-id after)))
+    (is (= (:id binding) (:input-binding-id before) (:input-binding-id after)))
+    (is (= (migration/derived-id :rename-projection (:id writer) (:id field)) (:id after)))
+    (doseq [changed [(assoc-in snapshot [:fn-slot-version 0 :branch-id] root)
+                     (assoc-in snapshot [:binding-version 0 :deleted-at] (:created-at field))
+                     (assoc-in snapshot [:fn-slot-version 0 :author-label] "other")
+                     (assoc-in snapshot [:fn-slot-version 0 :created-at] (:created-at writer))
+                     (assoc snapshot :branch-merge [{:source-branch-id fork :target-branch-id root}])
+                     (update snapshot :binding-version conj (assoc writer :id (random-uuid)))]]
+      (is (some #(= :rename-projection-required (:code %)) (:exceptions (migration/plan changed)))))))

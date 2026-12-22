@@ -13,7 +13,7 @@
 
 (defn- rename-binding?
   [type-id row]
-  (and (not (:value-present row)) (contains? #{nil type-id} (:type-override-fn-id row))
+  (and (not (:value-present row)) (or (nil? (:type-override-fn-id row)) (= type-id (:type-override-fn-id row)))
        (not-any? #(some? (get row %)) [:value :ref-fn-id
                                        :list-append :list-closed :terminal :required :resolver-fn-id
                                        :override-kind])))
@@ -347,6 +347,43 @@
          (= [:map :keyword :any] (nominal-data type-id)))))
 
 
+(defn- editor-origin
+  "The editor copied requiredness from the native slot. Older editor
+   writes could create the empty binding before publishing its new name.
+   Preserve that interval and start the projection at membership birth."
+  [{:keys [branches merge-branches fn-versions by-owner]} owner membership origin members writers]
+  (let [id (:id owner)
+        [definition & edits] (fn-versions id)
+        [member & moves] members
+        [writer & changes] writers
+        branch (:branch-id member)
+        root (get branches branch)
+        events [definition writer member]]
+    (when (and (= [membership] (by-owner id)) (= 0 (:position membership))
+               (nil? (:input-default membership)) (nil? (:type-override-fn-id origin))
+               (nil? (:lambda-params owner)) (nil? (:base-fn-id owner)))
+      (cond
+        (and (nil? definition) (empty? members) (empty? writers)) {}
+        (and definition member writer (empty? edits) (empty? moves) (empty? changes)
+             (uuid? branch) (contains? branches branch)
+             (or (nil? root) (and (contains? branches root) (nil? (branches root))))
+             (not-any? merge-branches [branch root])
+             (= (:id origin) (:binding-id writer)) (= (:id membership) (:fn-slot-id member))
+             (= id (:fn-id definition) (:fn-id writer) (:fn-id member))
+             (= (:slot-id membership) (:slot-id member)) (= 0 (:position member))
+             (nil? (:input-default member)) (= (:slot-id origin) (:slot-id writer))
+             (rename-binding? nil writer)
+             (every? #(and (uuid? (:id %)) (= branch (:branch-id %))
+                           (inst? (:created-at %))
+                           (not-any? % [:change-id :change-revision :deleted-at :merge-edge-id
+                                        :merge-source-version-id :merge-selected-version-id])) events)
+             (apply = (map (juxt :author-id :author-label) events))
+             (apply = (map (comp class :created-at) events))
+             (neg? (compare (:created-at definition) (:created-at writer)))
+             (neg? (compare (:created-at writer) (:created-at member))))
+        {:projection-birth member}))))
+
+
 (defn evidence
   "Certify expression-free renames with stable native-field history. A rename
    can continue a checked alias or its nominal refinement, pin an erased
@@ -376,6 +413,12 @@
                           [parent & others] (:parent-ids owner-row)
                           [origin & duplicate] (get bindings [owner destination])
                           native-parent? (empty? (:parent-ids (get fns parent)))
+                          editor (when (and (true? (:required field)) (true? (:required source))
+                                            native-parent? (empty? others) (get-in fns [parent :return-type-fn-id])
+                                            (= type-id (:type-fn-id source)) (primitives type-id)
+                                            (nil? (:source-slot-id source)) (nil? (:description field)))
+                                   (editor-origin topology owner-row membership origin
+                                                  (membership-versions member-id) (binding-versions (:id origin))))
                           ;; Fresh installs can stamp the new binding pin while
                           ;; retaining the published predecessor on the slot.
                           {:keys [physical binding-id binding-physical]} (get erased-aliases alias-id)
@@ -417,7 +460,7 @@
                                                 native (nominal-data (:type-fn-id source))]
                                             (and domain (types/union-type? native)
                                                  (= #{:null domain} (set (types/union-members native)))))))
-                                 (false? (:required field)) (= alias-id (ids/slot-id owner name))
+                                 (or editor (false? (:required field))) (= alias-id (ids/slot-id owner name))
                                  (= member-id (ids/fn-slot-id owner alias-id))
                                  (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))
                                  (or inherited refined-predecessor (and (empty? (get bindings [parent destination]))
@@ -427,8 +470,9 @@
                                  (uuid? (:id origin)) (empty? duplicate)
                                  (rename-binding? pin-type origin))
                         [(:id origin)
-                         (if-let [code (history-issue pin-type membership origin membership-versions binding-versions topology)]
+                         (if-let [code (when-not editor
+                                         (history-issue pin-type membership origin membership-versions binding-versions topology))]
                            {:exception {:code code :entity :binding :id (:id origin)}}
-                           {:alias-id alias-id :membership-id member-id
-                            :predecessor (when-let [prior (or refined-predecessor predecessor)] [prior destination])})]))))
+                           (assoc editor :alias-id alias-id :membership-id member-id
+                                  :predecessor (when-let [prior (or refined-predecessor predecessor)] [prior destination])))]))))
             fn-slot))))

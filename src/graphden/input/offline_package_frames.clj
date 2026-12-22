@@ -1618,13 +1618,29 @@
       {:match :ordered :frame amended})))
 
 
+(defn- named-parameters?
+  "A callback can also accept optional arguments when invoked by name.
+   Its positional parameters must still be exactly the required inputs."
+  [params entries fields]
+  (and (seq params) (= (count entries) (count fields))
+       (not-any? :captured? entries)
+       (= (mapv keyword params) (mapv :ext-name (remove :optional? entries)))
+       (every? (fn [[entry field]]
+                 (and (boolean? (:optional? entry))
+                      (= (:ext-name entry) (:name field))
+                      (= :input-field (:kind field))
+                      (= (not (:optional? entry)) (:required field) (:required-now? field))))
+               (map vector entries fields))))
+
+
 (defn- restore-input-names
   "An inherited reader can expose a group instead of the original names.
    Add only unoccupied public names, then compile the exact amended frame."
   [{:keys [projected installed] :as ctx} graph trial trusted id frame]
-  (when (and frame (get-in graph [:fn-map id]) (nil? (get-in graph [:fn-map id :lambda-params]))
+  (when (and frame (get-in graph [:fn-map id])
              (not-any? :public-name (get-in trial [:bindings id])))
-    (let [entries (surface/public-free-entries id graph)]
+    (let [entries (surface/public-free-entries id graph)
+          params (get-in graph [:fn-map id :lambda-params])]
       (when (and (seq entries) (or (and (= 1 (count entries)) (:captured? (first entries)))
                                    (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph)))))
         (let [analysis (checked-analysis trial trusted id)
@@ -1648,7 +1664,12 @@
                      (apply = (map (comp class :created-at) (concat (:events frame) (vals steps)))))
             (let [named (add-frame trial {:owner id :routes labels :input (:input frame)})]
               (when-let [match (checked-inputs ctx graph named trusted id)]
-                {:match match :frame (-> frame (update :routes into labels) (update :steps merge steps))}))))))))
+                (when (or (nil? params)
+                          (and (= match :ordered) (= params (get-in trial [:fns id :lambda-params]))
+                               (empty? readers) (every? :public-root labels)
+                               (named-parameters? params entries
+                                                  (get-in (checked-analysis named trusted id) [:public-input :root :fields]))))
+                  {:match match :frame (-> frame (update :routes into labels) (update :steps merge steps))})))))))))
 
 
 (defn- member-version
@@ -1904,9 +1925,10 @@
              (and (seq leaves)
                   (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
                               (= ref-fn-id (:target-fn-id %))) (:dependencies analysis))
-                  (matching-ports? ctx source leaves)
-                  (or (and fixed (@fixed fn-id source))
-                      (reader-history/stable-inherited? ctx source leaves))))))))
+                  (if (matching-ports? ctx source leaves)
+                    (or (and fixed (@fixed fn-id source))
+                        (reader-history/stable-inherited? ctx source leaves))
+                    (reader-history/stable-callbacks? ctx source analysis leaves))))))))
 
 
 (defn- covered?
@@ -1927,11 +1949,26 @@
     false))
 
 
-(defn- only-public-names?
+(defn- public-routes-only?
   [{:keys [routes members edits defaults slots constraint retirement request transition input-revision]}]
   (and (not (or retirement request transition input-revision))
-       (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
+       (every? :public-root routes)
        (not-any? seq [members edits defaults slots]) (nil? constraint)))
+
+
+(defn- only-public-names?
+  [frame]
+  (and (public-routes-only? frame) (not-any? :expression-kind (:routes frame))))
+
+
+(defn- invocation-frames
+  "Analysis excludes a helper's public-root rows in both inherited and
+   nested calls. Leave those rows for the helper's own independent proof."
+  [frames owner dependencies]
+  (into #{} (remove (fn [id]
+                      (let [frame (frames id)]
+                        (and (not= owner id) (seq (:routes frame)) (public-routes-only? frame)))))
+        dependencies))
 
 
 (defn- label-frame?
@@ -2604,8 +2641,9 @@
                                  (when-let [deps (and (or (frames id) (inherited id)) (closure id))]
                                    ;; Nested helpers may use a different display order.
                                    ;; Their accepted names and callable parameters must be unchanged.
-                                   (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames deps)))
-                                     [id deps])))) roots)
+                                   (let [required (invocation-frames frames id deps)]
+                                     (when (and (#{:ordered :captured} (inputs id)) (every? inputs (filter frames required)))
+                                       [id required]))))) roots)
         verified (into frames (keep (fn [id] (when-let [frame (:frame (tested id))] [id frame]))) (keys checked))
         lifted (filter #(covered? (if (= :cross-reference-input (:code %)) verified frames)
                                   checked inherited (fn [row]

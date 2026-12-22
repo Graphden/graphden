@@ -9,15 +9,48 @@
     [graphden.input.source-env-routes :as routes]))
 
 
+(defn- callback-reader?
+  "A reader inside a unary predicate must still cross the same stored
+   edge. Its value comes from the outer projection, never the parameter."
+  [graph analysis owner via {:keys [callbacks fn-id slot-id]}]
+  (let [[[caller port target edge] & others] callbacks
+        prefix (vec (take-while #(not= edge %) via))
+        site [[owner prefix] [port]]
+        closure (get-in analysis [:closures site])
+        [parameter & more] (:parameters closure)]
+    (and (every? uuid? [caller port target edge fn-id slot-id])
+         (empty? others) (seq prefix) (< (inc (count prefix)) (count via))
+         (= caller (get-in analysis [:scopes prefix :fn-id]))
+         (= fn-id (get-in analysis [:scopes via :fn-id]))
+         (simple-keyword? parameter) (empty? more)
+         (= [(name parameter)] (get-in graph [:fn-map target :lambda-params]))
+         (empty? (:captures closure)) (empty? (:external-captures closure))
+         (not-any? #(= [[owner via] [slot-id]] (:target %)) (:call-sites closure))
+         (some #(and (= site (:from %)) (= target (:target-fn-id %))
+                     (= edge (:binding-id %)) (= [owner (conj prefix edge)] (:to %)))
+               (:dependencies analysis)))))
+
+
+(defn- callback-site
+  [graph {:keys [fn-id callbacks]}]
+  (when (seq callbacks)
+    [fn-id callbacks (mapv (fn [[_ _ target]] (get-in graph [:fn-map target :lambda-params])) callbacks)]))
+
+
 (defn- same-readers?
-  [graph root-only? list-paths {:keys [fn-id binding-id slot-id ref-fn-id]} expected]
+  [graph root-only? list-paths {:keys [fn-id binding-id slot-id ref-fn-id callback-sites]} expected]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
     (when (and (= binding-id (:id writer)) (= ref-fn-id (:ref-fn-id writer)))
       (let [trace (routes/reference-reader-index graph fn-id writer {})
             readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))]
         (and (:complete? trace) (contains? (:frame-fn-ids trace) fn-id)
              (every? root-only? (mapcat #(lookups/inheritance-chain* % graph) (:frame-fn-ids trace)))
-             (every? #(and (empty? (:callbacks %)) (nil? (:item-id %))) readers)
+             (every? (fn [reader]
+                       (and (nil? (:item-id reader))
+                            (if callback-sites
+                              (= (get callback-sites (scoped/replay-address list-paths [(:uses reader) [(:slot-id reader)]]))
+                                 (callback-site graph reader))
+                              (empty? (:callbacks reader))))) readers)
              (= expected (into #{} (map #(scoped/replay-address list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
 
 
@@ -71,6 +104,23 @@
   (let [addresses (into #{} (map (juxt :scope-path :target-path)) leaves)]
     (and (seq leaves) (= (count leaves) (count addresses))
          (stable-addresses? ctx source (into {} (map #(vector % (reader-start ctx source %))) addresses)))))
+
+
+(defn stable-callbacks?
+  "Prove the complete set of physical readers and callback boundaries at
+   each historical cut, including readers outside the callback."
+  [{:keys [graph list-paths] :as ctx} {:keys [fn-id binding-id slot-id] :as source} analysis leaves]
+  (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
+    (when (= binding-id (:id writer))
+      (let [trace (routes/reference-reader-index graph fn-id writer {})
+            readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))
+            address #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])
+            sites (into {} (map (juxt address (partial callback-site graph))) readers)]
+        (and (:complete? trace) (some (comp seq :callbacks) readers)
+             (= (count readers) (count sites) (count leaves))
+             (= (set (keys sites)) (set (map (juxt :scope-path :target-path) leaves)))
+             (every? #(or (empty? (:callbacks %)) (callback-reader? graph analysis fn-id (first (address %)) %)) readers)
+             (stable-inherited? ctx (assoc source :callback-sites sites) leaves))))))
 
 
 (defn single-reference

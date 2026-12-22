@@ -144,3 +144,46 @@
                        (assoc ctx :list-paths (delay {a {:path [edge b]} b {:path [edge b]}}))
                        (update-in ctx [:histories :item a] into (item a))]]
         (is (not (check changed)))))))
+
+
+(deftest inherited-callback-reader-keeps-the-checked-edge-and-parameter
+  (let [[owner outer caller port target edge inner reader slot] (repeatedly 9 random-uuid)
+        via [outer edge inner]
+        site [[owner [outer]] [port]]
+        graph {:fn-map {target {:lambda-params ["item"]}}}
+        read-site {:callbacks [[caller port target edge]] :fn-id reader :slot-id slot}
+        analysis {:closures {site {:parameters [:item] :call-sites []}}
+                  :scopes {[outer] {:fn-id caller} via {:fn-id reader}}
+                  :dependencies [{:from site :binding-id edge :target-fn-id target :to [owner [outer edge]]}]}
+        check #(#'history/callback-reader? graph % owner via read-site)]
+    (is (check analysis))
+    (doseq [changed [(assoc-in analysis [:closures site :parameters] [:other])
+                     (assoc-in analysis [:closures site :external-captures] [{}])
+                     (assoc-in analysis [:closures site :call-sites] [{:target [[owner via] [slot]]}])
+                     (assoc-in analysis [:scopes via :fn-id] (random-uuid))
+                     (assoc-in analysis [:dependencies 0 :target-fn-id] (random-uuid))
+                     (assoc-in analysis [:dependencies 0 :binding-id] (random-uuid))]]
+      (is (not (check changed))))
+    (let [original (#'history/callback-site graph read-site)]
+      (is (not= original (#'history/callback-site (assoc-in graph [:fn-map target :lambda-params] ["changed"]) read-site)))
+      (is (not= original (#'history/callback-site graph (dissoc read-site :callbacks)))))))
+
+
+(deftest reverted-callback-changes-break-reader-history
+  (let [[owner slot id ref-id edge reader caller port target] (repeatedly 9 random-uuid)
+        [birth middle end] [#inst "2026-01-01" #inst "2026-01-02" #inst "2026-01-03"]
+        site {:fn-id reader :uses [edge] :slot-id slot :callbacks [[caller port target edge]]}
+        graph {:fn-map {owner {:id owner :parent-ids []} target {:lambda-params ["item"]}}
+               :binding-by-fn-slot {[owner slot] {:id id :ref-fn-id ref-id}}
+               :trace {:complete? true :frame-fn-ids #{owner} :readers-by-origin {{:binding-id id} [site]}}}
+        source {:fn-id owner :slot-id slot :binding-id id :ref-fn-id ref-id :created-at birth
+                :callback-sites {[[edge] [slot]] (#'history/callback-site graph site)}}
+        check (fn [snapshot]
+                (let [timeline {:cuts (sorted-set birth middle end) :root-only? #{owner}
+                                :graph {birth graph middle snapshot end graph}}]
+                  (history/stable? {:timeline (delay timeline) :list-paths (delay {})} source
+                                   {:scope-path [edge] :target-path [slot]} birth)))]
+    (with-redefs [routes/reference-reader-index (fn [g _ _ _] (:trace g))]
+      (is (check graph))
+      (is (not (check (assoc-in graph [:fn-map target :lambda-params] ["changed"]))))
+      (is (not (check (assoc-in graph [:trace :readers-by-origin {:binding-id id} 0 :callbacks] [])))))))

@@ -2049,3 +2049,31 @@
     (is (nil? (check (assoc-in analysis [:public-input :routes [:body :nested :url] :type] :int) reader)))
     (is (nil? (check analysis (assoc reader :callbacks []))))
     (is (nil? (check analysis (assoc reader :name :other))))))
+
+
+(deftest named-defaults-do-not-become-positional-callback-arguments
+  (let [entries [{:ext-name :input :optional? false} {:ext-name :default :optional? true}]
+        fields [{:name :input :kind :input-field :required true :required-now? true}
+                {:name :default :kind :input-field :required false :required-now? false}]
+        accept #'frames/named-parameters?]
+    (is (accept ["input"] entries fields))
+    (is (not (accept [] entries fields)))
+    (is (not (accept ["input" "default"] entries fields)))
+    (is (not (accept ["input"] (assoc-in entries [1 :captured?] true) fields)))
+    (is (not (accept ["input"] entries (reverse fields))))
+    (is (not (accept ["input"] entries (assoc-in fields [1 :required-now?] true))))
+    (is (not (accept ["input"] entries (pop fields))))))
+
+
+(deftest nested-use-does-not-install-the-helpers-own-public-projections
+  (let [[owner helper other] (repeatedly 3 random-uuid)
+        frame {:routes [{:public-root true :public-name "input"}
+                        {:public-root true :expression-kind "projection"}]}
+        required (fn [candidate]
+                   (#'frames/invocation-frames {owner frame helper candidate} owner #{owner helper other}))]
+    (is (= #{owner other} (required frame)))
+    (doseq [changed [(assoc frame :members [{:slot-id (random-uuid)}])
+                     (assoc frame :edits {(random-uuid) {:target-path [(random-uuid)]}})
+                     (assoc frame :transition {:id (random-uuid)})
+                     (update frame :routes conj {:expression-kind "projection"})]]
+      (is (= #{owner helper other} (required changed))))))

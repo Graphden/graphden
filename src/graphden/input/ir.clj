@@ -2420,6 +2420,34 @@
         (host/independent-unary-domain expected)))))
 
 
+(defn- computed-unary-invocation
+  "A root invocation can return its independent result binder unchanged.
+   Validate the computed argument at the callable boundary. Only the free
+   result has no concrete runtime restriction."
+  [analysis expressions [scope :as address] expected]
+  (when (and (= [(:fn-id analysis) []] scope)
+             (native-argument? analysis address "core.system" :invoke :func)
+             (host/host-contract? expected))
+    (let [node (get-in analysis [:scopes []])
+          native (:signature-source node)
+          arg [scope (get-in native [:argument-paths :arg])]
+          {:keys [op type binding-id] child :scope} (expressions arg)
+          binding (get-in node [:bindings arg])
+          result (types/fn-ret expected)]
+      (when (and (list-domain/native-source? native (:base-fn-id native)
+                                             '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+                 (native-argument? analysis arg "core.system" :invoke :arg)
+                 (= :invoke op) (uuid? binding-id) (= child [(:fn-id analysis) [binding-id]])
+                 (= :value (get-in binding [:reference :mode]))
+                 (= type (:expected-type binding) (get-in binding [:reference :actual-type])
+                    (get-in analysis [:scopes (second child) :signature :return]))
+                 (= {:arg type} (types/fn-args expected))
+                 (types/type-var? result) (= result (get-in node [:signature :return]))
+                 (not (types/type-any? types/type-var? type))
+                 (= expected (types/resolve (:substitution analysis) expected)))
+        (host/read-type [:fn {:arg type} :any :any :unknown])))))
+
+
 (defn- projected-host-domain
   "Keep the callable wrapper at the supplied field. A mapped argument
    comes from the checked collection, and a nullary call has no argument
@@ -2432,6 +2460,9 @@
       (cond
         (native-argument? analysis address "core.system" :call :func)
         (supplied-unary-call analysis expressions public address expected)
+
+        (native-argument? analysis address "core.system" :invoke :func)
+        (computed-unary-invocation analysis expressions address expected)
 
         (and (native-argument? analysis address "core.collections" :assoc :value)
              (= #{} (get-in native [:root-entry :effects])))

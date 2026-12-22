@@ -12,6 +12,7 @@
     [graphden.input.browser :as browser]
     [graphden.input.compile :as compile]
     [graphden.input.compiler-fixture :as fixture]
+    [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.memo :as memo]
     [graphden.input.obligations :as obligations]
@@ -1269,3 +1270,45 @@
       (is (nil? (domain analysis changed expected))))
     (is (nil? (domain analysis expressions [:fn {:arg a} a :any :unknown])))
     (is (nil? (domain analysis expressions [:fn {:arg a} b #{} :unknown])))))
+
+
+(deftest projected-invocation-validates-the-computed-argument-before-calling
+  (let [native (ids/fn-id "core.system" :invoke)
+        owner (random-uuid)
+        edge (random-uuid)
+        root [owner []]
+        paths {:arg [(ids/slot-id native :arg)] :func [(ids/slot-id native :func)]}
+        func [root (:func paths)]
+        arg [root (:arg paths)]
+        state {:depth :int}
+        expected [:fn {:arg state} 'b :any :unknown]
+        source {:base-fn-id native :argument-paths paths
+                :root-entry {:fn-id native :namespace "core.system" :name :invoke :effects #{}
+                             :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        node {:signature-source source :signature {:return 'b}
+              :bindings {arg {:expected-type state :reference {:mode :value :actual-type state}}}}
+        analysis {:fn-id owner :substitution {}
+                  :scopes {[] node [edge] {:signature {:return state}}}}
+        expr {:op :invoke :type state :scope [owner [edge]] :binding-id edge}
+        domain (fn [model plan contract]
+                 (#'ir/projected-host-domain model {arg plan} {} func contract))
+        checked (domain analysis expr expected)
+        calls (atom [])
+        callback ((host/build-check checked) (fn [x] (swap! calls conj x) :done))]
+    (is (= [:fn {:arg state} :any :any :unknown] checked))
+    (is (= :done (callback {:depth 1})))
+    (is (thrown? clojure.lang.ExceptionInfo (callback {:depth "wrong"})))
+    (is (thrown? clojure.lang.ExceptionInfo (callback)))
+    (is (= [{:depth 1}] @calls))
+    (doseq [changed [(assoc-in analysis [:substitution 'b] :int)
+                     (assoc-in analysis [:scopes [] :signature :return] :int)
+                     (assoc-in analysis [:scopes [] :bindings arg :reference :mode] :callable)
+                     (assoc-in analysis [:scopes [edge] :signature :return] :any)
+                     (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db})
+                     (assoc analysis :fn-id (random-uuid))]]
+      (is (nil? (domain changed expr expected))))
+    (doseq [changed [(assoc expr :type :any) (assoc expr :op :read)
+                     (assoc expr :scope [owner []]) (assoc expr :binding-id (random-uuid))]]
+      (is (nil? (domain analysis changed expected))))
+    (is (nil? (domain analysis expr (assoc expected 2 :text))))
+    (is (nil? (domain analysis expr (assoc expected 3 #{}))))))

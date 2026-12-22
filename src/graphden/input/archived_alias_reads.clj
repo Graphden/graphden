@@ -14,10 +14,16 @@
              (sort-by key replacements))])
 
 
+(defn precedence?
+  "Identify a declaration whose original readers have individual priorities."
+  [receipt]
+  (and (vector? receipt) (= 2 (count receipt)) (= tag (first receipt))))
+
+
 (defn- recorded?
   [fns owner replacement original]
   (let [receipt (get-in fns [owner :constraint])]
-    (when (and (vector? receipt) (= 2 (count receipt)) (= tag (first receipt)))
+    (when (precedence? receipt)
       (let [pairs (second receipt)]
         (and (vector? pairs) (<= 1 (count pairs) 32)
              (= [[(str replacement) (str original)]]

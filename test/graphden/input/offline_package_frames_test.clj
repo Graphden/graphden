@@ -1949,3 +1949,39 @@
     (is (not (same? ctx (assoc event :created-at #inst "2025-01-01"))))
     (is (not (same? (assoc-in ctx [:target :fields slot :type-fn-id] ref-id) event)))
     (is (not (same? (update ctx :stock dissoc :by-id) event)))))
+
+
+(deftest inherited-type-needs-both-unmodified-membership-events
+  (let [[root owner parent slot origin] (repeatedly 5 random-uuid)
+        domain (ids/primitive-fn-id :sequence)
+        input #(migration/derived-id :input-type %)
+        member #(migration/derived-id :membership % origin)
+        source {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"
+                :fn-slot-id origin :fn-id parent :slot-id slot :position 0}
+        row #(hash-map :id (member %) :fn-id (input %) :slot-id slot :position 0)
+        event #(assoc source :id (migration/derived-id :membership-version % (:id source))
+                      :fn-slot-id (member %) :fn-id (input %))
+        receipt-for (fn [id] [receipt/tag [[(str slot) (str domain) (str (member id)) 0 [:list :uuid]]]])
+        original {:id origin :fn-id parent}
+        child {:id owner :parent-ids [parent] :input-type-fn-id (input owner)}
+        target {:fns {owner child parent {:id parent :input-type-fn-id (input parent)}
+                      (input parent) {:id (input parent) :constraint (receipt-for parent)}
+                      (input owner) {:id (input owner)}}
+                :members {(input owner) [(row owner)] (input parent) [(row parent)]}
+                :fields {slot {:id slot :type-fn-id domain :required true}}}
+        ctx {:root root :target target :stock (assoc-in target [:fns (input owner) :constraint] (receipt-for owner))
+             :histories {:fn-slot {origin [source]}}
+             :input-events {(input owner) [{:id (random-uuid) :branch-id root :fn-id (input owner)
+                                            :created-at #inst "2026-01-01"}]}
+             :memberships {(member owner) original (member parent) original}
+             :member-events {(member owner) [(event owner)] (member parent) [(event parent)]}}
+        check #(#'frames/inherited-contract % owner)]
+    (is (= {:owner owner :input (input owner) :defaults {} :constraint (receipt-for owner)} (check ctx)))
+    (doseq [changed [(assoc-in ctx [:member-events (member parent) 0 :id] (random-uuid))
+                     (assoc-in ctx [:member-events (member owner) 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:memberships (member parent) :id] (random-uuid))
+                     (assoc-in ctx [:stock :fns (input owner) :constraint 1 0 4] [:list :text])
+                     (assoc-in ctx [:target :members (input parent) 0 :position] 1)
+                     (assoc-in ctx [:target :fns (input parent) :constraint] nil)
+                     (assoc-in ctx [:target :fields slot :org-id] (random-uuid))]]
+      (is (nil? (check changed))))))

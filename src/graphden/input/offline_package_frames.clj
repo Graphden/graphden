@@ -14,6 +14,7 @@
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-history :as reader-history]
+    [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -2101,6 +2102,34 @@
                                          :fn-slot-id (:id row) :fn-id (:fn-id row)) event))))))
 
 
+(defn- inherited-input-field?
+  "An executable parent and its child each hold a generated copy. Carry
+   the type only when both copies still describe the same original event."
+  [{:keys [target stock memberships root member-events histories] :as ctx} owner row desired entry]
+  (let [{parent :fn-id origin :id :as source} (memberships (:id row))
+        input (get-in target [:fns parent :input-type-fn-id])
+        copy (when origin (migration/derived-id :membership parent origin))
+        member (some #(when (= copy (:id %)) %) (get-in target [:members input]))
+        field (get-in target [:fields (:slot-id row)])
+        constraint (get-in target [:fns input :constraint])]
+    (and parent (not= owner parent) member
+         (= input (migration/derived-id :input-type parent) (:fn-id member))
+         (not-any? :org-id [field (get-in target [:fns parent]) (get-in target [:fns input])])
+         (contains? (matched-closure (select-keys target [:fns]) (:fns target) owner) parent)
+         (= source (memberships copy))
+         (revisions/single-root-event root (get-in histories [:fn-slot origin]))
+         (every? #(revisions/single-root-event root (member-events %)) [copy (:id row)])
+         (copied-port-event ctx parent member) (copied-port-event ctx owner row)
+         (= (:id row) (:membership-id entry))
+         (= (:id field) (:field-id entry) (:slot-id row))
+         (= (:position row) (:position entry))
+         (= (:type-fn-id field) (:type-id entry))
+         (migration/same-edn? (payload row) (payload desired))
+         (migration/same-edn? (payload row) (payload (assoc member :id (:id row) :fn-id (:fn-id row))))
+         (migration/same-edn? constraint (get-in stock [:fns input :constraint]))
+         (some #{(assoc entry :membership-id copy)} (receipt/entries constraint)))))
+
+
 (defn- inherited-contract
   [{:keys [target stock memberships] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -2123,16 +2152,32 @@
             inherited (into (set (keys defaults))
                             (keep (fn [{:keys [membership-id] :as entry}]
                                     (when (and (not (prior-ids membership-id)) (rows membership-id)
-                                               (inherited-record-field? ctx id (rows membership-id) (expected membership-id) entry))
+                                               (or (inherited-record-field? ctx id (rows membership-id) (expected membership-id) entry)
+                                                   (inherited-input-field? ctx id (rows membership-id) (expected membership-id) entry)))
                                       membership-id)))
                             (receipt/entries constraint))]
-        ;; Never introduce an unrelated type or field while repairing a copy.
+        ;; A local alias or a generated package reader may still need a
+        ;; separate conversion. Never import its type along with the copies.
         (when (and (seq inherited) (precision ctx owner current approved)
-                   (= (nth prior 2 nil) (nth constraint 2 nil))
-                   (migration/same-edn? (vec (second prior))
-                                        (filterv #(not (inherited (parse-uuid (nth % 2)))) (second constraint)))
-                   (= (+ (count inherited) (count (second prior))) (count (second constraint))))
-          {:input input :owner id :defaults defaults :constraint constraint})))))
+                   (= (nth prior 2 nil) (nth constraint 2 nil)))
+          (let [retained (into prior-ids inherited)
+                selected (update constraint 1 (partial filterv #(retained (parse-uuid (nth % 2)))))]
+            (when (and (or (= constraint selected)
+                           (and (seq defaults) (= receipt/tag (first constraint))
+                                (every? (fn [{:keys [membership-id field-id position type-id]}]
+                                          (let [published (expected membership-id)]
+                                            (or (retained membership-id)
+                                                (and (= input (:fn-id published))
+                                                     (= field-id (:slot-id published))
+                                                     (= position (:position published))
+                                                     (= type-id (get-in stock [:fields field-id :type-fn-id]))
+                                                     (or (not (rows membership-id))
+                                                         (= id (:fn-id (memberships membership-id))))))))
+                                        (receipt/entries constraint))))
+                       (migration/same-edn? (vec (second prior))
+                                            (filterv #(not (inherited (parse-uuid (nth % 2)))) (second selected)))
+                       (= (+ (count inherited) (count (second prior))) (count (second selected))))
+              {:input input :owner id :defaults defaults :constraint selected})))))))
 
 
 (defn- restore-inherited-defaults
@@ -2531,8 +2576,14 @@
                          :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
                          :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
           plan (update plan :exceptions #(filterv (complement (partial installed-inherited-read? updated trusted)) %))
-          receivers (receiver-moves updated trusted (:exceptions plan))]
-      (install-support target plan (sort-by :owner (vals receivers)) (keys receivers)))
+          receivers (receiver-moves updated trusted (:exceptions plan))
+          moved (install-support target plan (sort-by :owner (vals receivers)) (keys receivers))
+          verify (fn [updated-plan owner]
+                   (when-let [after (revisions/structured-root source updated-plan (:root ctx))]
+                     (= :ordered (checked-inputs updated (:graph ctx) (ordinary/index-target after {}) trusted owner))))
+          selected (semver/replay-installed source moved updated verify)]
+      (cond-> selected
+        (not (identical? selected moved)) (assoc-in [:mapping :package-reference] (:pins *reference*))))
     plan))
 
 

@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as offline-types]
     [graphden.input.rows :as input-rows]
@@ -131,7 +132,8 @@
 (defn- stamp
   [version foreign row]
   (assoc (merge (select-keys version [:branch-id :change-id :change-revision :created-at :author-id :author-label])
-                (dissoc row :org-id))
+                (cond-> (dissoc row :org-id)
+                  (= :fn-id foreign) (dissoc :parent-ids :namespace-id)))
          foreign (:id row) :id (migration/derived-id :archived-semver-input-version foreign (:id row) (:id version))))
 
 
@@ -166,9 +168,10 @@
   (let [input (get-in target [:fns aliased :input-type-fn-id])
         choices (priorities graph)
         lists (into #{} (map :binding-id) (:binding-list-item source))
-        list-uses (scoped/list-uses source (:by-id target) lists (get-in source [:branch 0 :id]))]
+        [root & other-roots] (remove :base-branch-id (:branch source))
+        list-uses (when (and root (empty? other-roots)) (scoped/list-uses source (:by-id target) lists (:id root)))]
     (when-let [{:keys [selectors rows]}
-               (when choices (form-aliases/two-selectors target aliased input spec :pkg-version {:reuse-alias? true}))]
+               (when (and choices list-uses) (form-aliases/two-selectors target aliased input spec :pkg-version {:reuse-alias? true}))]
       (let [[prefer-spec prefer-version] selectors
             source-fields {:spec prefer-spec :pkg-version prefer-version}
             entries (mapv (fn [[reader name]]
@@ -194,6 +197,77 @@
     (if (some #(= id (:id %)) rows)
       (mapv #(cond-> % (= id (:id %)) (assoc :constraint receipt)) rows)
       (conj (vec rows) (assoc original :constraint receipt)))))
+
+
+(def ^:private event-keys [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+
+
+(defn- reader-cut
+  "Use the actual final list-item event in the change that introduced
+   the complete set of readers. No earlier version can see the selectors."
+  [{:keys [histories root projected timeline]} choices]
+  (let [edges (set (mapcat :uses (keys choices)))
+        events (for [edge edges
+                     :let [item (get-in histories [:item edge])
+                           raw (revisions/single-root-event root (or item (get-in histories [:binding edge])))
+                           saved (revisions/single-root-event root (projected edge))]]
+                 (when (and raw saved (= edge (:input-binding-id saved) (or (:item-id raw) (:binding-id raw)))
+                            (uuid? (:ref-fn-id raw)) (= (:ref-fn-id raw) (:ref-fn-id saved))
+                            (= (mapv raw event-keys) (mapv saved event-keys)))
+                   raw))
+        branch-change (juxt :branch-id :change-id :change-revision)]
+    (when (and (seq events) (every? some? events)
+               (apply = (map branch-change events)) (uuid? (:change-id (first events))))
+      (let [birth (last (sort-by (juxt :created-at :id) events))
+            {:keys [cuts graph root-only?]} @timeline
+            start (:created-at birth)]
+        (when (and (:item-id birth) (contains? cuts start)
+                   (every? root-only? (conj (set (map :ref-fn-id events)) aliased resolver selector))
+                   (every? #(= choices (priorities (graph %))) (subseq cuts >= start)))
+          birth)))))
+
+
+(defn- matches-installation?
+  [stock rows]
+  (let [normalized #(into {} (remove (comp nil? val)) %)]
+    (every? (fn [[kind entries]]
+              (every? (fn [{:keys [id fn-id] :as row}]
+                        (let [expected (case kind
+                                         :fn (get-in stock [:fns id])
+                                         :slot (get-in stock [:fields id])
+                                         :fn-slot (some #(when (= id (:id %)) %) (get-in stock [:members fn-id]))
+                                         :input-binding (get-in stock [:by-id id]))]
+                          (migration/same-edn? (normalized row) (normalized expected)))) entries)) rows)))
+
+
+(defn replay-installed
+  "Replay the installed two-name selector only once its archived list
+   readers exist. Retain the earlier owner version and all original IDs."
+  [source plan {:keys [graph target stock root histories installed original] :as ctx} check]
+  (let [owner (get-in target [:fns aliased])
+        prior (revisions/historical-event root (get-in histories [:fn aliased]))
+        approved (get-in stock [:fns aliased :constraint])]
+    (or
+      (when (and prior owner (nil? (:constraint owner)) (alias-reads/precedence? approved)
+                 (installed aliased) (migration/same-edn? (installed aliased) (original aliased)))
+        (when-let [{:keys [rows receipt]} (inherited-rows target graph source)]
+          (when (and (= approved receipt) (matches-installation? stock rows))
+            (when-let [birth (reader-cut ctx (priorities graph))]
+              (let [owner-events (filter #(= aliased (:fn-id %)) (get-in plan [:changes :fn-version]))
+                    [version & later] owner-events]
+                (when (and (empty? later) (= (:id prior) (:id version)) (nil? (:constraint version))
+                           (= (:input-type-fn-id owner) (:input-type-fn-id version))
+                           (neg? (compare (:created-at prior) (:created-at birth)))
+                           (not-any? #(= aliased (:fn-id %)) (get-in plan [:additions :fn-version])))
+                  (when-let [candidate (append plan target rows birth)]
+                    (let [event (merge version (select-keys birth event-keys)
+                                       {:constraint receipt
+                                        :id (migration/derived-id :installed-alias-readers aliased (:id birth))})
+                          result (-> candidate
+                                     (update-in [:changes :fn] attach-receipt owner receipt)
+                                     (update-in [:additions :fn-version] conj event))]
+                      (when (check result aliased) result)))))))))
+      plan)))
 
 
 (defn- replay-selector

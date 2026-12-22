@@ -2,6 +2,7 @@
   "Typed residual input presentation and a separate frozen-route binder.
    Reference-input groups never denote the bound reference's result fields."
   (:require
+    [graphden.input.archived-alias-reads :as alias-reads]
     [graphden.input.context :as context]
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
@@ -143,6 +144,23 @@
           (get-in scopes [[] :declaration-order]))))
 
 
+(defn- paired-input-order
+  "When two names select different readers, present the local alias
+   before its inherited source without changing either address."
+  [ctx {:keys [fn-id]} fields]
+  (when (alias-reads/precedence? (get-in ctx [:fns fn-id :constraint]))
+    (let [scope [fn-id []]
+          by-address (into {} (map (juxt :address identity)) fields)
+          [pair & others] (for [{[[owner path] [slot]] :address :as field} fields
+                                :let [source (get-in ctx [:fields slot :source-slot-id])
+                                      parent (by-address [scope [source]])]
+                                :when (and (= owner fn-id) (= [] path) source parent (not= field parent)
+                                           (= :input-field (:kind field) (:kind parent)))]
+                            [field parent])]
+      (when (and pair (empty? others))
+        (into pair (remove (set pair)) fields)))))
+
+
 (defn- alias-default-order
   "Present a declared alias before the inherited field it supplies by default.
    The inherited field remains independently bindable, including explicit nil."
@@ -241,7 +259,8 @@
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
                    (if-let [fields (when-not (record-inputs? ctx graph (:fields root))
-                                     (or (alias-default-order ctx graph (:fields root))
+                                     (or (paired-input-order ctx graph (:fields root))
+                                         (alias-default-order ctx graph (:fields root))
                                          (declared-input-order graph (:fields root))))]
                      (assoc root :fields fields)
                      root))]

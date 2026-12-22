@@ -113,6 +113,17 @@ the membership must precede the binding. This proves that the alias exists
 whenever the projection is visible. The migration keeps each timestamp and
 leaves missing revision numbers unset.
 
+The editor can copy a required primitive field onto a child of a native
+function. The planner checks that the original and renamed fields have
+the same type and requiredness, and that the child owns the expected
+slot and membership IDs. An unversioned rename keeps the original
+binding ID without adding versions. On a root or a direct fork, an
+empty binding can also predate its new name. In that case the planner
+requires one live event each for the child, binding and membership, in
+that order, on the same branch with the same author and no change stamps
+or merges. It preserves the empty binding version and adds a projection
+at the membership timestamp. A caller sees the original name until then.
+
 For a scoped literal or reference without a revision, the original
 reader trace must resolve to the same fields for every inheriting function.
 The planner checks that every edge and dependency has one live root

@@ -207,8 +207,20 @@ async function main() {
       await record.waitFor();
       if ((await record.getAttribute('aria-expanded')) !== 'true') await record.press('Enter');
     };
-    for (const [from, to] of [['name', 'display-name'], ['email', 'contact-email']]) {
+    const profileFields = () => page.evaluate(id => window.gdStructuredInputFor(id).fields
+      .find(field => field.name === 'profile').fields.map(({name, required, type}) => ({name, required, type})), owner);
+    const checkProfile = async fields => {
       await showRecord();
+      assert.deepEqual(await profileFields(), fields);
+      const buttons = page.getByRole('button', {name: /^Bind profile\./});
+      await buttons.first().waitFor();
+      assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
+        fields.map(field => 'Bind profile.' + field.name));
+    };
+    let fields = await profileFields();
+    assert.deepEqual(fields.map(field => field.name).sort(), ['email', 'id', 'name']);
+    for (const [from, to] of [['name', 'display-name'], ['email', 'contact-email']]) {
+      await checkProfile(fields);
       const path = 'profile.' + from;
       await page.getByRole('button', {name: 'Rename ' + path, exact: true}).press('Enter');
       const rename = page.getByRole('dialog', {name: 'Rename ' + path, exact: true});
@@ -216,8 +228,13 @@ async function main() {
       await change(page, rename, 'Rename');
       await page.waitForFunction(({id, name}) => window.gdStructuredInputFor(id)?.fields.find(field => field.name === 'profile')
         ?.fields.some(field => field.name === name), {id: owner, name: to});
+      fields = fields.map(field => field.name === from ? {...field, name: to} : field);
     }
-    await showRecord();
+    await checkProfile(fields);
+    await page.evaluate(url => history.replaceState(null, '', url), bookmark);
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available', owner);
+    await checkProfile(fields);
     await page.getByRole('button', {name: 'Bind profile', exact: true}).press('Enter');
     const bind = page.getByRole('dialog', {name: 'Bind profile', exact: true});
     await bind.getByRole('textbox', {name: 'Value for profile'}).fill(JSON.stringify(alias));

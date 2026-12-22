@@ -3318,3 +3318,30 @@
     (is (not (prove [route route] [] #{})))
     (is (not (prove [(assoc route :address creator)] [] #{})))
     (is (not (prove [(assoc route :name :other)] [] #{})))))
+
+
+(deftest shared-optional-record-requires-equivalent-declarations
+  (let [[owner left right a b writer nominal] (repeatedly 7 random-uuid)
+        source [[owner [left]] [a]]
+        address [[owner [right]] [b]]
+        domain [:union :null {:name :text}]
+        field {:name :request :type-id nominal :type domain :required false :default nil}
+        binding {:binding-id writer :origin-fn-id owner :expected-type domain
+                 :expression {:kind :projection :scope (first source) :path [a]}
+                 :reference {:mode :projection :source source :actual-type domain}}
+        row {:id writer :fn-id owner :expression-kind "projection" :public-root true :value-present false
+             :scope-path [right] :projection-scope-path [left] :target-path [b] :projection-path [a]}
+        entry {:kind :input-field :address source :type domain :whole-bindable? true}
+        node (fn [id] {:fn-id (random-uuid) :declared-contract {:fields [(assoc field :id id)]}})
+        analysis {:fn-id owner ::ir/input-bindings {writer row} :public-input {:routes {[:request] entry}}
+                  :scopes {[left] (node a) [right] (assoc (node b) :bindings {address binding})}}
+        expressions {source {:op :supplied :type domain :default nil} address {:op :read :type domain :source source}}
+        check #(#'ir/projected-checked-read-type %1 %2 {} address domain)
+        receiver [:scopes [right] :declared-contract :fields 0]]
+    (is (= domain (check analysis expressions)))
+    (doseq [[k v] [[:type-id (random-uuid)] [:name :other] [:default {}] [:required true] [:type :any] [:id a]]]
+      (is (nil? (check (assoc-in analysis (conj receiver k) v) expressions))))
+    (is (nil? (check (assoc-in analysis [::ir/input-bindings writer :target-path] [a]) expressions)))
+    (is (nil? (check (assoc analysis ::ir/callback-scopes #{(first address)}) expressions)))
+    (is (nil? (check analysis (update expressions source dissoc :default))))
+    (is (nil? (check analysis (assoc-in expressions [source :default] {}))))))

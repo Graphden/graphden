@@ -616,6 +616,21 @@
 (declare ^:private enclosing-callback)
 
 
+(defn- matching-optional-records?
+  "Independent declarations can share a projected public record only
+   when their nominal type, shape and omission behavior coincide."
+  [analysis via field path target domain source]
+  (let [lookup #(descriptor/find-node (get-in analysis [:scopes %1 :declared-contract]) %2)
+        receiver (lookup via field)
+        supplied (lookup path target)]
+    (and (uuid? (:type-id receiver)) (simple-keyword? (:name receiver))
+         (= field [(:id receiver)]) (= target [(:id supplied)])
+         (= (dissoc receiver :id) (dissoc supplied :id))
+         (false? (:required receiver)) (= domain (:type receiver)) (nullable-record-member domain)
+         (contains? receiver :default) (nil? (:default receiver))
+         (contains? source :default) (nil? (:default source)))))
+
+
 (defn- same-public-field?
   "Two calls can share a supplied field through a public root projection.
    Check the stored path and the exposed source before following it."
@@ -629,10 +644,11 @@
          (not-any? #(or (:optional-native-read? %) (:nil-when-absent? %)) (map expressions [address source]))
          (seq via) (seq path) (not= via path)
          (= via (rows/uuid-path (:scope-path row))) (= path (rows/uuid-path (:projection-scope-path row)))
-         (= field target (rows/uuid-path (:target-path row)) (rows/uuid-path (:projection-path row)))
-         (= 1 (count field)) (uuid? (first field))
-         (uuid? (get-in analysis [:scopes via :fn-id]))
-         (= (get-in analysis [:scopes via :fn-id]) (get-in analysis [:scopes path :fn-id]))
+         (= field (rows/uuid-path (:target-path row))) (= target (rows/uuid-path (:projection-path row)))
+         (= 1 (count field) (count target)) (every? uuid? [(first field) (first target)])
+         (every? uuid? (map #(get-in analysis [:scopes % :fn-id]) [via path]))
+         (or (and (= field target) (= (get-in analysis [:scopes via :fn-id]) (get-in analysis [:scopes path :fn-id])))
+             (matching-optional-records? analysis via field path target domain (expressions source)))
          (not (or (enclosing-callback callbacks scope) (enclosing-callback callbacks source-scope)))
          (supplied-read-type (get expressions source) domain)
          (some (fn [[route entry]]

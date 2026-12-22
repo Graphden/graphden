@@ -458,6 +458,16 @@
                              (ordinary/projection-version last-step (merge (dissoc row :author-id :author-label) edit)))})))))))
 
 
+(defn- typed-alias?
+  [source field writer]
+  (let [type-id (:type-override-fn-id writer)]
+    (and (uuid? type-id) (= type-id (:type-fn-id source))
+         (false? (:value-present writer)) (nil? (:ref-fn-id writer))
+         (string? (:name field)) (not= (:id field) (:source-slot-id source))
+         (migration/same-edn? (assoc (payload source) :id (:id field) :name (:name field) :source-slot-id (:id source))
+                              (payload field)))))
+
+
 (defn- native-port
   [{:keys [root target projected histories member-events origins inherited-slot]} input
    {:keys [id fn-id target-path] :as row} expected]
@@ -465,11 +475,13 @@
         [dest] (:target-path expected)
         fields (:fields target)
         ports (get-in target [:members input])
-        matches (filter #(= (:name (fields old)) (:name (fields (:slot-id %)))) ports)
+        original (revisions/single-root-event root (get-in histories [:binding id]))
+        matches (filter (fn [{:keys [slot-id]}]
+                          (let [source (fields old) field (fields slot-id)]
+                            (or (= (:name source) (:name field)) (typed-alias? source field original)))) ports)
         member (first matches)
         birth (revisions/single-root-event root (get member-events (:id member)))
         event (revisions/single-root-event root (projected id))
-        original (revisions/single-root-event root (get-in histories [:binding id]))
         edit {:target-path [dest]}]
     (when (and event original birth (uuid? dest) (not= old dest)
                (= [] (:scope-path row)) (= [old] target-path [(:slot-id original)])
@@ -654,6 +666,9 @@
                (migration/same-edn? (assoc (migration/path-binding {} original true)
                                            :target-path target-path :scope-path scope-path) event)
                (or (and (empty? scope-path) (= 1 (count readers)) local? (= reader local))
+                   (and local? (empty? scope-path) (= 1 (count nested))
+                        (= [(:slot-id original)] target-path)
+                        (= [id (:id local)] (:shared-parent-read ctx)))
                    (and through (= retired-edge step) (empty? more) (= "ref" (:expression-kind through))
                         (= (class (:created-at through)) (class (:created-at event)))
                         (not (pos? (compare (:created-at through) (:created-at event))))
@@ -1048,6 +1063,13 @@
                             (when labels-only? (current-label-step proof routes id)))])) references)))
 
 
+(defn- root-projections?
+  [routes]
+  (and (seq routes)
+       (every? #(and (route? %) (= "projection" (:expression-kind %))
+                     (= [] (:projection-scope-path %))) routes)))
+
+
 (defn- candidate
   [{:keys [target stock original installed projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -1105,9 +1127,7 @@
                                    (reference-type ctx row desired))))) rows)
         routes-only? (and (seq routes) (empty? edits) (empty? defaults) (empty? slots)
                           (not (or constraint retirement request)))
-        additive? (and routes-only?
-                       (every? #(and (route? %) (= "projection" (:expression-kind %))
-                                     (= [] (:projection-scope-path %))) routes))
+        additive? (and routes-only? (root-projections? routes))
         proof (cond-> ctx additive? (assoc :current-projections? true))]
     (when (and input (not (:org-id owner)) (not (:branch-local? owner))
                (or constraint (seq defaults) (seq added) (seq routes) (seq edits))
@@ -2354,6 +2374,35 @@
       plan)))
 
 
+(defn- shared-parent-reader
+  "A parent can consolidate several uses into a single parameter. A
+   child writing the original free slot must then feed that parameter.
+   The new reader cannot predate either the writer or the parameter."
+  [{:keys [graph stock target root projected] :as ctx} shared owner]
+  (let [[parent & more] (get-in target [:fns owner :parent-ids])
+        [reader & others] (filter #(and (= [] (:scope-path %)) (= "projection" (:expression-kind %)))
+                                  (get-in stock [:bindings owner]))
+        [slot] (:target-path reader)
+        birth (get-in shared [parent :births slot])]
+    (when (and birth (empty? more) (empty? others) (= [slot] (:target-path reader)))
+      (let [[entry & extra] (surface/public-free-entries parent graph)
+            field (get-in shared [parent :slots slot])
+            physical (get-in target [:fields (:slot-id entry)])
+            [writer & rest-writers] (filter #(and (= [] (:scope-path %)) (= [(:slot-id entry)] (:target-path %)))
+                                            (get-in target [:bindings owner]))
+            event (revisions/single-root-event root (projected (:id writer)))]
+        (when (and event (empty? rest-writers) (empty? extra) (not (:captured? entry))
+                   (string? (:name field)) (= (:ext-name entry) (keyword (:name field)))
+                   (= (:type-fn-id physical) (:type-fn-id field)) (= (:name physical) (:name field))
+                   (= [(migration/derived-id :lexical-field (:id writer))] (:projection-path reader))
+                   (= root (:branch-id birth)) (not-any? :change-id [event birth])
+                   (not-any? :change-revision [event birth])
+                   (= (class (:created-at event)) (class (:created-at birth))))
+          (when-let [frame (candidate (assoc ctx :shared-parent-read [(:id writer) (:id reader)]) owner)]
+            (when (and (get-in frame [:edits (:id writer)]) (some #(= (:id reader) (:id %)) (:routes frame)))
+              (assoc-in frame [:adapter-stamps (:id reader)] (last (sort-by (juxt :created-at :id) [event birth]))))))))))
+
+
 (defn- candidate-frames
   "Resolve direct frames first. A dependent candidate can use only those
    independent proofs, regardless of iteration order."
@@ -2365,15 +2414,17 @@
                                                      (replaced-native-port ctx trusted id)
                                                      (when (contains? trusted id)
                                                        (local-delegate ctx graph trusted id)))]
-                                  [id frame]))) owners)]
-    (into direct (keep (fn [id]
-                         (when-let [frame (or (request-reader ctx direct id)
-                                              (shared-port ctx id)
-                                              (query-argument ctx direct id)
-                                              (inherited-request ctx direct id)
-                                              (inherited-retirement ctx direct id))]
-                           [id frame])))
-          (remove direct owners))))
+                                  [id frame]))) owners)
+        requests (into {} (keep (fn [id] (when-let [frame (request-reader ctx direct id)] [id frame]))) (remove direct owners))
+        shared (into {} (keep (fn [id] (when-let [frame (shared-port ctx id)] [id frame]))) (remove requests (remove direct owners)))
+        resolved (merge direct requests shared)]
+    (into resolved (keep (fn [id]
+                           (when-let [frame (or (query-argument ctx direct id)
+                                                (inherited-request ctx direct id)
+                                                (inherited-retirement ctx direct id)
+                                                (shared-parent-reader ctx shared id))]
+                             [id frame])))
+          (remove resolved owners))))
 
 
 (defn- move-origins
@@ -2646,15 +2697,14 @@
           (remove #(or (frames %) (calls %)) dependencies))))
 
 
-(defn- replay-frames
-  [{:keys [target stock] :as ctx} plan graph trusted]
-  (let [frames (candidate-frames ctx graph trusted)
-        bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
+(defn- apply-frames
+  [{:keys [target stock] :as ctx} plan graph trusted frames issues]
+  (let [bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
         roots (into #{} (keep (fn [{:keys [id code]}]
                                 (case code
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
-                                  nil))) (:exceptions plan))
+                                  nil))) issues)
         optional (merge (optional-proposals ctx frames roots) (optional-support ctx frames roots))
         frames (merge frames optional)
         trial (reduce add-frame target (vals frames))
@@ -2671,21 +2721,21 @@
                                               (literal-child? ctx trial frames id)
                                               (= {:names [] :accepted #{}} (surface/surface-names id graph))
                                               (= :ordered (checked-inputs ctx graph trial trusted id)))
-                                     id))) (:exceptions plan))
+                                     id))) issues)
         inherited (into children (keep (fn [{:keys [id code]}]
                                          (when (and (= code :rename-projection-required)
                                                     (not (seq (:routes (frames id))))
                                                     (compatible? id)
                                                     (inherited-aliases? (assoc ctx :verified-ancestor? verified-ancestor?)
                                                                         trial frames id))
-                                           id))) (:exceptions plan))
+                                           id))) issues)
         exposed (into {} (keep (fn [{:keys [id code]}]
                                  (when (and (= code :rename-projection-required)
                                             (not (frames id))
                                             (matched-closure trial compatible? id)
                                             (not (checked-inputs ctx graph trial trusted id)))
                                    (when-let [result (public-only ctx graph trial trusted id)]
-                                     [id result])))) (:exceptions plan))
+                                     [id result])))) issues)
         frames (into frames (map (fn [[id result]] [id (:frame result)])) exposed)
         tested (memoize (fn [id]
                           (or (exposed id)
@@ -2715,7 +2765,7 @@
                                   checked inherited (fn [row]
                                                       (or (inherited-reads? ctx trial trusted row)
                                                           (captured-annotation? ctx trial trusted row)))
-                                  bindings %) (:exceptions plan))
+                                  bindings %) issues)
         owners (set (map #(if (= :rename-projection-required (:code %)) (:id %) (:fn-id (bindings (:id %)))) lifted))
         ;; Dependencies already selected for an independently checked root
         ;; need no further edits to support a public name on another owner.
@@ -2730,6 +2780,42 @@
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))]
     (install-support target plan support lifted)))
+
+
+(defn- replay-frames
+  [ctx plan graph trusted]
+  (apply-frames ctx plan graph trusted (candidate-frames ctx graph trusted) (:exceptions plan)))
+
+
+(defn- missing-projections
+  [ctx id]
+  (let [{:keys [routes defaults edits slots constraint retirement request] :as frame} (candidate ctx id)]
+    (when (and (root-projections? routes) (not-any? seq [defaults edits slots])
+               (not (or constraint retirement request)))
+      frame)))
+
+
+(defn- replay-inherited-projections
+  "A committed parent default can complete the copied input receipt.
+   Reconsider only missing readers on those inputs and their callees."
+  [{:keys [graph target] :as ctx} prior plan trusted]
+  (let [owner (fn [{:keys [id code]}]
+                (case code
+                  :rename-projection-required id
+                  :cross-reference-input (:fn-id (get-in target [:by-id id]))
+                  nil))
+        proposal (memoize (partial missing-projections ctx))
+        issues (filterv (fn [issue]
+                          (when-let [id (owner issue)]
+                            (let [input (get-in target [:fns id :input-type-fn-id])
+                                  path [:fns input :constraint]]
+                              (and input (not= (get-in prior path) (get-in target path)) (proposal id)))))
+                        (:exceptions plan))]
+    (if (seq issues)
+      (let [ids (into #{} (mapcat #(matched-closure target (constantly true) (owner %))) issues)
+            frames (into {} (keep (fn [id] (when-let [frame (proposal id)] [id frame]))) ids)]
+        (apply-frames ctx plan graph trusted frames issues))
+      plan)))
 
 
 (defn- installed-inherited-read?
@@ -2747,16 +2833,24 @@
            (inherited-reads? ctx target trusted writer)))))
 
 
+(defn- installed-context
+  [ctx source plan]
+  (when-let [resolved (revisions/structured-root source plan (:root ctx))]
+    (assoc ctx :target (ordinary/index-target resolved {})
+           :origins (get-in plan [:mapping :binding-origins])
+           :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
+           :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
+           :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))))
+
+
 (defn- replay-receivers
   [ctx source plan trusted]
-  (if-let [resolved (revisions/structured-root source plan (:root ctx))]
-    (let [target (ordinary/index-target resolved {})
-          updated (assoc ctx :target target
-                         :origins (get-in plan [:mapping :binding-origins])
-                         :member-events (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
-                         :input-events (group-by :fn-id (get-in plan [:additions :fn-version]))
-                         :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
-          plan (update plan :exceptions #(filterv (complement (partial installed-inherited-read? updated trusted)) %))
+  (if-let [updated (installed-context ctx source plan)]
+    (let [projected (replay-inherited-projections updated (:target ctx) plan trusted)
+          after (when-not (identical? plan projected) (installed-context ctx source projected))
+          updated (or after updated)
+          target (:target updated)
+          plan (update (if after projected plan) :exceptions #(filterv (complement (partial installed-inherited-read? updated trusted)) %))
           receivers (receiver-moves updated trusted (:exceptions plan))
           moved (install-support target plan (sort-by :owner (vals receivers)) (keys receivers))
           verify (fn [updated-plan owner]
@@ -2819,7 +2913,7 @@
                                  :member-events (group-by :fn-slot-id (get-in patched [:additions :fn-slot-version]))
                                  :input-events (group-by :fn-id (get-in patched [:additions :fn-version])))
                   inherited (restore-inherited-defaults current patched)]
-              (replay-receivers aligned source inherited trusted))
+              (replay-receivers (assoc aligned :target (:target current)) source inherited trusted))
             patched))
         plan))
     plan))

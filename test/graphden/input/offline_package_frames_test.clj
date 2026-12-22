@@ -152,6 +152,27 @@
       (is (nil? (check changed))))))
 
 
+(deftest renamed-typed-writer-requires-an-exact-source-field
+  (let [[owner input root id old slot member type-id] (repeatedly 8 random-uuid)
+        source {:id old :name "source" :type-fn-id type-id :required false}
+        field (assoc source :id slot :name "alias" :source-slot-id old)
+        birth {:fn-id input :slot-id slot :fn-slot-id member :id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        writer {:id id :fn-id owner :slot-id old :type-override-fn-id type-id :value-present false}
+        check (fn [writer field]
+                (let [event (assoc writer :id (random-uuid) :binding-id id :branch-id root :created-at #inst "2026-01-02")
+                      row (migration/path-binding {} writer false)
+                      ctx {:root root :target {:fields {old source slot field} :members {input [{:id member :slot-id slot}]}
+                                               :bindings {owner [row]}}
+                           :histories {:binding {id [event]}} :projected {id [(migration/path-binding {} event true)]}
+                           :member-events {member [birth]} :origins {[[owner []] [old]] id}}]
+                  (#'frames/native-port ctx input row (assoc row :target-path [slot]))))]
+    (is (= [id {:target-path [slot]}] (check writer field)))
+    (doseq [delta [{:source-slot-id nil} {:source-slot-id (random-uuid)} {:type-fn-id (random-uuid)} {:required true}]]
+      (is (nil? (check writer (merge field delta)))))
+    (doseq [delta [{:type-override-fn-id nil} {:ref-fn-id (random-uuid)} {:value-present true :value false}]]
+      (is (nil? (check (merge writer delta) field))))))
+
+
 (deftest only-extend-receipts-on-stable-generated-inputs
   (let [owner {:id (random-uuid)} root (random-uuid)
         prior [:graphden.input/field-types-v1 [["a"] ["c"]]]
@@ -205,6 +226,28 @@
         frame {:members [member] :routes [route] :events [{:id owner :created-at #inst "2025-01-01"}]
                :births {field (:event port)} :slots {field (:field port)} :steps {}}
         additions (:additions (#'frames/install {:mapping {:binding-origins {}}} frame))]
+    (let [[parent slot] (repeatedly 2 random-uuid)
+          later (assoc event :id (random-uuid) :created-at #inst "2026-01-04")
+          reader (assoc route :target-path [slot])
+          context (-> ctx
+                      (assoc-in [:target :fields physical :name] "inputs")
+                      (assoc-in [:target :fns owner :parent-ids] [parent])
+                      (assoc-in [:target :bindings owner] [row])
+                      (assoc-in [:stock :bindings owner] [reader]))
+          shared {parent {:slots {slot {:id slot :name "inputs" :type-fn-id domain}} :births {slot later}}}
+          check (fn [context shared]
+                  (with-redefs [surface/public-free-entries (constantly [{:slot-id physical :ext-name :inputs}])
+                                frames/candidate (fn [proof _]
+                                                   (when (proposed proof reader)
+                                                     (assoc frame :routes [reader] :edits {id {:target-path [field]}})))]
+                    (#'frames/shared-parent-reader context shared owner)))
+          result (check context shared)]
+      (is (nil? (proposed context reader)))
+      (is (= later (get-in result [:adapter-stamps (:id reader)])))
+      (is (= (:created-at later) (:created-at (first (get-in (#'frames/install {} result) [:additions :input-binding-version])))))
+      (is (nil? (check context (assoc-in shared [parent :births slot :change-revision] 8))))
+      (is (nil? (check context (assoc-in shared [parent :slots slot :type-fn-id] (random-uuid)))))
+      (is (nil? (check (update-in context [:target :bindings owner] conj row) shared))))
     (let [nested (assoc route :scope-path [(random-uuid)])]
       (is (= event (:event (proposed ctx nested))))
       (is (nil? (proposed (assoc-in ctx [:target :members input] [{:slot-id physical}]) nested)))
@@ -2120,3 +2163,34 @@
     (is (not (same? index (add (assoc label :scope-path [])) owner)))
     (is (not (same? index (assoc-in (add link) [:fns input :constraint] "changed") owner)))
     (is (not (same? index {} owner)))))
+
+
+(deftest inherited-receipt-unlocks-only-verified-root-projections
+  (let [[owner input field edge helper branch] (repeatedly 6 random-uuid)
+        event {:id (random-uuid) :branch-id branch :created-at #inst "2026-01-01"}
+        later (assoc event :id (random-uuid) :created-at #inst "2026-01-02")
+        route {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [field]
+               :value-present false :expression-kind "projection" :projection-scope-path [] :projection-path [field]}
+        call {:id edge :fn-id owner :ref-fn-id helper}
+        proposal {:owner owner :input input :routes [route] :events [event] :steps {edge later}}
+        prior {:fns {owner {:id owner :input-type-fn-id input} input {:id input} helper {:id helper}}
+               :bindings {owner [call]} :by-id {edge call} :members {} :fields {}}
+        target (assoc-in prior [:fns input :constraint] [:published])
+        ctx {:target target :stock (#'frames/add-frame target proposal) :graph {:bindings-by-fn {owner [call]}}}
+        issue {:code :rename-projection-required :id owner}
+        unrelated {:code :rename-projection-required :id helper}
+        plan {:exceptions [issue unrelated] :additions {:input-binding [] :input-binding-version []}}
+        replay (fn [ctx before frame]
+                 (with-redefs [frames/candidate (fn [_ id] (when (= owner id) frame))
+                               frames/checked-inputs (constantly :ordered)]
+                   (#'frames/replay-inherited-projections ctx before plan {})))
+        patched (replay ctx prior proposal)]
+    (is (= [unrelated] (:exceptions patched)))
+    (is (= [route] (get-in patched [:additions :input-binding])))
+    (is (= [(:created-at later)] (mapv :created-at (get-in patched [:additions :input-binding-version]))))
+    (is (= plan (replay ctx target proposal)))
+    (is (= plan (replay (assoc-in ctx [:stock :fns helper :name] "changed") prior proposal)))
+    (doseq [delta [{:defaults {field {:input-default {:value nil}}}}
+                   {:constraint [:other]} {:edits {edge {:scope-path []}}}
+                   {:routes [(assoc route :projection-scope-path [edge])]}]]
+      (is (= plan (replay ctx prior (merge proposal delta)))))))

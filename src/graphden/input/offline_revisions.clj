@@ -294,10 +294,38 @@
             kinds))))
 
 
+(defn- description-versions?
+  "A branch may document a function without changing a single reader.
+   Compare the whole version except for its description and event stamp."
+  [root versions]
+  (let [[birth & more] (filter #(= root (:branch-id %)) versions)
+        definition #(dissoc % :description :id :branch-id :created-at :author-id :author-label
+                            :change-id :change-revision)]
+    (and birth (empty? more) (historical-event root [birth])
+         (every? #(and (historical-event (:branch-id %) [%])
+                       (not (neg? (compare (:created-at %) (:created-at birth))))
+                       (migration/same-edn? (definition birth) (definition %))) versions))))
+
+
+(defn- reader-isolation
+  [source root]
+  (frame-index source
+               (fn [kind row _ versions]
+                 (when (and row (nil? (:org-id row)) (seq versions))
+                   (cond
+                     (every? #(= root (:branch-id %)) versions) :root
+                     (and (= kind :fn) (description-versions? root versions)) :description)))
+               (fnil (fn [prior current]
+                       (cond
+                         (or (= :unsafe prior) (nil? current)) :unsafe
+                         (= :root prior current) :root
+                         :else :description)) :root)))
+
+
 (defn root-reader-timeline
   "Read the unmerged root at original timestamps after live-root has checked
-   topology and ties. No revision or change ID is inferred. Consumers must
-   reject families touched on another branch."
+   topology and ties. No revision or change ID is inferred. Only lexical reader
+   comparisons may ignore a branch edit confined to documentation."
   [source root]
   (let [histories (version-index source kinds)
         events (filter #(= root (:branch-id %)) (mapcat identity (mapcat vals (vals histories))))
@@ -310,18 +338,15 @@
                (not-any? (comp nil? :change-revision) (drop-while (comp nil? :change-revision) ordered)))
       (let [paths (ns-path/path-map (:ns source))
             cuts (into (sorted-set) (map :created-at) events)
-            root-only (frame-index source
-                                   (fn [_ row _ versions]
-                                     (boolean (and row (nil? (:org-id row)) (seq versions)
-                                                   (every? #(= root (:branch-id %)) versions))))
-                                   (fnil #(and %1 %2) true))
+            isolation (reader-isolation source root)
             resolve-at (fn [kind rows cut]
                          (visible-rows {kind rows} kind (histories kind)
                                        #(and (= root (:branch-id %))
                                              (not (pos? (compare (:created-at %) cut))))))
             index (delay (reader-index/build (update-vals (select-keys source (conj kinds :slot)) vec)
                                              histories resolve-at :created-at))]
-        {:cuts cuts :root-only? root-only
+        {:cuts cuts :root-only? #(= :root (isolation %))
+         :reader-isolated? #(contains? #{:root :description} (isolation %))
          :graph (fn [cut] (assoc (@index cut) :namespace-paths paths))}))))
 
 

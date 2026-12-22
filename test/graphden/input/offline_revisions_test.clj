@@ -303,3 +303,23 @@
     (is (identical? (graph 2) (graph 2)))
     (doseq [key (keys (lookups/per-fn-caches))]
       (is (not (identical? (key (graph 2)) (key (graph 3))))))))
+
+
+(deftest branch-documentation-is-neutral-only-for-lexical-reader-comparisons
+  (let [[root branch id edge] (repeatedly 4 random-uuid)
+        birth {:id (random-uuid) :branch-id root :fn-id id :created-at #inst "2026-01-01" :name "sum"}
+        doc (assoc birth :id (random-uuid) :branch-id branch :created-at #inst "2026-01-02" :description "Adds values")
+        source {:branch [{:id root} {:id branch :base-branch-id root}] :fn [{:id id :name "sum"}]
+                :fn-version [doc birth]}
+        timeline #(revisions/root-reader-timeline % root)
+        safe? #((:reader-isolated? (timeline %)) id)]
+    (is (safe? source))
+    (is (not ((:root-only? (timeline source)) id)))
+    (is ((:root-only? (timeline (assoc source :fn-version [birth]))) id))
+    (doseq [changed [(assoc doc :name "other") (assoc doc :input-type-fn-id (random-uuid))
+                     (assoc doc :expects-effects true) (assoc doc :deleted-at #inst "2026-01-02")
+                     (assoc doc :created-at #inst "2025-01-01") (assoc doc :merge-edge-id (random-uuid))]]
+      (is (not (safe? (assoc source :fn-version [birth changed])))))
+    (is (not (safe? (assoc source :binding [{:fn-id id :id edge}]
+                           :binding-version [{:id (random-uuid) :fn-id id :binding-id edge
+                                              :branch-id branch :created-at #inst "2026-01-02"}]))))))

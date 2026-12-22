@@ -38,13 +38,13 @@
 
 
 (defn- same-readers?
-  [graph root-only? list-paths {:keys [fn-id binding-id slot-id ref-fn-id callback-sites] ::keys [operand]} expected]
+  [graph isolated? list-paths {:keys [fn-id binding-id slot-id ref-fn-id callback-sites] ::keys [operand]} expected]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
     (when (and (= binding-id (:id writer)) (= ref-fn-id (:ref-fn-id writer)))
       (let [trace (routes/reference-reader-index graph fn-id writer {})
             readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))]
         (and (:complete? trace) (contains? (:frame-fn-ids trace) fn-id)
-             (every? root-only? (mapcat #(lookups/inheritance-chain* % graph) (:frame-fn-ids trace)))
+             (every? isolated? (mapcat #(lookups/inheritance-chain* % graph) (:frame-fn-ids trace)))
              (if operand
                (= (if (seq expected) [operand] []) (vec readers))
                (and (every? (fn [reader]
@@ -58,14 +58,14 @@
 
 (defn- stable-addresses?
   [{:keys [timeline list-paths]} source starts]
-  (when-let [{:keys [graph cuts root-only?]} (and timeline @timeline)]
+  (when-let [{:keys [graph cuts root-only? reader-isolated?]} (and timeline @timeline)]
     (let [birth (:created-at source)]
       (and (contains? cuts birth)
            (every? #(and % (contains? cuts %) (not (neg? (compare % birth)))) (vals starts))
            (every? (fn [cut]
                      (let [active (into #{} (keep (fn [[address start]]
                                                     (when-not (neg? (compare cut start)) address))) starts)]
-                       (same-readers? (graph cut) root-only? @list-paths source active)))
+                       (same-readers? (graph cut) (or reader-isolated? root-only?) @list-paths source active)))
                    (subseq cuts >= birth))))))
 
 

@@ -8,6 +8,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-chain :as branch-chain]
+    [graphden.input.offline-conditional-inputs :as conditional-inputs]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-form-aliases :as form-aliases]
@@ -4902,6 +4903,18 @@
                     [ctx plan] (sort-by key groups)))))
 
 
+(defn- replay-inherited-conditions
+  [{:keys [graph target] :as ctx} plan trusted]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))]
+    (reduce (fn [current [owner issues]]
+              (or (when-let [aligned (conditional-inputs/inherited ctx owner)]
+                    (when-let [frame (candidate aligned owner)]
+                      (apply-frames aligned current graph trusted {owner frame} issues)))
+                  current))
+            plan (sort-by key groups))))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4909,7 +4922,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

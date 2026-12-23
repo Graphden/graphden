@@ -107,13 +107,27 @@
            false))))
 
 
+(defn- empty-annotation?
+  "An identity with no expression or metadata cannot occupy a declared
+   input. Preserve the row and its history, including its original address."
+  [index owner row]
+  (let [[field] (:target-path row)
+        input (get-in index [:fns owner :input-type-fn-id])]
+    (and (uuid? field) (uuid? (:id row)) (nil? (:description row))
+         (= {:id (:id row) :fn-id owner :scope-path [] :target-path [field] :value-present false}
+            (payload row))
+         (get-in index [:fields field])
+         (some #(= field (:slot-id %)) (get-in index [:members input])))))
+
+
 (defn- same-nested-call?
   "Compare the rows visible to a nested invocation. The original owner
    still needs its full contract when invoked as the root."
   [stock trial id]
   (let [hidden? #(and (= id (:fn-id %)) (true? (:public-root %)) (route? %))
         visible (fn [index]
-                  (contract (update-in index [:bindings id] (partial remove hidden?)) id))]
+                  (let [ignore? #(or (hidden? %) (empty-annotation? index id %))]
+                    (contract (update-in index [:bindings id] (partial remove ignore?)) id)))]
     (and (get-in stock [:fns id]) (get-in trial [:fns id])
          (migration/same-edn? (visible stock) (visible trial)))))
 
@@ -435,7 +449,9 @@
                                               (when (= :item kind) (literal-item-event ctx % events routes))
                                               (when (= :binding kind) (sealed-reference ctx % events items))
                                               (when (= :fn kind)
-                                                (or (revisions/historical-function root events)
+                                                (or (when (= (:id owner) (get-in ctx [:projection-birth :fn-id]))
+                                                      (:projection-birth ctx))
+                                                    (revisions/historical-function root events)
                                                     (effect-declaration-birth root owner events)
                                                     (public-label-birth ctx owner events routes)
                                                     (parameter-event ctx frame routes))))) rows)))
@@ -1553,8 +1569,15 @@
   (request-reader-with ctx frames owner candidate))
 
 
+(defn- apply-copied-defaults
+  [target {:keys [defaults default-inputs]}]
+  (reduce (fn [g input]
+            (update-in g [:members input] #(mapv (partial project defaults :id) %)))
+          target default-inputs))
+
+
 (defn- add-frame
-  [target {:keys [owner input constraint defaults members routes edits slots request retirement response-field]}]
+  [target {:keys [owner input constraint defaults members routes edits slots request retirement response-field] :as frame}]
   (let [rows (into (mapv (partial project edits :id) (get-in target [:bindings owner])) routes)]
     (-> target
         (cond-> constraint (assoc-in [:fns input :constraint] constraint)
@@ -1562,6 +1585,7 @@
         (cond-> response-field (assoc-in [:fields (:id response-field)] response-field))
         (update :fields merge slots)
         (update-in [:members input] #(into (mapv (partial project defaults :id) (remove #{(:member retirement)} %)) members))
+        (apply-copied-defaults frame)
         (assoc-in [:bindings owner] rows)
         (update :by-id into (map (juxt :id identity) rows)))))
 
@@ -2233,12 +2257,12 @@
           :fn-slot-id (:id row)}))
 
 
-(defn- copied-port-event
-  [{:keys [root histories member-events memberships]} owner member]
+(defn- copied-port-version
+  [{:keys [root histories member-events memberships]} owner member version]
   (let [{:keys [id fn-id slot-id position]} member
         origin (memberships id)
-        stored (revisions/historical-event root (get-in histories [:fn-slot (:id origin)]))
-        event (revisions/historical-event root (member-events id))]
+        stored (version root (get-in histories [:fn-slot (:id origin)]))
+        event (version root (member-events id))]
     (when (and stored event (member? member) (not (:org-id stored))
                (= fn-id (migration/derived-id :input-type owner))
                (= id (migration/derived-id :membership owner (:id origin)))
@@ -2247,6 +2271,11 @@
                (migration/same-edn? (assoc stored :id (migration/derived-id :membership-version owner (:id stored))
                                            :fn-slot-id id :fn-id fn-id) event))
       event)))
+
+
+(defn- copied-port-event
+  [ctx owner member]
+  (copied-port-version ctx owner member revisions/historical-event))
 
 
 (defn- reordered-aliases?
@@ -3366,6 +3395,66 @@
                  routes))))
 
 
+(defn- documented-birth
+  "Keep the original declaration when a numbered update changes only documentation."
+  [root history]
+  (when (and (next history) (every? #(revisions/single-root-event root [%]) history)
+             (apply = (map (comp class :created-at) history))
+             (= (count history) (count (set (map :id history))) (count (set (map :created-at history)))))
+    (let [[birth & later :as events] (sort-by :created-at history)
+          shape #(dissoc % :id :change-id :change-revision :created-at :description :author-id :author-label)]
+      (when (and (uuid? (:fn-id birth)) (every? (comp pos-int? :change-revision) events)
+                 (apply < (map :change-revision events))
+                 (every? #(migration/same-edn? (shape birth) (shape %)) later))
+        birth))))
+
+
+(defn- copied-defaults
+  "A child repeats inherited memberships in its own input descriptor.
+   All copies of an optional field must agree with the parent."
+  [{:keys [target stock memberships installed original] :as ctx} owner ports defaults]
+  (let [copies (for [[child {:keys [input-type-fn-id]}] (:fns target)
+                     :when (and input-type-fn-id (not= child owner))
+                     row (get-in target [:members input-type-fn-id])
+                     :when (ports (:slot-id row))]
+                 [child row])]
+    (when (every? (fn [[child {:keys [id] :as row}]]
+                    (let [origin (memberships id)]
+                      (and (= [owner] (get-in target [:fns child :parent-ids]))
+                           (= owner (:fn-id origin))
+                           (defaults (migration/derived-id :membership owner (:id origin)))
+                           (installed child) (migration/same-edn? (installed child) (original child))
+                           (some #(migration/same-edn? (payload row) (payload %)) (get-in stock [:members (:fn-id row)]))
+                           (copied-port-version ctx child row revisions/single-root-event))))
+                  copies)
+      {:default-inputs (into #{} (map (comp :fn-id second)) copies)
+       :defaults (into defaults (map (fn [[_ row]] [(:id row) {:input-default {:value nil}}])) copies)})))
+
+
+(defn- documented-projections
+  "Reinstalling the body can introduce new readers of old nullable arguments.
+   Prove the copied defaults at birth and each projection at its own later step."
+  [{:keys [root histories installed original stock target] :as ctx} id]
+  (let [history (get-in histories [:fn id])]
+    (when-let [birth (documented-birth root history)]
+      (when (and (= id (:fn-id birth)) (installed id) (migration/same-edn? (installed id) (original id)))
+        (when-let [{:keys [input routes] :as frame} (candidate (assoc ctx :projection-birth birth) id)]
+          (when (revised-projections? history frame)
+            (let [fields (get-in installed [id 2])
+                  ports (set (map :id fields))
+                  rows (filter #(ports (:slot-id %)) (get-in target [:members input]))
+                  approved (get-in stock [:fns input])
+                  stamp (juxt :branch-id :change-id :change-revision)
+                  defaults (into {} (keep #(omitted-nil ctx id approved % (assoc % :input-default {:value nil}))) rows)]
+              (when (and (seq ports) (= (count ports) (count fields) (count rows) (count defaults))
+                         (every? #(and (false? (:required %)) (forwarded/nullable-alias? %)) fields)
+                         (every? #(= (stamp birth) (stamp (first (get-in ctx [:member-events %])))) (keys defaults))
+                         (= (set (map vector ports)) (set (map :projection-path routes)))
+                         (migration/same-edn? (contract stock id) (contract (add-frame target frame) id)))
+                (when-let [copies (copied-defaults ctx id ports defaults)]
+                  (merge frame copies {:local-revision? true}))))))))))
+
+
 (defn- optional-proposals
   "An output-only revision need not block an optional input. Keep these
    proposals separate until every local output declaration has compiled
@@ -3419,7 +3508,7 @@
 (defn- optional-support
   [{:keys [target] :as ctx} frames roots]
   (let [calls (into {} (keep (fn [id]
-                               (when-let [frame (optional-call ctx id)] [id frame])))
+                               (when-let [frame (or (optional-call ctx id) (documented-projections ctx id))] [id frame])))
                     (remove frames roots))
         dependencies (into #{} (mapcat #(matched-closure target (constantly true) %)) (keys calls))]
     (into calls (keep (fn [id]
@@ -3703,7 +3792,7 @@
   [ctx plan graph trusted candidates issues]
   (let [{:keys [roots frames trial target optional reordered push] :as proposals}
         (propose-frames ctx plan graph trusted candidates issues)
-        stock (:stock push (:stock ctx))
+        stock (reduce apply-copied-defaults (:stock push (:stock ctx)) (vals optional))
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))

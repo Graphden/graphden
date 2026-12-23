@@ -474,6 +474,25 @@
     (is (not (matches ctx trace (conj rows (first rows)))))))
 
 
+(deftest numbered-projections-preserve-the-original-declaration
+  (let [root (random-uuid)
+        birth {:branch-id root :fn-id (random-uuid) :id (random-uuid) :name "example"
+               :change-id (random-uuid) :change-revision 7 :created-at #inst "2026-01-01"}
+        edit (assoc birth :description "Edited" :id (random-uuid) :change-id (random-uuid)
+                    :change-revision 12 :created-at #inst "2026-01-02")
+        original #(#'frames/documented-birth root [% birth])]
+    (is (= birth (original edit)))
+    (doseq [changed [(assoc edit :created-at (:created-at birth))
+                     (assoc edit :branch-id (random-uuid))
+                     (assoc edit :return-type-fn-id (random-uuid))
+                     (assoc edit :change-revision 6)
+                     (assoc edit :change-revision 7)
+                     (assoc edit :id (:id birth))
+                     (assoc edit :deleted-at (:created-at edit))
+                     (dissoc edit :change-id)]]
+      (is (nil? (original changed))))))
+
+
 (deftest forwarded-nullable-alias-needs-the-pinned-optional-field
   (let [[owner root original] (repeatedly 3 random-uuid)
         slot (ids/slot-id owner :note)
@@ -510,6 +529,12 @@
                     (assoc-in [:stock :by-id edge :ref-fn-id] owner))
           proposal #(#'frames/added-default % caller {} port)]
       (is (= [slot event] (proposal relay)))
+      (let [domain (ids/fn-id "core.refinements" :nullable-int)
+            integer (-> relay
+                        (assoc-in [:target :fields slot :type-fn-id] domain)
+                        (assoc-in [:stock :fields slot :type-fn-id] domain))]
+        (is (= [slot event] (proposal integer)))
+        (is (nil? (proposal (assoc-in integer [:target :fields slot :type-fn-id] (ids/primitive-fn-id :int))))))
       (doseq [changed [(assoc-in relay [:stock :by-id edge :ref-fn-id] caller)
                        (assoc-in relay [:stock :bindings caller 0 :projection-path] [optional])
                        (assoc-in relay [:member-events member 0 :slot-id] optional)
@@ -2228,7 +2253,20 @@
     (is (not (check graph analysis (assoc reader :callbacks [[owner port primary edge]]))))))
 
 
-(deftest nested-contract-excludes-only-the-helpers-own-public-routes
+(deftest nested-comparison-keeps-all-meaningful-annotations
+  (let [[owner input slot] (repeatedly 3 random-uuid)
+        index {:members {input [{:slot-id slot}]} :fields {slot {:id slot}} :bindings {}
+               :fns {owner {:id owner :input-type-fn-id input} input {:id input}}}
+        empty-row {:id (random-uuid) :fn-id owner :scope-path [] :target-path [slot] :value-present false}
+        same? #(#'frames/same-nested-call? index (assoc-in index [:bindings owner] [%]) owner)]
+    (is (same? empty-row))
+    (doseq [change [{:required false} {:type-override-fn-id (random-uuid)} {:description "label"}
+                    {:target-path [(random-uuid)]} {:scope-path [(random-uuid)]}
+                    {:expression-kind "value" :value-present true :value nil}]]
+      (is (not (same? (merge empty-row change)))))))
+
+
+(deftest nested-contract-excludes-the-helpers-own-public-routes
   (let [[owner input edge slot] (repeatedly 4 random-uuid)
         index {:members {} :fields {} :bindings {} :fns {owner {:id owner :input-type-fn-id input} input {:id input}}}
         label {:id (random-uuid) :fn-id owner :public-root true :scope-path [edge]

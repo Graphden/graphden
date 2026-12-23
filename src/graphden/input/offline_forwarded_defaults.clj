@@ -15,7 +15,7 @@
 
 (def ^:private nullable-types
   (into #{(ids/primitive-fn-id :any)}
-        (map #(ids/fn-id "core.refinements" %)) [:nullable-text :nullable-uuid :nullable-bool]))
+        (map #(ids/fn-id "core.refinements" %)) [:nullable-text :nullable-uuid :nullable-bool :nullable-int]))
 
 
 (defn nullable-alias?

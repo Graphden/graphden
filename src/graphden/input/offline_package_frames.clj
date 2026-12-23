@@ -1414,11 +1414,11 @@
                   (assoc-in [:births slot] (last (sort-by (juxt :created-at :id) (concat events (vals steps)))))))))))))
 
 
-(defn- request-reader
+(defn- request-reader-with
   "Forward the only request through a local call to an already proved
    query wrapper. A shared field belongs to that wrapper. A private relay
    belongs to the caller. Both start no earlier than the two writers."
-  [{:keys [target stock root projected histories origins member-events graph] :as ctx} frames owner]
+  [{:keys [target stock root projected histories origins member-events graph] :as ctx} frames owner propose]
   (let [input (get-in target [:fns owner :input-type-fn-id])
         ports (get-in target [:members input])
         [member & more] (filter #(= "request" (get-in stock [:fields (:slot-id %) :name]))
@@ -1455,13 +1455,18 @@
           (let [context (-> ctx
                             (assoc-in [:target :fields field] slot)
                             (update-in [:target :members input] conj member))
-                frame (candidate context owner)]
+                frame (propose context owner)]
             (when (and frame (some #{reader} (:routes frame)) (empty? (:edits frame))
                        (every? member? (:members frame)) (not (:request frame)))
               (cond-> (-> frame
                           (update :members conj member)
                           (assoc-in [:births field] (last (sort-by :created-at [event writer]))))
                 (not shared?) (assoc-in [:slots field] slot)))))))))
+
+
+(defn- request-reader
+  [ctx frames owner]
+  (request-reader-with ctx frames owner candidate))
 
 
 (defn- add-frame
@@ -2823,6 +2828,41 @@
               (assoc-in frame [:adapter-stamps (:id reader)] (last (sort-by (juxt :created-at :id) [event birth]))))))))))
 
 
+(defn- inherited-optional-writer
+  "A child can bind the original required field while the parent is
+   restoring its optional alias. Move the copied membership and the sole
+   writer together, using the original address for reader provenance."
+  [{:keys [target stock memberships origins root projected histories] :as ctx} frames owner]
+  (let [[parent & other] (get-in target [:fns owner :parent-ids])
+        [row & more] (get-in target [:bindings owner])
+        [field] (:target-path row)
+        port (when (and field (seq (:slots (frames parent)))) (forwarded/optional-field-id field))
+        slot (get-in frames [parent :slots port])]
+    (when (and slot (empty? other) (empty? more) (= [] (:scope-path row)) (= [field] (:target-path row))
+               (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row)))
+      (let [input (get-in target [:fns owner :input-type-fn-id])
+            [member & others] (filter #(= field (:slot-id %)) (get-in target [:members input]))
+            origin (memberships (:id member))
+            edge (:id row)
+            source (revisions/single-root-event root (get-in histories [:binding edge]))
+            event (revisions/single-root-event root (projected edge))
+            member-edit {:slot-id port :input-default {:value nil}}
+            edit {:target-path [port]}
+            change {:owner owner :input input :defaults {(:id member) member-edit} :edits {edge edit}}
+            propose (fn [c id]
+                      (candidate (-> c (update :target add-frame change) (assoc-in [:target :fields port] slot)) id))]
+        (when (and member (empty? others) (= parent (:fn-id origin))
+                   (= member-edit (get-in frames [parent :defaults (migration/derived-id :membership parent (:id origin))]))
+                   (copied-port-event ctx owner member)
+                   (= edge (origins [[owner []] [field]])) (not (origins [[owner []] [port]]))
+                   source event (migration/same-edn? (migration/path-binding {} source true) event)
+                   (migration/same-edn? (payload (merge row edit)) (payload (get-in stock [:by-id edge])))
+                   (some #(migration/same-edn? (payload (merge member member-edit)) (payload %)) (get-in stock [:members input])))
+          (when-let [frame (or (propose ctx owner) (request-reader-with ctx frames owner propose))]
+            (when (and (empty? (:defaults frame)) (empty? (:edits frame)) (not (:retirement frame)))
+              (merge frame change))))))))
+
+
 (defn- relay-source
   "Every path must pass the same pair of fields to the same helper.
    An inherited call instead supplies both fields through local references."
@@ -2896,7 +2936,8 @@
                      (remove initial owners))
         resolved (merge initial relays)]
     (into resolved (keep (fn [id]
-                           (when-let [frame (or (paired-relay ctx relays id true)
+                           (when-let [frame (or (inherited-optional-writer ctx direct id)
+                                                (paired-relay ctx relays id true)
                                                 (query-argument ctx direct id)
                                                 (inherited-request ctx direct id)
                                                 (inherited-retirement ctx direct id)

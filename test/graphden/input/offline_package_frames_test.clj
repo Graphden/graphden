@@ -2621,3 +2621,45 @@
                      (assoc-in ctx [:projected (:id reader)] [stamp])
                      (assoc-in ctx [:member-events (:id (first (:fn-slot extra)))] [stamp])]]
       (is (not (#'execution-items/vacant-key? changed extra))))))
+
+
+(deftest inherited-writer-follows-only-the-proved-parent-alias
+  (let [[parent owner root slot origin edge child argument] (repeatedly 8 random-uuid)
+        input (migration/derived-id :input-type owner)
+        port (migration/derived-id :archived-optional-forwarded-input slot)
+        member-edit {:slot-id port :input-default {:value nil}}
+        member (migration/derived-id :membership owner origin)
+        row {:id member :fn-id input :slot-id slot :position 0}
+        birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"}
+        source (assoc birth :id (random-uuid) :fn-id parent :fn-slot-id origin :slot-id slot :position 0)
+        copy (assoc source :id (migration/derived-id :membership-version owner (:id source)) :fn-id input :fn-slot-id member)
+        original (assoc birth :id (random-uuid) :binding-id edge :slot-id slot :ref-fn-id child :value-present false)
+        writer {:id edge :fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref"
+                :value-present false :ref-fn-id child}
+        reader {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [argument] :expression-kind "projection"
+                :projection-scope-path [] :projection-path [argument] :value-present false}
+        local {:fns {owner {:id owner :parent-ids [parent] :input-type-fn-id input} input {:id input}}
+               :members {input [row]} :fields {argument {:id argument}} :bindings {owner [writer]} :by-id {edge writer}}
+        optional {:id port :name "id" :required false}
+        package (-> local
+                    (assoc-in [:fields port] optional)
+                    (assoc-in [:members input] [(merge row member-edit) {:id (random-uuid) :fn-id input :slot-id argument :position 1}])
+                    (assoc-in [:bindings owner] [(assoc writer :target-path [port]) reader])
+                    (assoc-in [:by-id edge :target-path] [port]))
+        installed {owner [{:id owner} [] [] [] []]}
+        ctx {:root root :target local :stock package :original installed :installed installed
+             :histories {:fn {owner [birth]} :fn-slot {origin [source]} :binding {edge [original]}}
+             :projected {edge [(migration/path-binding {} original true)]} :origins {[[owner []] [slot]] edge}
+             :member-events {member [copy]} :memberships {member {:id origin :fn-id parent}}}
+        deps {parent {:slots {port optional} :defaults {(migration/derived-id :membership parent origin) member-edit}}}
+        check #(#'frames/inherited-optional-writer %1 %2 owner)
+        frame (check ctx deps)]
+    (is (= {edge {:target-path [port]}} (:edits frame)))
+    (is (= {member member-edit} (:defaults frame)))
+    (is (= [reader] (:routes frame)))
+    (is (nil? (check ctx (assoc-in deps [parent :defaults] {}))))
+    (doseq [changed [(assoc-in ctx [:origins [[owner []] [port]]] (random-uuid))
+                     (assoc-in ctx [:member-events member 0 :position] 2)
+                     (assoc-in ctx [:projected edge 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:stock :by-id edge :ref-fn-id] (random-uuid))]]
+      (is (nil? (check changed deps))))))

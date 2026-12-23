@@ -18,6 +18,7 @@
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-history :as reader-history]
+    [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-response-domains :as response-domains]
     [graphden.input.offline-revisions :as revisions]
@@ -3461,9 +3462,12 @@
                            (assoc all owner frame)
                            all))
                        frames (inline-secret/installed-receipts ctx trusted roots))
+        push (when-let [post (hub/installed-push ctx trusted candidate)]
+               (when (and (roots (:owner post)) (not (frames (:owner post)))) post))
+        frames (cond-> frames push (assoc (:owner push) (:frame push)))
         grouping (execution-items/installed-key ctx candidate add-frame
                                                 #(migration/same-edn? (contract stock %2) (contract %1 %2)))
-        target (:target grouping target)
+        target (cond-> (:target grouping target) push (hub/wire-header (:id push)))
         frames (cond-> frames grouping (assoc (:owner grouping) (:frame grouping)))
         response (response-domains/propose ctx plan {:contract contract :events original-events
                                                      :add-frame add-frame :route? route?})
@@ -3486,7 +3490,7 @@
                         (assoc-in g [:members input] (get-in (add-frame target frame) [:members input])))
                       proposed (vals reordered))]
     {:bindings bindings :roots roots :frames frames :trial trial :target target
-     :grouping grouping :response response :callback callback
+     :grouping grouping :response response :callback callback :push push
      :optional optional :shared-members shared-members :reordered reordered}))
 
 
@@ -3521,9 +3525,10 @@
 
 
 (defn- apply-frames
-  [{:keys [stock] :as ctx} plan graph trusted candidates issues]
-  (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members reordered]}
+  [ctx plan graph trusted candidates issues]
+  (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members reordered push]}
         (propose-frames ctx plan graph trusted candidates issues)
+        stock (:stock push (:stock ctx))
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))
@@ -3602,6 +3607,7 @@
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))
         plan (if (and callback (selected (:owner callback))) (:plan callback) plan)
+        plan (if (and push (selected (:owner push))) (hub/install-push plan push) plan)
         plan (if (and grouping (selected (:owner grouping))) (execution-items/install-key plan grouping) plan)
         plan (if (and response (selected (:owner response)))
                (-> plan

@@ -393,3 +393,75 @@
                                                     (ordinary/index-target (at %) {})) active)
                       candidate))))))))
       plan))
+
+
+(defn- header-birth
+  "Prove every archived reassertion and its corresponding output version.
+   An unnumbered change is preserved verbatim and cannot date a new row."
+  [root id versions projected]
+  (let [emitted (into {} (map (juxt :id identity)) projected)]
+    (when (and (seq versions) (= (count versions) (count projected) (count emitted)
+                                 (count (set (map :created-at versions))) (count (set (map :id versions))))
+               (apply = (map (comp class :created-at) versions))
+               (every? (fn [row]
+                         (and (= root (:branch-id row)) (= id (:binding-id row))
+                              (= [push-response headers] ((juxt :fn-id :slot-id) row))
+                              (uuid? (:id row)) (inst? (:created-at row)) (header-literal? row)
+                              (not-any? row [:deleted-at :merge-edge-id :merge-source-version-id :merge-selected-version-id])
+                              (or (revisions/single-root-event root [row])
+                                  (and (uuid? (:change-id row)) (nil? (:change-revision row))))
+                              (migration/same-edn? (migration/path-binding {} row true) (emitted (:id row)))))
+                       versions))
+      (revisions/historical-event root [(first (sort-by :created-at versions))]))))
+
+
+(defn wire-header
+  "Project a previously verified header onto the combined trial index."
+  [index id]
+  (-> index
+      (update-in [:bindings push-response] (partial normalize-header id))
+      (update-in [:by-id id :value] update-keys name)))
+
+
+(defn installed-push
+  "Recover the published EDN header only at the original HTTP request.
+   The native boundary always sends the text key. Keep all source stamps."
+  [{:keys [graph stock target installed original histories projected root fixed] :as ctx} trusted candidate]
+  (let [id (ids/binding-id push-response headers)
+        writer (get-in graph [:binding-by-fn-slot [push-response headers]])
+        signature (:signature (trusted http-request))
+        source (get installed push-response)
+        normalized (when (and source (header-literal? writer)
+                              (header-literal? (only (filter #(= id (:id %)) (nth source 3)))))
+                     (update source 3 (partial normalize-header id)))]
+    (when (and normalized fixed (= id (:id writer))
+               (every? #(header-literal? (get-in % [:by-id id])) [stock target])
+               (migration/same-edn? normalized (original push-response))
+               (= http-request (:fn-id signature)) (= #{:network} (:effects signature))
+               (= [:map :text :text] (get-in signature [:args :headers]))
+               (= headers (get-in signature [:physical-abi :arguments :headers :field-id])))
+      (when-let [birth (header-birth root id (get-in histories [:binding id]) (projected id))]
+        (let [reader (header-reader graph push-response writer)
+              edge (first (:uses reader))
+              step (revisions/single-root-event root (projected edge))
+              child (:ref-fn-id step)]
+          (when (and reader child (= "ref" (:expression-kind step))
+                     (= child (get-in stock [:by-id edge :ref-fn-id]))
+                     (= (:created-at birth) (:created-at step)) (@fixed child birth))
+            (let [trial (-> ctx
+                            (update :stock wire-header id)
+                            (update :target wire-header id)
+                            (assoc-in [:installed push-response] normalized)
+                            (assoc-in [:histories :binding id] [birth]))
+                  frame (candidate trial push-response)
+                  [route & more] (filter #(= [headers] (:projection-path %)) (:routes frame))]
+              (when (and route (empty? more) (= (:uses reader) (:scope-path route))
+                         (= [] (:projection-scope-path route)) (= [headers] (:target-path route)))
+                {:owner push-response :id id :frame frame :stock (:stock trial)}))))))))
+
+
+(defn install-push
+  [plan {:keys [id]}]
+  (-> plan
+      (update-in [:additions :input-binding] (partial normalize-header id))
+      (update-in [:additions :input-binding-version] (partial normalize-header id))))

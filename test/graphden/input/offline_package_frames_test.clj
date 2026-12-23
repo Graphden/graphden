@@ -2766,3 +2766,22 @@
     (is (empty? (infer (assoc route :source [[owner []] [slot]]) binding true)))
     (is (empty? (infer route (assoc binding :expected-type :text) true)))
     (is (empty? (infer route (assoc binding :expression {:kind :value}) true)))))
+
+
+(deftest optional-relay-preserves-physical-identity-and-presence
+  (let [[owner outer inner slot] (repeatedly 4 random-uuid)
+        source [[owner [outer]] [slot]]
+        address [[owner [outer inner]] [slot]]
+        route {:from address :source source :required? false :actual-type :any}
+        binding {:expression {:kind :projection} :expected-type :any}
+        field {:kind :input-field :address source :type :any :required false :required-now? false :whole-bindable? true}
+        infer (fn [edge exposed]
+                (with-redefs [frames/label-step (constantly true)]
+                  (#'frames/reader-relays {} owner {:scopes {[outer inner] {:bindings {address binding}}}
+                                                    :public-input {:routes {[:arg] exposed}}
+                                                    :projections [edge]})))]
+    (is (= {[[outer inner] [slot]] [[outer] [slot]]} (infer route field)))
+    (is (empty? (infer route (assoc field :required-now? true))))
+    (is (empty? (infer route (assoc field :type :text))))
+    (let [other [[owner [outer]] [(random-uuid)]]]
+      (is (empty? (infer (assoc route :source other) (assoc field :address other)))))))

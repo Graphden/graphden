@@ -1908,18 +1908,26 @@
 
 (defn- reader-relays
   "A native child may now receive its input from a declared field on its
-   immediate caller. Trace only exact, required, single-step projections."
+   immediate caller. An optional relay must expose the same untyped
+   field at the parent, with no change to identity or presence."
   [ctx owner analysis]
-  (into {}
-        (keep (fn [{[[root via] path :as from] :from [[parent prefix] target] :source :keys [required? actual-type]}]
-                (let [binding (get-in analysis [:scopes via :bindings from])]
-                  (when (and required? (= owner root parent) (seq via) (= prefix (pop via))
-                             (= 1 (count path) (count target))
-                             (= :projection (get-in binding [:expression :kind]))
-                             (= actual-type (:expected-type binding))
-                             (label-step ctx (peek via)))
-                    [[via path] [prefix target]]))))
-        (:projections analysis)))
+  (let [optional (into #{} (keep (fn [{:keys [kind type required required-now? whole-bindable? address]}]
+                                   (when (and (= :input-field kind) (= :any type) whole-bindable?
+                                              (false? required) (false? required-now?))
+                                     address)))
+                       (vals (get-in analysis [:public-input :routes])))]
+    (into {}
+          (keep (fn [{[[root via] path :as from] :from [[parent prefix] target :as source] :source
+                      :keys [required? actual-type]}]
+                  (let [binding (get-in analysis [:scopes via :bindings from])]
+                    (when (and (or required? (and (false? required?) (= path target) (= :any actual-type) (optional source)))
+                               (= owner root parent) (seq via) (= prefix (pop via))
+                               (= 1 (count path) (count target))
+                               (= :projection (get-in binding [:expression :kind]))
+                               (= actual-type (:expected-type binding))
+                               (label-step ctx (peek via)))
+                      [[via path] [prefix target]]))))
+          (:projections analysis))))
 
 
 (defn- shared-reference-readers

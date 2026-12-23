@@ -323,6 +323,14 @@
     (is (= [{:scope-path path :target-path [slot] :projection-scope-path [first-edge] :projection-path [slot]}]
            (mapv #(select-keys % [:scope-path :target-path :projection-scope-path :projection-path])
                  (recover analysis entry sites))))
+    (let [other (random-uuid)
+          extra (assoc field :address [[owner [other]] [slot]])
+          multiple (assoc-in analysis [:public-input :routes [:right :key]] extra)
+          readers (conj sites {:uses [other] :slot-id slot})]
+      (is (= (recover analysis entry sites) (recover multiple entry (reverse readers))))
+      (is (empty? (recover multiple entry sites)))
+      (is (empty? (recover (assoc-in multiple [:public-input :routes [:right :key] :required] true) entry readers)))
+      (is (empty? (recover (assoc-in multiple [:public-input :routes [:right :key]] field) entry readers))))
     (doseq [changed [(dissoc analysis :hidden-input-addresses)
                      (assoc-in analysis [:input-routes 0 :required?] true)
                      (assoc-in analysis [:input-routes 0 :source] from)

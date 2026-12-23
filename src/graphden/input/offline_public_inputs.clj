@@ -160,8 +160,9 @@
 (defn- optional-readers
   [owner original uses analysis {:keys [ext-name slot-id optional? captured?]}]
   (when (and optional? (not captured?) (uuid? slot-id))
-    (let [[field & more] (filter #(= ext-name (peek (:path %))) (fields analysis))
-          [[root via] path :as address] (:address field)
+    (let [visible (sort-by :path (filter #(= ext-name (peek (:path %))) (fields analysis)))
+          addresses (mapv :address visible)
+          [[_ via] path] (first addresses)
           shadowed (into #{}
                          (keep (fn [{:keys [from source actual-type required?] :as route}]
                                  (when (and (= path (second from)) (= :null actual-type) (false? required?)
@@ -170,16 +171,18 @@
                                                (get-in analysis [:scopes (second (first source)) :bindings source :expression])))
                                    from)))
                          (:input-routes analysis))]
-      (when (and (seq shadowed) (empty? more) (= owner root) (seq via) (= [slot-id] path)
-                 (= :any (:type field)) (:whole-bindable? field)
-                 (false? (:required field)) (false? (:required-now? field)))
+      (when (and (seq shadowed) (seq visible) (= (count visible) (count (set addresses)))
+                 (every? (fn [{[[root steps] target] :address :as field}]
+                           (and (= owner root) (seq steps) (= [slot-id] target)
+                                (= :any (:type field)) (:whole-bindable? field)
+                                (false? (:required field)) (false? (:required-now? field)))) visible))
         (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
               links (apply dissoc (supplied-links owner analysis) shadowed)
               ends (into #{} (map (partial aliases/terminal links uses owner)) sites)
-              missing (disj ends address)]
-          (when (and (ends address) (seq missing) (every? shadowed missing)
+              missing (apply disj ends addresses)]
+          (when (and (every? ends addresses) (seq missing) (every? shadowed missing)
                      (not-any? (comp seq :callbacks) sites))
-            (for [[[_ scope] target] missing]
+            (for [[[_ scope] target] (sort missing)]
               {:id (migration/derived-id :public-reader owner scope target) :fn-id owner
                :scope-path scope :target-path target :public-root true :value-present false
                :expression-kind "projection" :projection-scope-path via :projection-path path})))))))

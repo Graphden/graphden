@@ -1926,7 +1926,8 @@
                (let [entries (surface/public-free-entries id graph)]
                  (or (captured-inputs? target id before entries fields
                                        (when list-paths
-                                         #(public/shared-optional-capture? id graph @list-paths analysis %1 %2)))
+                                         #(or (public/shared-optional-capture? id graph @list-paths analysis %1 %2)
+                                              (public/relayed-capture? id graph analysis %1 %2))))
                      (and (= 1 (count names))
                           (= names (mapv :ext-name entries))
                           (or (captured-port graph id entries analysis)
@@ -2559,19 +2560,26 @@
          (= "ref" (:expression-kind writer)) (= [] (:scope-path writer)) (= [slot-id] (:target-path writer))
          (same-writer-event? ctx source event writer)
          (when-let [analysis (checked-analysis trial trusted fn-id)]
-           (let [leaves (projection-leaves fn-id [slot-id] (inherited-links fn-id analysis))]
-             (and (some #(and (= address (:from %)) (= id (:binding-id %)) (= :value (:mode %))
-                              (= ref-fn-id (:target-fn-id %))) (:dependencies analysis))
-                  (cond
-                    (empty? leaves) (direct-writer-capture? ctx source analysis)
-                    (matching-ports? ctx source leaves)
-                    (or (and fixed (@fixed fn-id source))
-                        (reader-history/stable-inherited? ctx source leaves))
-                    :else
-                    (or (when-let [original (optional-routes/inherited-reader ctx trial source leaves)]
-                          (and (matching-ports? ctx source original)
-                               (reader-history/stable-inherited? ctx source original)))
-                        (reader-history/stable-nested? ctx source analysis leaves)))))))))
+           (let [leaves (projection-leaves fn-id [slot-id] (inherited-links fn-id analysis))
+                 dependency? (fn [mode]
+                               (some #(and (= address (:from %)) (= id (:binding-id %)) (= mode (:mode %))
+                                           (= ref-fn-id (:target-fn-id %))) (:dependencies analysis)))
+                 [parent & more] (get-in trial [:fns fn-id :parent-ids])]
+             (if (dependency? :graph-callable)
+               (and parent (empty? more)
+                    (true? (get-in analysis [:scopes [] :bindings address :reference :capture-resolved?]))
+                    (public/inherited-callable? (:graph ctx) analysis parent slot-id leaves))
+               (and (dependency? :value)
+                    (cond
+                      (empty? leaves) (direct-writer-capture? ctx source analysis)
+                      (matching-ports? ctx source leaves)
+                      (or (and fixed (@fixed fn-id source))
+                          (reader-history/stable-inherited? ctx source leaves))
+                      :else
+                      (or (when-let [original (optional-routes/inherited-reader ctx trial source leaves)]
+                            (and (matching-ports? ctx source original)
+                                 (reader-history/stable-inherited? ctx source original)))
+                          (reader-history/stable-nested? ctx source analysis leaves))))))))))
 
 
 (defn- late-alias
@@ -3610,9 +3618,86 @@
               (nested-callback ctx graph trial trusted id frame))))))
 
 
-(defn- apply-frames
+(defn- duplicate-readers
+  "Require the caller to supply the record and each nested use from the
+   very same address. Only newly generated readers can be redundant."
+  [trial frame owner readers]
+  (let [field (:projection-path (first readers))
+        rows (:routes frame)
+        [source & others] (filter #(and (= field (:target-path %))
+                                        (= owner (get-in trial [:by-id (peek (:scope-path %)) :ref-fn-id]))) rows)
+        prefix (:scope-path source)
+        downstream (filter #(and (< (count prefix) (count (:scope-path %)))
+                                 (= prefix (subvec (:scope-path %) 0 (count prefix)))) rows)
+        address (juxt :scope-path :target-path)]
+    (when (and source (empty? others) (seq prefix)
+               (= (count readers) (count downstream))
+               (root-projections? (cons source downstream))
+               (not-any? :public-root (cons source downstream))
+               (every? #(= (:projection-path source) (:projection-path %)) downstream)
+               (= (set (map address downstream))
+                  (set (map #(address (update % :scope-path (partial into prefix))) readers))))
+      (set downstream))))
+
+
+(defn- capture-labels
+  [trial graph trusted owner]
+  (try
+    (let [a (:analysis (compile/analyze-stored (view/collect-frozen owner trial) owner trusted))
+          entries (surface/public-free-entries owner graph)
+          ports (into {} (map (juxt :slot-id :ext-name)) entries)]
+      (when (and (some :captured? entries) (= (count entries) (count ports)))
+        (public/labels owner ports a)))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error)))))
+
+
+(defn- paired-readers
+  [{:keys [graph projected] :as ctx} trial trusted frames owner readers]
+  (let [via? #(some (fn [id] (= owner (get-in trial [:by-id id :ref-fn-id]))) (butlast (:scope-path %)))
+        nested (filter via? (mapcat val (:bindings trial)))
+        parent (:fn-id (first nested))
+        caller (frames parent)
+        removed (when caller (duplicate-readers trial caller owner readers))]
+    (when (and (seq removed) (= removed (set nested)) (not-any? (comp projected :id) removed))
+      (let [local (frames owner)
+            t (-> trial
+                  (update-in [:bindings parent] #(vec (remove removed %)))
+                  (update :by-id #(apply dissoc % (map :id removed)))
+                  (add-frame {:owner owner :input (:input local) :routes readers}))
+            labels (capture-labels t graph trusted parent)
+            additions (concat labels readers)
+            step #(or (label-step ctx %) (current-label-step ctx labels %))
+            steps (into {} (map (fn [id] [id (step id)])) (mapcat :scope-path additions))
+            result (add-frame t {:owner parent :input (:input caller) :routes labels})]
+        (when (and (seq labels) (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])) additions)
+                   (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                   (= :ordered (checked-inputs ctx graph result trusted owner))
+                   (= :captured (checked-inputs ctx graph result trusted parent)))
+          {owner (-> local (update :routes into readers) (update :steps merge steps))
+           parent (-> caller (update :routes #(into (vec (remove removed %)) labels)) (update :steps merge steps))})))))
+
+
+(defn- record-relays
+  "Place record reads on the declaring helper only when the pinned caller
+   has the exact equivalent projections. Check both resulting call forms."
+  [{:keys [graph list-paths] :as ctx} trial trusted frames roots compatible?]
+  (when list-paths
+    (into {}
+          (mapcat (fn [id]
+                    (let [frame (frames id)]
+                      (when (and (seq (:edits frame)) (empty? (:routes frame)) (compatible? id))
+                        (when-let [a (checked-analysis trial trusted id)]
+                          (when-let [readers (seq (public/local-record-readers id graph a @list-paths))]
+                            (let [pair (paired-readers ctx trial trusted frames id readers)]
+                              (when (every? compatible? (keys pair)) pair))))))))
+          roots)))
+
+
+(defn- prepare-relays
   [ctx plan graph trusted candidates issues]
-  (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members reordered push]}
+  (let [{:keys [roots frames trial target optional reordered push] :as proposals}
         (propose-frames ctx plan graph trusted candidates issues)
         stock (:stock push (:stock ctx))
         compatible? (memoize (fn [id]
@@ -3623,6 +3708,21 @@
                                                                (update 4 conj (:request-annotation (frames id))))
                                                              (contract trial id))
                                         (and (not (frames id)) (not (roots id)) (local-constant? ctx trial id))))))
+        relays (record-relays ctx trial trusted frames roots compatible?)
+        frames (merge frames relays)
+        trial (reduce (fn [t [id frame]]
+                        (let [rows (get-in (add-frame target frame) [:bindings id])]
+                          (-> t
+                              (assoc-in [:bindings id] rows)
+                              (update :by-id #(into (apply dissoc % (map :id (get-in t [:bindings id]))) (map (juxt :id identity)) rows)))))
+                      trial relays)]
+    (assoc proposals :frames frames :trial trial :compatible? compatible? :stock stock)))
+
+
+(defn- apply-frames
+  [ctx plan graph trusted candidates issues]
+  (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members push stock compatible?]}
+        (prepare-relays ctx plan graph trusted candidates issues)
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)
                                            (= :ordered (checked-inputs ctx graph trial trusted id)))))

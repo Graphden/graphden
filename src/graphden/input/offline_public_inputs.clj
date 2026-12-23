@@ -268,6 +268,125 @@
             (throw error)))))))
 
 
+(defn- original-capture-path
+  "Remove a generated list constructor only for its actual operand in
+   this snapshot. No historical writer or timestamp is changed here."
+  [graph analysis path]
+  (loop [[edge operand :as remaining] path out []]
+    (if edge
+      (if-let [items (seq (get-in graph [:items-by-binding edge]))]
+        (let [[item & others] (filter #(= operand (:id %)) items)
+              prefix (subvec path 0 (- (count path) (count remaining)))]
+          (when (and item (empty? others) (= edge (:binding-id item)) (uuid? (:ref-fn-id item))
+                     (= (:ref-fn-id item) (get-in analysis [:scopes (conj prefix edge operand) :fn-id])))
+            (recur (nnext remaining) (conj out operand))))
+        (recur (next remaining) (conj out edge)))
+      out)))
+
+
+(defn- captured-edge?
+  [analysis owner path [caller port target edge]]
+  (let [prefix (vec (take-while #(not= edge %) path))
+        call [[owner prefix] [port]]
+        binding (get-in analysis [:scopes prefix :bindings call])]
+    (and (every? uuid? [caller port target edge]) (< (count prefix) (count path))
+         (or (= caller (get-in analysis [:scopes prefix :fn-id]))
+             (and (empty? prefix) (= caller (:origin-fn-id binding))))
+         (= target (get-in analysis [:scopes (conj prefix edge) :fn-id]))
+         (= edge (:binding-id binding)) (= {:kind :ref :fn-id target} (:expression binding))
+         (= :graph-callable (get-in binding [:reference :mode]))
+         (true? (get-in binding [:reference :capture-resolved?])))))
+
+
+(defn inherited-callable?
+  "Check a child supplying a callable directly to a parent's captured
+   port. Match the actual V1 consumption site and every callback edge."
+  [original analysis parent slot [leaf & more]]
+  (let [owner (:fn-id analysis)
+        [entry & others] (filter #(= slot (:slot-id %)) (surface/public-free-entries parent original))
+        path (:scope-path leaf)]
+    (when (and entry (:captured? entry) (empty? others) (seq path) (empty? more)
+               (= [slot] (:target-path leaf)) (= (count path) (count (set path))))
+      (try
+        (let [[site & extra] (env/captured-readers original parent (:ext-name entry))
+              callbacks (:callbacks site)]
+          (and site (empty? extra) (nil? (:item-id site)) (= slot (:slot-id site))
+               (= (:fn-id site) (get-in analysis [:scopes path :fn-id]))
+               (= (:uses site) (original-capture-path original analysis path))
+               (= parent (ffirst callbacks))
+               (some #(= (:via entry) (get % 2)) callbacks)
+               (every? (partial captured-edge? analysis owner path) callbacks)))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace))
+            (throw error)))))))
+
+
+(defn relayed-capture?
+  "Trace a captured argument through nested callbacks to the same whole
+   public field, including projections inherited from a parent function."
+  [owner original analysis {:keys [ext-name slot-id via captured? optional?]} field]
+  (when (and captured? (uuid? via) (uuid? slot-id) (boolean? optional?)
+             (= :checked (:status analysis)) (= :input-field (:kind field))
+             (= ext-name (:name field)) (= slot-id (:origin-field-id field))
+             (= owner (ffirst (:address field))) (= [slot-id] (second (:address field)))
+             (= (:address field) (get-in analysis [:public-input :routes [ext-name] :address]))
+             (:whole-bindable? field) (= (not optional?) (:required field)))
+    (try
+      (let [[site & more] (env/captured-readers original owner ext-name)
+            paths (for [[path node] (:scopes analysis) :when (= (:fn-id node) (:fn-id site))] path)
+            [path & others] paths
+            links (into {} (map (juxt :from :source)) (:projections analysis))]
+        (and site (empty? more) (nil? (:item-id site)) (= slot-id (:slot-id site))
+             (seq path) (empty? others) (= (count path) (count (set path)))
+             (= (:uses site) (original-capture-path original analysis path))
+             (some #(= via (get % 2)) (:callbacks site))
+             (every? (partial captured-edge? analysis owner path) (:callbacks site))
+             (= (count links) (count (:projections analysis)))
+             (= (:address field) (aliases/terminal links {} owner (assoc site :uses path)))))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                      (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+          (throw error))))))
+
+
+(defn local-record-readers
+  "Restore an ordinary required record that also feeds optional nested
+   lookups. Each extra physical use must come from this same V1 input."
+  [owner original analysis uses]
+  (let [entries (surface/public-free-entries owner original)
+        ports (index-ports entries)
+        routes (fields analysis)
+        groups (group-by (comp peek :path) routes)
+        [label-key & more] (keep (fn [[k rs]] (when (next rs) k)) groups)
+        entry (some #(when (= label-key (:ext-name %)) %) entries)
+        source [[owner []] [(:slot-id entry)]]
+        nested (remove #(= source (:address %)) (groups label-key))]
+    (when (and (= :checked (:status analysis)) label-key (empty? more) (seq ports)
+               (= (set (keys groups)) (set (vals ports)))
+               (false? (:optional? entry))
+               (every? (fn [[id label]]
+                         (let [r (get-in analysis [:public-input :routes [label]])]
+                           (and (= [[owner []] [id]] (:address r)) (:whole-bindable? r)
+                                (or (not= label-key label) (and (:required r) (types/record-type? (:type r))))))) ports)
+               (every? (fn [{[[root via] _] :address :as r}]
+                         (and (= root owner) (= 1 (count via)) (:whole-bindable? r)
+                              (false? (:required r)) (false? (:required-now? r)) (= :any (:type r)))) nested))
+      (try
+        (let [sites (:readers (env/supplied-reader-ownership original owner label-key))
+              links (supplied-links owner analysis)
+              targets (set (map (partial aliases/terminal links uses owner) sites))]
+          (when (and (= targets (set (map :address (groups label-key)))) (= (count targets) (count (groups label-key)))
+                     (every? #(empty? (:callbacks %)) sites))
+            (mapv (fn [{[[_ via] target] :address}]
+                    {:id (migration/derived-id :public-reader owner via target)
+                     :fn-id owner :scope-path via :target-path target :expression-kind "projection"
+                     :value-present false :projection-scope-path [] :projection-path (second source)}) nested)))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                        (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+            (throw error)))))))
+
+
 (defn shared-optional-capture?
   "Every archived read must reach the same optional field after list
    expansion. No projection may enter or leave this group of readers."

@@ -407,3 +407,31 @@
                      (assoc-in plan [3 :required] false)
                      (assoc-in plan [3 :type] :text)]]
       (is (not (accepts? changed))))))
+
+
+(deftest relayed-captures-check-list-identity-and-the-entire-callback-chain
+  (let [[owner parent port slot edge step builder item leaf] (repeatedly 9 random-uuid)
+        path [edge builder item]
+        call [[owner []] [port]]
+        source [[owner []] [slot]]
+        address [[owner path] [slot]]
+        site {:fn-id leaf :slot-id slot :uses [edge item] :callbacks [[parent port step edge]]}
+        entry {:ext-name :handler :slot-id slot :via step :optional? false :captured? true}
+        field {:kind :input-field :address source :name :handler :required true :origin-field-id slot :whole-bindable? true}
+        graph {:items-by-binding {builder [{:id item :binding-id builder :ref-fn-id leaf}]}}
+        binding {:origin-fn-id parent :binding-id edge :expression {:kind :ref :fn-id step}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        analysis {:status :checked :fn-id owner :public-input {:routes {[:handler] field}}
+                  :scopes {[] {:fn-id owner :bindings {call binding}} [edge] {:fn-id step} path {:fn-id leaf}}
+                  :projections [{:from address :source source}]}
+        leaves [{:scope-path path :target-path [slot]}]
+        check #(inputs/relayed-capture? owner %1 %2 entry field)]
+    (with-redefs [env/captured-readers (constantly [site])
+                  surface/public-free-entries (constantly [entry])]
+      (is (check graph analysis))
+      (is (inputs/inherited-callable? graph analysis parent slot leaves))
+      (is (not (inputs/inherited-callable? graph analysis parent slot (into leaves leaves))))
+      (is (not (check (assoc-in graph [:items-by-binding builder 0 :id] (random-uuid)) analysis)))
+      (is (not (check graph (assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false))))
+      (is (not (check graph (assoc-in analysis [:projections 0 :source] address))))
+      (is (not (check graph (assoc-in analysis [:scopes [edge] :fn-id] (random-uuid))))))))

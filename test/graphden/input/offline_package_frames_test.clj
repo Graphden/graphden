@@ -2869,3 +2869,19 @@
     (is (nil? (check (assoc-in ctx [:projected id 0 :target-path] [field]))))
     (is (nil? (check (update-in ctx [:histories :binding id] conj source))))
     (is (nil? (#'frames/request-annotation ctx owner parent member (assoc stamp :created-at #inst "2026-01-01"))))))
+
+
+(deftest nested-record-readers-must-have-the-same-source-before-moving
+  (let [[owner via nested port record-id field] (repeatedly 6 random-uuid)
+        trial {:by-id {via {:ref-fn-id owner}}}
+        route {:id (random-uuid) :fn-id (random-uuid) :value-present false :expression-kind "projection"
+               :projection-scope-path [] :projection-path [port] :scope-path [via] :target-path [record-id]}
+        child (assoc route :id (random-uuid) :scope-path [via nested] :target-path [field])
+        frame {:routes [route child]}
+        readers [(assoc child :id (random-uuid) :scope-path [nested] :projection-path [record-id])]
+        check #(#'frames/duplicate-readers trial % owner readers)]
+    (is (= #{child} (check frame)))
+    (is (nil? (check (assoc-in frame [:routes 1 :projection-path] [(random-uuid)]))))
+    (is (nil? (check (assoc-in frame [:routes 1 :public-root] true))))
+    (is (nil? (check (assoc-in frame [:routes 1 :scope-path] [via (random-uuid)]))))
+    (is (nil? (check (update frame :routes conj child))))))

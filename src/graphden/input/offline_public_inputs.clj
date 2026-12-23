@@ -213,6 +213,60 @@
                :expression-kind "projection" :projection-scope-path via :projection-path path})))))))
 
 
+(def ^:private hiccup-id (ids/fn-id "web.html" :hiccup))
+(def ^:private children-id (ids/slot-id hiccup-id :children))
+(def ^:private attributes-id (ids/slot-id hiccup-id :attrs))
+
+
+(defn- absent-html-reads?
+  [graph owner analysis uses addresses sample]
+  (let [args (surface/translate-arguments (surface/surface-entries owner graph) sample)
+        trace (env/forwarding-origin-index graph owner args)
+        reads (group-by (fn [{:keys [reader]}]
+                          (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]]))
+                        (filter #(#{children-id attributes-id} (get-in % [:reader :slot-id])) (:reads trace)))]
+    (and (:complete? trace)
+         (every? (fn [[[_ via] [slot :as path]]]
+                   (let [[{:keys [reader origin]} & more] (reads [via path])]
+                     (and reader (empty? more) (= :absent (:kind origin))
+                          (= (:fn-id reader) (get-in analysis [:scopes via :fn-id]))
+                          (= #{slot} (env/native-reader-slots graph reader))
+                          (every? (partial captured-edge? analysis owner via) (:callbacks reader)))))
+                 addresses))))
+
+
+(defn omitted-html-inputs
+  "An empty child list is the identity for Hiccup construction. Also
+   prevent an absent attribute map from inheriting the surrounding tag's
+   attributes, including inside callbacks."
+  [graph owner analysis uses]
+  (let [children (keep (fn [{:keys [address required required-now? whole-bindable?]}]
+                         (when (and (= [children-id] (second address)) whole-bindable?
+                                    (false? required) (false? required-now?))
+                           address)) (fields analysis))]
+    (when (and (seq children) (= :checked (:status analysis)))
+      (let [attributes (keep (fn [{:keys [from] :as route}]
+                               (when (and (= [attributes-id] (second from))
+                                          (hidden-dependency? owner (:hidden-input-addresses analysis) route))
+                                 from)) (:input-routes analysis))
+            addresses (concat children attributes)
+            element [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
+            args {:tag :text :attrs [:union :null [:map [:union :keyword :text] :any]] :children [:list element]}
+            names (:names (surface/surface-names owner graph))]
+        (when (and (not-any? #{:children :attrs} names)
+                   (= (count addresses) (count (set addresses)))
+                   (every? (fn [[[root via] _]]
+                             (and (= owner root) (seq via)
+                                  (domain/native-source? (get-in analysis [:scopes via :signature-source])
+                                                         hiccup-id args element #{}))) addresses)
+                   (every? (partial absent-html-reads? graph owner analysis uses addresses)
+                           (cons {} (map #(zipmap names (repeat %)) [nil false (Object.)]))))
+          (mapv (fn [[[_ via] target]]
+                  {:id (migration/derived-id :archived-omitted-input owner via target)
+                   :fn-id owner :scope-path via :target-path target :expression-kind "value"
+                   :value-present true :value (when (= [children-id] target) [])}) addresses))))))
+
+
 (defn optional-input-readers
   "An ancestor's explicit nil can hide a distinct optional input on a
    descendant. Redirect only the actual supplied reads of that input,

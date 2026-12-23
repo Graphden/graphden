@@ -476,3 +476,42 @@
     (is (nil? (recover (assoc-in analysis [:scopes [edge] :fn-id] (random-uuid)) sites)))
     (is (nil? (recover analysis (assoc-in sites [1 :callbacks 0 1] (random-uuid)))))
     (is (nil? (recover analysis (assoc-in sites [0 :callbacks] (:callbacks reader)))))))
+
+
+(deftest empty-html-children-and-hidden-attributes-need-absence-at-the-exact-native-reader
+  (let [[owner outer inner child] (repeatedly 4 random-uuid)
+        via [outer inner]
+        hiccup (ids/fn-id "web.html" :hiccup)
+        element [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
+        args {:tag :text :attrs [:union :null [:map [:union :keyword :text] :any]] :children [:list element]}
+        signature {:base-fn-id hiccup
+                   :argument-paths (into {} (map #(vector % [(ids/slot-id hiccup %)])) (keys args))
+                   :root-entry {:fn-id hiccup :name :hiccup :namespace "web.html" :args args :return element :effects #{}}}
+        attrs (ids/slot-id hiccup :attrs)
+        children (ids/slot-id hiccup :children)
+        hidden [[owner via] [attrs]]
+        route {:kind :input-field :address [[owner via] [children]] :required false :required-now? false :whole-bindable? true}
+        model {:status :checked :scopes {via {:fn-id child :signature-source signature}}
+               :public-input {:routes {[:parent :child :children] route}}
+               :hidden-input-addresses #{hidden}
+               :input-routes [{:role :dependency-input :from hidden :via inner :source [[owner [outer]] [attrs]]}]}
+        trace {:complete? true :reads (mapv (fn [id]
+                                              {:origin {:kind :absent}
+                                               :reader {:fn-id child :slot-id id :uses via}}) [children attrs])}
+        proposals (fn [a reads]
+                    (with-redefs [surface/surface-names (constantly {:names [:item]})
+                                  surface/surface-entries (constantly [])
+                                  surface/translate-arguments (fn [_ values] values)
+                                  env/forwarding-origin-index (constantly reads)
+                                  env/native-reader-slots (fn [_ reader] #{(:slot-id reader)})]
+                      (inputs/omitted-html-inputs {} owner a {})))
+        rows (proposals model trace)]
+    (is (= {[children] [] [attrs] nil} (into {} (map (juxt :target-path :value)) rows)))
+    (is (every? #(and (:value-present %) (= via (:scope-path %))) rows))
+    (is (nil? (proposals (assoc-in model [:scopes via :signature-source :root-entry :effects] #{:db}) trace)))
+    (doseq [changed [(assoc trace :complete? false)
+                     (assoc-in trace [:reads 1 :origin :kind] :supplied)
+                     (assoc-in trace [:reads 0 :reader :uses] [inner])
+                     (update trace :reads pop)
+                     (update trace :reads conj (first (:reads trace)))]]
+      (is (nil? (proposals model changed))))))

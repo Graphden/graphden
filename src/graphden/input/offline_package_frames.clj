@@ -2194,7 +2194,7 @@
           params (get-in graph [:fn-map id :lambda-params])]
       (when (and (seq entries) (or (and (= 1 (count entries)) (:captured? (first entries)))
                                    (= (set (map :ext-name entries)) (:accepted (surface/surface-names id graph)))))
-        (let [analysis (checked-analysis trial trusted id)
+        (let [analysis (if-let [pending (::trial-analysis ctx)] @pending (checked-analysis trial trusted id))
               shared (mapcat #(shared-reference-readers ctx trial id analysis (:slot-id %)) (:members frame))
               optional (when-let [uses (:list-paths ctx)]
                          (public/optional-input-readers id entries analysis graph @uses))
@@ -3755,15 +3755,35 @@
         (when (= :ordered (:match result)) result)))))
 
 
+(defn- restore-html-inputs
+  [{:keys [list-paths timeline projected root origins] :as ctx} graph trial trusted id frame pending]
+  (when (and frame list-paths timeline)
+    (let [rows (public/omitted-html-inputs graph id @pending @list-paths)]
+      (when (and (seq rows) ((:reader-isolated? @timeline) id))
+        (let [steps (into {} (map (fn [edge] [edge (revisions/historical-event root (projected edge))]))
+                          (mapcat :scope-path rows))
+              updated (-> frame (update :routes into rows) (update :steps merge steps))
+              named (add-frame trial {:owner id :input (:input frame) :routes rows})]
+          (when (and (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
+                                    (origins [[id (:scope-path %)] (:target-path %)])) rows)
+                     (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                     (apply = (map (comp class :created-at) (concat (:events frame) (vals steps)))))
+            (if (= :ordered (checked-inputs ctx graph named trusted id))
+              {:frame updated :match :ordered}
+              (restore-input-names ctx graph named trusted id updated))))))))
+
+
 (defn- check-frame
   [ctx graph trial trusted id frame optional?]
   (if-let [match (checked-inputs ctx graph trial trusted id)]
     {:match match :frame frame}
-    (or (restore-input-names (cond-> ctx optional? (assoc :check-outputs? true))
-                             graph trial trusted id frame)
-        (when-not optional?
-          (or (restore-alias-default ctx graph trial trusted id frame)
-              (nested-callback ctx graph trial trusted id frame))))))
+    (let [pending (delay (checked-analysis trial trusted id))]
+      (or (restore-input-names (cond-> (assoc ctx ::trial-analysis pending) optional? (assoc :check-outputs? true))
+                               graph trial trusted id frame)
+          (when-not optional?
+            (or (restore-alias-default ctx graph trial trusted id frame)
+                (nested-callback ctx graph trial trusted id frame)
+                (restore-html-inputs ctx graph trial trusted id frame pending)))))))
 
 
 (defn- duplicate-readers

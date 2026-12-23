@@ -33,6 +33,7 @@
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-history :as reader-history]
+    [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-reordered-inputs :as reordered]
@@ -4915,6 +4916,29 @@
             plan (sort-by key groups))))
 
 
+(defn- replay-refinements
+  [{:keys [target stock graph source] :as ctx} plan trusted]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        frames (keep (fn [[owner issues]]
+                       (when-let [frame (refinements/installed-frame ctx owner issues candidate)]
+                         (let [trial (add-frame target frame)]
+                           (when (and (isolated-form-closure ctx owner)
+                                      (matched-closure trial (partial same-nested-call? stock trial) owner))
+                             frame))))
+                     (sort-by key groups))]
+    (or (when (seq frames)
+          (let [owners (set (map :owner frames))
+                result (install-support target plan frames (mapcat groups owners))
+                actual (installed-context ctx source result)
+                heirs (keep (fn [[id f]] (when (some owners (:parent-ids f)) id)) (:fns target))]
+            (when (and actual (every? #(and (isolated-form-closure actual %)
+                                            (= :ordered (checked-inputs actual graph (:target actual) trusted %)))
+                                      (into owners heirs)))
+              result)))
+        plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4922,7 +4946,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

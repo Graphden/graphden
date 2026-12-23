@@ -11,6 +11,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -3307,3 +3308,38 @@
     (is (not (check ctx (assoc frame :events [(assoc event :id (random-uuid))]) [label])))
     (is (not (check ctx frame [label route])))
     (is (not (check ctx frame [(assoc label :fn-id (random-uuid))])))))
+
+
+(deftest installed-refinement-keeps-omission-local-to-the-guard
+  (let [owner (ids/fn-id "core.refinements" :ensure-positive-int)
+        input (random-uuid)
+        [value constraint label] (repeatedly 3 random-uuid)
+        fields {value {:name "value"} constraint {:name "constraint"} label {:name "refine-name"}}
+        absent (migration/derived-id :refinement-omitted-value owner)
+        writers (mapv (fn [id]
+                        {:id (random-uuid) :fn-id owner :scope-path [] :target-path [id]
+                         :expression-kind "value" :value-present true}) [constraint label])
+        issues (mapv #(select-keys % [:id]) writers)
+        stamp {:id (random-uuid) :created-at 4}
+        ctx {:target {:fns {owner {:input-type-fn-id input}} :fields fields
+                      :members {input [{:slot-id value :position 0}]}
+                      :by-id (into {} (map (juxt :id identity)) writers)}
+             :origins (into {} (map (fn [r] [[[owner []] (:target-path r)] (:id r)])) writers)
+             :projected {} :stock {:members {input [{:slot-id absent}]}}}
+        candidate (fn [c _]
+                    (when (empty? (get-in c [:stock :members input]))
+                      {:members [{:slot-id label :position 1} {:slot-id constraint :position 2}]
+                       :routes [] :events [stamp {:id (random-uuid) :created-at 2}]}))
+        propose #(refinements/installed-frame % owner issues candidate)
+        frame (propose ctx)
+        [literal fallback] (:routes frame)]
+    (is (= 3 (:position (last (:members frame)))))
+    (is (= [absent] (:target-path literal) (:projection-path fallback)))
+    (is (:value-present literal))
+    (is (nil? (:value literal)))
+    (is (= [value] (:target-path fallback)))
+    (is (= stamp (get-in frame [:births absent]) (get-in frame [:adapter-stamps (:id fallback)])))
+    (is (nil? (propose (assoc-in ctx [:target :fields absent] {}))))
+    (is (nil? (propose (assoc-in ctx [:origins [[owner []] [value]]] (random-uuid)))))
+    (is (nil? (propose (assoc-in ctx [:projected (:id literal)] [stamp]))))
+    (is (nil? (propose (assoc-in ctx [:target :by-id (:id (first writers)) :value-present] false))))))

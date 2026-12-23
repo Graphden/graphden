@@ -120,3 +120,39 @@
             plan
             (throw error))))
       plan)))
+
+
+(defn installed-frame
+  "Prove the two literal captures separately from the local omission
+   default. Rebuild the default only after both writers exist."
+  [{:keys [stock target projected origins] :as ctx} owner issues candidate]
+  (when (and (results owner) (= 2 (count issues)))
+    (let [field (migration/derived-id :refinement-omitted-value owner)
+          input (get-in target [:fns owner :input-type-fn-id])
+          writers (map #(get-in target [:by-id (:id %)]) issues)
+          ports (set (map (comp first :target-path) writers))
+          base (-> stock
+                   (update-in [:members input] #(remove (comp #{field} :slot-id) %))
+                   (update-in [:bindings owner] #(remove (fn [r]
+                                                           (or (= [field] (:projection-path r))
+                                                               (= [field] (:target-path r)))) %)))]
+      (when (and (uuid? input) (not (get-in target [:fields field]))
+                 (= #{"constraint" "refine-name"} (set (map #(get-in target [:fields % :name]) ports)))
+                 (every? #(and (= owner (:fn-id %)) (= [] (:scope-path %)) (= 1 (count (:target-path %)))
+                               (= "value" (:expression-kind %)) (:value-present %)
+                               (= (:id %) (origins [[owner []] (:target-path %)]))) writers)
+                 (= 1 (count (filter #(= "value" (get-in target [:fields (:slot-id %) :name]))
+                                     (get-in target [:members input])))))
+        (when-let [{:keys [members events] :as frame} (candidate (assoc ctx :stock base) owner)]
+          (let [stamp (last (sort-by (juxt :created-at :id) events))
+                idx (update-in target [:members input] into members)
+                {:keys [slot member position reads]} (omission idx {:owner owner :stamp stamp})]
+            (when (and stamp (= 2 (count members)) (= ports (set (map :slot-id members)))
+                       (not-any? seq ((juxt :slots :edits :defaults) frame))
+                       (not-any? frame [:constraint :retirement :request])
+                       (not-any? #(or (projected (:id %)) (origins [[owner []] (:target-path %)])) reads))
+              (-> frame
+                  (update :members conj (assoc member :position position))
+                  (update :routes into reads)
+                  (assoc :slots {field slot} :adapter-stamps (zipmap (map :id reads) (repeat stamp)))
+                  (assoc-in [:births field] stamp)))))))))

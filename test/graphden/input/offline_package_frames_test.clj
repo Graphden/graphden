@@ -16,6 +16,7 @@
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-try-captures :as attempts]
     [graphden.input.offline-usage-rollups :as rollups]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -3641,3 +3642,24 @@
       (is (= path (proof changed))))
     (doseq [changed [(assoc path :revision 8) (assoc path :path [item edge])]]
       (is (= changed (#'frames/numbered-reader ctx item changed))))))
+
+
+(deftest a-shared-journal-needs-exactly-the-body-and-handler-reads
+  (let [owner (random-uuid)
+        slot (ids/slot-id (ids/fn-id "core.system" :try) :on-throw)
+        journal {:id (random-uuid) :slot-id (random-uuid)}
+        edge {:id (random-uuid) :ref-fn-id (random-uuid)}
+        graph {:binding-by-fn-slot {[owner slot] edge [owner (:slot-id journal)] journal}}
+        body {:name :journal :slot-id (:slot-id journal) :fn-id (random-uuid) :uses [(random-uuid)]}
+        handler {:name :journal :slot-id (random-uuid) :fn-id (:ref-fn-id edge) :uses [(:id edge)]
+                 :callbacks [[owner slot (:ref-fn-id edge) (:id edge)]]}
+        trusted (set (map :fn-id [body handler]))
+        prove (fn [complete? readers]
+                (with-redefs [routes/reference-reader-index
+                              (fn [_ _ _ _] {:complete? complete? :reads (mapv #(hash-map :reader %) readers)})]
+                  (#'attempts/journal-readers graph trusted owner journal body)))]
+    (is (= handler (prove true [handler body])))
+    (is (nil? (prove false [body handler])))
+    (is (nil? (prove true [body handler body])))
+    (is (nil? (prove true [body (assoc handler :callbacks [])])))
+    (is (nil? (prove true [(assoc body :slot-id (random-uuid)) handler])))))

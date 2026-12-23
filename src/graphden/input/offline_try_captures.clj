@@ -2,6 +2,7 @@
   "Locate empty try annotations at the exact native read already supplied by an enclosing writer."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -112,3 +113,73 @@
                      :projections (group-by :target-path projections)}
             scopes (with-original #(into {} (keep (partial relocation context)) candidates))]
         (if (seq scopes) (relocate restored scopes) restored)))))
+
+
+(defn- journal-readers
+  [graph trusted owner journal site]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner (:slot-id journal)]])
+        {:keys [complete? reads]} (routes/reference-reader-index graph owner writer {})
+        readers (mapv :reader reads)
+        [inside] (filter #(= (:uses site) (:uses %)) readers)
+        [handler] (remove #(= (:uses site) (:uses %)) readers)
+        slot (ids/slot-id attempt :on-throw)
+        edge (get-in graph [:binding-by-fn-slot [owner slot]])]
+    (when (and (= (:id writer) (:id journal)) complete? (= 2 (count readers)) inside handler
+               (= :journal (:name inside) (:name handler))
+               (= (:slot-id journal) (:slot-id inside))
+               (= (:callbacks site) (:callbacks inside))
+               (= [(:id edge)] (:uses handler))
+               (= [[owner slot (:ref-fn-id edge) (:id edge)]] (:callbacks handler))
+               (every? #(contains? trusted (:fn-id %)) readers))
+      handler)))
+
+
+(defn- journal-frame
+  [ctx trusted owner annotation journal member stamps]
+  (let [{:keys [graph target origins]} ctx
+        site (body-reader graph owner annotation)
+        scope (:uses site)
+        path [(:slot-id annotation)]
+        label (get-in target [:fields (:slot-id annotation) :name])]
+    (when (and (= 1 (count scope)) (= :parsed (:name site) (keyword label))
+               (= (:id annotation) (origins [[owner []] path]))
+               (not (contains? origins [[owner scope] path])))
+      (when-let [{:keys [uses slot-id]} (journal-readers graph trusted owner journal site)]
+        (let [id (migration/derived-id :public-reader owner uses [slot-id])]
+          (when-not (or (get-in target [:by-id id]) (contains? origins [[owner uses] [slot-id]]))
+            {:owner owner :input (:fn-id member) :members [member]
+             :events stamps :steps (into {} (map (juxt :binding-id identity)) stamps)
+             :edits {(:id annotation) {:scope-path scope :public-name label :public-root true}}
+             :routes [{:id id :fn-id owner :scope-path uses :target-path [slot-id]
+                       :value-present false :expression-kind "projection"
+                       :projection-scope-path [] :projection-path [(:slot-id journal)]}]}))))))
+
+
+(defn shared-journal
+  "Match a pinned try with one additional empty record annotation. Both
+   native callbacks must read the same writer from one installation event."
+  [{:keys [installed original target stock graph timeline] :as ctx} trusted owner issues events]
+  (when (and (= 2 (count issues)) (= [attempt] (get-in graph [:fn-map owner :parent-ids])))
+    (let [frame (installed owner)
+          bindings (nth frame 3 nil)
+          [annotation & more] (remove :ref-fn-id bindings)
+          pending (set (map :id issues))
+          [journal] (filter #(and (:ref-fn-id %) (pending (:id %))) bindings)
+          input (get-in stock [:fns owner :input-type-fn-id])
+          known (set (map :id (get-in target [:members input])))
+          [member & others] (remove #(known (:id %)) (get-in stock [:members input]))
+          stamps (filterv :binding-id (events owner))]
+      (when (and annotation journal member (empty? more) (empty? others)
+                 (= input (get-in target [:fns owner :input-type-fn-id]))
+                 (= (:slot-id member) (:slot-id journal))
+                 (= pending #{(:id annotation) (:id journal)})
+                 (= 4 (count bindings) (count stamps))
+                 (= 1 (count (set (map (juxt :created-at :branch-id :change-id :change-revision) stamps))))
+                 (= annotation (assoc (select-keys annotation [:id :fn-id :slot-id]) :value-present false))
+                 (migration/same-edn? (original owner) (assoc frame 3 (filterv :ref-fn-id bindings)))
+                 ((:root-only? @timeline) owner)
+                 (every? (fn [{:keys [id slot-id ref-fn-id]}]
+                           (let [row (get-in target [:by-id id])]
+                             (= [owner [] [slot-id] ref-fn-id (when ref-fn-id "ref")]
+                                ((juxt :fn-id :scope-path :target-path :ref-fn-id :expression-kind) row)))) bindings))
+        (journal-frame ctx trusted owner annotation journal member stamps)))))

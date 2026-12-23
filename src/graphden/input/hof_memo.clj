@@ -2,8 +2,8 @@
   "Compare checked callback programs without realizing their captures."
   (:require
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.variables :as variables]
-    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -154,7 +154,7 @@
         root (:fn-id analysis)
         id (get-in scopes [creator :base-fn-id])
         target (get-in scopes [creator :target-id])
-        method (when (and (= try-id id) (owned/owned-fn-id? root) (owned/owned-fn-id? target)
+        method (when (and (= try-id id) (package-identity/known? root) (package-identity/known? target)
                           (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
                  (or (registry-hub-methods [root target])
                      (when (or (= mirror-download [root target])

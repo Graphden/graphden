@@ -8,6 +8,7 @@
     [graphden.input.history-method-memo :as history-method]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.memo :as memo]
+    [graphden.input.package-identity :as package-identity]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.test-infra.native-packages :as native-packages]))
@@ -153,6 +154,12 @@
                               (assoc-in [:expressions method :value] verb))
                   synchronize (ids/fn-id "app.registry" name)
                   checked (assoc analysis :fn-id synchronize)]]
+      (let [profiles #(package-identity/verify-with-packages
+                        {:declarations (mapv (fn [id] {:fn-id id}) %)}
+                        (fn [] (hof-memo/profiles request checked)))]
+        (is (= [source] (get-in (profiles [synchronize response]) [body :external])))
+        (is (empty? (profiles [synchronize])))
+        (is (empty? (profiles [response]))))
       (with-redefs [owned/owned-fn-id? #{synchronize response root}]
         (is (= [source] (get-in (hof-memo/profiles request checked) [body :external])))
         (is (empty? (hof-memo/profiles (assoc-in request [:expressions method :value] "delete") checked)))

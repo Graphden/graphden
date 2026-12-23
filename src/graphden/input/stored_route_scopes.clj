@@ -267,8 +267,8 @@
 
 (defn filter-partitions
   "Each optional filter takes the prior stage either directly or through
-   the filtered arm. Bound the four occurrences below the search predicate
-   independently. Missing or divergent edges cannot authorize extra walks."
+   the filtered arm. The search predicate has four occurrences and
+   the tag predicate has two. Bound each occurrence independently. Missing or divergent edges cannot authorize extra walks."
   [{:keys [bindings fns]} owner]
   (let [choice (ids/fn-id "core.logic" :if)
         filter-id (ids/fn-id "core.hof" :filter)
@@ -281,8 +281,13 @@
                                (mapv row [:fn-id :id :expression-kind :scope-path :target-path]))
                             (uuid? (:ref-fn-id row)))
                    row)))
-        start (edge owner filter-id :coll)]
-    (when (and start (= (first filters) (:ref-fn-id start)))
+        start (edge owner filter-id :coll)
+        stages (cond
+                 (= (first filters) (:ref-fn-id start)) filters
+                 (and (= (second filters) (:ref-fn-id start))
+                      (= (ids/fn-id "app.marketplace" :_mkf-tag?) (:ref-fn-id (edge owner filter-id :pred))))
+                 (subvec filters 1))]
+    (when stages
       (reduce (fn [paths [stage prior]]
                 (let [direct (edge stage choice :then)
                       arm (edge stage choice :else)
@@ -290,13 +295,14 @@
                   (if (= prior (:ref-fn-id direct) (:ref-fn-id nested))
                     (into #{} (mapcat #(vector (conj % (:id direct)) (conj % (:id arm) (:id nested)))) paths)
                     (reduced nil))))
-              #{[(:id start)]} (partition 2 1 filters)))))
+              #{[(:id start)]} (partition 2 1 stages)))))
 
 
-(defn- owned-filter-partitions
+(defn verified-filter-partitions
+  "Only independently identified package stages may split a filter walk."
   [ctx owner]
   (when (and (= [(ids/fn-id "core.hof" :filter)] (get-in ctx [:fns owner :parent-ids]))
-             (every? owned/owned-fn-id? (cons owner filters)))
+             (every? package/known? (cons owner filters)))
     (filter-partitions ctx owner)))
 
 
@@ -381,5 +387,5 @@
         (when (and (command-roots owner) (package/known? owner) (package/known? single-command))
           (command-partitions ctx owner))
         (owned-cleanup-partitions ctx owner)
-        (owned-filter-partitions ctx owner)
+        (verified-filter-partitions ctx owner)
         (market-partitions ctx owner))))

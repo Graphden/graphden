@@ -24,6 +24,7 @@
     [graphden.input.offline-test-selection :as selection]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
@@ -1727,7 +1728,9 @@
 (defn- checked-analysis
   [target trusted id]
   (try
-    (:analysis (compile/compile-stored (view/collect-frozen id target) id trusted))
+    (let [frozen (view/collect-frozen id target)
+          paths (scopes/verified-filter-partitions frozen id)]
+      (:analysis (compile/compile-stored (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
         (throw error)))))

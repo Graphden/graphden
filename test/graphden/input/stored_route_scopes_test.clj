@@ -208,3 +208,34 @@
         (is (nil? (scopes/fragment-partitions (update graph :bindings dissoc (:id (first calls))) fragment installed)))
         (when params
           (is (empty? (scopes/installed-fragments (assoc-in graph [:fns leaf :lambda-params] ["changed"])))))))))
+
+
+(deftest standalone-tag-filter-requires-both-category-paths
+  (let [owner (random-uuid)
+        nested (random-uuid)
+        filter-id (ids/fn-id "core.hof" :filter)
+        choice (ids/fn-id "core.logic" :if)
+        market (partial ids/fn-id "app.marketplace")
+        category (market :_mkf-by-category)
+        mine (market :_mkf-by-mine)
+        edge (fn [from parent key to]
+               (let [slot (ids/slot-id parent key)]
+                 {:id (ids/binding-id from slot) :fn-id from :scope-path [] :target-path [slot]
+                  :expression-kind "ref" :ref-fn-id to}))
+        start (edge owner filter-id :coll category)
+        predicate (edge owner filter-id :pred (market :_mkf-tag?))
+        direct (edge category choice :then mine)
+        arm (edge category choice :else nested)
+        indirect (edge nested filter-id :coll mine)
+        ctx {:fns {owner {:parent-ids [filter-id]} category {:parent-ids [choice]} nested {:parent-ids [filter-id]}}
+             :bindings (into {} (map (juxt :id identity)) [start predicate direct arm indirect])}
+        split #(scopes/verified-filter-partitions % owner)]
+    (with-redefs [owned/owned-fn-id? (constantly true)]
+      (is (= #{[(:id start) (:id direct)] [(:id start) (:id arm) (:id indirect)]} (split ctx)))
+      (doseq [changed [(assoc-in ctx [:bindings (:id predicate) :ref-fn-id] (random-uuid))
+                       (assoc-in ctx [:bindings (:id indirect) :ref-fn-id] (random-uuid))
+                       (assoc-in ctx [:bindings (:id arm) :scope-path] [(random-uuid)])
+                       (update ctx :bindings dissoc (:id direct))]]
+        (is (nil? (split changed)))))
+    (with-redefs [owned/owned-fn-id? (complement #{owner})]
+      (is (nil? (split ctx))))))

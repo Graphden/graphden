@@ -4,9 +4,13 @@
     [graphden.input.compile :as compile]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-form-captures :as form-captures]
+    [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.type-expression-abi :as type-expression]
@@ -160,3 +164,139 @@
           (or (when installed (compile-with-receivers source installed trusted writer claim)) plan))
         plan))
     plan))
+
+
+(defn- receiver
+  "The installed filter forwards its own field into the type reader.
+   Place the writer on the filter, leaving that projection intact."
+  [{:keys [target]} owner source {:keys [uses slot-id]}]
+  (when (next uses)
+    (let [path (pop uses)
+          holder (get-in target [:by-id (peek path) :ref-fn-id])
+          link (peek uses)
+          [edge & more] (filter #(and (= [link] (:scope-path %)) (= [slot-id] (:target-path %)))
+                                (get-in target [:bindings holder]))]
+      (when (and holder (empty? more) (= holder (get-in target [:by-id link :fn-id]))
+                 (= ["projection" [] [slot-id]]
+                    ((juxt :expression-kind :projection-scope-path :projection-path) edge)))
+        {:id (migration/derived-id :guarded-type-reader owner path slot-id)
+         :fn-id owner :scope-path path :target-path [slot-id] :expression-kind "projection"
+         :projection-scope-path [] :projection-path [source] :value-present false}))))
+
+
+(defn- installed-dispatch
+  [{:keys [target graph root projected origins] :as ctx} {:keys [fn-id slot-id id] :as writer}]
+  (let [input (get-in target [:fns fn-id :input-type-fn-id])
+        existing (get-in target [:members input])
+        member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id :position (count existing)}
+        stamp (revisions/single-root-event root (projected id))
+        readers (original-readers graph fn-id writer)
+        rows (mapv (partial receiver ctx fn-id slot-id) (sort-by :uses readers))
+        steps (into {} (map (fn [edge] [edge (revisions/single-root-event root (projected edge))]))
+                    (mapcat :scope-path rows))
+        batch (juxt :change-id :change-revision :created-at)]
+    (when (and input stamp (:change-revision stamp) (= id (origins [[fn-id []] [slot-id]]))
+               (= [id [] [slot-id] "ref" value-type]
+                  (mapv stamp [:input-binding-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (= (set (range (count existing))) (set (map :position existing)))
+               (not-any? #(= slot-id (:slot-id %)) existing)
+               (= 3 (count rows) (count (set (map :scope-path rows))))
+               (every? #(and % (not (projected (:id %))) (not (origins [[fn-id (:scope-path %)] (:target-path %)]))) rows)
+               (every? (fn [[edge event]]
+                         (and (= edge (:input-binding-id event)) (= (batch stamp) (batch event))
+                              (= "ref" (:expression-kind event))
+                              (= (:ref-fn-id event) (get-in target [:by-id edge :ref-fn-id])))) steps))
+      {:owner fn-id :input input :members [member] :routes rows :steps steps :events [stamp]})))
+
+
+(defn- supplied-sites
+  "Try bodies can receive named values that the old free-argument list
+   did not enumerate. Match every original read, including repeated uses."
+  [graph paths owner names]
+  (let [markers (into {} (map #(vector % (Object.))) names)
+        trace (routes/origin-cell-index graph owner markers)]
+    (when (:complete? trace)
+      (set (for [[origin reads] (:readers-by-origin trace)
+                 [k marker] markers :when (identical? marker (:value origin))
+                 reader reads]
+             [k (scoped/replay-address paths [(:uses reader) [(:slot-id reader)]])])))))
+
+
+(defn- installed-inputs
+  [{:keys [graph list-paths target]} renderer frame]
+  (let [aliases (mapv :slot-id (get-in graph [:fn-slots-by-fn renderer]))
+        fields (select-keys (:fields target) aliases)
+        names (mapv #(keyword (:name (fields %))) aliases)
+        sites (supplied-sites graph @list-paths renderer names)
+        actual (set (map (fn [{:keys [scope-path target-path projection-path]}]
+                           [(keyword (:name (fields (first projection-path)))) [scope-path target-path]]) (:routes frame)))]
+    (when (and (= 2 (count aliases)) (= #{:value :fn-id} (set names))
+               (= (set names) (set (map first sites))) (= sites actual)
+               (= (count sites) (count (:routes frame)))
+               (every? #(and (:required %) (defaults/nullable-alias? %) (nil? (:org-id %))
+                             (not (get-in target [:fields (defaults/optional-field-id (:id %))]))) (vals fields)))
+      (into {} (map (fn [[id field]] [id (assoc field :id (defaults/optional-field-id id) :required false)])) fields))))
+
+
+(defn- optional-execution
+  "The wrapper reads a missing execution as nil. Its generated member
+   borrows a required field from another owner, so keep the copy local."
+  [{:keys [graph list-paths target]} {:keys [owner input members routes] :as frame}]
+  (let [[{:keys [slot-id] :as member}] members
+        field (get-in target [:fields slot-id])
+        local (migration/derived-id :optional-execution owner slot-id)
+        sites (supplied-sites graph @list-paths owner [:exec])]
+    (when (and (= 1 (count members)) (= 2 (count routes))
+               (nil? (:constraint frame)) (not-any? #(seq (get frame %)) [:slots :births :defaults :edits])
+               (= ["exec" (ids/fn-id "core.refinements" :nullable-keyword-map) true nil]
+                  (mapv field [:name :type-fn-id :required :org-id]))
+               (:source-slot-id field) (nil? (get-in target [:fields local]))
+               (every? #(= [slot-id] (:projection-path %)) routes)
+               (= sites (set (map (fn [row] [:exec [(:scope-path row) (:target-path row)]]) routes))))
+      (assoc frame :slots {local (assoc field :id local :required false)}
+             :members [(assoc member :id (ids/fn-slot-id input local) :slot-id local :input-default {:value nil})]
+             :routes (mapv #(assoc % :projection-path [local]) routes)))))
+
+
+(defn- checked-renderer?
+  [{:keys [graph list-paths target]} analyze writer offered owner]
+  (when-let [analysis (analyze target owner)]
+    (let [fields (get-in analysis [:public-input :root :fields])
+          names (mapv :name fields)
+          sites (supplied-sites graph @list-paths owner [:value :fn-id :exec])
+          inputs (set (map first sites))]
+      (and (guarded-writer? analysis nil writer)
+           sites (= inputs (set names)) (= names (filterv inputs [:value :fn-id :exec]))
+           (= sites (set (filter (comp inputs first) offered)))
+           (every? #(false? (:required-now? %)) fields)))))
+
+
+(defn replay-installed
+  "Install the guarded dispatch and its enclosing try projections together.
+   Validate direct reads and every specialization on the reconstructed plan."
+  [{:keys [source graph target] :as ctx} plan {:keys [candidate install resolve-plan analyze approved?]}]
+  (let [renderer (ids/fn-id "app.reprs" :render-value-repr)
+        owner (get-in graph [:binding-by-fn-slot [selected (ids/slot-id safe-render :target)] :ref-fn-id])
+        [writer & more] (filter #(= value-type (:ref-fn-id %)) (get-in graph [:bindings-by-fn owner]))
+        family (conj (set (get-in graph [:children-by-fn renderer])) renderer)
+        pending (set (map (juxt :code :id) (:exceptions plan)))]
+    (or (when (and writer (empty? more) (pending [:cross-reference-input (:id writer)])
+                   (every? #(pending [:rename-projection-required %]) family)
+                   (every? approved? (conj family owner selected typed)))
+          (when-let [dispatch-frame (installed-dispatch ctx writer)]
+            (when-let [frame (candidate renderer)]
+              (when-let [fields (installed-inputs ctx renderer frame)]
+                (let [[wrapper & more] (keep candidate (sort (disj family renderer)))
+                      execution (when (and wrapper (empty? more)) (optional-execution ctx wrapper))
+                      offered (into (supplied-sites graph @(:list-paths ctx) renderer [:value :fn-id])
+                                    (when execution (supplied-sites graph @(:list-paths ctx) (:owner execution) [:exec])))
+                      support [dispatch-frame frame execution]
+                      issues (filter (fn [{:keys [id code]}]
+                                       (or (and (= code :cross-reference-input) (= (:id writer) id))
+                                           (and (= code :rename-projection-required) (family id)))) (:exceptions plan))
+                      trial (when execution (install target plan support issues))]
+                  (when-let [result (when trial (defaults/install-defaults source trial target fields))]
+                    (when-let [current (resolve-plan result)]
+                      (when (every? (partial checked-renderer? current analyze (:id writer) offered) family)
+                        result))))))))
+        plan)))

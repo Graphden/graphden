@@ -42,6 +42,7 @@
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-reordered-inputs :as reordered]
+    [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-request-readers :as request-readers]
     [graphden.input.offline-response-domains :as response-domains]
     [graphden.input.offline-revisions :as revisions]
@@ -5333,6 +5334,16 @@
                                 (closed-inherited-alias? ctx trusted id)))) %)))
 
 
+(defn- replay-representations
+  [{:keys [installed original] :as ctx} plan trusted]
+  (representations/replay-installed
+    ctx plan {:candidate (partial candidate ctx) :install install-support
+              :resolve-plan (partial installed-context ctx (:source ctx))
+              :analyze #(checked-analysis %1 trusted %2)
+              :approved? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                               (original-events ctx (installed %) nil) (isolated-form-closure ctx %))}))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -5340,7 +5351,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

@@ -578,3 +578,42 @@
                      (assoc-in analysis [:scopes [] :bindings source :expression :value] false)
                      (assoc-in analysis [:scopes [edge] :signature-source :base-fn-id] owner)]]
       (is (thrown? clojure.lang.ExceptionInfo (check changed))))))
+
+
+(deftest sibling-list-reads-share-the-captured-name-only-at-the-public-root
+  (let [[owner port edge callback list-edge left right a b x y] (repeatedly 11 random-uuid)
+        call [[owner []] [port]]
+        binding {:binding-id edge :expression {:kind :ref :fn-id callback}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        paths {left {:path [list-edge left]} right {:path [list-edge right]}}
+        prefix [edge list-edge left]
+        sibling [edge list-edge right]
+        source [[owner prefix] [a]]
+        target [[owner sibling] [b]]
+        field {:kind :input-field :whole-bindable? true :required false :required-now? false :type :any}
+        analysis {:status :checked :scopes {[] {:fn-id owner :bindings {call binding}}
+                                            [edge] {:fn-id callback} prefix {:fn-id x} sibling {:fn-id y}}
+                  :public-input {:routes {[:f :items :left :root] (assoc field :address source)
+                                          [:f :items :right :root] (assoc field :address target)}}}
+        slot {:name "root" :required false :type-fn-id (ids/primitive-fn-id :any)}
+        graph {:slot-map {a slot b slot}}
+        sites (mapv (fn [item id reader]
+                      {:name :root :uses [edge item] :slot-id id :fn-id reader :callbacks [[owner port callback edge]]})
+                    [left right] [a b] [x y])
+        after (assoc analysis :public-input {:routes {[:root] (assoc field :address source)}}
+                     :projections [{:from target :source source :actual-type :any :required? false}])
+        recover #(inputs/captured-list-labels owner graph paths %)]
+    (with-redefs [surface/public-free-entries (constantly [{:via callback :slot-id a :captured? true :ext-name :root}])
+                  surface/surface-names (constantly {:names [] :accepted #{}})
+                  env/captured-readers (constantly sites)]
+      (let [[label projection] (recover analysis)]
+        (is (= "root" (:public-name label)))
+        (is (= [sibling [b] prefix [a] true]
+               (mapv projection [:scope-path :target-path :projection-scope-path :projection-path :public-root]))))
+      (is (= [] (recover after)))
+      (doseq [changed [(assoc-in analysis [:scopes sibling :fn-id] x)
+                       (assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false)
+                       (assoc-in after [:projections 0 :source] target)
+                       (assoc-in after [:projections 0 :required?] true)
+                       (assoc-in after [:public-input :routes [:root] :type] :text)]]
+        (is (nil? (recover changed)))))))

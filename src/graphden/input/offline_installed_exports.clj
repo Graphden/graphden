@@ -272,14 +272,46 @@
     (or (when (and (seq frames) (every? some? frames))
           (let [amended (install target plan frames issues)
                 current (resolve-plan amended)]
-            (when (and current (every? #(ordered? current (:owner %)) frames))
-              (if-let [member (namespace-alias current (set (map :owner frames)) copied-port)]
-                (-> amended
-                    (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) member)
-                    (update :exceptions #(filterv (fn [issue]
-                                                    (not= [:rename-projection-required :fn namespace-export]
-                                                          (mapv issue [:code :entity :id]))) %)))
-                amended))))
+            ;; Direct calls without a namespace still differ at the required
+            ;; text port. Verify inherited copies but leave that root pending.
+            (when (and current (every? #(ordered? current (:owner %)) frames)
+                       (namespace-alias current (set (map :owner frames)) copied-port))
+              amended)))
+        plan)))
+
+
+(defn- filter-inputs
+  "The installed list filter captures one namespace argument. Its
+   public labels must not affect the publisher's nested projections."
+  [{:keys [graph target projected origins timeline list-paths] :as ctx} plan stamp owners
+   {:keys [install analyze resolve-plan ordered?]}]
+  (let [labels (fn [idx id] (public/captured-list-labels id graph @list-paths (analyze idx id)))
+        {:keys [cuts] at :graph} @timeline
+        frame (fn [id]
+                (when-let [rows (seq (labels target id))]
+                  (let [writer (only (get-in target [:bindings id]))
+                        edge (:id writer)
+                        current (last (sort-by :created-at (projected edge)))
+                        steps (set (mapcat :scope-path rows))
+                        trace #(routes/captured-readers % id :root)
+                        sites (trace graph)]
+                    (when (and (seq sites) (some #(= "root" (:public-name %)) rows)
+                               (= "ref" (:expression-kind writer)) (uuid? (:ref-fn-id writer))
+                               (= (select-keys stamp stamp-keys) (select-keys current stamp-keys))
+                               (every? #(= edge (first (:scope-path %))) rows)
+                               (every? (partial installed-call ctx stamp) (disj steps edge))
+                               (not-any? #(or (origins (address %)) (projected (:id %)) (get-in target [:by-id (:id %)])) rows)
+                               (every? #(= sites (trace (at %))) (subseq cuts >= (:created-at stamp))))
+                      {:owner id :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))))
+        support (keep frame (sort owners))
+        lifted (set (map :owner support))
+        issues (filter #(and (= :rename-projection-required (:code %)) (lifted (:id %))) (:exceptions plan))]
+    (or (when (seq support)
+          (let [amended (install target plan support issues)
+                current (resolve-plan amended)]
+            (when (and current (every? #(= [] (labels (:target current) %)) lifted)
+                       (ordered? current namespace-export))
+              amended)))
         plan)))
 
 
@@ -301,7 +333,8 @@
                                 (every? #(ordered? actual %) [namespace-export mapper])))
             ;; The HTTP wrapper still enforces a full Ring record for a
             ;; query-only call. Leave it pending until partial requests agree.
-            (update (bundle-inputs actual moved stamp operations) :exceptions
+            (update (filter-inputs actual (bundle-inputs actual moved stamp operations)
+                                   stamp (remove verified owners) operations) :exceptions
                     #(filterv (fn [{:keys [id code]}] (not (and (= code :rename-projection-required) (not= id result) (verified id)))) %)))
           (catch clojure.lang.ExceptionInfo error
             (when-not (#{::unsupported ::routes/unsupported} (:type (ex-data error))) (throw error)))))

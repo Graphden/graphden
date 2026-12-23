@@ -995,3 +995,53 @@
                         current))))
                 plan (sort-by key (group-by :fn-id moved))))
       plan)))
+
+
+(defn captured-list-labels
+  "One argument can reach distinct optional ports through sibling list
+   operands of the same callback. Require all physical reads, both before
+   naming the input and after the projections have been installed."
+  [owner original uses analysis]
+  (let [[{:keys [ext-name slot-id via captured?]} & more] (surface/public-free-entries owner original)]
+    (when (and captured? (empty? more) (uuid? via) (uuid? slot-id)
+               (= :checked (:status analysis))
+               (= {:names [] :accepted #{}} (surface/surface-names owner original)))
+      (let [sites (env/captured-readers original owner ext-name)
+            address (fn [site]
+                      (let [[path field] (scoped/replay-address uses [(:uses site) [(:slot-id site)]])]
+                        [[owner path] field]))
+            [leader & extra] (filter #(= slot-id (:slot-id %)) sites)
+            ports (set (map address sites))
+            visible (fields analysis)
+            exposed (set (map :address visible))
+            matches? (fn [{:keys [fn-id callbacks slot-id name] :as site}]
+                       (let [field (get-in original [:slot-map slot-id])
+                             [[_ path]] (address site)]
+                         (and (= name ext-name) (= (:name field) (clojure.core/name name))
+                              (false? (:required field)) (= (ids/primitive-fn-id :any) (:type-fn-id field))
+                              (= 1 (count callbacks)) (= via (get-in callbacks [0 2]))
+                              (= fn-id (get-in analysis [:scopes path :fn-id]))
+                              (captured-edge? analysis owner path (first callbacks)))))]
+        (when (and leader (empty? extra) (next sites) (= (count sites) (count ports))
+                   (= 1 (count (set (map :callbacks sites)))) (every? matches? sites)
+                   (= (count exposed) (count visible))
+                   (every? #(and (= :any (:type %)) (:whole-bindable? %)
+                                 (false? (:required %)) (false? (:required-now? %))) visible))
+          (let [[[_ prefix] path :as source] (address leader)
+                others (disj ports source)
+                links (filter #(ports (:from %)) (:projections analysis))]
+            (cond
+              (and (= exposed ports) (empty? links))
+              (when-let [markers (labels owner {slot-id ext-name}
+                                         (update-in analysis [:public-input :routes]
+                                                    #(into {} (filter (fn [[_ r]] (= source (:address r)))) %)))]
+                (into markers
+                      (for [[[_ via] target] (sort others)]
+                        {:id (migration/derived-id :public-reader owner via target) :fn-id owner
+                         :scope-path via :target-path target :public-root true :value-present false
+                         :expression-kind "projection" :projection-scope-path prefix :projection-path path})))
+
+              (and (= #{source} exposed) (= (count links) (count others))
+                   (= others (set (map :from links)))
+                   (every? #(and (= source (:source %)) (= :any (:actual-type %)) (false? (:required? %))) links))
+              [])))))))

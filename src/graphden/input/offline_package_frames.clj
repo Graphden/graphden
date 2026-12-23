@@ -5290,13 +5290,48 @@
           (:routes support))))))
 
 
+(defn- mounted-request-default
+  "The direct request relay is not supplied by the method factory.
+   Close it only where the original callback reads the raw dictionary
+   and the installed method has one optional, otherwise unused input."
+  [{:keys [target stock installed original origins] :as ctx} trusted
+   {:keys [source scope direct-relay activation observations]}]
+  (let [{caller :fn-id owner :ref-fn-id writer :id} source
+        {:keys [scope-path target-path projection-path]} direct-relay
+        path (into (conj scope writer) scope-path)
+        address [[caller path] target-path]
+        [pinned & more] (remove (comp (:by-id target) :id) (get-in stock [:bindings caller]))
+        reads (filter #(= :request (:name (key %))) observations)
+        analysis (checked-analysis target trusted caller)
+        [field & extra] (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))]
+    (when (and (seq reads) (every? #(= [:absent] (mapv :kind (val %))) reads)
+               (= "projection" (:expression-kind direct-relay))
+               (some #(= projection-path [(:slot-id (key %))]) reads)
+               (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [caller owner])
+               (= {:names [] :accepted #{}} (surface/surface-names caller (:graph ctx)))
+               (empty? extra) (:whole-bindable? field) (false? (:required-now? field))
+               (= [:request :any address] (mapv field [:name :type :address]))
+               (not (origins address)) (empty? more) (uuid? (:id pinned))
+               (not (get-in ctx [:projected (:id pinned)]))
+               (= [caller path target-path "value" true nil]
+                  (mapv pinned [:fn-id :scope-path :target-path :expression-kind :value-present :value])))
+      {:owner caller :adapter-stamps {(:id pinned) activation}
+       :routes [{:id (:id pinned) :fn-id caller :scope-path path :target-path target-path
+                 :expression-kind "value" :value-present true :value nil}]})))
+
+
 (defn- replay-mounted-callbacks
   [{:keys [graph source] :as ctx} plan trusted]
   (callback-maps/replay-installed
     ctx plan trusted (partial mounted-labels ctx trusted)
-    (fn [trial {caller :fn-id owner :ref-fn-id}]
+    (fn [trial {{caller :fn-id owner :ref-fn-id} :source :keys [direct-relay] :as proposal}]
       (when-let [{:keys [target] :as current} (installed-context ctx source trial)]
-        (every? #(= :ordered (checked-inputs current graph target trusted %)) [owner caller])))))
+        (let [frame (when direct-relay (mounted-request-default current trusted proposal))
+              result (if frame (install-support target trial [frame] []) trial)
+              actual (if frame (installed-context ctx source result) current)]
+          (when (and (or (not direct-relay) frame) actual
+                     (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) [owner caller]))
+            result))))))
 
 
 (defn- replay-operand-readers

@@ -234,3 +234,38 @@
                           [[:item-history item] [version version]]]]
       (is (not (check (assoc-in context path value)))))
     (is (not (#'callbacks/installed-scope? context [edge item] birth version)))))
+
+
+(deftest historical-reader-retains-both-reference-targets
+  (let [[branch id target] (repeatedly 3 random-uuid)
+        row {:id id :fn-id (random-uuid) :slot-id (random-uuid) :ref-fn-id target :value-present false}
+        current (assoc row :branch-id branch :id (random-uuid) :binding-id id :created-at #inst "2026-03-01")
+        prior (assoc current :id (random-uuid) :ref-fn-id (random-uuid) :created-at #inst "2026-01-01")
+        ctx {:branch branch :source-rows {id row} :versions {id [current prior]}
+             :projected {id (mapv #(migration/path-binding {} % true) [prior current])}}
+        proof #(#'callbacks/retargeted-use % id)]
+    (is (= current (proof ctx)))
+    (doseq [changed [(assoc-in ctx [:projected id 0 :ref-fn-id] target)
+                     (assoc-in ctx [:versions id 1 :branch-id] (random-uuid))
+                     (assoc-in ctx [:source-rows id :ref-fn-id] (random-uuid))
+                     (update-in ctx [:versions id] conj prior)
+                     (update-in ctx [:projected id] pop)]]
+      (is (nil? (proof changed))))))
+
+
+(deftest missing-parameter-must-be-on-the-observed-activation-path
+  (let [[root owner edge] (repeatedly 3 random-uuid)
+        batch {:branch-id root :change-id (random-uuid) :change-revision 7 :created-at #inst "2026-02-01"}
+        row {:id edge :fn-id owner :ref-fn-id (random-uuid) :slot-id (random-uuid)}
+        event (merge row batch {:id (random-uuid) :binding-id edge})
+        ctx {:branch root :functions {owner {:lambda-params ["input"]}}
+             :source-rows {edge row} :versions {edge [event]}
+             :projected {edge [(migration/path-binding {} event true)]}
+             :installed-history {:reader-isolated? #{owner}}}
+        failure {:fn-id owner :declared [:input] :unknown [:input]}
+        check #(#'callbacks/activated-parameter? ctx %1 {{:uses [%2]} #{}} %3)]
+    (is (check batch edge failure))
+    (is (not (check (assoc batch :change-revision 8) edge failure)))
+    (is (not (check (assoc batch :created-at #inst "2026-01-01") edge failure)))
+    (is (not (check batch (random-uuid) failure)))
+    (is (not (check batch edge (assoc failure :unknown [:other]))))))

@@ -369,6 +369,7 @@
                                       (query-key/ordered-label? query-label (second address) (:keys claim))))
                              (not (protected address)) (not (intermediates address))
                              (or query (callback-map/generated-forwarding? (rows projection))
+                                 (and (:installed-history context) (callback-map/branch-command-reader? (rows projection)))
                                  (callback-map/ordinary-lexical-reader? rows (rows projection))
                                  (callback-map/cohort-reader? rows (rows projection)))
                              (every? (partial matching-selection? claim) others))
@@ -887,11 +888,30 @@
         event))))
 
 
+(defn- retargeted-use
+  "A reader may have changed callees before the first callable version.
+   Both reference histories must still be present, in their original slots."
+  [{:keys [branch versions projected source-rows]} id]
+  (let [[prior current & more :as events] (sort-by :created-at (versions id))
+        row (source-rows id)]
+    (when (and current (empty? more) row (nil? (:org-id row))
+               (= 2 (count (projected id)))
+               (every? #(and (revisions/historical-event branch [%])
+                             (= [id (:fn-id row) (:slot-id row)] (mapv % [:binding-id :fn-id :slot-id]))
+                             (uuid? (:ref-fn-id %)) (not-any? % [:value-present :list-append :org-id])) events)
+               (neg? (compare (:created-at prior) (:created-at current)))
+               (not= (:ref-fn-id prior) (:ref-fn-id current))
+               (migration/same-edn? (compare-row row) (compare-row current))
+               (migration/same-edn? (mapv #(migration/path-binding {} % true) events)
+                                    (vec (sort-by :created-at (projected id)))))
+      current)))
+
+
 (defn- installed-read-stamp
   [{:keys [installed-history] :as context} reads]
   (let [sites (mapcat (juxt :reader :fallback) reads)
         paths (set (mapcat :uses sites))
-        events (mapv (partial installed-use context) paths)]
+        events (mapv #(or (installed-use context %) (retargeted-use context %)) paths)]
     (when (and (seq events) (every? some? events)
                (every? (:reader-isolated? installed-history) (keep :fn-id sites))
                (apply = (map (comp class :created-at) events)))
@@ -2119,8 +2139,23 @@
                                              :relocated {} :borrowed []))))))))))
 
 
+(defn- activated-parameter?
+  "Multiple references in the same batch can make a callback callable.
+   Require a previously unknown parameter on a reader from this very batch."
+  [{:keys [functions installed-history] :as context} activation observations {:keys [fn-id declared unknown]}]
+  (let [batch (juxt :branch-id :change-id :change-revision :created-at)]
+    (and (seq unknown) (= declared (published-parameters (functions fn-id)))
+         (every? (set declared) unknown)
+         ((:reader-isolated? installed-history) fn-id)
+         (some (fn [id]
+                 (when-let [event (installed-use context id)]
+                   (and (= fn-id (:fn-id event)) (uuid? (:ref-fn-id event))
+                        (= (batch activation) (batch event)))))
+               (set (mapcat :uses (keys observations)))))))
+
+
 (defn- same-installed-reads?
-  [{:keys [installed-history graph functions function-versions branch]}
+  [{:keys [installed-history graph functions function-versions branch] :as context}
    {:keys [source activation observations]}]
   (let [{caller :fn-id} source
         type-id (get-in graph [:slot-map handler :type-fn-id])
@@ -2140,7 +2175,8 @@
                                failure (some-> trace :answers ::routes/origins :error ex-data)]
                            (and (not (:complete? trace))
                                 (= :compile/invalid-lambda-params (:type failure))
-                                (= (:fn-id activation) (:fn-id failure))))
+                                (or (= (:fn-id activation) (:fn-id failure))
+                                    (activated-parameter? context activation observations failure))))
                          (= observations (observed g caller entry abi #{}))))))]
     (and start (contains? cuts (:created-at activation))
          (not (pos? (compare start (:created-at activation))))
@@ -2193,20 +2229,24 @@
 
 
 (defn- installed-scope?
-  "An appended method can arrive after the route declaration. Require
-   the original list edge, item and projected reference to agree before
-   the callback becomes active. Do not move the item back to the append."
+  "The shared method path can predate a new route. For a method appended
+   separately, require the item and its projection before activation."
   [{:keys [branch projected list-uses source-rows] :as context} scope stamp activation]
   (let [birth (:created-at stamp)
         active (:created-at activation)]
     (every? (fn [[previous id]]
               (when-let [{:keys [created-at item-id binding-id ref-fn-id] :as event} (installed-use context id)]
                 (or (= birth created-at)
+                    (and (nil? item-id) (= (class birth) (class created-at)) (neg? (compare created-at birth))
+                         (revisions/historical-event branch [event])
+                         (or (:list-append event)
+                             (and (uuid? ref-fn-id)
+                                  (= ref-fn-id (:ref-fn-id (first (projected id)))))))
                     (and (= id item-id) (= previous binding-id)
                          (= [previous id] (get-in list-uses [id :path]))
                          (:list-append (source-rows previous))
                          (uuid? ref-fn-id) (= (class birth) (class created-at) (class active))
-                         (neg? (compare birth created-at)) (neg? (compare created-at active))
+                         (neg? (compare created-at active))
                          (= [(:id event) id created-at "ref" ref-fn-id]
                             ((juxt :id :input-binding-id :created-at :expression-kind :ref-fn-id)
                              (revisions/single-root-event branch (projected id))))))))
@@ -2238,13 +2278,15 @@
         view {:bindings (into {} (map (juxt :id identity)) rows)
               :members (group-by :fn-id (:fn-slot additions))
               :fields (into {} (map (juxt :id identity)) (:slot additions))}
-        items (mapv #(callback-storage/encode-public-selector view owner receipt (choices (address %)) %) labels)
+        {shared true [relay & more] false} (group-by #(contains? choices (address %)) labels)
+        items (mapv #(callback-storage/encode-public-selector view owner receipt (choices (address %)) %) shared)
         removed (into #{} (mapcat (fn [label]
                                     (let [id (:id (choices (address label)))]
-                                      (cons id (map #(callback-storage/operand-id id %) selector-ports))))) labels)]
-    (when (and (seq labels) (every? some? items) (= (count removed) (* 5 (count labels)))
+                                      (cons id (map #(callback-storage/operand-id id %) selector-ports))))) shared)]
+    (when (and (seq shared) (empty? more) (every? some? items) (= (count removed) (* 5 (count shared)))
                (every? #(= owner (:fn-id %)) labels))
       (assoc proposal
+             :direct-relay relay
              :constraint (:constraint (callback-map/pack proposal (vec (sort-by first items))))
              :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
 
@@ -2252,7 +2294,7 @@
 (defn replay-installed
   "Accept an installed map callback only after checking both the original
    timeline and the public inputs of the mounted and direct calls."
-  [ctx plan trusted labels verify]
+  [ctx plan trusted labels verified-plan]
   (if-let [context (installed-context ctx trusted)]
     (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
           handlers (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
@@ -2263,9 +2305,9 @@
       (first
         (reduce (fn [[current index :as prior] proposal]
                   (let [trial (install-at-activation current index proposal)]
-                    (if (and trial (verify trial (:source proposal)))
+                    (if-let [verified (and trial (verified-plan trial proposal))]
                       ;; Subsequent routes can use the same selector from its first activation.
-                      [trial (assoc-in index [:functions selector] {:id selector})]
+                      [verified (assoc-in index [:functions selector] {:id selector})]
                       prior)))
                 [plan context]
                 (sort-by (juxt (comp :created-at :activation) (comp :id :source)) proposals))))

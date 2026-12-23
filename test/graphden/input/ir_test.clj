@@ -2972,6 +2972,18 @@
     (is (= #{callback} (:dependent (#'ir/projection-lifetimes analysis (#'ir/public-projection-reads analysis expressions)))))
     (is (= #{root callback} (layouts analysis expressions false)))
     (is (= :cross-frame-expression (layouts analysis expressions true)))
+    (let [child [owner [field (random-uuid)]]
+          record {:op :record :fields [[:item child]] :type {:item :text}}
+          routes {[:value] {:kind :input-field :address source :whole-bindable? true :completion-type (:type record)}
+                  [:value :item] {:kind :input-field :address child}}
+          a (assoc-in analysis [:public-input :routes] routes)
+          e (assoc expressions source record child {:op :supplied :type :text})]
+      (is (= #{root callback} (layouts a e false)))
+      (is (= :cross-frame-expression (layouts a e true)))
+      (is (= :cross-frame-expression (layouts (update-in a [:public-input :routes] dissoc [:value :item]) e false)))
+      (is (= :cross-frame-expression (layouts a (assoc-in e [child :op] :invoke) false)))
+      (is (= :cross-frame-expression (layouts a (assoc-in e [source :default] {}) false)))
+      (is (= :cross-frame-expression (layouts a (assoc-in e [child :type] :any) false))))
     (is (= :cross-frame-expression (layouts (dissoc analysis :public-input) expressions false)))
     (is (= :cross-frame-expression (layouts (update analysis ::ir/callback-scopes conj owner) expressions false)))
     (is (= :cross-frame-expression (layouts analysis (assoc-in expressions [source :op] :literal) false)))

@@ -671,3 +671,31 @@
                      (assoc-in plan [:expressions address :binding-id] (random-uuid))
                      (assoc-in plan [:scopes leaf :root-entry :effects] #{:io})]]
       (is (empty? (reads [registry] changed))))))
+
+
+(deftest tier-callbacks-share-only-one-parsed-binding-cell
+  (let [query (ids/fn-id "app.forms" :_slot-type-provenance-facts)
+        parsed [(ids/slot-id query :parsed)]
+        domain (zipmap [:binding-id :fn-id :slot-id :item-id] (repeat [:union :null :uuid]))
+        root [(random-uuid) []]
+        left [(first root) [(random-uuid)]]
+        right [(first root) [(random-uuid)]]
+        anchor [root [(random-uuid)]]
+        other [root [(random-uuid)]]
+        read-cell {:op :read :type domain :source anchor}
+        source {:op :invoke :type domain :target-id (ids/fn-id "app.editor" :_partial-binding-parsed)}
+        call {:base-fn-id query :target-id query :effects #{:db}
+              :argument-paths {:parsed parsed} :root-entry {:args {:parsed domain}}}
+        plan {:root-scope root :scopes {left call right call}
+              :frame-layouts {root {:scopes [root]}}
+              :expressions {anchor source other source [left parsed] read-cell [right parsed] read-cell}}
+        reads #'memo/provenance-reads]
+    (with-redefs [package-identity/known? #{query}]
+      (is (= {left anchor right anchor} (reads plan)))
+      (is (nil? (reads (assoc-in plan [:expressions [right parsed] :source] other))))
+      (is (nil? (reads (assoc-in plan [:expressions [left parsed] :nil-when-absent?] true))))
+      (is (nil? (reads (assoc-in plan [:expressions anchor :target-id] (random-uuid)))))
+      (is (nil? (reads (assoc-in plan [:scopes right :effects] #{:db :http}))))
+      (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [left])))))
+    (with-redefs [package-identity/known? #{}]
+      (is (nil? (reads plan))))))

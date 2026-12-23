@@ -2246,7 +2246,11 @@
       (when-let [event (current-label-step ctx [leader] edge)]
         (if (seq (:routes frame))
           (when (and (= (:owner frame) (:fn-id event))
-                     (some #(= (:id %) (:id event)) (:events frame))
+                     (or (some #(= (:id %) (:id event)) (:events frame))
+                         ;; The membership and its readers belong to the first
+                         ;; version. Only public labels follow the replacement.
+                         (and (= event (::writer-current ctx)) (= edge (::writer ctx))
+                              (some #{(::writer-birth ctx)} (:events frame))))
                      (original-events (assoc ctx :current-projections? true)
                                       (get-in ctx [:installed (:owner frame)]) (:routes frame)))
             event)
@@ -4844,6 +4848,15 @@
       (assoc ctx ::writer id ::writer-birth before ::writer-current (last (sort-by :created-at (projected id)))))))
 
 
+(defn- shared-writer-routes?
+  "All archived readers receive the same complete field. Only restore
+   the public labels after the nested helper contracts are in place."
+  [members routes]
+  (and (= 1 (count members)) (next routes)
+       (every? #(and (= "projection" (:expression-kind %)) (= [] (:projection-scope-path %))
+                     (seq (:scope-path %)) (= [(first members)] (:target-path %) (:projection-path %))) routes)))
+
+
 (defn- writer-members
   [{:keys [target origins] :as proof} owner issues]
   (when-let [frame (candidate proof owner)]
@@ -4854,7 +4867,8 @@
                  (every? #(and (= [] (:scope-path %)) (= "ref" (:expression-kind %))
                                (= 1 (count (:target-path %)))
                                (= (:id %) (origins [[owner []] (:target-path %)]))) writers)
-                 (not-any? seq ((juxt :edits :routes :defaults :slots) frame))
+                 (not-any? seq ((juxt :edits :defaults :slots) frame))
+                 (or (empty? (:routes frame)) (shared-writer-routes? members (:routes frame)))
                  (not-any? frame [:constraint :retirement :request]))
         frame))))
 
@@ -4872,7 +4886,13 @@
                   sources (set (keep #(when (= [] (:projection-scope-path %)) (:projection-path %)) routes))]
               (when (and (= :ordered (:match checked))
                          (every? #(sources [(:slot-id %)]) members))
-                (conj helpers (:frame checked))))))))))
+                (let [named (mapv (fn [{:keys [owner] :as helper}]
+                                    (if (or (empty? (:routes frame))
+                                            (= :ordered (checked-inputs ctx graph trial trusted owner)))
+                                      helper
+                                      (:frame (restore-input-names (assoc proof ::installed-readers true)
+                                                                   graph trial trusted owner helper)))) helpers)]
+                  (when (every? some? named) (conj named (:frame checked))))))))))))
 
 
 (defn- writer-family

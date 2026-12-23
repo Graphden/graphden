@@ -350,6 +350,41 @@
           scopes)))
 
 
+(def ^:private provenance-query (ids/fn-id "app.forms" :_slot-type-provenance-facts))
+(def ^:private parsed-binding (ids/fn-id "app.editor" :_partial-binding-parsed))
+
+
+(defn- parsed-source
+  [expressions address domain]
+  (loop [at address depth 0]
+    (let [{:keys [op type source target-id] :as expr} (expressions at)]
+      (when (= domain type)
+        (case op
+          :read (when (and (< depth 2) source (not (:nil-when-absent? expr)))
+                  (recur source (inc depth)))
+          :record (when (pos? depth) at)
+          :invoke (when (and (pos? depth) (= parsed-binding target-id) (not (:resolver-call? expr))) at)
+          nil)))))
+
+
+(defn- provenance-reads
+  "The winner test and its tier callbacks read the same parsed binding.
+   Key the native read by that invocation's cell, never by its value."
+  [{:keys [root-scope scopes expressions frame-layouts]}]
+  (let [readers (filter #(= provenance-query (:target-id (val %))) scopes)]
+    (when (and (next readers) (package-identity/known? provenance-query))
+      (let [domain (zipmap [:binding-id :fn-id :slot-id :item-id] (repeat [:union :null :uuid]))
+            parsed [(ids/slot-id provenance-query :parsed)]
+            local (set (get-in frame-layouts [root-scope :scopes]))
+            sources (mapv (fn [[scope {:keys [base-fn-id effects argument-paths root-entry]}]]
+                            (when (and (= base-fn-id provenance-query) (= #{:db} effects)
+                                       (= {:parsed parsed} argument-paths) (= {:parsed domain} (:args root-entry)))
+                              (parsed-source expressions [scope parsed] domain))) readers)
+            anchor (first sources)]
+        (when (and anchor (local (first anchor)) (apply = sources))
+          (zipmap (map key readers) sources))))))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
@@ -374,7 +409,7 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (merge (secret-list/reads plan analysis) (retry/reads plan analysis))
+        leaf-reads (merge (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)

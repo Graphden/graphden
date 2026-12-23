@@ -3661,6 +3661,26 @@
     (supplied-record-containers! by-address expressions targets)))
 
 
+(defn- supplied-public-record?
+  "A sibling record can be captured whole if each child is an ordinary
+   supplied field of the same public input, with no computed defaults."
+  [routes expressions [scope path :as source]]
+  (let [{:keys [op fields type] :as record} (expressions source)]
+    (when (and (= :record op) (seq fields) (map? type) (= (count fields) (count type))
+               (= (set (keys type)) (set (map first fields)))
+               (not-any? #(contains? record %) [:default :default-source]))
+      (some (fn [[prefix route]]
+              (and (= source (:address route)) (:whole-bindable? route) (= :input-field (:kind route))
+                   (= type (:completion-type route))
+                   (every? (fn [[name [owner child :as address]]]
+                             (let [leaf (routes (conj prefix name))]
+                               (and (= scope owner) (seq child) (= path (pop child))
+                                    (= :input-field (:kind leaf)) (= address (:address leaf))
+                                    (= {:op :supplied :type (type name)} (expressions address)))))
+                           fields)))
+            routes))))
+
+
 (defn- public-projection-reads
   "An input exposed on the root can physically belong to a sibling call.
    Keep the reading callback attached to the caller only for a checked
@@ -3674,7 +3694,8 @@
         (fn [result [[owner path :as reader] :as address] {:keys [op source] :as expr}]
           (let [[scope field] source]
             (if (and (= :read op) (contains? public source) (= owner (first scope))
-                     (= :supplied (get-in expressions [source :op]))
+                     (or (= :supplied (get-in expressions [source :op]))
+                         (supplied-public-record? (get-in analysis [:public-input :routes]) expressions source))
                      (not (ancestor-scope? scope reader))
                      (or (and (enclosing-callback callbacks reader)
                               (not (enclosing-callback callbacks scope)))
@@ -4194,7 +4215,7 @@
                                  (and (not= root (first source))
                                       (not (and (:public-projection? (get expressions address))
                                                 (= root (address-owner source))
-                                                (= :supplied (get-in expressions [source :op]))))
+                                                (#{:supplied :record} (get-in expressions [source :op]))))
                                       (not (and (= enclosing-projection (first source))
                                                 (ancestor-scope? (address-owner source) local)))
                                       (not (and (contains? lexical-addresses source)

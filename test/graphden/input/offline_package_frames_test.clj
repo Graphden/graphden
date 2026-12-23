@@ -1956,6 +1956,26 @@
              :origins {[[owner []] [slot]] writer}}
         proposal #(#'frames/released-reference % owner member row field)
         edit {:expression-kind "projection" :projection-scope-path [] :projection-path [alias-id]}]
+    (let [[old new] (repeatedly 2 random-uuid)
+          annotation (assoc event :id (:id before) :type-override-fn-id old :created-at (java.util.Date. 3))
+          narrowed (assoc after :type-override-fn-id new :created-at (java.util.Date. 6))
+          type-event (fn [id instant] {:fn-id id :branch-id root :id (random-uuid) :created-at (java.util.Date. instant)})
+          original (type-event old 1)
+          split (assoc (type-event old 5) :constraint [:union :state :elsewhere])
+          declaration (assoc (type-event new 4) :name "state")
+          context (-> ctx
+                      (assoc-in [:histories :fn] {old [original split] new [declaration]})
+                      (assoc-in [:target :fns old :constraint] [:union [:graphden.input/nominal (str new)] :elsewhere])
+                      (assoc-in [:histories :binding writer] [narrowed annotation])
+                      (assoc-in [:projected writer] (mapv #(migration/path-binding {} % true) [annotation narrowed])))
+          check #(#'frames/released-reference % owner member (assoc row :type-override-fn-id new) (assoc field :type-fn-id new))]
+      (is (= {:version (:id narrowed) :edit edit} (check context)))
+      (doseq [changed [(assoc-in context [:histories :fn new 0 :created-at] (:created-at narrowed))
+                       (assoc-in context [:histories :fn old 1 :constraint] [:union :elsewhere :state])
+                       (assoc-in context [:target :fns old :constraint] :any)
+                       (assoc-in context [:histories :fn new 0 :branch-id] (random-uuid))
+                       (assoc-in context [:projected writer 0 :type-override-fn-id] new)]]
+        (is (nil? (check changed)))))
     (is (= {:version (:id after) :edit edit} (proposal ctx)))
     (is (nil? (proposal (assoc ctx :origins {}))))
     (is (nil? (proposal (assoc-in ctx [:projected writer 0 :ref-fn-id] (random-uuid)))))

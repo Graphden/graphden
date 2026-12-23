@@ -3064,11 +3064,36 @@
       plan)))
 
 
+(defn- narrowed-alias?
+  "An unversioned record split can narrow an existing alias to one
+   declared arm of the new union. Only the later annotation names it."
+  [{:keys [histories root target]} field birth before after]
+  (let [old (:type-override-fn-id before)
+        new (:type-override-fn-id after)
+        declaration (revisions/historical-event root (get-in histories [:fn new]))
+        versions (get-in histories [:fn old])
+        [initial split] (sort-by :created-at versions)
+        union (get-in target [:fns old :constraint])
+        shape #(dissoc (payload %) :created-at :id :type-override-fn-id)]
+    (and declaration (uuid? old) (uuid? new) (not= old new)
+         (= new (:type-fn-id field) (:fn-id declaration))
+         (= 2 (count versions)) (every? #(revisions/historical-event root [%]) versions)
+         (= old (:fn-id initial) (:fn-id split)) (nil? (:constraint initial))
+         (string? (:name declaration)) (vector? (:constraint split)) (vector? union)
+         (= :union (first (:constraint split)) (first union))
+         (= (count (:constraint split)) (count union))
+         (some #{[(keyword (:name declaration)) [:graphden.input/nominal (str new)]]}
+               (map vector (rest (:constraint split)) (rest union)))
+         (= (shape before) (shape after)) (false? (:value-present before))
+         (not-any? before [:ref-fn-id :resolver-fn-id :org-id :value])
+         (let [times (map :created-at [initial birth before declaration split after])]
+           (and (apply = (map class times)) (every? neg? (map compare times (rest times))))))))
+
+
 (defn- released-reference
-  "An alias can replace a constant reference in a later version. Keep
-   the identity and the old reference intact. Only the empty writer at
-   the second timestamp may become a read of the new alias."
-  [{:keys [histories root projected member-events origins]} owner member row field]
+  "Restore the latest alias after a reference replacement or a type
+   split. Keep the identity and the earlier version intact."
+  [{:keys [histories root projected member-events origins] :as ctx} owner member row field]
   (let [{:keys [id target-path]} row
         events (get-in histories [:binding id])
         [before after] (sort-by :created-at events)
@@ -3083,11 +3108,15 @@
                (= (migration/derived-id :input-type owner) (:fn-id emitted))
                (= (:id field) (:slot-id member) (:slot-id birth) (:slot-id emitted))
                (= (:created-at birth) (:created-at emitted))
-               (neg? (compare (:created-at before) (:created-at birth)))
-               (neg? (compare (:created-at birth) (:created-at after)))
-               (uuid? (:ref-fn-id before)) (not= (:id before) (:id after))
+               (not= (:id before) (:id after))
                (= path target-path [(:slot-id before)] [(:slot-id after)])
-               (= (payload row) {:id id :fn-id owner :scope-path [] :target-path path :value-present false})
+               (= (dissoc (payload row) :type-override-fn-id)
+                  {:id id :fn-id owner :scope-path [] :target-path path :value-present false})
+               (= (:type-override-fn-id row) (:type-override-fn-id after))
+               (or (and (nil? (:type-override-fn-id row)) (uuid? (:ref-fn-id before))
+                        (neg? (compare (:created-at before) (:created-at birth)))
+                        (neg? (compare (:created-at birth) (:created-at after))))
+                   (narrowed-alias? ctx field birth before after))
                (migration/same-edn? (mapv #(migration/path-binding {} % true) [before after])
                                     (vec (sort-by :created-at (projected id)))))
       {:version (:id after)

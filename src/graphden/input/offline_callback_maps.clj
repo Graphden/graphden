@@ -2178,9 +2178,25 @@
         start))))
 
 
-(defn- same-installed-reads?
+(defn- earlier-layout
+  "A later operand can introduce more reads of the same captured writer.
+   Admit the earlier call only when the entire emitted layout is identical."
+  [proposal prior cut]
+  (let [event (:activation prior)
+        batch (juxt :branch-id :change-id :change-revision)
+        layout #(dissoc % :observations :activation)
+        reads (:observations prior)]
+    (when (and (seq reads) (pos-int? (:change-revision event)) (uuid? (:change-id event))
+               (= (batch event) (batch (:activation proposal)))
+               (not (pos? (compare (:created-at event) cut)))
+               (every? (fn [[reader answer]] (= answer (get (:observations proposal) reader))) reads)
+               (migration/same-edn? (layout proposal) (layout prior)))
+      event)))
+
+
+(defn- installed-activation
   [{:keys [installed-history graph functions function-versions branch] :as context}
-   {:keys [source activation observations]}]
+   {:keys [source activation observations] :as proposal}]
   (let [{caller :fn-id} source
         type-id (get-in graph [:slot-map handler :type-fn-id])
         body (:constraint (functions type-id))
@@ -2197,11 +2213,14 @@
                        (if (neg? (compare cut (:created-at activation)))
                          (let [trace (routes/callback-map-origin-index g caller entry abi {})
                                failure (some-> trace :answers ::routes/origins :error ex-data)]
-                           (and (not (:complete? trace))
-                                (= :compile/invalid-lambda-params (:type failure))
-                                (or (= (:fn-id activation) (:fn-id failure))
-                                    (activated-parameter? context activation observations cut failure))))
-                         (= observations (observed g caller entry abi #{}))))))]
+                           (if (:complete? trace)
+                             (let [scope (assoc context :graph g :stable-targets #{(:ref-fn-id source)})]
+                               (earlier-layout proposal (candidate scope source) cut))
+                             (when (and (= :compile/invalid-lambda-params (:type failure))
+                                        (or (= (:fn-id activation) (:fn-id failure))
+                                            (activated-parameter? context activation observations cut failure)))
+                               :waiting)))
+                         (when (= observations (observed g caller entry abi #{})) activation)))))]
     (and start (contains? cuts (:created-at activation))
          (not (pos? (compare start (:created-at activation))))
          (= :fn (first body))
@@ -2210,7 +2229,14 @@
                   (some #{activation} versions)))
          (every? #(and (= branch (:branch-id %)) (nil? (:deleted-at %))
                        (= (:constraint %) (:constraint (first versions)))) versions)
-         (every? check (subseq cuts >= start)))))
+         (loop [[cut & more] (subseq cuts >= start) first-event nil]
+           (if cut
+             (when-let [event (check cut)]
+               (if (= :waiting event)
+                 (when-not first-event (recur more nil))
+                 (when (or first-event (= cut (:created-at event)))
+                   (recur more (or first-event event)))))
+             first-event)))))
 
 
 (defn- install-at-activation
@@ -2293,9 +2319,10 @@
           (when (and (empty? relocated) (empty? borrowed)
                      (= (:id source) (:binding-id stamp))
                      (every? #(= target (:fn-id %)) (:rows proposal))
-                     (installed-scope? context scope stamp event)
-                     (same-installed-reads? context active))
-            active))))))
+                     (installed-scope? context scope stamp event))
+            (when-let [first-event (installed-activation context active)]
+              (when (installed-scope? context scope stamp first-event)
+                (assoc active :activation first-event)))))))))
 
 
 (defn- share-public-addresses

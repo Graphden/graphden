@@ -305,3 +305,17 @@
     (is (= declaration (:activation (publish [declaration]))))
     (is (nil? (publish [(assoc declaration :branch-id (random-uuid))])))
     (is (nil? (publish [declaration declaration])))))
+
+
+(deftest extra-observations-must-preserve-the-earlier-callback-layout
+  (let [early {:branch-id (random-uuid) :change-id (random-uuid) :change-revision 8 :created-at #inst "2026-03-01"}
+        late (assoc early :created-at #inst "2026-03-02")
+        prior {:rows [{:scope-path []}] :activation early :observations {:one #{:writer}}}
+        final (assoc prior :activation late :observations {:one #{:writer} :two #{:writer}})
+        check #(#'callbacks/earlier-layout final % (:created-at early))]
+    (is (= early (check prior)))
+    (is (nil? (check (assoc prior :activation late))))
+    (is (nil? (check (assoc-in prior [:activation :change-revision] 7))))
+    (is (nil? (check (assoc-in prior [:observations :one] #{:absent}))))
+    (is (nil? (check (assoc prior :observations {}))))
+    (is (nil? (check (assoc prior :rows []))))))

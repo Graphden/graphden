@@ -91,3 +91,40 @@
     (is (#'secret/list-shape? graph analysis))
     (is (not (#'secret/list-shape? graph (assoc-in analysis [:public-input :root :fields 1 :address] [[id []] [item]]))))
     (is (not (#'secret/list-shape? (assoc-in graph [:slot-map item :source-slot-id] row) analysis)))))
+
+
+(deftest receipt-restoration-needs-the-complete-original-call-and-all-steps
+  (doseq [{:keys [receipt facts writer readers native domain ports]} [@#'secret/inline @#'secret/named]]
+    (let [[root input change] (repeatedly 3 random-uuid)
+          raw {:id writer :fn-id receipt :slot-id facts :ref-fn-id native :value-present false}
+          birth {:id (random-uuid) :branch-id root :change-id change :change-revision 3 :created-at #inst "2026-01-01"
+                 :fn-id receipt}
+          stamp (assoc (merge birth raw) :id (random-uuid) :binding-id writer)
+          event (assoc birth :input-binding-id writer :expression-kind "ref" :id (random-uuid))
+          edges (vec (repeatedly readers random-uuid))
+          steps (into {} (map (fn [id]
+                                [id [(assoc event :id (random-uuid) :input-binding-id id
+                                            :created-at #inst "2026-01-02")]]) edges))
+          trace {:complete? true :readers-by-origin {{:binding-id writer} (mapv #(hash-map :slot-id facts :uses [%]) edges)}}
+          context {:fixed (delay (constantly true)) :list-paths (delay {}) :root root
+                   :origins {[[receipt []] [facts]] writer} :member-events {}
+                   :graph {:binding-by-fn-slot {[receipt facts] raw}}
+                   :histories {:binding {writer [stamp]} :fn {receipt [birth]}}
+                   :target {:fns {receipt {:input-type-fn-id input}}
+                            :by-id {writer {:fn-id receipt :target-path [facts] :scope-path [] :expression-kind "ref"
+                                            :ref-fn-id native}}}
+                   :projected (assoc steps writer [event])}
+          run (fn [ctx parsed]
+                (with-redefs [routes/reference-reader-index (constantly trace)]
+                  (first (secret/installed-receipts ctx {native {:signature {:args {:parsed parsed}}}} #{receipt}))))
+          frame (run context domain)]
+      (is (= receipt (:owner frame)))
+      (is (= (+ 2 (count ports)) (count (:members frame))))
+      (is (= (+ 1 readers (* 3 (count ports))) (count (:routes frame))))
+      (is (= #inst "2026-01-02" (get-in frame [:steps (first edges) :created-at])))
+      (is (nil? (run context :any)))
+      (doseq [changed [(assoc context :origins {})
+                       (assoc context :fixed (delay (constantly false)))
+                       (assoc-in context [:projected (first edges) 0 :change-revision] 4)
+                       (assoc-in context [:member-events (:id (first (:members frame)))] [birth])]]
+        (is (nil? (run changed domain)))))))

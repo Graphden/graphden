@@ -3375,6 +3375,13 @@
                            (if (roots (:owner frame)) (assoc all (:owner frame) frame) all)
                            all))
                        frames issues)
+        frames (reduce (fn [all {:keys [owner] :as frame}]
+                         (if (and (not (all owner)) (get-in ctx [:installed owner])
+                                  (migration/same-edn? (get-in ctx [:installed owner]) (get-in ctx [:original owner]))
+                                  (migration/same-edn? (contract stock owner) (contract (add-frame target frame) owner)))
+                           (assoc all owner frame)
+                           all))
+                       frames (inline-secret/installed-receipts ctx trusted roots))
         grouping (execution-items/installed-key ctx candidate add-frame
                                                 #(migration/same-edn? (contract stock %2) (contract %1 %2)))
         target (:target grouping target)

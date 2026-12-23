@@ -6,6 +6,7 @@
     [graphden.input.capture :as capture]
     [graphden.input.frame :as frames]
     [graphden.input.memo :as memo]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
   (:import
@@ -602,3 +603,37 @@
                      (assoc-in input [:supplied address 0 1 :post] (lazy-seq (swap! calls inc) []))]]
       (is (= :opaque-input-key-required (keys-for changed))))
     (is (zero? @calls))))
+
+
+(deftest rollback-journals-use-only-the-direct-installed-input-cell
+  (let [[owner native edge] (repeatedly 3 random-uuid)
+        root [owner []]
+        scope [owner [edge]]
+        path [(ids/slot-id native :journal)]
+        address [root path]
+        expressions {address {:op :supplied :type :any}
+                     [scope path] {:op :read :type :any :source address}}
+        fixture (-> (frame expressions {root {:journal path}})
+                    (assoc-in [:supplied address] (atom []))
+                    (assoc-in [:ir :scopes scope] {:base-fn-id native :target-id native :argument-paths {:journal path}
+                                                   :root-entry {:fn-id native :args {:journal :any} :effects #{:db}}}))
+        journals (fn [ir ids]
+                   (package-identity/verify-with-packages {:native-ids ids} #(#'memo/journal-inputs ir owner)))
+        plan (:ir fixture)
+        inputs (journals plan [owner native])
+        checked (assoc-in fixture [:ir ::memo/journals] inputs)
+        key-for #((memo/scope-key-reader %) root)]
+    (is (= #{address} inputs))
+    (is (empty? (journals plan [native])))
+    (is (empty? (journals plan [owner])))
+    (doseq [changed [(assoc-in plan [:scopes scope :root-entry :effects] #{})
+                     (assoc-in plan [:scopes scope :target-id] (random-uuid))
+                     (assoc-in plan [:expressions [scope path] :source] [root [(random-uuid)]])]]
+      (is (empty? (journals changed [owner native]))))
+    (let [prior (key-for checked)]
+      (swap! (get-in checked [:supplied address]) conj :step)
+      (is (= prior (key-for checked)))
+      (is (not= prior (key-for (assoc-in checked [:cells address] (delay :other))))))
+    (doseq [invalid [fixture (assoc-in checked [:supplied address] (Object.))]]
+      (is (= :opaque-input-key-required
+             (try (key-for invalid) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))

@@ -122,6 +122,52 @@
                    {:id (ids/fn-slot-id record field) :fn-id record :slot-id field :position (+ start n)}) fields)))
 
 
+(defn- fixed-receipt
+  [{:keys [graph target projected root list-paths histories fixed origins member-events]} trusted
+   {:keys [receipt facts native journal writer domain ports] :as config}]
+  (let [raw (get-in graph [:binding-by-fn-slot [receipt facts]])
+        stamp (ordinary/archived-writer-stamp {:branch root :writers (:binding histories) :functions (:fn histories)} raw)
+        addresses (sites graph @list-paths config)
+        rows (vec (rest (receipt-rows config addresses)))
+        fields (conj (into [facts] (map second ports)) journal)
+        members (vec (member-rows target receipt fields))
+        generation (juxt :branch-id :change-id :change-revision)
+        assertions (set (keep #(when (= assertion (:ref-fn-id %)) (:id %)) rows))
+        steps (into {} (map (fn [id]
+                              [id (if (assertions id) stamp (revisions/single-root-event root (projected id)))]))
+                    (set (mapcat :scope-path rows)))]
+    (prove! (and stamp (= native (:ref-fn-id raw)) (= domain (get-in trusted [native :signature :args :parsed]))
+                 (= writer (origins [[receipt []] [facts]]))
+                 (= [receipt [] [facts] "ref" native]
+                    ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) (get-in target [:by-id writer])))
+                 (@fixed receipt stamp)
+                 (not-any? (comp member-events :id) members)
+                 (not-any? #(or (projected (:id %)) (origins [[receipt (:scope-path %)] (:target-path %)])) rows)
+                 (every? (fn [[id event]]
+                           (and (= (generation stamp) (generation event))
+                                (= (class (:created-at stamp)) (class (:created-at event)))
+                                (or (assertions id) (= "ref" (:expression-kind event)))))
+                         steps)))
+    {:owner receipt :input (get-in target [:fns receipt :input-type-fn-id])
+     :members members :routes rows :events [stamp]
+     :births (zipmap fields (repeat stamp)) :steps steps}))
+
+
+(defn installed-receipts
+  "Prove only the receipt readers of a fixed installation. The enclosing
+   try, journal and request handlers still require independent checks."
+  [ctx trusted owners]
+  (when (and (:fixed ctx) (:list-paths ctx))
+    (keep (fn [{:keys [receipt] :as config}]
+            (when (contains? owners receipt)
+              (try (fixed-receipt ctx trusted config)
+                   (catch clojure.lang.ExceptionInfo error
+                     (let [kind (:type (ex-data error))]
+                       (when-not (or (= ::unproved kind) (= "graphden.input.source-env-routes" (some-> kind namespace)))
+                         (throw error)))))))
+          [inline named])))
+
+
 (defn- guarded-call
   "The standalone try has no request. Only the original successful cond arm
    receives parsed data. Keep its journal local to that invocation."

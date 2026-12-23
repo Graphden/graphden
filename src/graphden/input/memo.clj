@@ -15,6 +15,7 @@
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.mcp-request-memo :as mcp-request]
     [graphden.input.mcp-upsert-guard :as mcp-guard]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.registry-import-memo :as registry-import]
     [graphden.input.retry-memo :as retry]
@@ -321,6 +322,27 @@
             expressions))))
 
 
+(defn- journal-inputs
+  "An installed write can receive its rollback journal as a direct
+   input. Preserve the invocation cell without reading the atom."
+  [{:keys [scopes expressions]} owner]
+  (when (package-identity/known? owner)
+    (into #{}
+          (keep (fn [[scope {:keys [argument-paths base-fn-id target-id root-entry]}]]
+                  (when-let [path (:journal argument-paths)]
+                    (let [source [[owner []] path]
+                          reader (expressions [scope path])
+                          supplied (expressions source)]
+                      (when (and (= base-fn-id target-id (:fn-id root-entry)) (uuid? base-fn-id)
+                                 (package-identity/known? base-fn-id)
+                                 (= path [(ids/slot-id base-fn-id :journal)])
+                                 (= :any (get-in root-entry [:args :journal]) (:type supplied) (:type reader))
+                                 (set? (:effects root-entry)) (contains? (:effects root-entry) :db)
+                                 (= :supplied (:op supplied)) (= :read (:op reader)) (= source (:source reader)))
+                        source)))))
+          scopes)))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
@@ -346,6 +368,7 @@
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
         leaf-reads (merge (secret-list/reads plan analysis) (retry/reads plan analysis))
+        journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)
@@ -353,6 +376,7 @@
                (seq history-reads) (assoc ::history-reads history-reads)
                (seq branch-operations) (assoc ::branch-operations branch-operations)
                (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
+               (seq journals) (assoc ::journals journals)
                (seq test-runs) (assoc ::test-runs test-runs)
                (seq registry-reads) (assoc ::registry-reads registry-reads)
                (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
@@ -623,7 +647,9 @@
                                  known]
                                 ;; Large typed callback inputs keep the key of their checked
                                 ;; invocation cell. Nested readers inherit that same cell.
-                                (or (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
+                                (or (and (= :supplied op) (contains? (::journals ir) address)
+                                         (instance? clojure.lang.Atom known) (get cells address))
+                                    (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
                                          (contains? supplied address) (get cells address)
                                          (or (and (types/list-type? type) (vector? known))
                                              (and (types/map-type? type) (map? known))))

@@ -2383,6 +2383,39 @@
           {:owner owner :input (get-in target [:fns owner :input-type-fn-id]) :argument id})))))
 
 
+(defn- request-annotation
+  "Keep a child's empty annotation when a parent replaces the physical
+   request slot. The annotation follows the parent at its actual revision."
+  [{:keys [installed original projected histories root target origins stock]} owner parent member stamp]
+  (let [[row & more] (get-in target [:bindings owner])
+        [route & others] (:routes parent)
+        {:keys [id target-path]} row
+        field (:slot-id member)
+        [slot] target-path
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (get projected id))
+        local (get installed owner)
+        edit {:target-path [field]}
+        updated (merge row edit)]
+    (when (and row (empty? more) (uuid? id) (uuid? slot) source event
+               (= {:id id :fn-id owner :scope-path [] :target-path [slot] :value-present false} (payload row))
+               (= [{:id id :fn-id owner :slot-id slot :value-present false}] (get local 3))
+               (migration/same-edn? (assoc local 3 []) (get original owner))
+               (empty? (get-in stock [:bindings owner]))
+               (= id (:binding-id source) (:input-binding-id event) (get origins [[owner []] target-path]))
+               (not (get origins [[owner []] [field]]))
+               (migration/same-edn? (migration/path-binding {} source true) event)
+               (= (class (:created-at source)) (class (:created-at stamp)))
+               (neg? (compare (:created-at source) (:created-at stamp)))
+               (= "request" (get-in target [:fields slot :name]) (get-in stock [:fields field :name]))
+               route (empty? others) (= "projection" (:expression-kind route))
+               (= target-path (:target-path route)) (= [] (:projection-scope-path route))
+               (= [field] (:projection-path route)))
+      {:owner owner :input (:fn-id member) :members [member] :births {field stamp}
+       :edits {id edit} :request-annotation (payload updated)
+       :transition (ordinary/projection-version stamp (dissoc updated :author-id :author-label))})))
+
+
 (defn- inherited-request
   "Introduce the inherited port when both owner and parent reader exist.
    If a child wrote the old address earlier, preserve that historical write
@@ -2410,14 +2443,15 @@
                 [[id edit] & more] (seq (:edits frame))
                 writer (get-in target [:by-id id])
                 original (first (get-in histories [:binding id]))]
-            (when (and (empty? more) (empty? (:members frame)) (empty? (:routes frame))
-                       (= {:target-path [(:id field)]} edit)
-                       (= "ref" (:expression-kind writer))
-                       (= (:target-path writer) (:target-path (first (get-in frames [parent :routes]))))
-                       (not (pos? (compare (:created-at birth) (:created-at original)))))
-              (cond-> (assoc frame :members [member] :births {(:id field) stamp})
-                (neg? (compare (:created-at original) (:created-at stamp)))
-                (assoc :transition (ordinary/projection-version stamp (merge (dissoc writer :author-id :author-label) edit)))))))))))
+            (or (request-annotation ctx owner (frames parent) member stamp)
+                (when (and (empty? more) (empty? (:members frame)) (empty? (:routes frame))
+                           (= {:target-path [(:id field)]} edit)
+                           (= "ref" (:expression-kind writer))
+                           (= (:target-path writer) (:target-path (first (get-in frames [parent :routes]))))
+                           (not (pos? (compare (:created-at birth) (:created-at original)))))
+                  (cond-> (assoc frame :members [member] :births {(:id field) stamp})
+                    (neg? (compare (:created-at original) (:created-at stamp)))
+                    (assoc :transition (ordinary/projection-version stamp (merge (dissoc writer :author-id :author-label) edit))))))))))))
 
 
 (defn- install
@@ -3584,7 +3618,10 @@
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))
-                                        (migration/same-edn? (contract stock id) (contract trial id))
+                                        (migration/same-edn? (cond-> (contract stock id)
+                                                               (:request-annotation (frames id))
+                                                               (update 4 conj (:request-annotation (frames id))))
+                                                             (contract trial id))
                                         (and (not (frames id)) (not (roots id)) (local-constant? ctx trial id))))))
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)

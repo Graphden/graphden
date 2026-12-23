@@ -2841,3 +2841,31 @@
     (is (nil? (birth (assoc after :branch-id (random-uuid)))))
     (is (nil? (birth (assoc after :return-type-fn-id (random-uuid)))))
     (is (nil? (birth (assoc after :lambda-params ["request"]))))))
+
+
+(deftest inherited-empty-request-annotation-follows-the-parent-change
+  (let [[root owner input id slot field] (repeatedly 6 random-uuid)
+        source {:fn-id owner :slot-id slot :value-present false :binding-id id :branch-id root
+                :id (random-uuid) :created-at #inst "2026-02-01"}
+        original [{:id owner} [] [] [] []]
+        local (assoc original 3 [{:id id :fn-id owner :slot-id slot :value-present false}])
+        row {:id id :fn-id owner :scope-path [] :target-path [slot] :value-present false}
+        member {:id (random-uuid) :slot-id field :fn-id input}
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 5 :created-at #inst "2026-03-01"}
+        parent {:routes [{:target-path [slot] :expression-kind "projection"
+                          :projection-scope-path [] :projection-path [field]}]}
+        ctx {:root root :target {:bindings {owner [row]} :fields {slot {:name "request"}}}
+             :stock {:fields {field {:name "request"}}}
+             :origins {[[owner []] [slot]] id}
+             :histories {:binding {id [source]}} :projected {id [(migration/path-binding {} source true)]}
+             :installed {owner local} :original {owner original}}
+        check #(#'frames/request-annotation % owner parent member stamp)
+        frame (check ctx)]
+    (is (= (assoc row :target-path [field]) (:request-annotation frame)))
+    (is (= [id 5 [field]] ((juxt :input-binding-id :change-revision :target-path) (:transition frame))))
+    (is (nil? (check (assoc-in ctx [:target :bindings owner 0 :required] true))))
+    (is (nil? (check (assoc-in ctx [:installed owner 3 0 :value-present] true))))
+    (is (nil? (check (assoc-in ctx [:origins [[owner []] [field]]] (random-uuid)))))
+    (is (nil? (check (assoc-in ctx [:projected id 0 :target-path] [field]))))
+    (is (nil? (check (update-in ctx [:histories :binding id] conj source))))
+    (is (nil? (#'frames/request-annotation ctx owner parent member (assoc stamp :created-at #inst "2026-01-01"))))))

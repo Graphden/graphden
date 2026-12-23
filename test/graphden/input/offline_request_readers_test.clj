@@ -51,3 +51,44 @@
     (is (= [[[x] member late]] (#'readers/shorten target {a inner} path)))
     (is (= path (#'readers/shorten target {} path)))
     (is (= [] (#'readers/ordered-owners target {a [[[[y] {:slot-id new-field}]] early] b [[[[x] member]] late]})))))
+
+
+(deftest shared-request-proves-each-reader-at-every-later-cut
+  (let [[owner edge source slot] (repeatedly 4 random-uuid)
+        row {:id edge :ref-fn-id source :slot-id slot}
+        start #inst "2026-03-02"
+        middle #inst "2026-03-03"
+        latest #inst "2026-03-04"
+        frame {:owner owner :events [{:created-at start}]}
+        calls (atom [])
+        ctx {:graph {:bindings-by-fn {owner [row]}}
+             :installed {owner [:owner]} :original {owner [:owner]}
+             :timeline (delay {:root-only? #{owner} :graph identity
+                               :cuts (sorted-set #inst "2026-03-01" start middle latest)})
+             :target {:by-id {edge {:fn-id owner :scope-path [] :target-path [slot] :ref-fn-id source}}}}
+        run (fn [change accepted?]
+              (reset! calls [])
+              (with-redefs [readers/request-only? (constantly true)
+                            readers/shared-frame (constantly frame)
+                            readers/shared-paths (fn [{:keys [graph]} _ _]
+                                                   (when (inst? graph) (swap! calls conj graph))
+                                                   (if (= graph change) [:different] [:original]))]
+                (readers/shared ctx owner [{:id edge}] (constantly accepted?))))]
+    (is (= frame (run nil true)))
+    (is (= [start middle latest] @calls))
+    (is (nil? (run middle true)))
+    (is (nil? (run nil false)))
+    (is (empty? @calls))))
+
+
+(deftest shared-request-checks-the-reference-current-at-activation
+  (let [[root edge child slot] (repeatedly 4 random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-03-02"
+               :expression-kind "ref" :ref-fn-id child :target-path [slot]}
+        before (assoc event :id (random-uuid) :created-at #inst "2026-03-01" :ref-fn-id (random-uuid))
+        ctx {:root root :target {:by-id {edge event}} :projected {edge [event before]}}]
+    (is (= event (#'readers/latest-reference ctx edge)))
+    (doseq [changed [(assoc-in ctx [:projected edge 0 :deleted-at] #inst "2026-03-04")
+                     (assoc-in ctx [:projected edge 1 :branch-id] (random-uuid))
+                     (assoc-in ctx [:target :by-id edge :ref-fn-id] (:ref-fn-id before))]]
+      (is (nil? (#'readers/latest-reference changed edge))))))

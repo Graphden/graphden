@@ -5003,6 +5003,23 @@
     (install-support target plan support [])))
 
 
+(defn- replay-shared-requests
+  [{:keys [graph target] :as ctx} plan trusted]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        ordered? (fn [trial id] (= :ordered (checked-inputs ctx graph trial trusted id)))
+        support (vec (keep (fn [[owner issues]]
+                             (when owner
+                               (request-readers/shared ctx owner issues #(ordered? (add-frame target %) owner))))
+                           (sort-by key groups)))]
+    (if (seq support)
+      (let [owners (map :owner support)
+            result (install-support target plan support (mapcat groups owners))
+            actual (installed-context ctx (:source ctx) result)]
+        (if (and actual (every? (partial ordered? (:target actual)) owners)) result plan))
+      plan)))
+
+
 (defn- replay-secret-handlers
   [ctx plan trusted]
   (inline-secret/replay-handlers ctx plan
@@ -5132,7 +5149,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-request-readers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-request-readers replay-shared-requests]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

@@ -228,23 +228,6 @@
                        :field {:id fn-def-field :name "fn-def" :type-fn-id type :required false}})))))
 
 
-(defn- installed-versions
-  [witnesses observations]
-  (reduce
-    (fn [{:keys [active] :as out} [cut rows]]
-      (let [now (into {} (map (juxt :id identity)) rows)
-            changed (remove #(= % (active (:id %))) rows)
-            retired (into [] (comp (remove (comp now key)) (map val)) active)
-            stamp (witnesses cut)
-            version (partial ordinary/projection-version stamp)]
-        (-> out
-            (assoc :active now)
-            (update :rows into (remove (comp (:rows out) key)) now)
-            (update :versions into (map version) changed)
-            (update :versions into (map #(assoc (version %) :deleted-at (:created-at stamp))) retired))))
-    {:active {} :rows {} :versions []} observations))
-
-
 (defn- export-compiled?
   [target-at trusted cut]
   (let [index (ordinary/index-target (target-at cut) {})
@@ -342,7 +325,7 @@
                                         (export-readers context phased cut with-parameter stamp))])
                                cuts)]
         (when (and (every? (comp some? second) observations) (every? witnesses cuts))
-          (let [{:keys [rows versions]} (installed-versions witnesses observations)
+          (let [{:keys [rows versions]} (ordinary/projection-history witnesses observations)
                 all-rows (sort-by :id (vals rows))
                 address (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])
                 candidate (-> phased

@@ -325,6 +325,25 @@
          :input-binding-id (:id row) :id (version-id stamp :input-binding-id (:id row))))
 
 
+(defn projection-history
+  "Keep one identity per derived reader and emit a tombstone whenever a
+   previously reachable path disappears from the original graph."
+  [witnesses observations]
+  (reduce
+    (fn [{:keys [active] :as out} [cut rows]]
+      (let [now (into {} (map (juxt :id identity)) rows)
+            changed (remove #(= % (active (:id %))) rows)
+            retired (into [] (comp (remove (comp now key)) (map val)) active)
+            stamp (witnesses cut)
+            version (partial projection-version stamp)]
+        (-> out
+            (assoc :active now)
+            (update :rows into (remove (comp (:rows out) key)) now)
+            (update :versions into (map version) changed)
+            (update :versions into (map #(assoc (version %) :deleted-at (:created-at stamp))) retired))))
+    {:active {} :rows {} :versions []} observations))
+
+
 (defn append-archived-projection
   "Add a validated, unoccupied projection with the original writer's stamp."
   [plan target stamp {:keys [id fn-id scope-path target-path] :as row}]

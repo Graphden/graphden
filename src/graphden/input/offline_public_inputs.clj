@@ -1072,3 +1072,29 @@
                    (= others (set (map :from links)))
                    (every? #(and (= source (:source %)) (= :any (:actual-type %)) (false? (:required? %))) links))
               [])))))))
+
+
+(defn historical-collection-readers?
+  "Match original reader paths through generated constructors and verify
+   the complete callback chain, including aliases with different slot IDs."
+  [graph analysis owner entries]
+  (let [inputs (get-in analysis [:public-input :root :fields])
+        links (into {} (map (juxt :from :source)) (:projections analysis))
+        paths (group-by (fn [[path node]] [(:fn-id node) (original-capture-path graph analysis path)])
+                        (:scopes analysis))]
+    (and (= :checked (:status analysis))
+         (= (count links) (count (:projections analysis)))
+         (= (mapv (comp :ext-name first) entries) (mapv :name inputs))
+         (every? true?
+                 (map (fn [[{:keys [slot-id captured?]} readers] field]
+                        (let [address [[owner []] [slot-id]]]
+                          (and (= address (:address field)) (= :input-field (:kind field))
+                               (:whole-bindable? field) (= (boolean captured?) (:required field))
+                               (seq readers)
+                               (every? (fn [{:keys [fn-id uses callbacks] :as reader}]
+                                         (let [[[path] & more] (paths [fn-id uses])]
+                                           (and (seq path) (empty? more)
+                                                (every? (partial captured-edge? analysis owner path) callbacks)
+                                                (= address (aliases/terminal links {} owner (assoc reader :uses path))))))
+                                       readers))))
+                      entries inputs)))))

@@ -47,7 +47,7 @@
       (first (scoped/replay-address @list-paths [(:uses reader) [slot-id]])))))
 
 
-(defn- projection
+(defn projection
   [owner path target slot]
   {:id (migration/derived-id :collection-argument owner path target slot)
    :fn-id owner :scope-path path :target-path target :value-present false
@@ -66,14 +66,14 @@
     [(peek path) address]))
 
 
-(defn- sites
+(defn sites
   [graph owner {:keys [ext-name captured?]}]
   (if captured?
     (env/captured-readers graph owner ext-name)
     (:readers (env/supplied-reader-ownership graph owner ext-name))))
 
 
-(defn- member-rows
+(defn member-rows
   [target input entries position]
   (mapv (fn [{:keys [slot-id]} index]
           (cond-> (member input slot-id index)

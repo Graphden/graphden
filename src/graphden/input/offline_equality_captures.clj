@@ -36,7 +36,7 @@
           {:site site :name ext-name :slot slot-id :scope scope})))))
 
 
-(defn- annotation
+(defn annotation
   [{:keys [root histories projected origins target]} id]
   (let [stamp (revisions/single-root-event root (get-in histories [:binding id]))
         version (revisions/single-root-event root (projected id))

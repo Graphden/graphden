@@ -1,6 +1,7 @@
 (ns graphden.input.offline-installed-exports-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-installed-exports :as exports]
     [graphden.packages.records.ids :as ids]))
 
@@ -40,3 +41,22 @@
     (is (thrown? clojure.lang.ExceptionInfo
           (#'exports/move-writer (assoc-in ctx [:origins [[owner []] [new-field]]] (random-uuid))
                                  stamp nil member row)))))
+
+
+(deftest bundle-call-requires-the-actual-callee-at-installation
+  (let [[root owner edge field child] (repeatedly 5 random-uuid)
+        prior {:id (random-uuid) :branch-id root :fn-id owner :binding-id edge :slot-id field
+               :created-at #inst "2026-01-01" :ref-fn-id (random-uuid) :value-present false}
+        current (assoc prior :id (random-uuid) :created-at #inst "2026-01-02" :ref-fn-id child)
+        versions (mapv #(migration/path-binding {} % true) [prior current])
+        ctx {:root root :histories {:binding {edge [prior current]}} :projected {edge versions}
+             :target {:by-id {edge (assoc (last versions) :id edge)}}}
+        proof #(#'exports/installed-call % {:created-at #inst "2026-01-03"} edge)]
+    (is (proof ctx))
+    (is (not (proof (assoc-in ctx [:projected edge] [(last versions)]))))
+    (is (not (#'exports/installed-call ctx prior edge)))
+    (doseq [changed [(assoc-in ctx [:projected edge 0 :ref-fn-id] child)
+                     (assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected edge 1 :deleted-at] (:created-at current))
+                     (assoc-in ctx [:histories :binding edge 1 :branch-id] (random-uuid))]]
+      (is (not (proof changed))))))

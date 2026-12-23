@@ -5,6 +5,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-export-list-inputs :as lists]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -199,10 +200,63 @@
        :support (into [(assoc frame :adapter-stamps (zipmap (map :id (:routes frame)) (repeat stamp))) namespace-frame] (map move) members)})))
 
 
+(defn- installed-call
+  "A form reader can have been replaced before installation. Require
+   the complete projected history and the current callee at the cutoff."
+  [{:keys [root projected target histories]} stamp id]
+  (let [events (projected id)
+        row (get-in target [:by-id id])
+        edits (get-in histories [:binding id])
+        event (or (when-not (next edits) (revisions/single-root-event root events))
+                  (when (and (next edits)
+                             (every? #(and (revisions/historical-event root [%]) (uuid? (:ref-fn-id %))) edits)
+                             (= (count edits) (count (set (map :created-at edits))))
+                             (migration/same-edn? (sort-by :id (map #(migration/path-binding {} % true) edits))
+                                                  (sort-by :id events)))
+                    (last (sort-by :created-at events))))
+        route (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id)]
+    (and event (= id (:input-binding-id event)) (uuid? (:ref-fn-id event))
+         (= "ref" (:expression-kind event)) (= (route row) (route event))
+         (not (pos? (compare (:created-at event) (:created-at stamp)))))))
+
+
+(defn- bundle-frame
+  [{:keys [target graph installed original timeline list-paths projected origins] :as ctx} stamp analyze owner]
+  (let [sites (supplied graph owner :request)
+        {:keys [cuts root-only?] at :graph} @timeline
+        entries (surface/public-free-entries owner graph)
+        analysis (analyze target owner)
+        labels (or (public/projected-labels owner entries analysis)
+                   (public/supplied-labels owner entries analysis graph @list-paths))
+        edges (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))]
+    (when (and (seq sites) (root-only? owner) (installed owner)
+               (migration/same-edn? (installed owner) (original owner))
+               (= 1 (count (filter #(= "request" (:public-name %)) labels)))
+               (every? :public-root labels) (seq edges)
+               (every? (partial installed-call ctx stamp) edges)
+               (not-any? #(or (origins (address %)) (projected (:id %)) (get-in target [:by-id (:id %)])) labels)
+               (every? #(= sites (supplied (at %) owner :request)) (subseq cuts >= (:created-at stamp))))
+      {:owner owner :routes labels :adapter-stamps (zipmap (map :id labels) (repeat stamp))})))
+
+
+(defn- bundle-inputs
+  "Only the public names change on the namespace exporters. Their
+   nested callers must retain the original installed routes."
+  [{:keys [target] :as ctx} plan stamp {:keys [install analyze resolve-plan ordered?]}]
+  (let [issues (filter #(and (= :rename-projection-required (:code %))
+                             (= [namespace-export] (get-in target [:fns (:id %) :parent-ids]))) (:exceptions plan))
+        frames (mapv #(bundle-frame ctx stamp analyze (:id %)) issues)]
+    (or (when (and (seq frames) (every? some? frames))
+          (let [amended (install target plan frames issues)
+                current (resolve-plan amended)]
+            (when (and current (every? #(ordered? current (:owner %)) frames)) amended)))
+        plan)))
+
+
 (defn replay
   "Move each inherited list or opt-in writer at the graph installation,
    retaining the original memberships and input versions before that batch."
-  [{:keys [target] :as ctx} plan {:keys [candidate install resolve-plan ordered? request]}]
+  [{:keys [target] :as ctx} plan {:keys [candidate install resolve-plan ordered? request] :as operations}]
   (or (when (some #(= [:rename-projection-required stripped] ((juxt :code :id) %)) (:exceptions plan))
         (try
           (let [{:keys [owners roots mapper stamp types support]} (installed-family ctx plan candidate)
@@ -217,7 +271,7 @@
                                 (every? #(ordered? actual %) [namespace-export mapper])))
             ;; The HTTP wrapper still enforces a full Ring record for a
             ;; query-only call. Leave it pending until partial requests agree.
-            (update moved :exceptions
+            (update (bundle-inputs actual moved stamp operations) :exceptions
                     #(filterv (fn [{:keys [id code]}] (not (and (= code :rename-projection-required) (not= id result) (verified id)))) %)))
           (catch clojure.lang.ExceptionInfo error
             (when-not (#{::unsupported ::routes/unsupported} (:type (ex-data error))) (throw error)))))

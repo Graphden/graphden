@@ -3531,3 +3531,25 @@
       (is (thrown? clojure.lang.ExceptionInfo (validate (assoc-in analysis path v) expressions))))
     (doseq [[path v] [[[child :op] :literal] [[target :nil-when-absent?] true] [[target :type] {:value :any}]]]
       (is (thrown? clojure.lang.ExceptionInfo (validate analysis (assoc-in expressions path v)))))))
+
+
+(deftest exported-record-capture-requires-the-actual-child-of-the-export
+  (let [id (random-uuid)
+        creator [[id []] [(random-uuid)]]
+        scope [id [(random-uuid)]]
+        field (random-uuid)
+        record [scope [field]]
+        target [scope [field (random-uuid)]]
+        route {:kind :input-field :address record :whole-bindable? true :name :parsed}
+        analysis {:public-input {:routes {[:parsed] route}}
+                  :scopes {[] {:bindings {creator {:reference {:mode :graph-callable}}}}
+                           (second scope) {:remaining-contract {:fields [{:id field :public-root true :name :parsed}]}}}}
+        expressions {creator {:scope scope} record {:op :record :fields [[:name target]]}}
+        prove (fn [expr child params]
+                (with-redefs [surface/input-at-scope (fn [_ _] {:fields [route]})]
+                  (#'ir/exported-record-leaf? analysis expr creator scope params child [:name] [:parsed :name])))]
+    (is (prove expressions target #{}))
+    (is (not (prove expressions target #{:parsed})))
+    (is (not (prove expressions (assoc target 0 [id []]) #{})))
+    (is (not (prove expressions [scope [field (random-uuid)]] #{})))
+    (is (not (prove (assoc-in expressions [record :fields] [[:other target]]) target #{})))))

@@ -3628,6 +3628,22 @@
            (= [:input-field target true] ((juxt :kind :address :whole-bindable?) route))))))
 
 
+(defn- exported-record-leaf?
+  "A callback can expose a whole record at the public root. Resolve the
+   child by name and physical address inside that same exported record."
+  [analysis expressions address scope parameters [target-scope path :as target] value-path leaf-path]
+  (when (and (= scope target-scope) (= 2 (count path) (count leaf-path))
+             (= value-path [(peek leaf-path)]))
+    (let [record [scope (pop path)]
+          {:keys [op fields]} (expressions record)
+          root (pop leaf-path)
+          route (get-in analysis [:public-input :routes root])]
+      (and (= :record op) (= record (:address route)) (:whole-bindable? route)
+           (= :input-field (:kind route))
+           (= [[(peek leaf-path) target]] (filter #(= (peek leaf-path) (first %)) fields))
+           (exported-capture? analysis expressions address scope parameters record [] root)))))
+
+
 (defn- external-addresses!
   [analysis by-address address scope expressions parameters captures]
   (let [targets (into #{} (map :target) captures)
@@ -3641,7 +3657,8 @@
             [[leaf-path route] & siblings] (get by-address target)
             depth (count group-path)]
         (when-not (and (or (and (nil? group) (empty? other-groups)
-                                (exported-capture? analysis expressions address scope parameters target value-path leaf-path))
+                                (or (exported-capture? analysis expressions address scope parameters target value-path leaf-path)
+                                    (exported-record-leaf? analysis expressions address scope parameters target value-path leaf-path)))
                            (and (= :reference-inputs (:kind group)) (= :graph-callable (:reference-mode group))
                                 (= scope (:input-scope group)) (empty? other-groups)
                                 (= (:reference-binding-id group) (get-in expressions [address :binding-id]))

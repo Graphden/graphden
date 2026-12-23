@@ -1086,6 +1086,11 @@
         (is (nil? (shared source (assoc candidate :events [before]) copy)))
         (is (nil? (shared (update-in source [:projected edge] pop) candidate copy))))
       (is (= (emit after) (read-label pinned label)))
+      (let [sibling (assoc route :scope-path [(random-uuid)])
+            check-group #(#'frames/current-label-step pinned [label %] edge)]
+        (is (= latest (check-group sibling)))
+        (is (nil? (check-group route)))
+        (is (nil? (check-group (assoc sibling :projection-scope-path [edge])))))
       (is (nil? (read-label pinned route)))
       (is (nil? (read-label (update-in pinned [:projected edge] pop) label)))
       (is (nil? (read-label (assoc-in pinned [:stock :by-id edge :target-path] [(random-uuid)]) label)))
@@ -1255,6 +1260,11 @@
                     (assoc :public-root true :public-name "parsed"))
           read-label #(#'frames/current-label-step %1 [%2] item)]
       (is (= (emit after) (read-label pinned label)))
+      (let [sibling (assoc route :scope-path [edge (random-uuid)])
+            check-group #(#'frames/current-label-step pinned [label %] item)]
+        (is (= (emit after) (check-group sibling)))
+        (is (nil? (check-group route)))
+        (is (nil? (check-group (assoc sibling :projection-scope-path [edge item])))))
       (is (nil? (read-label pinned route)))
       (is (nil? (read-label (update-in pinned [:projected item] pop) label)))
       (is (nil? (read-label (assoc-in pinned [:stock :by-id item :target-path] [(random-uuid)]) label)))

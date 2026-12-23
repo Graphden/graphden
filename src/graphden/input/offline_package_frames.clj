@@ -1324,9 +1324,12 @@
 
 (defn- current-label-step
   "Date a nested public name at the last retargeted call. Verify both
-   the final pinned address and every local version of the step."
+   the final pinned address and every local version of the step.
+   A projection on either side of this edge requires its own proof.
+   Unrelated sibling paths have independent stamps."
   [{:keys [histories projected stock target] :as ctx} routes id]
-  (let [row (get-in target [:by-id id])
+  (let [routes (filter #(some #{id} (concat (:scope-path %) (:projection-scope-path %))) routes)
+        row (get-in target [:by-id id])
         items (get-in histories [:item id])
         bindings (get-in histories [:binding id])
         path (:target-path row)]

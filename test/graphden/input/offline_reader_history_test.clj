@@ -306,3 +306,18 @@
       (is (nil? (check (assoc-in graphs [at :reads 0 :origin :kind] :writer))))
       (is (nil? (check (assoc-in graphs [end :reads 0 :reader :callbacks 0 3] (random-uuid)))))
       (is (nil? (check (assoc-in graphs [end :reads] [])))))))
+
+
+(deftest historical-free-reader-must-be-absent-by-both-keys
+  (let [[owner slot] (repeatedly 2 random-uuid)
+        graph {:fn-map {owner {:id owner :parent-ids []}}}
+        reader {:kind :free :slot-id slot :is-fn false :base-name :value :ext-name :value}
+        error {:declared [:string] :unknown [:string]}
+        check (partial #'routes/unbound-historical-reader? graph owner)]
+    (is (check {:other "ok"} reader error))
+    (doseq [env [{slot nil} {:value false}]]
+      (is (not (check env reader error))))
+    (doseq [change [{:kind :ref} {:ext-name :alias} {:is-fn true} {:slot-id nil}]]
+      (is (not (check {} (merge reader change) error))))
+    (is (not (check {} reader (assoc error :declared [:value :string]))))
+    (is (not (check {} reader {:declared [:value] :unknown [:value]})))))

@@ -4226,6 +4226,27 @@
       plan))
 
 
+(defn- installed-native-reference?
+  "An earlier step may already have moved a reference onto its physical
+   operand. Verify the unchanged writer and version at every reader cutoff."
+  [{:keys [root graph target stock projected installed original histories origins] :as ctx} trusted {:keys [code id]}]
+  (when (= :cross-reference-input code)
+    (let [{:keys [fn-id target-path scope-path] :as row} (get-in target [:by-id id])
+          source (revisions/single-root-event root (get-in histories [:binding id]))
+          writer (get-in graph [:binding-by-fn-slot [fn-id (:slot-id source)]])
+          event (revisions/single-root-event root (projected id))]
+      (and source event (= [] scope-path) (= 1 (count target-path)) (not= target-path [(:slot-id source)])
+           (= id (:binding-id source) (:id writer) (origins [[fn-id []] target-path]))
+           (uuid? (:ref-fn-id writer)) (installed fn-id)
+           (migration/same-edn? (installed fn-id) (original fn-id))
+           (migration/same-edn? (contract stock fn-id) (contract target fn-id))
+           (migration/same-edn? (assoc (migration/path-binding {} writer false) :target-path target-path) row)
+           (migration/same-edn? (assoc (migration/path-binding {} source true) :target-path target-path) event)
+           (= target-path [(native-links/direct-native-reader graph fn-id writer)])
+           (= :ordered (checked-inputs ctx graph target trusted fn-id))
+           (reader-history/stable? ctx source row (:created-at source))))))
+
+
 (defn- replay-receivers
   [ctx source plan trusted]
   (if-let [updated (installed-context ctx source plan)]
@@ -5021,6 +5042,14 @@
       port)))
 
 
+(defn- replay-native-references
+  [ctx plan trusted]
+  (let [resolved (set (filter (partial installed-native-reference? ctx trusted) (:exceptions plan)))]
+    (if (seq resolved)
+      (update plan :exceptions #(filterv (complement resolved) %))
+      plan)))
+
+
 (defn- replay-condition-labels
   "Recover direct-call names even when the archived conditional has no
    rename issue of its own. Public rows stay local to each invocation."
@@ -5243,7 +5272,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

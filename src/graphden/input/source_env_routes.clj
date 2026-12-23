@@ -62,8 +62,21 @@
                  (into {} (map #(vector % (if (= :positional (:kind value)) (assoc value :parameter %) value))) parameters) positional)}))
 
 
+(defn- unbound-historical-reader?
+  "A lone free operand cannot observe a writer when neither of its
+   lookup keys exists and no alias translates the environment."
+  [graph id env {:keys [kind slot-id ext-name base-name is-fn]} {:keys [declared unknown]}]
+  (and (= :free kind) (false? is-fn) (uuid? slot-id)
+       (simple-keyword? ext-name) (= ext-name base-name)
+       (= declared unknown) (= 1 (count declared)) (simple-keyword? (first declared))
+       (not= ext-name (first declared))
+       (= slot-id (lookups/effective-reader-slot-id id slot-id graph))
+       (empty? (renames/compute-rename-aliases id graph))
+       (not (contains? env slot-id)) (not (contains? env ext-name))))
+
+
 (defn- historical-arguments
-  "An empty list cannot read a lexical writer, even during an install
+  "A reader may be isolated from a lexical writer during an install
    where a declared parameter has no operand yet. Continue visiting the
    actual frame for isolation checks. Never infer a callable signature."
   [graph owner env binding parameter]
@@ -75,7 +88,9 @@
                  (get-in graph [:fn-map fn-id])
                  (empty? (bindings/collect-env-bindings fn-id graph))
                  (let [[single & more] (bindings/collect-bindings fn-id graph)]
-                   (and (= :seq (:kind single)) (empty? more) (empty? (:items single)))))
+                   (and (empty? more)
+                        (or (and (= :seq (:kind single)) (empty? (:items single)))
+                            (unbound-historical-reader? graph fn-id env single (ex-data error))))))
           {:arguments env}
           (throw error))))))
 
@@ -628,7 +643,7 @@
 
 (defn historical-reference-readers
   "Only for checking the lifetime of an already verified reference.
-   A historical empty list can establish absence of reads, not callability."
+   An incomplete callback can establish absence of reads only."
   [graph owner binding]
   (let [trace (reference-reader-index graph owner binding {})]
     (if (= :compile/invalid-lambda-params (some-> trace :answers ::origins :error ex-data :type))

@@ -271,7 +271,8 @@
 (defn- exported-call-order
   "When a child supplies an inherited argument through its own call,
    expose that call's inputs before independent parent calls. If the
-   parent reads the child result, use the declared traversal instead."
+   parent reads a computed result, keep declaration order unless the
+   child supplies a single forwarded input at the same field address."
   [{:keys [fn-id scopes projections]} exports]
   (when (and fn-id (next exports) (every? #(= :input-field (:kind %)) exports))
     (let [{:keys [bindings declaration-order]} (get scopes [])
@@ -281,13 +282,22 @@
                  (when (and (= fn-id root) edge) (ranks (origins edge))))
           positions (mapv rank exports)
           exported (set (map #(get-in % [:address 0 1 0]) exports))
-          coupled? (fn [{:keys [from source]}]
-                     (let [consumer (get-in from [0 1 0])
-                           producer (get-in bindings [source :binding-id])]
-                       (and (exported consumer) (exported producer)
-                            (= fn-id (origins producer)) (not= fn-id (origins consumer)))))]
+          inherited (filter (fn [{:keys [from source]}]
+                              (let [consumer (get-in from [0 1 0])
+                                    producer (get-in bindings [source :binding-id])]
+                                (and (= fn-id (origins producer))
+                                     (origins consumer) (not= fn-id (origins consumer)))))
+                            projections)
+          coupled? (some (fn [{:keys [from source]}]
+                           (and (exported (get-in from [0 1 0])) (exported (get-in bindings [source :binding-id]))))
+                         inherited)
+          forwarded? (and coupled? (apply = (map :source inherited))
+                          (some (fn [{:keys [from source]}]
+                                  (and (exported (get-in from [0 1 0]))
+                                       (= (second from) (second source))))
+                                inherited))]
       (when (and (= fn-id (last declaration-order)) (every? some? positions)
-                 (some zero? positions) (some pos? positions) (not-any? coupled? projections))
+                 (some zero? positions) (some pos? positions) (or (not coupled?) forwarded?))
         (vec (sort-by rank exports))))))
 
 

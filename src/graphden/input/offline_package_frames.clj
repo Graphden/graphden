@@ -4625,14 +4625,17 @@
                         result (install-support target plan support (map (comp issues :id) rows))]
                     (when-let [actual (installed-context ctx (:source ctx) result)]
                       (when (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted (:owner %))) support)
-                        result))))))))))))
+                        [actual result owner]))))))))))))
 
 
 (defn- header-callers
-  [{:keys [target] :as ctx} plan trusted owners]
-  (let [issues (into {} (keep #(when (= :cross-reference-input (:code %)) [(:id %) %])) (:exceptions plan))
-        callers (set (keep #(get-in target [:by-id % :fn-id]) (keys issues)))]
-    (or (some #(header-caller ctx plan trusted owners issues %) (sort callers)) plan)))
+  [ctx plan trusted owners]
+  (loop [{:keys [target] :as current} ctx result plan verified owners]
+    (let [issues (into {} (keep #(when (= :cross-reference-input (:code %)) [(:id %) %])) (:exceptions result))
+          callers (into (sorted-set) (comp (keep #(get-in target [:by-id % :fn-id])) (remove verified)) (keys issues))]
+      (if-let [[updated installed owner] (some #(header-caller current result trusted verified issues %) callers)]
+        (recur updated installed (conj verified owner))
+        result))))
 
 
 (defn- replay-headers

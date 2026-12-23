@@ -3203,3 +3203,20 @@
     (is (= #{owner checked} (walk trial)))
     (is (nil? (walk (update-in trial [:bindings owner] conj {:ref-fn-id shared}))))
     (is (nil? (walk (assoc-in trial [:fns owner :parent-ids] [shared]))))))
+
+
+(deftest header-callers-use-the-installed-parent-before-checking-the-child
+  (let [[parent child] (sort (repeatedly 2 random-uuid))
+        [a b] (repeatedly 2 random-uuid)
+        ctx {:target {:by-id {a {:fn-id parent} b {:fn-id child}}}}
+        plan {:exceptions [{:id a :code :cross-reference-input} {:id b :code :cross-reference-input}]}
+        calls (atom [])
+        check (fn [current result _ verified issues owner]
+                (swap! calls conj owner)
+                (cond
+                  (= parent owner) [(assoc current :installed parent) (update result :exceptions subvec 1) parent]
+                  (and (= parent (:installed current)) (verified parent) (= #{b} (set (keys issues))))
+                  [current (assoc result :exceptions []) child]))]
+    (with-redefs-fn {#'frames/header-caller check}
+      #(is (empty? (:exceptions (#'frames/header-callers ctx plan {} #{})))))
+    (is (= [parent child] @calls))))

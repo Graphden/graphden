@@ -418,3 +418,21 @@
     (is (nil? (order {:from (:address outer) :source source})))
     (is (= [child outer] (order {:from (:address child) :source source})))
     (is (= [child outer] (order {:from (:address outer) :source [[owner []] [(random-uuid)]]})))))
+
+
+(deftest a-single-forwarded-input-keeps-its-exports-before-the-inherited-call
+  (let [[owner parent direct inherited field other] (repeatedly 6 random-uuid)
+        source [[owner []] [field]]
+        sibling [[owner []] [other]]
+        outer {:address [[owner [inherited]] [(random-uuid)]] :kind :input-field}
+        child {:address [[owner [direct]] [(random-uuid)]] :kind :input-field}
+        graph {:fn-id owner :scopes {[] {:declaration-order [parent owner]
+                                         :bindings {source {:binding-id direct :origin-fn-id owner}
+                                                    sibling {:binding-id (random-uuid) :origin-fn-id owner}
+                                                    :outer {:binding-id inherited :origin-fn-id parent}}}}}
+        pass {:from [[owner [inherited (random-uuid)]] [field]] :source source}
+        consume {:from (:address outer) :source source}
+        order #(#'surface/exported-call-order (assoc graph :projections %) [outer child])]
+    (is (= [child outer] (order [pass consume])))
+    (is (nil? (order [consume])))
+    (is (nil? (order [pass (assoc consume :source sibling)])))))

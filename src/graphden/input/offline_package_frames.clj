@@ -4,6 +4,7 @@
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.ambient-method :as method]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-chain :as branch-chain]
@@ -4140,6 +4141,51 @@
            :projected (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))))
 
 
+(defn- mounted-omission
+  [{:keys [stock target root installed original histories projected origins graph] :as ctx} trusted
+   {:keys [fn-id ref-fn-id id scope-path target-path expression-kind]}]
+  (let [pinned (get-in stock [:by-id id])
+        via (:scope-path pinned)]
+    (when (and (= "ref" expression-kind) (= [] scope-path)
+               (= target-path [(migration/derived-id :lexical-field id)])
+               (= [method/method-port] (:target-path pinned))
+               (= ref-fn-id (:ref-fn-id pinned)) (seq via)
+               (= id (origins [[fn-id []] target-path]))
+               (installed fn-id) (migration/same-edn? (installed fn-id) (original fn-id)))
+      (let [source (revisions/historical-event root (get-in histories [:binding id]))
+            [missing & more] (remove (comp (:by-id target) :id) (get-in stock [:bindings fn-id]))
+            path (:target-path missing)
+            full (:scope-path missing)]
+        (when (and (= [fn-id id method/method-port ref-fn-id]
+                      ((juxt :fn-id :binding-id :slot-id :ref-fn-id) source))
+                   (empty? more) (= "value" (:expression-kind missing)) (true? (:value-present missing))
+                   (nil? (:value missing)) (not (projected (:id missing)))
+                   (vector? full) (= (conj via id) (take (inc (count via)) full)))
+          (let [scope (subvec full (count via))
+                row {:fn-id fn-id :id (:id missing) :scope-path scope :target-path path
+                     :expression-kind "value" :value-present true :value nil}
+                analysis (checked-analysis target trusted fn-id)
+                [field & extra] (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
+                frame {:owner fn-id :input (get-in target [:fns fn-id :input-type-fn-id]) :routes [row]}]
+            (when (and (empty? extra) (:whole-bindable? field) (false? (:required-now? field))
+                       (= [[fn-id scope] path] (:address field)) (not (origins (:address field)))
+                       (every? #(migration/same-edn? (payload (get-in stock [:by-id %]))
+                                                     (payload (get-in target [:by-id %]))) (rest scope))
+                       (= :ordered (checked-inputs ctx graph (add-frame target frame) trusted fn-id)))
+              (when-let [stamp (reader-history/absent-operand-stamp ctx source row (:name field))]
+                (assoc frame :adapter-stamps {(:id row) stamp})))))))))
+
+
+(defn- close-mounted-inputs
+  [ctx plan trusted handlers]
+  (or (when (seq handlers)
+        (when-let [{:keys [target] :as after} (installed-context ctx (:source ctx) plan)]
+          (let [support (keep #(when (handlers (:ref-fn-id %)) (mounted-omission after trusted %))
+                              (vals (:by-id target)))]
+            (install-support target plan support []))))
+      plan))
+
+
 (defn- replay-receivers
   [ctx source plan trusted]
   (if-let [updated (installed-context ctx source plan)]
@@ -4153,7 +4199,8 @@
           verify (fn [updated-plan owner]
                    (when-let [after (revisions/structured-root source updated-plan (:root ctx))]
                      (= :ordered (checked-inputs updated (:graph ctx) (ordinary/index-target after {}) trusted owner))))
-          selected (semver/replay-installed source moved updated verify)]
+          closed (close-mounted-inputs updated moved trusted (set (keep #(when (:transition %) (:owner %)) (vals receivers))))
+          selected (semver/replay-installed source closed updated verify)]
       (cond-> selected
         (not (identical? selected moved)) (assoc-in [:mapping :package-reference] (:pins *reference*))))
     plan))

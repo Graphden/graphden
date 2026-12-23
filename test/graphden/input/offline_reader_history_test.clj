@@ -277,3 +277,32 @@
                      (assoc-in ctx [:histories :binding id 0 :change-revision] 4)
                      (assoc-in ctx [:histories :binding inner 0 :created-at] (:created-at source))]]
       (is (nil? (history/delayed-callback changed id))))))
+
+
+(deftest optional-list-default-begins-with-the-operand
+  (let [[root owner port id handler field item-id list-id] (repeatedly 8 random-uuid)
+        [birth at end] [#inst "2026-01-01" #inst "2026-01-02" #inst "2026-01-03"]
+        writer {:binding-id id :fn-id owner :slot-id port :ref-fn-id handler :created-at birth}
+        binding {:id id :ref-fn-id handler}
+        row {:scope-path [id] :target-path [field]}
+        reader {:slot-id field :fn-id handler :uses [id] :name :timeout :item-id item-id :callbacks []}
+        item {:id (random-uuid) :branch-id root :created-at at :item-id item-id :binding-id list-id
+              :value {:as :timeout :required false :type [:union :null :int]}}
+        step {:id (random-uuid) :branch-id root :created-at at :fn-id handler :input-binding-id item-id
+              :expression-kind "projection" :scope-path [list-id] :projection-scope-path [] :projection-path [field] :required false}
+        edge {:id (random-uuid) :branch-id root :created-at birth :expression-kind "ref" :input-binding-id id}
+        visible {:fn-map {handler {:lambda-params ["request"]}} :binding-by-fn-slot {[owner port] binding}
+                 :reads [{:reader reader :origin {:kind :absent}}]}
+        graphs {birth (assoc visible :reads []) at visible
+                end (assoc-in visible [:reads 0 :reader :callbacks] [[owner port handler id]])}
+        ctx {:root root :histories {:item {item-id [item]}} :projected {item-id [step] id [edge]}}
+        check (fn [g]
+                (let [history {:graph g :cuts (sorted-set birth at end) :reader-isolated? #{owner handler}}]
+                  (history/absent-operand-stamp (assoc ctx :timeline (delay history)) writer row :timeout)))]
+    (with-redefs [routes/reference-initializer-index
+                  (fn [g _ _ _] {:complete? true :frame-fn-ids #{owner handler} :reads (:reads g)})]
+      (is (= item (check graphs)))
+      (is (nil? (check (assoc graphs birth visible))))
+      (is (nil? (check (assoc-in graphs [at :reads 0 :origin :kind] :writer))))
+      (is (nil? (check (assoc-in graphs [end :reads 0 :reader :callbacks 0 3] (random-uuid)))))
+      (is (nil? (check (assoc-in graphs [end :reads] [])))))))

@@ -269,3 +269,61 @@
          (every? #(= [] (get-in analysis [:closures % :parameters])) [outer inner])
          (some #(and (= outer (:from %)) (= :graph-callable (:mode %))
                      (= edge (:binding-id %)) (= target (:target-fn-id %))) (:dependencies analysis)))))
+
+
+(defn- optional-operand
+  [graph {:keys [fn-id slot-id binding-id ref-fn-id]} field]
+  (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
+    (when (and (= binding-id (:id writer)) (= ref-fn-id (:ref-fn-id writer))
+               (= ["request"] (get-in graph [:fn-map ref-fn-id :lambda-params])))
+      (let [{:keys [complete? reads frame-fn-ids]} (routes/reference-initializer-index graph fn-id writer {})]
+        (when complete?
+          {:frames frame-fn-ids :sites (filterv #(= field (get-in % [:reader :slot-id])) reads)})))))
+
+
+(defn- always-absent?
+  [{:keys [graph cuts reader-isolated?]} writer field reader at]
+  (and (contains? cuts at) (contains? cuts (:created-at writer))
+       (every? (fn [cut]
+                 (when-let [{:keys [frames sites]} (optional-operand (graph cut) writer field)]
+                   (and (every? reader-isolated? frames)
+                        (if (neg? (compare cut at))
+                          (empty? sites)
+                          ;; The outer call may become deferred. Its optional
+                          ;; reader must still get no value in either mode.
+                          (and (= [(dissoc reader :callbacks)] (mapv #(dissoc (:reader %) :callbacks) sites))
+                               (contains? #{[] [((juxt :fn-id :slot-id :ref-fn-id :binding-id) writer)]}
+                                          (get-in sites [0 :reader :callbacks]))
+                               (= :absent (get-in sites [0 :origin :kind])))))))
+               (subseq cuts >= (:created-at writer)))))
+
+
+(defn absent-operand-stamp
+  "Close an omitted optional handler argument at its first list read.
+   Earlier snapshots of the mount must have no such reader."
+  [{:keys [timeline histories root projected]} writer {:keys [scope-path target-path]} label]
+  (let [{:keys [graph cuts reader-isolated?] :as history} (when timeline @timeline)
+        field (first target-path)]
+    (when (and reader-isolated? (seq cuts) (= 1 (count target-path)) (uuid? field))
+      (let [[{reader :reader} & more] (:sites (optional-operand (graph (last cuts)) writer field))
+            id (:item-id reader)
+            item (revisions/historical-event root (get-in histories [:item id]))
+            step (revisions/historical-event root (projected id))
+            at (:created-at item)
+            {:keys [as required type]} (:value item)]
+        (when (and item step (uuid? id) (empty? more)
+                   (= scope-path (:uses reader)) (= id (:item-id item) (:input-binding-id step))
+                   (= label as (:name reader)) (false? required) (false? (:required step))
+                   (vector? type) (= :union (first type)) (some #{:null} (rest type))
+                   (= (:fn-id reader) (:fn-id step)) (= [(:binding-id item)] (:scope-path step))
+                   (= "projection" (:expression-kind step)) (= [] (:projection-scope-path step))
+                   (= target-path (:projection-path step))
+                   (= at (:created-at step)) (= (class at) (class (:created-at writer)))
+                   (not (neg? (compare at (:created-at writer))))
+                   (every? (fn [edge]
+                             (let [event (revisions/historical-event root (projected edge))]
+                               (and (= edge (:input-binding-id event)) (= "ref" (:expression-kind event))
+                                    (= (class at) (class (:created-at event)))
+                                    (not (pos? (compare (:created-at event) at)))))) scope-path)
+                   (always-absent? history writer field reader at))
+          item)))))

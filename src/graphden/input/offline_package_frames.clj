@@ -2217,6 +2217,17 @@
             event))))))
 
 
+(defn- independent-labels?
+  "A public name on an unchanged path is independent of a retargeted
+   sibling. Recheck the sibling's history using the original projections."
+  [{:keys [installed] :as ctx} {:keys [owner routes events]} labels]
+  (when (and (seq events) (some :input-binding-id events) (root-projections? routes)
+             (every? #(and (= owner (:fn-id %)) (:public-name %) (route? %)
+                           (nil? (:expression-kind %))
+                           (every? (partial label-step ctx) (:scope-path %))) labels))
+    (migration/same-edn? events (original-events (assoc ctx :current-projections? true) (installed owner) routes))))
+
+
 (defn- restore-input-names
   "An inherited reader can expose a group instead of the original names.
    Add only unoccupied public names, then compile the exact amended frame."
@@ -2259,7 +2270,8 @@
                           (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))]
           (when (and (seq labels) (if-let [expected (:shared-readers frame)]
                                     (= expected (set shared))
-                                    (or shared-event (original-events ctx (installed id) nil)))
+                                    (or shared-event (original-events ctx (installed id) nil)
+                                        (independent-labels? ctx frame labels)))
                      (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
                                     (occupied [(:scope-path %) (:target-path %)])) labels)
                      (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))

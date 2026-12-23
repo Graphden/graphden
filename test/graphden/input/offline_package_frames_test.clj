@@ -3285,3 +3285,25 @@
     (is (nil? (check (dissoc ctx ::frames/installed-readers) reads)))
     (is (nil? (check ctx (pop reads))))
     (is (nil? (check ctx (assoc-in reads [0 :uses] [right]))))))
+
+
+(deftest independent-labels-need-stable-steps-and-the-same-projection-history
+  (let [[owner edge writer slot root] (repeatedly 5 random-uuid)
+        event {:input-binding-id writer :id (random-uuid) :branch-id root :created-at #inst "2025-01-01"}
+        ctx {:root root :installed {owner [:definition]} :projected {edge [(assoc event :input-binding-id edge)]}}
+        route {:id (random-uuid) :fn-id owner :scope-path [(random-uuid)] :target-path [slot]
+               :expression-kind "projection" :projection-scope-path [] :projection-path [slot] :value-present false}
+        frame {:owner owner :routes [route] :events [event]}
+        label {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [slot]
+               :public-name "input" :public-root true :value-present false}
+        check (fn [context f names]
+                (with-redefs [frames/original-events
+                              (fn [proof installed routes]
+                                (when (and (:current-projections? proof) (= [:definition] installed) (= [route] routes))
+                                  [event]))]
+                  (#'frames/independent-labels? context f names)))]
+    (is (check ctx frame [label]))
+    (is (not (check (update-in ctx [:projected edge] conj event) frame [label])))
+    (is (not (check ctx (assoc frame :events [(assoc event :id (random-uuid))]) [label])))
+    (is (not (check ctx frame [label route])))
+    (is (not (check ctx frame [(assoc label :fn-id (random-uuid))])))))

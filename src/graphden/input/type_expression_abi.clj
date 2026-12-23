@@ -298,6 +298,20 @@
          (= [:literal nil] ((juxt :op :value) (expressions [getter (:default paths)]))))))
 
 
+(defn- asserted-constant?
+  "A generic identity can retain :any on its operand after the callee
+   resolves to a concrete type. Check the full asserted domain on demand."
+  [analysis expressions scopes [scope path :as address] expected]
+  (and (= :any (get-in expressions [address :type]))
+       (= path (get-in scopes [scope :argument-paths :value]))
+       (domain/native? analysis scopes scope const-id '{:value a} 'a #{})
+       (when-let [source (domain/value-scope analysis expressions address)]
+         (= expected
+            (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])
+            (get-in analysis [:scopes (second source) :signature :return])
+            (validator/checked-type expected)))))
+
+
 (defn read-check
   "Retain the decoder's actual wire domain along a verified closed-record
    operand, an unchanged projection, or a native type inspection."
@@ -310,6 +324,10 @@
       (and (= declared expected type) (type-expression-domain? expected)
            (or (candidate-read? analysis expressions scopes address)
                (identity-comparison? analysis expressions scopes address)))
+      expected
+
+      (and (nullable-type-expression? declared expected)
+           (asserted-constant? analysis expressions scopes address expected))
       expected
 
       (encoder-input? analysis address expected)

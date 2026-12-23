@@ -157,3 +157,31 @@
     (is (nil? (check (assoc-in frame [:configured-contract :fields 0 :required] true) reader)))
     (is (nil? (check (assoc-in frame [:metadata-proofs binding :policy-row :fn-id] (random-uuid)) reader)))
     (is (nil? (check (assoc-in frame [:bindings reader :reference :source] reader) reader)))))
+
+
+(deftest nullable-type-expression-through-generic-identity
+  (let [declared [:union :keyword :text [:list :any] [:map :keyword :any]]
+        expected (types/make-union [:null declared])
+        root (random-uuid)
+        edge (random-uuid)
+        target (random-uuid)
+        scope [root []]
+        child [root [edge]]
+        id (ids/fn-id "core.logic" :const)
+        path [(ids/slot-id id :value)]
+        address [scope path]
+        reader {:base-fn-id id :argument-paths {:value path}
+                :root-entry {:fn-id id :namespace "core.logic" :name :const :args '{:value a} :return 'a :effects #{}}}
+        analysis {:scopes {[] {:signature-source reader
+                               :bindings {address {:binding-id edge :expression {:kind :ref :fn-id target}
+                                                   :reference {:mode :value :actual-type expected}}}}
+                           [edge] {:fn-id target :signature {:return expected}}}}
+        cell {:op :invoke :type :any :binding-id edge :target-id target :scope child}
+        check #(type-expression/read-check %1 {address %2} {scope reader} address %3)]
+    (binding [types/*type-aliases-override* (atom {:type-expression declared})]
+      (is (= expected (check analysis cell expected)))
+      (is (nil? (check analysis cell declared)))
+      (is (nil? (check analysis (assoc cell :binding-id (random-uuid)) expected)))
+      (is (nil? (check (assoc-in analysis [:scopes [edge] :signature :return] :any) cell expected)))
+      (is (nil? (check (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] :any) cell expected)))
+      (is (nil? (check (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db}) cell expected))))))

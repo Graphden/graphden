@@ -374,3 +374,93 @@
                            (and (= native (ids/fn-id "core.system" :parse-int))
                                 (= :any actual) (= :text expected-type))))))
               obligations)))
+
+
+(defn- current-list-path
+  "A retargeted item retains both versions. Recover its constructor
+   only if every version belongs to the same list and position."
+  [{:keys [histories target list-paths] :as ctx} id]
+  (or (get-in @list-paths [id :path])
+      (let [versions (get-in histories [:item id])]
+        (if (seq versions)
+          (let [{:keys [binding-id ref-fn-id]} (source-event ctx id)
+                row (latest-reference ctx id)
+                parent (latest-reference ctx binding-id)]
+            (when (and row parent (apply = (map (juxt :binding-id :position) versions))
+                       (= ref-fn-id (:ref-fn-id row))
+                       (= (:ref-fn-id parent) (get-in target [:by-id id :fn-id]))
+                       (= [] (:scope-path row) (:scope-path parent)))
+              [binding-id id]))
+          [id]))))
+
+
+(defn- distinct-ports
+  [{:keys [target graph] :as ctx} sites]
+  (let [public? (memoize (partial request-only? graph))
+        endpoints (mapv (fn [[uses slot]]
+                          (let [parts (mapv (partial current-list-path ctx) uses)]
+                            (when (every? seq parts)
+                              (endpoint target public? (vec (apply concat parts)) slot)))) sites)
+        request (migration/derived-id :query-request-type (ids/fn-id "web.ring-adapter" :ring-request-shape))]
+    (when (and (seq endpoints) (every? some? endpoints)
+               (< 1 (count (set (map (comp :slot-id second) endpoints))))
+               (every? (fn [[_ {:keys [slot-id input-default]}]]
+                         (and (= {:value nil} input-default)
+                              (= ["request" request false nil nil]
+                                 (mapv (get-in target [:fields slot-id])
+                                       [:name :type-fn-id :required :source-slot-id :org-id])))) endpoints))
+      (vec (sort-by first (distinct endpoints))))))
+
+
+(defn- fragment-request
+  [{:keys [graph origins timeline] :as ctx} owner]
+  (let [sites (request-sites graph owner)
+        paths (distinct-ports ctx sites)
+        fields (into {} (map (fn [[scope member]] [scope (:slot-id member)])) paths)]
+    (when (and (seq paths) (= (count fields) (count paths)))
+      (when-let [frame (proposal ctx owner paths nil)]
+        (let [rows (mapv #(assoc % :target-path [(fields (:scope-path %))]) (:routes frame))
+              stamp (shared-stamp ctx owner [] rows sites)]
+          (when (and stamp (every? #(nil? (origins [[owner (:scope-path %)] (:target-path %)])) rows)
+                     (stable-sites? @timeline owner stamp sites))
+            (-> frame
+                (assoc :routes rows :events [stamp] :adapter-stamps (zipmap (map :id rows) (repeat stamp)))
+                (assoc-in [:members 0 :input-default] {:value nil}))))))))
+
+
+(defn- direct-request
+  [{:keys [graph target histories input-events root timeline] :as ctx} owner frame]
+  (let [[edge & others] (get-in graph [:bindings-by-fn owner])
+        [row & extra] (get-in target [:bindings owner])
+        stamp (first (:events frame))
+        input (get-in target [:fns owner :input-type-fn-id])
+        events [(revisions/historical-event root (input-events input))
+                (revisions/historical-event root (get-in histories [:binding (:id edge)]))
+                (latest-reference ctx (:id edge))]
+        sites (request-sites graph owner)]
+    (when (and edge row (empty? others) (empty? extra) sites
+               (= (:id edge) (:id row)) (= [] (:scope-path row))
+               (= [(:slot-id edge)] (:target-path row)) (= "ref" (:expression-kind row))
+               (= (:owner frame) (:ref-fn-id edge) (:ref-fn-id row))
+               (every? #(and % (not (pos? (compare (:created-at %) (:created-at stamp))))) events)
+               (stable-sites? @timeline owner stamp sites))
+      (when-let [wrapper (proposal ctx owner [[[(:id edge)] (first (:members frame))]] stamp)]
+        (assoc-in wrapper [:members 0 :input-default] {:value nil})))))
+
+
+(defn provenance-frames
+  "Follow the installed handler to the original popover, including its
+   pre-upgrade direct HTML call. Never replace that call with a new one."
+  [{:keys [target graph installed original timeline] :as ctx} available?]
+  (let [owners (mapv #(ids/fn-id "app.editor" %) [:_partial-provenance-fragment :_partial-provenance-html
+                                                  :_partial-provenance-handler])
+        [fragment html handler] owners]
+    (when (and timeline (every? installed owners) (every? available? owners)
+               (every? #(migration/same-edn? (installed %) (original %)) [fragment html])
+               (not-any? (occupied target) owners)
+               (every? #(and ((:root-only? @timeline) %) (empty? (ports target %))
+                             (empty? (get-in graph [:children-by-fn %]))) owners))
+      (when-let [body (fragment-request ctx fragment)]
+        (when-let [render (direct-request ctx html body)]
+          (when-let [route (direct-request ctx handler render)]
+            [body render route]))))))

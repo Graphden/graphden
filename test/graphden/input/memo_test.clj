@@ -692,6 +692,12 @@
         reads #'memo/provenance-reads]
     (with-redefs [package-identity/known? #{query}]
       (is (= {left anchor right anchor} (reads plan)))
+      (let [a [(first root) [(random-uuid)]]
+            b [(first root) [(random-uuid)]]
+            other-read (assoc read-cell :source other)]
+        (is (= {left anchor right anchor a other b other}
+               (reads (-> plan (update :scopes assoc a call b call)
+                          (update :expressions assoc [a parsed] other-read [b parsed] other-read))))))
       (is (nil? (reads (assoc-in plan [:expressions [right parsed] :source] other))))
       (is (nil? (reads (assoc-in plan [:expressions [left parsed] :nil-when-absent?] true))))
       (is (nil? (reads (assoc-in plan [:expressions anchor :target-id] (random-uuid)))))

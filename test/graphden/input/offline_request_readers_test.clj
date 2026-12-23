@@ -184,3 +184,22 @@
     (is (accept? read-id pure))
     (is (not (accept? read-id read-id)))
     (is (not (accept? write)))))
+
+
+(deftest retargeted-item-uses-its-original-list-constructor
+  (let [[branch item list-id constructor old current] (repeatedly 6 random-uuid)
+        event (fn [n] {:id (random-uuid) :branch-id branch :created-at (java.util.Date. n)})
+        list-row {:id list-id :scope-path [] :target-path [(random-uuid)]
+                  :expression-kind "ref" :ref-fn-id constructor}
+        item-row {:id item :scope-path [] :target-path [(random-uuid)]
+                  :fn-id constructor :expression-kind "ref" :ref-fn-id current}
+        ctx {:root branch :list-paths (delay {}) :target {:by-id {list-id list-row item item-row}}
+             :histories {:item {item [(merge (event 1) {:binding-id list-id :position 1 :ref-fn-id old})
+                                      (merge (event 2) {:binding-id list-id :position 1 :ref-fn-id current})]}}
+             :projected {list-id [(merge list-row (event 1))] item [(merge item-row (event 2))]}}
+        path #(#'readers/current-list-path % item)]
+    (is (= [list-id item] (path ctx)))
+    (is (nil? (path (assoc-in ctx [:histories :item item 1 :position] 0))))
+    (is (nil? (path (assoc-in ctx [:histories :item item 1 :binding-id] (random-uuid)))))
+    (is (nil? (path (assoc-in ctx [:histories :item item 1 :ref-fn-id] old))))
+    (is (nil? (path (assoc-in ctx [:target :by-id item :fn-id] (random-uuid)))))))

@@ -5355,6 +5355,16 @@
                                 (closed-inherited-alias? ctx trusted id)))) %)))
 
 
+(defn- replay-provenance
+  [{:keys [target graph] :as ctx} plan trusted]
+  (if-let [frames (request-readers/provenance-frames ctx (partial isolated-form-closure ctx))]
+    (let [result (install-support target plan frames [])
+          actual (installed-context ctx (:source ctx) result)]
+      (if (and actual (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted (:owner %))) frames))
+        result plan))
+    plan))
+
+
 (defn- replay-version-inputs
   [{:keys [installed original] :as ctx} plan trusted]
   (versions/replay-installed
@@ -5381,7 +5391,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

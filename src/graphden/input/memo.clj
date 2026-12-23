@@ -380,9 +380,11 @@
                             (when (and (= base-fn-id provenance-query) (= #{:db} effects)
                                        (= {:parsed parsed} argument-paths) (= {:parsed domain} (:args root-entry)))
                               (parsed-source expressions [scope parsed] domain))) readers)
-            anchor (first sources)]
-        (when (and anchor (local (first anchor)) (apply = sources))
-          (zipmap (map key readers) sources))))))
+            repeated (into #{} (keep (fn [[address n]]
+                                       (when (and (< 1 n) (local (first address))) address)))
+                           (frequencies sources))]
+        (when (and (every? some? sources) (seq repeated))
+          (into {} (filter (comp repeated val)) (zipmap (map key readers) sources)))))))
 
 
 (defn with-query-read-keys

@@ -15,6 +15,7 @@
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-inline-secret :as inline-secret]
+    [graphden.input.offline-layout :as layout]
     [graphden.input.offline-marketplace-cards :as cards]
     [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-optional-routes :as optional-routes]
@@ -4068,15 +4069,20 @@
        :routes labels :steps steps :events [stamp]})))
 
 
+(defn- isolated-form-closure
+  [{:keys [graph stock timeline target]} owner]
+  (let [isolated? (fn [id]
+                    (if (get-in graph [:fn-map id])
+                      ((:reader-isolated? @timeline) id)
+                      (and (get-in stock [:fns id])
+                           (migration/same-edn? (contract stock id) (contract target id)))))]
+    (matched-closure target isolated? owner)))
+
+
 (defn- installed-record-inputs
-  [{:keys [graph stock installed original timeline] :as ctx} trusted plan history writer owners]
+  [{:keys [graph stock installed original] :as ctx} trusted plan history writer owners]
   (when-let [{:keys [target] :as updated} (installed-context ctx (:source ctx) plan)]
-    (let [isolated? (fn [id]
-                      (if (get-in graph [:fn-map id])
-                        ((:reader-isolated? @timeline) id)
-                        (and (get-in stock [:fns id])
-                             (migration/same-edn? (contract stock id) (contract target id)))))
-          closure (matched-closure target isolated? (last owners))
+    (let [closure (isolated-form-closure updated (last owners))
           recover (fn [id]
                     (when (and closure (closure id) (installed id)
                                (migration/same-edn? (installed id) (original id))
@@ -4098,16 +4104,40 @@
     (every? #(migration/same-edn? (contract stock %) (contract comparable %)) owners)))
 
 
+(defn- replay-selectors
+  [{:keys [timeline graph histories installed original root target] :as ctx} plan trusted]
+  (let [registry (ids/fn-id "app.forms" :form-registry-target)
+        pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filter #(and (pending (:id %))
+                              (some #{registry} (lookups/inheritance-chain* (:fn-id %) graph)))
+                        (mapcat val (:bindings-by-fn graph)))
+        history (delay (revisions/numbered-root-readers @timeline histories root))
+        recover (fn [{:keys [fn-id] :as writer}]
+                  (when (and @history (installed fn-id) (migration/same-edn? (installed fn-id) (original fn-id))
+                             (isolated-form-closure ctx fn-id))
+                    (when-let [frame (layout/installed-selector ctx @history trusted writer)]
+                      (when (= :ordered (checked-inputs ctx graph (add-frame target frame) trusted fn-id))
+                        [(first (:events frame)) frame]))))
+        frames (keep recover (sort-by :id writers))
+        resolved (set (map (comp :binding-id first) frames))]
+    (if (seq frames)
+      (-> (reduce install plan (map second frames))
+          (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                          (not (and (= :cross-reference-input code) (resolved id)))) %)))
+      plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
                                                (partial installed-record-inputs ctx trusted))]
-    (if (identical? plan records)
-      plan
-      (if-let [updated (installed-context ctx (:source ctx) records)]
-        (form-resolver/replay-installed updated records trusted apply-writer-edits
-                                        (partial resolver-contracts? (:stock ctx)))
-        records))))
+    (if-let [updated (installed-context ctx (:source ctx) records)]
+      (let [selected (replay-selectors updated records trusted)]
+        (if (identical? plan records)
+          selected
+          (form-resolver/replay-installed updated selected trusted apply-writer-edits
+                                          (partial resolver-contracts? (:stock ctx)))))
+      records)))
 
 
 (defn replay

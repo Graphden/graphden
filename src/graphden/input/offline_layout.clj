@@ -381,6 +381,9 @@
   [index owner writer sites uses-index trusted]
   (let [field (:slot-id writer)
         source (get-in index [:by-id (:id writer)])
+        supplied? (and (nil? (:ref-fn-id writer))
+                       (= (ids/fn-id "core.refinements" :type-expression) (:type-override-fn-id writer)))
+        parameter (if supplied? :type-expr :dispatch)
         input (get-in index [:fns owner :input-type-fn-id])
         members (get-in index [:members input])
         member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field}
@@ -388,9 +391,10 @@
         context (view/collect-frozen owner index)
         declaration (inheritance/declared-view context owner)]
     (when (and (uuid? input)
-               (= [owner [] [field] "ref" (:ref-fn-id writer)]
+               (= [owner [] [field] (when-not supplied? "ref") (:ref-fn-id writer)]
                   (mapv source [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
-               (not-any? source [:type-override-fn-id :resolver-fn-id :terminal :value-present :org-id])
+               (= (when supplied? (:type-override-fn-id writer)) (:type-override-fn-id source))
+               (not-any? source [:resolver-fn-id :terminal :value-present :org-id])
                (= [[(:id writer) owner]] (into [] (comp (filter #(= [[] [field]] [(:scope-path %) (:target-path %)]))
                                                         (map (juxt :id :origin-fn-id))) (:bindings declaration)))
                (not-any? #(or (= field (:id %)) (= :type-expr (:name %))) (get-in declaration [:contract :fields])))
@@ -406,22 +410,64 @@
             ends (set (map peek chains))
             public (get-in analyzed [:public-input :routes])
             exposed (into #{} (keep (fn [[k r]]
-                                      (when (and (not= :dispatch (first k)) (= :input-field (:kind r))) (:address r)))) public)
+                                      (when (and (not= parameter (first k)) (= :input-field (:kind r))) (:address r)))) public)
             branches (concat (:input-routes analyzed) (:projections analyzed))]
         (when (and (every? seq chains) (= (count chains) (count ends)) (= exposed ends)
-                   (= :input-field (get-in public [[:dispatch] :kind]))
+                   (= :input-field (get-in public [[parameter] :kind]))
                    (not-any? (fn [edge]
                                (let [from (:source edge)]
                                  (and (vertices from) (not (starts from)) (not (vertices (or (:from edge) (:address edge)))))))
                              branches))
           {:owner owner :writer (:id writer) :name (get-in index [:fields field :name])
-           :member member :position position :inputs #{:dispatch}
-           :public-field (first (filter #(= :dispatch (:name %))
+           :member member :position position :inputs #{parameter}
+           :public-field (first (filter #(= parameter (:name %))
                                         (get-in analyzed [:public-input :root :fields])))
            :reads (mapv (fn [[[root scope] path]]
                           {:id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) scope path)
                            :fn-id root :scope-path scope :target-path path :expression-kind "projection"
                            :projection-scope-path [] :projection-path [field] :value-present false}) (sort-by pr-str ends))})))))
+
+
+(defn- installed-sites
+  [graph owner writer]
+  (if (:ref-fn-id writer)
+    (selector-readers graph owner writer)
+    (when (= [:type-expr] (:names (surface/surface-names owner graph)))
+      (let [sites (:readers (routes/supplied-reader-ownership graph owner :type-expr))]
+        (when (and (seq sites)
+                   (every? #(and (nil? (:item-id %)) (= :type-expr (:name %))
+                                 (= #{(ids/slot-id (ids/fn-id "core.logic" :const) :value)}
+                                    (routes/native-reader-slots graph %))) sites))
+          sites)))))
+
+
+(defn installed-selector
+  "Follow the actual storage paths for both the supplied and the computed
+   dispatch type. The installed fallback can call its filter directly."
+  [{:keys [graph target histories root projected list-paths]} history trusted {:keys [fn-id slot-id] :as writer}]
+  (let [effective (get-in graph [:binding-by-fn-slot [fn-id slot-id]])
+        stamps {:branch root :writers (:binding histories) :functions (:fn histories)}
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        change (juxt :change-id :change-revision)
+        sites (when (and stamp (= (:id writer) (:id effective))
+                         (= "type-expr" (get-in target [:fields slot-id :name]))
+                         (not-any? writer [:org-id :resolver-fn-id :value-present :required :terminal :list-append :list-closed])
+                         (if (:ref-fn-id writer)
+                           (nil? (:type-override-fn-id writer))
+                           (= (ids/fn-id "core.refinements" :type-expression) (:type-override-fn-id writer))))
+                (installed-sites graph fn-id effective))]
+    (when (and sites (= (:change-revision stamp) (get-in history [:births fn-id]))
+               (revisions/same-readers? history fn-id effective sites installed-sites))
+      (when-let [{:keys [member position reads]} (dispatch-claim target fn-id writer sites @list-paths trusted)]
+        (let [edges (set (mapcat :scope-path reads))
+              steps (into {} (map #(vector % (revisions/single-root-event root (projected %)))) edges)]
+          (when (and (every? (fn [[id event]]
+                               (and (= id (:input-binding-id event)) (= (change event) (change stamp))
+                                    (= "ref" (:expression-kind event))
+                                    (= (:ref-fn-id event) (get-in target [:by-id id :ref-fn-id])))) steps)
+                     (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])) reads))
+            {:owner fn-id :input (:fn-id member) :members [(assoc member :position position)]
+             :routes reads :events [stamp] :steps steps}))))))
 
 
 (defn- selector-plan

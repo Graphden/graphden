@@ -137,3 +137,18 @@
     (is (= {:primary primary :ports #{argument} :removed #{argument}} (layout closure)))
     (is (empty? (:ports (layout (update closure :external-captures subvec 1)))))
     (is (nil? (layout (assoc closure :parameters [:mode]))))))
+
+
+(deftest installed-search-needs-every-step-in-the-final-selector-change
+  (let [stamp {:branch-id (random-uuid) :change-id (random-uuid)
+               :change-revision 7 :created-at #inst "2026-01-02"}
+        last-cut #inst "2026-01-03"
+        item (assoc stamp :created-at last-cut)
+        valid? (fn [edge] (#'positional/same-search-batch? stamp last-cut [edge item]))]
+    (is (valid? stamp))
+    (is (not (valid? nil)))
+    (is (not (valid? (assoc stamp :change-id (random-uuid)))))
+    (is (not (valid? (assoc stamp :author-label "other"))))
+    (is (not (valid? (assoc stamp :created-at #inst "2026-01-01"))))
+    (is (not (valid? (assoc stamp :created-at #inst "2026-01-04"))))
+    (is (not (#'positional/same-search-batch? stamp last-cut [stamp])))))

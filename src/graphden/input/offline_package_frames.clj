@@ -36,6 +36,7 @@
     [graphden.input.offline-optional-routes :as optional-routes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-paired-lists :as paired-lists]
+    [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
@@ -5508,6 +5509,35 @@
       evidence))
 
 
+(defn- replay-search
+  [{:keys [graph source installed original] :as ctx} plan trusted]
+  (let [owner (ids/fn-id "web.crud" :graph-search)
+        heirs (get-in graph [:children-by-fn owner])
+        roots (conj (set heirs) owner)
+        pending (filter #(and (= :rename-projection-required (:code %)) (roots (:id %))) (:exceptions plan))]
+    (or
+      (when (and (seq heirs) (= roots (set (map :id pending)))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) roots))
+        (let [closures (mapv (partial isolated-form-closure ctx) roots)]
+          (when (every? seq closures)
+            (when-let [{trial :plan :keys [stamp options]}
+                       (positional-callbacks/installed-search ctx plan trusted owner heirs (into #{} cat closures))]
+              (when-let [{:keys [target] :as current} (installed-context ctx source trial)]
+                (let [frames (mapv (fn [id]
+                                     (let [frame {:owner id :input (get-in target [:fns id :input-type-fn-id])
+                                                  :events [stamp] :routes []}
+                                           named (restore-input-names current graph target trusted id frame)]
+                                       (when (= :ordered (:match named)) (:frame named))))
+                                   (sort heirs))]
+                  (when (every? some? frames)
+                    (let [result (install-support target trial frames pending)
+                          actual (:target (installed-context ctx source result))]
+                      (when (and actual (positional-callbacks/installed-search-inputs?
+                                          actual graph owner roots options (partial checked-analysis actual trusted)))
+                        result)))))))))
+      plan)))
+
+
 (defn- replay-unary-methods
   [{:keys [source graph] :as ctx} plan trusted]
   (callback-maps/replay-installed-requests
@@ -5897,7 +5927,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

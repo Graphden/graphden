@@ -498,3 +498,55 @@
             (update plan :exceptions #(filterv (fn [{:keys [code id]}]
                                                  (not (and (= code :rename-projection-required) (roots id)))) %)))))
       plan)))
+
+
+(defn- same-search-batch?
+  [stamp last-cut events]
+  (let [batch (juxt :branch-id :change-id :change-revision :author-id :author-label)
+        start (:created-at stamp)]
+    (and (uuid? (:change-id stamp)) (pos-int? (:change-revision stamp))
+         (seq events) (every? #(and % (= (batch stamp) (batch %))
+                                    (= (class start) (class (:created-at %)))
+                                    (not (neg? (compare (:created-at %) start)))) events)
+         (= last-cut (last (sort (map :created-at events)))))))
+
+
+(defn installed-search
+  "Replay an installed selector after its final operand batch. Prove the
+   query and flag separately because the old surface omitted the flag."
+  [{:keys [source graph target root histories list-paths projected] :as ctx} plan trusted owner heirs closure]
+  (let [native (ids/fn-id "web.crud" :_project-graph-cohort)
+        writer (get-in graph [:binding-by-fn-slot [owner (ids/slot-id native :selector)]])
+        selection (:ref-fn-id writer)
+        stamp (revisions/single-root-event root (get-in histories [:binding (:id writer)]))
+        birth (revisions/single-root-event root (get-in histories [:fn selection]))
+        change (juxt :change-id :change-revision)
+        signature (get-in trusted [native :signature])]
+    (when (and (= [native] (get-in graph [:fn-map owner :parent-ids]))
+               (= selection (ids/fn-id "web.crud" :_search-selection))
+               stamp birth (= (change stamp) (change birth))
+               (= (:id writer) (:binding-id stamp)) (= selection (:ref-fn-id stamp))
+               (= #{:db} (:effects signature))
+               (= #{:cohort} (set (keys (get-in signature [:args :selector 1]))))
+               (= #{} (get-in signature [:args :selector 3])))
+      (when-let [readers (search-readers graph owner writer)]
+        (let [uses @list-paths
+              paths (into {} (for [[label sites] (:options readers)]
+                               [(ids/slot-id owner label)
+                                (set (for [site sites]
+                                       (existing-relay target (scoped/replay-address uses [(:uses site) [(:slot-id site)]]))))]))
+              addresses (concat (mapcat val paths) (cohort-addresses target uses (:cohort readers)))
+              events (map #(revisions/single-root-event root (projected %)) (set (mapcat first addresses)))
+              last-cut (last (revisions/closure-cuts ctx closure))]
+          (when (and (same-search-batch? stamp last-cut events)
+                     (every? #(= [owner] (get-in graph [:fn-map % :parent-ids])) heirs))
+            ;; Installed children retain their original writers. Only the
+            ;; archive pass may replace a generated copy on a child.
+            (when-let [trial (install-search-cohort source plan target stamp {:uses uses} owner selection #{} readers)]
+              {:plan trial :stamp stamp :options paths})))))))
+
+
+(defn installed-search-inputs?
+  "Check every historical query and boolean reader on each installed root."
+  [target graph owner roots options analyze]
+  (every? #(search-inputs? target graph owner % options (analyze %)) roots))

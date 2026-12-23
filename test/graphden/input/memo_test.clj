@@ -5,6 +5,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.capture :as capture]
     [graphden.input.frame :as frames]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.runtime :as input]
@@ -705,3 +706,35 @@
       (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [left])))))
     (with-redefs [package-identity/known? #{}]
       (is (nil? (reads plan))))))
+
+
+(deftest usage-query-keys-follow-the-whole-callback-argument
+  (let [root (ids/fn-id "app.routes" :partial-stats)
+        method (ids/fn-id "app.editor" :_partial-stats-handler)
+        native (ids/fn-id "app.execution" :_usage-org-daily-raw)
+        entry [[root []] [(random-uuid)]]
+        scope [root [(random-uuid)]]
+        left [scope [(random-uuid)]]
+        right [scope [(random-uuid)]]
+        anchor (first (sort [left right]))
+        shape {:request-method :keyword :uri :text :query-string :text
+               :headers :any :body :any :async-channel :any}
+        supplied {:op :supplied :type shape}
+        plan {:closures {entry {:scope scope :parameters [:request]
+                                :call-sites (mapv #(hash-map :address % :name :request) [left right])}}
+              :expressions {entry {:op :closure :scope scope :target-id method}
+                            left supplied right supplied}
+              :scopes {scope {:target-id native :base-fn-id native :argument-paths {:days (second right)}}}}
+        declarations {:declarations [{:fn-id root} {:fn-id method}] :native-ids #{native}}
+        proof (fn [packages p]
+                (package-identity/verify-with-packages
+                  packages #(with-redefs [list-domain/native? (constantly true)]
+                              (#'memo/usage-read-keys p {:fn-id root}))))]
+    (is (= {scope {:anchor anchor :arguments [right]}} (proof declarations plan)))
+    (is (empty? (proof (assoc declarations :native-ids #{}) plan)))
+    (doseq [changed [(assoc-in plan [:closures entry :call-sites 1 :name] :other)
+                     (assoc-in plan [:closures entry :call-sites 0 :value-path] [:body])
+                     (assoc-in plan [:closures entry :external-captures] [left])
+                     (assoc-in plan [:expressions right :op] :literal)
+                     (assoc-in plan [:expressions left :type] :any)]]
+      (is (empty? (proof declarations changed))))))

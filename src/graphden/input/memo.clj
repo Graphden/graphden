@@ -224,7 +224,7 @@
 
 (defn- usage-read-keys
   [{:keys [closures expressions scopes] :as plan} analysis]
-  (when (and (= usage-route (:fn-id analysis)) (every? owned/owned-fn-id? [usage-route usage-method]))
+  (when (and (= usage-route (:fn-id analysis)) (every? package-identity/known? [usage-route usage-method]))
     (let [[method & others] (keep (fn [[address closure]]
                                     (when (= [:closure usage-method (:scope closure)]
                                              ((juxt :op :target-id :scope) (expressions address)))
@@ -236,10 +236,11 @@
           record (types/strip-null request-type)]
       (when (and request (empty? others) (= [:request] parameters) (empty? external-captures)
                  (map? record) (= method/request-keys (set (keys record)))
-                 (= 1 (count (second request))) (uuid? (first (second request)))
+                 ;; One callback parameter can feed multiple independently
+                 ;; declared ports. Only whole Ring values share a read.
                  (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites)
                  (every? (fn [[at path :as address]]
-                           (and (= (second request) path) (inside? scope at)
+                           (and (= 1 (count path)) (uuid? (first path)) (inside? scope at)
                                 (= [:supplied request-type] ((juxt :op :type) (expressions address))))) readers))
         (let [anchors (zipmap readers (repeat request))]
           (into {}
@@ -249,7 +250,7 @@
                                 limit (when (fields :limit) [at (argument-paths :limit)])]
                             (when (and (inside? scope at)
                                        (= target-id (if (= usage-summary base-fn-id) usage-summary-caller base-fn-id))
-                                       (every? owned/owned-fn-id? [base-fn-id target-id])
+                                       (every? package-identity/known? [base-fn-id target-id])
                                        (list-domain/native? analysis scopes at base-fn-id fields returned #{:db})
                                        (= #{request} (query-input-anchors plan anchors days))
                                        (or (nil? limit) (= #{} (query-input-anchors plan anchors limit))))

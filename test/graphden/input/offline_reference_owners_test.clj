@@ -123,3 +123,22 @@
     (is (nil? (check (conj cuts #inst "2020-01-02") graph frame)))
     (is (nil? (check cuts (assoc-in graph [:slot-map field :required] true) frame)))
     (is (nil? (check cuts graph (assoc-in frame [:steps :result :change-revision] 4))))))
+
+
+(deftest inherited-alias-starts-with-the-first-actual-parent-reader
+  (let [owner (random-uuid)
+        parent (random-uuid)
+        snapshot (fn [cut] {:cut cut :fn-map {owner {:parent-ids [parent]}}})
+        ctx {:timeline (delay {:graph snapshot})}
+        matches (fn [birth]
+                  (#'owners/same-inherited-reads? ctx #{owner parent} owner parent 1 birth))]
+    (with-redefs-fn {#'revisions/closure-cuts (fn [_ _] (sorted-set 1 2 3))
+                     #'owners/target-readers (fn [graph _] (when (>= (:cut graph) 2) #{:reader}))}
+      (fn []
+        (is (matches 2))
+        (is (not (matches 1)))
+        (is (not (matches 3)))))
+    (with-redefs-fn {#'revisions/closure-cuts (fn [_ _] (sorted-set 1 2 3))
+                     #'owners/target-readers (fn [graph id]
+                                               (case (:cut graph) 1 nil 2 #{id} 3 #{:reader}))}
+      (fn [] (is (not (matches 2)))))))

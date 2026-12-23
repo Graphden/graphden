@@ -1,7 +1,9 @@
 (ns graphden.input.reference-query-memo-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.reference-query-memo :as memo]))
+    [graphden.input.package-identity :as package-identity]
+    [graphden.input.reference-query-memo :as memo]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest only-transparent-reads-share-the-invocation-cell
@@ -35,3 +37,35 @@
     (is (check #{}))
     (is (not (check #{:db})))
     (is (not (check #{:http :db})))))
+
+
+(deftest nullable-reference-projections-require-the-same-typed-anchor
+  (let [anchor [[:root []] [:target]]
+        via [[:root [:call]] [:target]]
+        domain [:union :null :uuid]
+        plan {:expressions {anchor {:op :supplied :type domain :default nil}
+                            via {:op :read :type domain :source anchor}}}]
+    (is (= #{anchor via} (#'memo/relays plan anchor)))
+    (doseq [changed [(assoc-in plan [:expressions anchor :type] :any)
+                     (assoc-in plan [:expressions via :type] :uuid)
+                     (assoc-in plan [:value-obligations via] [domain])
+                     (assoc-in plan [:expressions via :nil-when-absent?] true)]]
+      (is (= #{anchor} (#'memo/relays changed anchor))))))
+
+
+(deftest only-an-authenticated-inherited-filter-uses-the-parent-target
+  (let [base (ids/fn-id "core.hof" :filter)
+        parent (ids/fn-id "web.crud" :ref-owner-bindings)
+        id (random-uuid)
+        field (ids/slot-id (ids/fn-id "web.crud" :_ref-owner-eq?) :target-fn-id)
+        port {:kind :input-field :address [[id []] [field]] :required false :type [:union :null :uuid]}
+        analysis {:scopes {[] {:declaration-order [base parent id]}}
+                  :public-input {:root {:fields [port]}}}]
+    (with-redefs [package-identity/known? #{parent}]
+      (is (= field (#'memo/inherited-target analysis id)))
+      (is (nil? (#'memo/inherited-target analysis (random-uuid))))
+      (doseq [ports [[port port] [(assoc port :required true)] [(assoc port :type :any)]
+                     [(assoc port :address [[id []] [(random-uuid)]])]]]
+        (is (nil? (#'memo/inherited-target (assoc-in analysis [:public-input :root :fields] ports) id)))))
+    (with-redefs [package-identity/known? (constantly false)]
+      (is (nil? (#'memo/inherited-target analysis id))))))

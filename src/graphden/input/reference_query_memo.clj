@@ -52,12 +52,30 @@
           scopes))
 
 
+(def ^:private nullable-uuid [:union :null :uuid])
+
+
+(defn- inherited-target
+  [analysis root]
+  (let [[base parent child & others] (get-in analysis [:scopes [] :declaration-order])
+        [field & more] (get-in analysis [:public-input :root :fields])
+        target (targets parent)]
+    (when (and (= base (ids/fn-id "core.hof" :filter)) (= root child) (empty? others)
+               target (package-identity/known? parent)
+               (empty? more) (= :input-field (:kind field)) (false? (:required field))
+               (= nullable-uuid (:type field)) (= [[root []] [target]] (:address field)))
+      target)))
+
+
 (defn- relays
   [{:keys [expressions value-obligations container-obligations]} anchor]
   (loop [seen #{anchor}]
     (let [found (into seen
                       (keep (fn [[address {:keys [op source type enclosing-projection] :as row}]]
-                              (when (and (= :read op) (= :any type) (seen source)
+                              (when (and (= :read op) (seen source)
+                                         (or (= :any type)
+                                             (and (= nullable-uuid type (get-in expressions [anchor :type]))
+                                                  (empty? (get value-obligations address))))
                                          (every? #{:any} (get value-obligations address)) (empty? (get container-obligations address))
                                          (or (nil? enclosing-projection) (= enclosing-projection (first source)))
                                          (every? #{:op :source :type :enclosing-projection} (keys row)))
@@ -100,13 +118,15 @@
   "A target cell belongs to this invocation, even when two inputs compare equal."
   [{:keys [root-scope scopes expressions] :as plan} analysis]
   (let [root (first root-scope)]
-    (when-let [field (targets root)]
+    (when-let [field (or (targets root) (inherited-target analysis root))]
       (let [anchor [root-scope [field]]
             input (expressions anchor)]
         (when (and (= root (:fn-id analysis)) input (package-identity/known? root)
-                   (or (= [:supplied :any nil] (mapv input [:op :type :default]))
-                       (and (= [:invoke :any (crud :_delete-target-id)] (mapv input [:op :type :target-id]))
-                            (package-identity/known? (:target-id input))))
+                   (if-not (targets root)
+                     (= [:supplied nullable-uuid nil] (mapv input [:op :type :default]))
+                     (or (= [:supplied :any nil] (mapv input [:op :type :default]))
+                         (and (= [:invoke :any (crud :_delete-target-id)] (mapv input [:op :type :target-id]))
+                              (package-identity/known? (:target-id input)))))
                    (read-only? analysis scopes))
           (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
                 creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))

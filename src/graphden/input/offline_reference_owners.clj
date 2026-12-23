@@ -634,3 +634,75 @@
       (mapv (partial getter-frame ctx cuts) (sort owners)))
     (catch clojure.lang.ExceptionInfo error
       (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))
+
+
+(defn- same-inherited-reads?
+  [{:keys [timeline] :as ctx} closure owner parent start birth]
+  (let [cuts (revisions/closure-cuts ctx closure)]
+    (and (cuts start) (cuts birth)
+         (every? (fn [cut]
+                   (let [graph ((:graph @timeline) cut)
+                         sites (target-readers graph owner)]
+                     (and (= [parent] (get-in graph [:fn-map owner :parent-ids]))
+                          (= sites (target-readers graph parent))
+                          (= (not (neg? (compare cut birth))) (boolean (seq sites))))))
+                 (subseq cuts >= start)))))
+
+
+(defn installed-target
+  "An inherited filter can acquire its target after the child annotation.
+   Use the actual target birth, retaining both original membership histories."
+  [{:keys [target stock installed original member-events memberships root projected origins histories] :as ctx}
+   owner writer isolated]
+  (let [[parent & other] (get-in target [:fns owner :parent-ids])]
+    (when (and (index-owners parent) (empty? other)
+               (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner parent]))
+      (let [input (get-in target [:fns owner :input-type-fn-id])
+            [annotation & more] (get-in target [:bindings owner])
+            [source] (:target-path annotation)
+            [route & extra] (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
+            [field] (:target-path route)
+            member (fn [id slot]
+                     (let [[m & others] (filter #(= slot (:slot-id %))
+                                                (get-in target [:members (get-in target [:fns id :input-type-fn-id])]))]
+                       (when (empty? others) m)))
+            local-member (member owner field)
+            inherited (member parent source)
+            stamp #(revisions/single-root-event root (member-events (:id %)))
+            event (stamp inherited)
+            prior (stamp local-member)
+            written (revisions/single-root-event root (get-in histories [:binding writer]))
+            version (revisions/single-root-event root (projected writer))]
+        (when (and input event prior written version (empty? more) (empty? extra)
+                   (= owner (:fn-id (memberships (:id local-member))))
+                   (= writer (:id annotation) (origins [[owner []] [source]]))
+                   (= [owner [] [source] false nil nil]
+                      (mapv annotation [:fn-id :scope-path :target-path :value-present :ref-fn-id :expression-kind]))
+                   (= (:type-override-fn-id annotation) (get-in target [:fields field :type-fn-id])
+                      (ids/fn-id "core.refinements" :nullable-uuid))
+                   (= source (get-in target [:fields field :source-slot-id]))
+                   (= [owner [] [field] "projection" [] [source]]
+                      (mapv route [:fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path]))
+                   (not (origins [[owner []] [field]])) (not (projected (:id route)))
+                   (migration/same-edn? (migration/path-binding {} written true) version)
+                   (not (pos? (compare (:created-at prior) (:created-at written))))
+                   (not (pos? (compare (:created-at written) (:created-at event)))))
+          (when-let [closure (isolated owner)]
+            (when (same-inherited-reads? ctx closure owner parent (:created-at written) (:created-at event))
+              {:owner owner :writer writer :stamp event :projection route
+               :membership (:id (memberships (:id local-member)))})))))))
+
+
+(defn install-targets
+  [ctx plan claims resolve-plan trusted]
+  (let [trial (reduce (fn [result {:keys [stamp projection]}]
+                        (ordinary/append-archived-projection result (:target ctx) stamp projection)) plan claims)]
+    (when-let [{:keys [target]} (resolve-plan trial)]
+      (when (every? (fn [{:keys [owner projection]}]
+                      (and (= projection (dissoc (get-in target [:by-id (:id projection)]) :author-id :author-label))
+                           (checked-target? target trusted owner))) claims)
+        (let [solved (into #{} (mapcat (fn [{:keys [owner writer]}]
+                                         [[:rename-projection-required owner] [:cross-reference-input writer]])) claims)]
+          (-> trial
+              (update-in [:mapping :proved-rename-memberships] (fnil into #{}) (map :membership claims))
+              (update :exceptions #(filterv (fn [e] (not (solved ((juxt :code :id) e)))) %))))))))

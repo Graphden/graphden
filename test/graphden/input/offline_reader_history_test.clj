@@ -243,3 +243,37 @@
                                      [[(assoc empty-list :items [{}])] [] id]
                                      [[{:kind :free}] [] id]]]
       (is (thrown? clojure.lang.ExceptionInfo (check native writers target))))))
+
+
+(deftest nullary-receiver-starts-at-the-inner-call
+  (let [[root owner slot id target edge inner port body receiver] (repeatedly 10 random-uuid)
+        event (fn [key f field ref at]
+                {:id (random-uuid) :branch-id root :binding-id key :fn-id f :slot-id field
+                 :ref-fn-id ref :value-present false :created-at at})
+        source (event id owner slot target #inst "2026-01-02")
+        call (event edge (random-uuid) port body #inst "2026-01-01")
+        before (event inner body (random-uuid) nil #inst "2026-01-01")
+        after (event inner body (:slot-id before) receiver #inst "2026-01-03")
+        via [edge inner]
+        row {:id id :fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref" :ref-fn-id target}
+        events {id [source] edge [call] inner [after before]}
+        ctx {:root root :histories {:binding events} :origins {[[owner []] [slot]] id}
+             :projected (update-vals events #(mapv (fn [r] (migration/path-binding {} r true)) %))
+             :target {:by-id {id row}} :stock {:by-id {id (assoc row :scope-path via)}}}
+        move (history/delayed-callback ctx id)
+        outer [[owner []] [port]]
+        dest [[owner via] [slot]]
+        analysis {:closures {outer {:parameters []} dest {:parameters []}}
+                  :scopes {[edge] {:fn-id body} via {:fn-id receiver}}
+                  :dependencies [{:from outer :mode :graph-callable :binding-id edge :target-fn-id body}]}]
+    (is (= after (:later move)))
+    (is (= {[via [slot]] [receiver [[owner port body edge]] [nil]]} (get-in move [:source :callback-sites])))
+    (is (history/nullary-receiver? analysis move))
+    (is (not (history/nullary-receiver? (assoc-in analysis [:closures dest :parameters] [:arg]) move)))
+    (is (not (history/nullary-receiver? (assoc-in analysis [:dependencies 0 :mode] :value) move)))
+    (doseq [changed [(assoc-in ctx [:projected inner 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:origins dest] (random-uuid))
+                     (update-in ctx [:histories :binding inner] conj before)
+                     (assoc-in ctx [:histories :binding id 0 :change-revision] 4)
+                     (assoc-in ctx [:histories :binding inner 0 :created-at] (:created-at source))]]
+      (is (nil? (history/delayed-callback changed id))))))

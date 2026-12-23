@@ -215,3 +215,57 @@
                            (= (:created-at item) (:created-at later))
                            (= (stamp item) (stamp later) (stamp source))))
               {:source source :active (or later writer) :later later :row row :via via})))))))
+
+
+(defn- callback-start
+  [{:keys [root histories projected]} source [outer inner]]
+  (let [versions #(get-in histories [:binding %])
+        call (revisions/historical-event root (versions outer))
+        [before after :as rows] (sort-by :created-at (versions inner))
+        unchanged? #(migration/same-edn? (map (fn [row] (migration/path-binding {} row true))
+                                              (sort-by :created-at (versions %)))
+                                         (sort-by :created-at (projected %)))]
+    (when (and call (= 2 (count rows)) (every? #(revisions/historical-event root [%]) rows)
+               (= outer (:binding-id call)) (= inner (:binding-id before) (:binding-id after))
+               (= (:ref-fn-id call) (:fn-id before) (:fn-id after))
+               (= (:slot-id before) (:slot-id after))
+               (every? uuid? [(:slot-id call) (:ref-fn-id call) (:slot-id after) (:ref-fn-id after)])
+               (nil? (:ref-fn-id before)) (not-any? :value-present [before after call])
+               (apply = (map (comp class :created-at) [source call before after]))
+               (every? #(not (pos? (compare (:created-at %) (:created-at source)))) [call before])
+               (pos? (compare (:created-at after) (:created-at source)))
+               (every? unchanged? [outer inner]))
+      {:later after :call call})))
+
+
+(defn delayed-callback
+  "An inherited nullary callback can acquire its receiver after the
+   writer exists. Keep the writer at its old address until that event."
+  [{:keys [root histories target stock origins projected] :as ctx} id]
+  (let [{:keys [fn-id target-path ref-fn-id] :as row} (get-in target [:by-id id])
+        via (get-in stock [:by-id id :scope-path])
+        source (revisions/historical-event root (get-in histories [:binding id]))]
+    (when (and source (vector? via) (= 2 (count via)) (= 3 (count (set (conj via id))))
+               (= id (:binding-id source) (origins [[fn-id []] target-path]))
+               (= fn-id (:fn-id source)) (= [(:slot-id source)] target-path)
+               (= [] (:scope-path row)) (= "ref" (:expression-kind row))
+               (uuid? ref-fn-id) (= ref-fn-id (:ref-fn-id source))
+               (not (contains? origins [[fn-id via] target-path]))
+               (migration/same-edn? (revisions/historical-event root (projected id))
+                                    (migration/path-binding {} source true)))
+      (when-let [{:keys [later call]} (callback-start ctx source via)]
+        (let [callback [fn-id (:slot-id call) (:ref-fn-id call) (first via)]
+              site [(:ref-fn-id later) [callback] [nil]]]
+          {:row row :source (assoc source :callback-sites {[via target-path] site})
+           :via via :active later :later later :callback callback})))))
+
+
+(defn nullary-receiver?
+  [analysis {:keys [row via later] [owner port target edge] :callback}]
+  (let [outer [[owner []] [port]]
+        inner [[owner via] (:target-path row)]]
+    (and (= target (get-in analysis [:scopes [edge] :fn-id]))
+         (= (:ref-fn-id later) (get-in analysis [:scopes via :fn-id]))
+         (every? #(= [] (get-in analysis [:closures % :parameters])) [outer inner])
+         (some #(and (= outer (:from %)) (= :graph-callable (:mode %))
+                     (= edge (:binding-id %)) (= target (:target-fn-id %))) (:dependencies analysis)))))

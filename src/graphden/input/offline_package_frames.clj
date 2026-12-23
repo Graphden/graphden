@@ -3311,7 +3311,8 @@
 
 (defn- receiver-move
   [{:keys [target stock installed original] :as ctx} trusted id]
-  (when-let [{:keys [source active later row via]} (reader-history/relocation ctx id)]
+  (when-let [{:keys [source active later row via callback] :as move}
+             (or (reader-history/relocation ctx id) (reader-history/delayed-callback ctx id))]
     (let [owner (:fn-id row)
           input (get-in target [:fns owner :input-type-fn-id])
           edit {:scope-path via}
@@ -3319,7 +3320,11 @@
           frame {:owner owner :input input :edits {id edit}}
           moved (add-frame target frame)
           missing (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
-          defaults (when-not later (history-requests/pinned-defaults ctx moved trusted source via missing))
+          defaults (if callback
+                     (when-let [labels (candidate (assoc ctx :target moved) owner)]
+                       (when (only-public-names? labels)
+                         (select-keys labels [:events :steps :routes :births])))
+                     (when-not later (history-requests/pinned-defaults ctx moved trusted source via missing)))
           frame (merge frame defaults)
           trial (if defaults (add-frame target frame) moved)]
       (when (and input (installed owner) (migration/same-edn? (installed owner) (original owner))
@@ -3331,6 +3336,7 @@
                  (some #(and (= id (:binding-id %)) (= (:ref-fn-id row) (:target-fn-id %))
                              (= [[owner via] (:target-path row)] (:from %)) (= :graph-callable (:mode %)))
                        (:dependencies (checked-analysis trial trusted owner)))
+                 (or (not callback) (reader-history/nullary-receiver? (checked-analysis trial trusted owner) move))
                  (reader-history/stable? ctx source dest (:created-at active)))
         (cond-> frame
           later (assoc :transition (ordinary/projection-version later (dissoc dest :author-id :author-label))))))))

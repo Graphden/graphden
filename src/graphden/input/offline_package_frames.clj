@@ -5381,18 +5381,23 @@
         address [[caller path] target-path]
         [pinned & more] (remove (comp (:by-id target) :id) (get-in stock [:bindings caller]))
         reads (filter #(= :request (:name (key %))) observations)
+        exported? (and (:public-root direct-relay) (= "request" (:public-name direct-relay))
+                       (nil? (:expression-kind direct-relay)) (= 1 (count scope-path))
+                       (= owner (:fn-id direct-relay))
+                       (every? #(= [writer (first scope-path)] (take 2 (:uses (key %)))) reads))
         analysis (checked-analysis target trusted caller)
         [field & extra] (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))]
     (when (and (seq reads) (every? #(= [:absent] (mapv :kind (val %))) reads)
-               (= "projection" (:expression-kind direct-relay))
-               (some #(= projection-path [(:slot-id (key %))]) reads)
+               (or exported?
+                   (and (= "projection" (:expression-kind direct-relay))
+                        (some #(= projection-path [(:slot-id (key %))]) reads)))
                (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [caller owner])
                (= {:names [] :accepted #{}} (surface/surface-names caller (:graph ctx)))
                (empty? extra) (:whole-bindable? field) (false? (:required-now? field))
                (= [:request :any address] (mapv field [:name :type :address]))
                (not (origins address)) (empty? more) (uuid? (:id pinned))
                (not (get-in ctx [:projected (:id pinned)]))
-               (= [caller path target-path "value" true nil]
+               (= [caller (if exported? (conj scope writer) path) target-path "value" true nil]
                   (mapv pinned [:fn-id :scope-path :target-path :expression-kind :value-present :value])))
       {:owner caller :adapter-stamps {(:id pinned) activation}
        :routes [{:id (:id pinned) :fn-id caller :scope-path path :target-path target-path
@@ -5777,7 +5782,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-journals replay-validations replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

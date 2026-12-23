@@ -274,3 +274,34 @@
     (is (not (check (assoc batch :created-at #inst "2026-01-01") edge failure)))
     (is (not (check batch (random-uuid) failure)))
     (is (not (check batch edge (assoc failure :unknown [:other]))))))
+
+
+(deftest historical-envelope-starts-at-the-first-callable-type-event
+  (let [branch (random-uuid)
+        type-id (random-uuid)
+        reader {:id (random-uuid) :branch-id branch :ref-fn-id (random-uuid) :created-at #inst "2026-01-01"}
+        start {:id (random-uuid) :branch-id branch :fn-id type-id :created-at #inst "2026-01-02"}
+        later (assoc start :id (random-uuid) :created-at #inst "2026-01-03")
+        check (fn [event versions]
+                (#'callbacks/handler-activation
+                 {:branch branch :function-versions {type-id versions}
+                  :graph {:slot-map {@#'callbacks/handler {:type-fn-id type-id}}}} event))]
+    (is (= start (check reader [later start])))
+    (is (nil? (check reader [])))
+    (is (nil? (check reader [start (assoc start :id (random-uuid))])))
+    (is (nil? (check (assoc reader :created-at (:created-at start)) [start])))
+    (is (nil? (check reader [(assoc start :branch-id (random-uuid))])))
+    (is (nil? (check (dissoc reader :ref-fn-id) [start])))
+    (is (nil? (check reader [(assoc start :deleted-at (:created-at later))])))))
+
+
+(deftest preinstalled-selector-must-be-visible-at-publication
+  (let [branch (random-uuid)
+        selector-id @#'callbacks/selector
+        declaration {:id (random-uuid) :branch-id branch :fn-id selector-id :created-at #inst "2026-02-01"}
+        proposal {:activation {:created-at #inst "2026-01-01"}}
+        publish (fn [versions] (#'callbacks/after-selector {:input-events {selector-id versions} :root branch} proposal))]
+    (is (= proposal (publish [])))
+    (is (= declaration (:activation (publish [declaration]))))
+    (is (nil? (publish [(assoc declaration :branch-id (random-uuid))])))
+    (is (nil? (publish [declaration declaration])))))

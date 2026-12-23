@@ -2161,6 +2161,23 @@
                (set (mapcat :uses (keys observations)))))))
 
 
+(defn- handler-activation
+  "Some archived handlers predate the callable type itself. Expose their
+   envelope only at its actual declaration, after all readers exist."
+  [{:keys [graph branch function-versions]} activation]
+  (if (:change-revision activation)
+    activation
+    (let [id (get-in graph [:slot-map handler :type-fn-id])
+          [start next-version] (sort-by :created-at (function-versions id))]
+      (when (and (uuid? id) (= id (:fn-id start))
+                 (revisions/historical-event branch [activation])
+                 (revisions/historical-event branch [start])
+                 (uuid? (:ref-fn-id activation))
+                 (neg? (compare (:created-at activation) (:created-at start)))
+                 (not= (:created-at start) (:created-at next-version)))
+        start))))
+
+
 (defn- same-installed-reads?
   [{:keys [installed-history graph functions function-versions branch] :as context}
    {:keys [source activation observations]}]
@@ -2187,7 +2204,10 @@
                          (= observations (observed g caller entry abi #{}))))))]
     (and start (contains? cuts (:created-at activation))
          (not (pos? (compare start (:created-at activation))))
-         (= :fn (first body)) (uuid? (:ref-fn-id activation))
+         (= :fn (first body))
+         (or (uuid? (:ref-fn-id activation))
+             (and (= type-id (:fn-id activation)) (= start (:created-at activation))
+                  (some #{activation} versions)))
          (every? #(and (= branch (:branch-id %)) (nil? (:deleted-at %))
                        (= (:constraint %) (:constraint (first versions)))) versions)
          (every? check (subseq cuts >= start)))))
@@ -2268,12 +2288,14 @@
                            (revisions/historical-event branch (function-versions %))) [caller target]))
     (when-let [{:keys [activation relocated borrowed scope stamp] :as proposal}
                (candidate (assoc context :stable-targets #{target}) source)]
-      (when (and (empty? relocated) (empty? borrowed) (:change-revision activation)
-                 (= (:id source) (:binding-id stamp))
-                 (every? #(= target (:fn-id %)) (:rows proposal))
-                 (installed-scope? context scope stamp activation)
-                 (same-installed-reads? context proposal))
-        proposal))))
+      (when-let [event (handler-activation context activation)]
+        (let [active (assoc proposal :activation event)]
+          (when (and (empty? relocated) (empty? borrowed)
+                     (= (:id source) (:binding-id stamp))
+                     (every? #(= target (:fn-id %)) (:rows proposal))
+                     (installed-scope? context scope stamp event)
+                     (same-installed-reads? context active))
+            active))))))
 
 
 (defn- share-public-addresses
@@ -2298,6 +2320,18 @@
              :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
 
 
+(defn- after-selector
+  "An earlier pass may already have installed the shared selector.
+   Keep the verified read interval, but publish no use before its source."
+  [{:keys [input-events root]} {:keys [activation] :as proposal}]
+  (let [[first-use & later] (sort-by :created-at (get input-events selector))]
+    (if (and first-use (pos? (compare (:created-at first-use) (:created-at activation))))
+      (when (and (empty? later) (= selector (:fn-id first-use))
+                 (revisions/single-root-event root [first-use]))
+        (assoc proposal :activation first-use))
+      proposal)))
+
+
 (defn replay-installed
   "Accept an installed map callback only after checking both the original
    timeline and the public inputs of the mounted and direct calls."
@@ -2307,7 +2341,7 @@
           handlers (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
                            (vals (:source-rows context)))
           proposals (keep (fn [row]
-                            (when-let [proposal (installed-proposal context row)]
+                            (when-let [proposal (some->> (installed-proposal context row) (after-selector ctx))]
                               (share-public-addresses proposal (labels proposal)))) handlers)]
       (first
         (reduce (fn [[current index :as prior] proposal]

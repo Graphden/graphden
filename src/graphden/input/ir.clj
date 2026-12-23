@@ -631,13 +631,29 @@
          (contains? source :default) (nil? (:default source)))))
 
 
+(defn- required-public-record?
+  "A required record can supply the non-null arm of an optional input.
+   The receiver keeps its own validator and nil default."
+  [analysis via field path target domain actual]
+  (let [lookup #(descriptor/find-node (get-in analysis [:scopes %1 :declared-contract]) %2)
+        receiver (lookup via field)
+        supplied (lookup path target)]
+    (and (= field [(:id receiver)]) (= target [(:id supplied)])
+         (simple-keyword? (:name supplied)) (= (:name supplied) (:name receiver))
+         (true? (:required supplied)) (not (contains? supplied :default))
+         (false? (:required receiver)) (contains? receiver :default) (nil? (:default receiver))
+         (= domain (:type receiver)) (= actual (:type supplied) (nullable-record-member domain)))))
+
+
 (defn- same-public-field?
   "Two calls can share a supplied field through a public root projection.
    Check the stored path and the exposed source before following it."
-  [analysis expressions [[owner via :as scope] field :as address] [[root path :as source-scope] target :as source] domain]
+  [analysis expressions [[owner via :as scope] field :as address] [[root path :as source-scope] target :as source] domain actual]
   (let [{:keys [binding-id origin-fn-id]} (get-in analysis [:scopes via :bindings address])
         row (get (::input-bindings analysis) binding-id)
-        callbacks (::callback-scopes analysis)]
+        callbacks (::callback-scopes analysis)
+        required-record? (and (not= domain actual) (= actual (nullable-record-member domain))
+                              (types/record-type? actual))]
     (and (true? (:public-root row)) (= "projection" (:expression-kind row)) (false? (:value-present row))
          (uuid? owner) (uuid? binding-id)
          (= owner root origin-fn-id (:fn-id row) (:fn-id analysis)) (= binding-id (:id row))
@@ -647,13 +663,18 @@
          (= field (rows/uuid-path (:target-path row))) (= target (rows/uuid-path (:projection-path row)))
          (= 1 (count field) (count target)) (every? uuid? [(first field) (first target)])
          (every? uuid? (map #(get-in analysis [:scopes % :fn-id]) [via path]))
-         (or (and (= field target) (= (get-in analysis [:scopes via :fn-id]) (get-in analysis [:scopes path :fn-id])))
-             (matching-optional-records? analysis via field path target domain (expressions source)))
          (not (or (enclosing-callback callbacks scope) (enclosing-callback callbacks source-scope)))
-         (supplied-read-type (get expressions source) domain)
+         (if required-record?
+           (and (required-public-record? analysis via field path target domain actual)
+                (supplied-record? expressions source actual))
+           (and (= domain actual)
+                (or (and (= field target) (= (get-in analysis [:scopes via :fn-id]) (get-in analysis [:scopes path :fn-id])))
+                    (matching-optional-records? analysis via field path target domain (expressions source)))
+                (supplied-read-type (get expressions source) domain)))
          (some (fn [[route entry]]
                  (and (= 1 (count route)) (= :input-field (:kind entry)) (:whole-bindable? entry)
-                      (= source (:address entry)) (= domain (:type entry))))
+                      (= source (:address entry)) (= actual (:type entry))
+                      (or (not required-record?) (and (:required entry) (:required-now? entry)))))
                (get-in analysis [:public-input :routes])))))
 
 
@@ -672,7 +693,7 @@
           (case op
             :read
             (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope)
-                           (and (= domain actual) (same-public-field? analysis expressions at source domain)))
+                           (same-public-field? analysis expressions at source domain actual))
                        (= {:kind :projection :scope source-scope :path path} expression)
                        (= :projection (:mode reference)) (= source (:source reference))
                        (= domain type expected-type)

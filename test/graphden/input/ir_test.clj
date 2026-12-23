@@ -3367,3 +3367,34 @@
     (is (not (accepts reads (assoc consumer :expected-type :any) source true)))
     (is (not (accepts (assoc-in reads [child :source] source) consumer source true)))
     (is (not (accepts (assoc-in reads [at :type] :any) consumer source true)))))
+
+
+(deftest required-public-record-can-supply-its-nullable-form
+  (let [[owner left right a b writer child] (repeatedly 7 random-uuid)
+        source [[owner [left]] [a]]
+        leaf [[owner [left]] [a child]]
+        address [[owner [right]] [b]]
+        record {:uri :text}
+        domain [:union :null record]
+        binding {:binding-id writer :origin-fn-id owner :expected-type domain
+                 :expression {:kind :projection :scope (first source) :path [a]}
+                 :reference {:mode :projection :source source :actual-type record}}
+        row {:id writer :fn-id owner :expression-kind "projection" :public-root true :value-present false
+             :scope-path [right] :projection-scope-path [left] :target-path [b] :projection-path [a]}
+        entry {:kind :input-field :address source :type record :whole-bindable? true :required true :required-now? true}
+        src {:name :request :id a :type record :required true}
+        dst {:name :request :id b :type domain :required false :default nil}
+        analysis {:fn-id owner ::ir/input-bindings {writer row} :public-input {:routes {[:request] entry}}
+                  :scopes {[left] {:fn-id (random-uuid) :declared-contract {:fields [src]}}
+                           [right] {:fn-id (random-uuid) :declared-contract {:fields [dst]} :bindings {address binding}}}}
+        expressions {source {:op :record :type record :fields [[:uri leaf]]}
+                     leaf {:op :supplied :type :text}
+                     address {:op :read :type domain :source source}}
+        check #(#'ir/projected-checked-read-type %1 %2 {} address domain)]
+    (is (= domain (check analysis expressions)))
+    (is (nil? (check analysis (assoc-in expressions [leaf :op] :invoke))))
+    (is (nil? (check analysis (assoc-in expressions [leaf :type] :any))))
+    (is (nil? (check (assoc-in analysis [:public-input :routes [:request] :required-now?] false) expressions)))
+    (is (nil? (check (assoc-in analysis [:scopes [right] :declared-contract :fields 0 :default] {}) expressions)))
+    (is (nil? (check (assoc-in analysis [:scopes [left] :declared-contract :fields 0 :name] :other) expressions)))
+    (is (nil? (check (assoc analysis ::ir/callback-scopes #{(first source)}) expressions)))))

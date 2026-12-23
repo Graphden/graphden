@@ -50,3 +50,27 @@
       (is (nil? (check analysis changed))))
     (is (nil? (check (assoc-in analysis [:public-input :routes [:request] :required] false) plan)))
     (is (nil? (check (assoc-in analysis [:scopes [] :bindings] {}) plan)))))
+
+
+(deftest computed-selection-uses-one-pure-call-and-two-empty-options
+  (let [[owner target] (repeatedly 2 random-uuid)
+        root [owner []]
+        scope [owner [(random-uuid)]]
+        a [root [:ids]]
+        b [root [:platform]]
+        c [root [:timeout]]
+        writer (fn [expr] {:origin-fn-id owner :binding-id (random-uuid) :expression expr})
+        empty-option #(writer {:kind :value :value nil})
+        analysis {:fn-id owner :scopes {[] {:bindings {a (writer {:kind :ref :fn-id target})
+                                                       b (empty-option) c (empty-option)}}}}
+        plan {:scopes {scope {:root-entry {:effects #{}}}}
+              :expressions {a {:op :invoke :scope scope :target-id target}
+                            b {:op :literal :value nil} c {:op :literal :value nil}}}
+        check #(#'memo/selection-inputs % analysis)]
+    (with-redefs [package/known? #{target}]
+      (is (= {:anchor a :cells #{a b c}} (check plan)))
+      (is (nil? (check (assoc-in plan [:scopes scope :root-entry :effects] #{:db}))))
+      (is (nil? (check (assoc-in plan [:expressions b :value] false))))
+      (is (nil? (check (assoc-in plan [:expressions c :op] :supplied))))
+      (is (nil? (check (assoc-in plan [:expressions a :target-id] (random-uuid)))))
+      (is (nil? (check (assoc-in plan [:expressions a :resolver-call?] true)))))))

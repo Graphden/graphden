@@ -58,3 +58,16 @@
                       :fn-version [{:fn-id :nested :branch-id :root :created-at 6}]}}]
     (is (= [1 2 5 6] (vec (#'owners/query-cuts ctx #{:query :nested}))))
     (is (= [6] (vec (#'owners/query-cuts ctx #{:nested}))))))
+
+
+(deftest filter-target-stops-at-first-public-reader
+  (let [address #'owners/filter-address
+        target {:by-id {:a {:ref-fn-id :outer} :b {:ref-fn-id :inner}}
+                :fns {:inner {:input-type-fn-id :input}}
+                :members {:input [{:slot-id :field :input-default {:value nil}}]}}
+        route [[:a :b :c] [:leaf]]]
+    (is (= [[:a] [:field]] (address target {:outer :field} :field route)))
+    (is (= [[:a :b] [:field]] (address target {} :field route)))
+    (is (= [[:a] [:field]] (address target {} :field [[:a] [:field]])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (address (assoc-in target [:members :input 0 :input-default] {:value 1}) {} :field route)))))

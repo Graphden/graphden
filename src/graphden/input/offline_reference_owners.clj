@@ -535,3 +535,65 @@
        :support (into (into indexes edits) (map (comp :frame sites)) (sort (keys sites)))})
     (catch clojure.lang.ExceptionInfo error
       (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))
+
+
+(def installed-filters
+  "Reverse-reference filters, including the intermediate live binding filter."
+  (conj index-owners (crud :_ref-owner-item-owner-live)))
+
+
+(defn- filter-address
+  "Stop at the first public target on this route. A repeated query under
+   an index must receive one argument through the index, not per leaf."
+  [{:keys [by-id members fns]} filters field [via path :as original]]
+  (or (some (fn [n]
+              (let [callee (:ref-fn-id (by-id (nth via n)))
+                    input (:input-type-fn-id (fns callee))]
+                (when (or (= field (filters callee))
+                          (some #(and (= field (:slot-id %)) (= {:value nil} (:input-default %))) (members input)))
+                  [(subvec via 0 (inc n)) [field]])))
+            (range (count via)))
+      (do (paths/prove! (= [field] path)) original)))
+
+
+(defn- installed-filter
+  [{:keys [target]} filters frames {:keys [owner field reads stamp]}]
+  (let [{:keys [members routes constraint] :as frame} (frames owner)
+        index (paths/one (remove #(= field (:slot-id %)) members))
+        member (assoc (declared-target target owner field) :position (inc (:position index)))
+        borrowed (filter #(= field (:field-id %)) (receipt/entries constraint))
+        retained (filterv #(not= [field] (:projection-path %)) routes)
+        destinations (set (map (partial filter-address target filters field) reads))
+        target-routes (mapv (partial query-projection :installed-reference-filter owner field) (sort destinations))]
+    (paths/prove!
+      (and (seq target-routes) (= [(ids/fn-id "core.hof" :filter)] (get-in target [:fns owner :parent-ids]))
+           (= 2 (count constraint))
+           (if (index-owners owner)
+             (and (= [member] (filter #(= field (:slot-id %)) members))
+                  (= [[:union :null :uuid]] (map :type borrowed))
+                  (= [(:id member)] (map :membership-id borrowed)))
+             (and (= 1 (count members)) (empty? borrowed)))
+           (every? #(= [(:slot-id index)] (:projection-path %)) retained)
+           (not-any? #(get-in target [:by-id (:id %)]) target-routes)))
+    ;; Retain the checked index type. The installed query passes the raw
+    ;; argument to assoc-empty, so it has no borrowed UUID declaration.
+    (-> frame
+        (assoc :members [index member] :routes (into retained target-routes))
+        (update-in [:constraint 1] #(filterv (fn [entry] (not= (str field) (first entry))) %))
+        (assoc-in [:births field] stamp)
+        (update :adapter-stamps merge (zipmap (map :id target-routes) (repeat stamp))))))
+
+
+(defn installed-filter-frames
+  "Collect the archived target readers again after installing the index
+   inputs. All four filters must agree with the installed declarations."
+  [{:keys [timeline installed original] :as ctx} frames closure]
+  (try
+    (let [cuts (query-cuts ctx closure)
+          claims (mapv (partial installed-query-reads ctx cuts) (sort installed-filters))
+          filters (into {} (map (juxt :owner :field)) claims)]
+      (paths/prove! (every? #(and ((:root-only? @timeline) %) (installed %)
+                                  (migration/same-edn? (installed %) (original %))) installed-filters))
+      (mapv (partial installed-filter ctx filters frames) claims))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))

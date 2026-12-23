@@ -5419,17 +5419,31 @@
         plan)))
 
 
-(defn- replay-reference-queries
-  [{:keys [graph target source origins] :as ctx} plan trusted]
+(defn- replay-reference-group
+  [filters? {:keys [graph target source origins] :as ctx} plan trusted]
   (let [parent (ids/fn-id "web.crud" :owner-live-fn-index)
-        owners (set (get-in graph [:children-by-fn parent]))
+        indexes (set (get-in graph [:children-by-fn parent]))
+        owners (if filters? reference-owners/installed-filters indexes)
+        dependencies (conj indexes (ids/fn-id "web.crud" :_ref-owner-item-owner-index))
+        binding-of #(get-in target [:by-id (:id %)])
         issues (filterv #(and (= :cross-reference-input (:code %))
-                              (owners (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
-    (or (when (and (seq issues) (= (set (map :id issues)) (set (mapcat #(map :id (get-in target [:bindings %])) owners))))
+                              (owners (:fn-id (binding-of %)))) (:exceptions plan))]
+    (or (when (and (seq issues)
+                   (if filters?
+                     (and (= (count issues) (count owners))
+                          (= owners (set (map (comp :fn-id binding-of) issues)))
+                          (every? #(and (= "ref" (:expression-kind %)) (dependencies (:ref-fn-id %)))
+                                  (map binding-of issues)))
+                     (= (set (map :id issues)) (set (mapcat #(map :id (get-in target [:bindings %])) owners)))))
           (let [frames (into {} (map (juxt identity (partial candidate ctx))) owners)
-                closures (mapv (partial isolated-form-closure ctx) owners)]
+                closures (mapv (partial isolated-form-closure ctx) owners)
+                closure (set (mapcat seq closures))]
             (when (and (every? some? (vals frames)) (every? seq closures))
-              (when-let [{:keys [support affected]} (reference-owners/installed-queries ctx frames (set (mapcat seq closures)))]
+              (when-let [{:keys [support affected]}
+                         (if filters?
+                           (when-let [filters (reference-owners/installed-filter-frames ctx frames closure)]
+                             {:support filters :affected owners})
+                           (reference-owners/installed-queries ctx frames closure))]
                 (let [result (install-support target plan support issues)
                       actual (installed-context ctx source result)
                       routes (mapcat :routes support)]
@@ -5475,7 +5489,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-reference-queries replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-html-page (partial replay-reference-group false) (partial replay-reference-group true) replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

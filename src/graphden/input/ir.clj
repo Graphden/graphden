@@ -2313,6 +2313,23 @@
         (= expected-type (wire-export-payload analysis expressions scopes producer expected-type))))))
 
 
+(defn- supplied-dependency-record?
+  "A dependency input can read the public record directly without a
+   projection binding. Match the exact lowered edge and its field identity."
+  [{:keys [root-scope input-routes dependencies]} expressions [[owner path :as scope] field :as address] source expected]
+  (let [{:keys [op type nil-when-absent?]} (expressions address)]
+    (and (= :read op) (not nil-when-absent?) (seq path)
+         (= root-scope [owner []]) (= 1 (count field))
+         (= [root-scope field] source (:source (expressions address)))
+         (= :record (:op (expressions source))) (= expected type (:type (expressions source)))
+         (some (fn [{:keys [from to binding-id]}]
+                 (and (= scope to) (= binding-id (peek path))
+                      (= [owner (pop path)] (first from)))) dependencies)
+         (some (fn [route]
+                 (= [address source :dependency-input true (peek path) expected]
+                    ((juxt :from :source :role :required? :via :actual-type) route))) input-routes))))
+
+
 (defn- container-validator
   [analysis expressions scopes callback-records {:keys [address trigger expected-type additional-types]}]
   (let [[scope path] address
@@ -2340,7 +2357,8 @@
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
-        supplied-boundary? (and (= source (exact-record-projection-origin analysis expressions address expected-type))
+        supplied-boundary? (and (or (= source (exact-record-projection-origin analysis expressions address expected-type))
+                                    (supplied-dependency-record? analysis expressions address source expected-type))
                                 (empty? additional-types)
                                 (supplied-record? expressions source expected-type)
                                 (validatable-record? expected-type)

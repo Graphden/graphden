@@ -3488,3 +3488,34 @@
                      (assoc-in expressions [source :op] :supplied)
                      (assoc-in expressions [address :source] address)]]
       (is (not (#'ir/projected-id-read? analysis invalid address expected))))))
+
+
+(deftest a-dependency-can-materialize-the-exact-supplied-record
+  (let [[owner outer edge field leaf] (repeatedly 5 random-uuid)
+        root [owner []]
+        scope [owner [outer edge]]
+        source [root [field]]
+        target [scope [field]]
+        child [root [field leaf]]
+        expected {:value :text}
+        expressions {source {:op :record :type expected :fields [[:value child]]}
+                     child {:op :supplied :type :text}
+                     target {:op :read :type expected :source source}}
+        analysis {:root-scope root
+                  :dependencies [{:from [[owner [outer]] [field]] :to scope :binding-id edge}]
+                  :input-routes [{:from target :source source :role :dependency-input
+                                  :via edge :required? true :actual-type expected}]
+                  :public-input {:routes {[:arg] {:kind :input-field :address source :whole-bindable? true}}}}
+        validate (fn [a es]
+                   (#'ir/container-validator a es {} #{} {:address target :trigger :container-materialization
+                                                          :expected-type expected}))]
+    (is (= {:source source :required [:value] :key-type :any} (validate analysis expressions)))
+    (doseq [[path v] [[[:input-routes 0 :actual-type] {:value :any}]
+                      [[:input-routes 0 :via] outer]
+                      [[:input-routes 0 :required?] false]
+                      [[:input-routes 0 :role] :projection]
+                      [[:dependencies 0 :binding-id] outer]
+                      [[:public-input :routes [:arg] :whole-bindable?] false]]]
+      (is (thrown? clojure.lang.ExceptionInfo (validate (assoc-in analysis path v) expressions))))
+    (doseq [[path v] [[[child :op] :literal] [[target :nil-when-absent?] true] [[target :type] {:value :any}]]]
+      (is (thrown? clojure.lang.ExceptionInfo (validate analysis (assoc-in expressions path v)))))))

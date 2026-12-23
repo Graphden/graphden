@@ -42,6 +42,7 @@
     [graphden.input.offline-reader-history :as reader-history]
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-refinements :as refinements]
+    [graphden.input.offline-registry-dependencies :as dependencies]
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-rendered-page :as rendered-page]
@@ -4310,7 +4311,13 @@
                    (when-let [after (revisions/structured-root source updated-plan (:root ctx))]
                      (= :ordered (checked-inputs updated (:graph ctx) (ordinary/index-target after {}) trusted owner))))
           closed (close-mounted-inputs updated moved trusted (set (keep #(when (:transition %) (:owner %)) (vals receivers))))
-          selected (semver/replay-installed source closed updated verify)]
+          dependencies (when-let [actual (installed-context updated source closed)]
+                         (dependencies/replay-installed
+                           actual closed trusted (partial install-support (:target actual))
+                           (fn [proposed chain]
+                             (when-let [after (installed-context actual source proposed)]
+                               (every? #(= :ordered (checked-inputs after (:graph after) (:target after) trusted %)) chain)))))
+          selected (semver/replay-installed source (or dependencies closed) updated verify)]
       (cond-> selected
         (not (identical? selected closed)) (complete-selector updated trusted)
         (not (identical? selected moved)) (assoc-in [:mapping :package-reference] (:pins *reference*))))

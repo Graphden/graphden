@@ -310,3 +310,222 @@
              plan
              (throw error))))
     plan))
+
+
+(def ^:private name-list (ids/fn-id "app.registry" :_registry-dependency-names))
+(def ^:private sequence-id (ids/primitive-fn-id :sequence))
+(def ^:private stamp-keys [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+
+
+(defn- installed-chain
+  [{:keys [installed original target stock timeline]} override]
+  (let [module (get-in target [:fns owner :namespace-id])
+        local? #(and module (= module (get-in target [:fns % :namespace-id])))
+        same? (fn [id]
+                (let [frame (installed id)
+                      prior (cond-> frame
+                              (= id lookup)
+                              (update 3 (fn [rows]
+                                          (mapv #(if (= override (:id %))
+                                                   (assoc % :type-override-fn-id (get-in stock [:by-id override :type-override-fn-id]))
+                                                   %) rows))))]
+                  (and frame ((:root-only? @timeline) id) (migration/same-edn? prior (original id)))))]
+    (loop [seen #{} remaining [owner]]
+      (if-let [id (peek remaining)]
+        (if (seen id)
+          (recur seen (pop remaining))
+          (do
+            (prove! (same? id))
+            (recur (conj seen id)
+                   (into (pop remaining) (comp (keep :ref-fn-id) (filter local?)) (nth (installed id) 3)))))
+        (do
+          (prove! (every? seen [lookup selector producer name-list]))
+          (sort seen))))))
+
+
+(defn- installation
+  [{:keys [histories root installed target] :as ctx} chain]
+  (let [ids (map :id (mapcat #(nth (installed %) 3) chain))
+        events (mapv #(revisions/single-root-event root (get-in histories [:binding %])) ids)
+        captured (one (filter #(= [selector producer present] ((juxt :fn-id :ref-fn-id :slot-id) %)) events))]
+    (prove! (and (uuid? (:change-id captured)) (pos-int? (:change-revision captured))
+                 (every? #(= (select-keys captured stamp-keys) (select-keys % stamp-keys)) events)
+                 (every? #(= (:fn-id %) (get-in target [:by-id (:binding-id %) :fn-id])) events)
+                 (every? #(= 1 (count (get-in ctx [:projected %]))) ids)))
+    captured))
+
+
+(defn- type-result
+  [plan {:keys [target stock histories root source]} stamp id prior]
+  (let [declaration (revisions/single-root-event root (get-in histories [:fn id]))
+        result (get-in stock [:fns id :return-type-fn-id])
+        row (get-in stock [:fns result])
+        matches? #(= id (:fn-id %))
+        change (fn [rows key]
+                 (let [current (one (filter #(= key (:id %)) rows))]
+                   (prove! (= prior (:return-type-fn-id current)))
+                   (revise-row rows current :return-type-fn-id result)))]
+    (prove! (and declaration (= (:change-id stamp) (:change-id declaration)) (uuid? result) (= result (:id row))
+                 (= prior (:return-type-fn-id declaration) (get-in target [:fns id :return-type-fn-id]))
+                 (nil? (get-in target [:fns result])) (empty? (get-in histories [:fn result]))
+                 (not-any? #(= result (:id %)) (:fn source))
+                 (not-any? matches? (get-in plan [:additions :fn-version]))
+                 (nil? (get-in plan [:mapping :return-type-origins id]))
+                 (not-any? row [:name :namespace-id :input-type-fn-id :return-type-fn-id :org-id :base-fn-id])
+                 (empty? (:parent-ids row))
+                 (if (= id producer)
+                   (= [:set [:graphden.input/nominal (str (ids/fn-id "core.refinements" :nullable-text))]]
+                      (:constraint row))
+                   (and (= (ids/primitive-fn-id :text) (:element-fn-id row)) (nil? (:constraint row))))))
+    (-> plan
+        (update-in [:changes :fn] change id)
+        (update-in [:changes :fn-version] change (:id declaration))
+        (update-in [:additions :fn] conj (select-keys row [:id :parent-ids :element-fn-id :constraint :anonymous-hash]))
+        (update-in [:additions :fn-version] conj
+                   (merge (select-keys declaration stamp-keys) (select-keys row [:element-fn-id :constraint :anonymous-hash])
+                          {:id (migration/derived-id :dependency-type result (:id declaration)) :fn-id result}))
+        (assoc-in [:mapping :return-type-origins id]
+                  {:source-type-fn-id prior :target-type-fn-id result :source-versions {(:id declaration) prior}}))))
+
+
+(defn- reader-rows
+  [{:keys [graph stock target]} id]
+  (let [rows (if (= id owner)
+               (public-rows graph target)
+               (remove #(get-in target [:by-id (:id %)]) (get-in stock [:bindings id])))]
+    (prove! (if (= id owner)
+              (= 9 (count rows))
+              (every? #(and (= id (:fn-id %)) (seq (:scope-path %))
+                            (not-any? % [:value-present :ref-fn-id :resolver-fn-id :type-override-fn-id])
+                            (or (= "projection" (:expression-kind %))
+                                (and (nil? (:expression-kind %)) (:public-root %)
+                                     (#{"dependencies" "item" "present-names"} (:public-name %))))) rows)))
+    (vec rows)))
+
+
+(defn- update-members
+  [plan {:keys [target stock member-events root]} stamp id]
+  (let [input (get-in target [:fns id :input-type-fn-id])
+        approved (get-in stock [:members input])
+        fields (if (= id lookup) #{present (ids/slot-id lookup :item)} #{dependencies})
+        members (filter #(fields (:slot-id %)) (get-in target [:members input]))]
+    (prove! (= (count fields) (count members) (count (set (map :slot-id members)))))
+    (reduce
+      (fn [result {:keys [id slot-id] :as member}]
+        (let [row (one (filter #(= id (:id %)) approved))
+              prior (revisions/single-root-event root (member-events id))
+              key (if (= slot-id dependencies) :input-default :position)
+              value (key row)]
+          (prove! (and prior (= slot-id (:slot-id row) (:slot-id prior))
+                       (= (key member) (key prior)) (neg? (compare (:created-at prior) (:created-at stamp)))
+                       (if (= :input-default key)
+                         (and (nil? (:input-default member)) (= {:value nil} value))
+                         (= #{0 1} (set [(:position member) value])))))
+          (-> result
+              (update-in [:additions :fn-slot] revise-row member key value)
+              (update-in [:additions :fn-slot-version] conj
+                         (merge (select-keys member [:fn-id :slot-id :position :input-default])
+                                (select-keys stamp stamp-keys)
+                                {:id (migration/derived-id :dependency-member id (:id stamp))
+                                 :fn-slot-id id key value})))))
+      plan (sort-by :id members))))
+
+
+(defn- inherited-annotation
+  [{:keys [target stock projected root]} stamp id]
+  (let [row (one (get-in target [:bindings id]))
+        writer (:id row)
+        event (revisions/single-root-event root (projected writer))
+        type-id (get-in stock [:by-id writer :type-override-fn-id])
+        shape [:union :null [:list [:union :keyword :text]]]
+        signature (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id)]
+    (prove! (and event (neg? (compare (:created-at event) (:created-at stamp)))
+                 (= [id [] [dependencies] "ref" (:ref-fn-id row)]
+                    (signature row) (signature event) (signature (get-in stock [:by-id writer])))
+                 (= sequence-id (:type-override-fn-id row) (:type-override-fn-id event))
+                 (uuid? type-id) (= shape (get-in stock [:fns type-id :constraint]))
+                 (nil? (get-in target [:fns type-id]))))
+    {:edits {writer {:type-override-fn-id type-id}}
+     :transition (merge event (select-keys stamp stamp-keys)
+                        {:id (migration/derived-id :dependency-annotation writer (:id stamp))
+                         :type-override-fn-id type-id})}))
+
+
+(defn- inherited-type
+  [plan {:keys [source histories stock]} stamp frames]
+  (let [id (one (set (keep #(get-in % [:transition :type-override-fn-id]) frames)))
+        row (select-keys (get-in stock [:fns id]) [:id :constraint :parent-ids])]
+    (prove! (and (empty? (:parent-ids row)) (empty? (get-in histories [:fn id]))
+                 (not-any? #(= id (:id %)) (:fn source))))
+    (-> plan
+        (update-in [:additions :fn] conj row)
+        (update-in [:additions :fn-version] conj
+                   (merge (select-keys stamp stamp-keys)
+                          {:id (migration/derived-id :dependency-annotation-type id (:id stamp))
+                           :fn-id id :constraint (:constraint row)})))))
+
+
+(defn- dependency-frame
+  [{:keys [target stock input-events] :as ctx} stamp override id]
+  (let [input (get-in target [:fns id :input-type-fn-id])
+        current (get-in target [:fns input :constraint])
+        approved (get-in stock [:fns input :constraint])
+        inherited? (= [owner] (get-in target [:fns id :parent-ids]))
+        rows (if inherited? [] (reader-rows ctx id))
+        added (when (= id selector)
+                (one (filter #(= present (:slot-id %)) (get-in stock [:members input]))))
+        changed? (not= current approved)]
+    (prove! (and (uuid? input) (= input (get-in stock [:fns id :input-type-fn-id]))
+                 (or (not inherited?)
+                     (and (nil? current) (= 1 (count (second approved)))
+                          (= (str dependencies) (ffirst (second approved)))))
+                 (or (not added) (and (= 2 (:position added)) (nil? (:input-default added))
+                                      (not-any? #(= present (:slot-id %)) (get-in target [:members input]))))
+                 (or (not changed?)
+                     (and approved (seq (input-events input))
+                          (every? #(neg? (compare (:created-at %) (:created-at stamp))) (input-events input))))))
+    (cond-> {:owner id :input input :events [stamp] :routes rows
+             :adapter-stamps (zipmap (map :id rows) (repeat stamp))}
+      inherited? (merge (inherited-annotation ctx stamp id))
+      added (assoc :members [added])
+      (= id lookup) (assoc :edits {override {:type-override-fn-id (get-in stock [:fns producer :return-type-fn-id])}})
+      changed? (assoc :constraint approved
+                      :input-revision (merge (select-keys stamp stamp-keys)
+                                             {:id (migration/derived-id :dependency-input input (:id stamp))
+                                              :fn-id input :constraint approved})))))
+
+
+(defn replay-installed
+  "Restore the installed dependency readers only at their common writer event.
+   The earlier public declaration retains its original contract and default."
+  [{:keys [target stock graph timeline] :as ctx} plan trusted install check]
+  (if (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (:exceptions plan))
+    (try
+      (let [row (one (filter #(= [present] (:projection-path %)) (get-in target [:bindings lookup])))
+            override (:id row)
+            chain (installed-chain ctx override)
+            stamp (installation ctx chain)
+            children (sort (get-in graph [:children-by-fn owner]))
+            issues (filter #(or (= [:rename-projection-required :fn owner] ((juxt :code :entity :id) %))
+                                (= [:cross-reference-input :binding (:binding-id stamp)] ((juxt :code :entity :id) %)))
+                           (:exceptions plan))]
+        (prove! (and (= 2 (count children))
+                     (every? #(and ((:root-only? @timeline) %)
+                                   (= [owner] (get-in target [:fns % :parent-ids]))
+                                   ((:installed ctx) %)
+                                   (migration/same-edn? ((:installed ctx) %) ((:original ctx) %))) children)
+                     (= 2 (count issues)) (= sequence-id (:type-override-fn-id row))
+                     (= (get-in stock [:by-id override :type-override-fn-id]) (get-in stock [:fns producer :return-type-fn-id]))
+                     (contains? (:cuts @timeline) (:created-at stamp)) (producer-shape? graph trusted)))
+        (let [frames (mapv (partial dependency-frame ctx stamp override) (concat chain children))
+              candidate (-> plan
+                            (type-result ctx stamp name-list sequence-id)
+                            (type-result ctx stamp producer nil)
+                            (inherited-type ctx stamp frames)
+                            (as-> current (reduce #(update-members %1 ctx stamp %2) current (cons owner children)))
+                            (update-members ctx stamp lookup)
+                            (install frames issues))]
+          (if (check candidate chain) candidate plan)))
+      (catch clojure.lang.ExceptionInfo error
+        (if (= ::paths/unsupported (:type (ex-data error))) plan (throw error))))
+    plan))

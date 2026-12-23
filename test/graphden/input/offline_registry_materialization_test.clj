@@ -62,3 +62,27 @@
     (is (= base (replay {} [(first groups) nil])))
     (is (= base (replay {:input-binding [(second rows)]} groups)))
     (is (= base (replay (:additions written) groups)))))
+
+
+(deftest installed-dependencies-default-starts-with-the-reader
+  (let [owner (ids/fn-id "app.registry" :missing-package-dependencies)
+        field (ids/slot-id owner :dependencies)
+        input (random-uuid)
+        root (random-uuid)
+        id (random-uuid)
+        row {:id id :fn-id input :slot-id field :position 0 :input-default nil}
+        old (assoc row :id (random-uuid) :branch-id root :fn-slot-id id :created-at #inst "2025-01-01")
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7 :created-at #inst "2025-02-01"}
+        ctx {:root root :target {:fns {owner {:input-type-fn-id input}} :members {input [row]}}
+             :stock {:members {input [(assoc row :input-default {:value nil})]}}
+             :member-events {id [old]}}
+        plan {:additions {:fn-slot [row] :fn-slot-version [old]}}
+        replay #(#'dependencies/update-members plan % stamp owner)
+        result (:additions (replay ctx))
+        [before after] (:fn-slot-version result)]
+    (is (= old before))
+    (is (= {:value nil} (:input-default after) (:input-default (first (:fn-slot result)))))
+    (is (= [id 7 (:created-at stamp)] ((juxt :fn-slot-id :change-revision :created-at) after)))
+    (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in ctx [:member-events id 0 :branch-id] (random-uuid)))))
+    (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in ctx [:member-events id 0 :created-at] (:created-at stamp)))))
+    (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in ctx [:stock :members input 0 :input-default] {:value []}))))))

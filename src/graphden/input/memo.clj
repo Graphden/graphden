@@ -17,6 +17,7 @@
     [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
+    [graphden.input.reference-query-memo :as reference-query]
     [graphden.input.registry-import-memo :as registry-import]
     [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
@@ -411,7 +412,7 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (merge (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (reference-query/reads plan analysis) (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)

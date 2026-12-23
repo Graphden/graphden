@@ -110,3 +110,38 @@
          (group-by #(get-in target [:by-id (:id %) :fn-id]))
          (filter affected?)
          (into (sorted-map)))))
+
+
+(defn alias-relays
+  "Follow an inherited argument through a local rename into a direct
+   child. Both projections must already exist before the caller's use.
+   The caller separately verifies the full set of original reader sites."
+  [{:keys [target]} owner {:keys [projections scopes]} installed-step]
+  (let [links (into {} (map (juxt :from :source)) projections)
+        row (fn [[[_ via] _ :as address]]
+              (get-in target [:by-id (get-in scopes [via :bindings address :binding-id])]))]
+    (into {}
+          (keep (fn [[[[root via] path :as from] [[parent prefix] port :as mid]]]
+                  (when (and (= owner root parent) (seq prefix) (seq via) (= prefix (pop via))
+                             (= 1 (count port) (count path)) (links mid))
+                    (let [[[origin scope] renamed] (links mid)
+                          receiver (get-in scopes [prefix :fn-id])
+                          rename (row mid)
+                          reader (row from)
+                          field (get-in target [:fields (first renamed)])
+                          call (installed-step (peek prefix))
+                          events (mapv installed-step [(:id rename) (:id reader) (peek via)])]
+                      (when (and (= owner origin) (= scope prefix) (= 1 (count renamed))
+                                 (= (first port) (:source-slot-id field)) (false? (:required field))
+                                 (= receiver (:fn-id rename) (:ref-fn-id call))
+                                 (= [(:fn-id reader)] (get-in target [:fns receiver :parent-ids]))
+                                 (= "projection" (:expression-kind rename) (:expression-kind reader))
+                                 (= [] (:scope-path rename) (:projection-scope-path rename) (:projection-scope-path reader))
+                                 (= [(peek via)] (:scope-path reader)) (= path (:target-path reader))
+                                 (= port (:projection-path reader) (:target-path rename))
+                                 (= renamed (:projection-path rename))
+                                 (:created-at call)
+                                 (every? #(and (= (class (:created-at call)) (class (:created-at %)))
+                                               (not (pos? (compare (:created-at %) (:created-at call))))) events))
+                        [[via path] [prefix renamed]])))))
+          links)))

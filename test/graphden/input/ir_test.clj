@@ -3457,3 +3457,34 @@
     (is (empty? (run root :read hiccup [:list hiccup])))
     (is (empty? (run root :invoke :any [:list hiccup])))
     (is (empty? (run mapper :invoke :any [:list hiccup])))))
+
+
+(deftest nullable-identifier-is-checked-only-at-its-projected-reader
+  (let [[owner target id port argument] (repeatedly 5 random-uuid)
+        source [[owner []] [port]]
+        path [(random-uuid)]
+        address [[owner path] [argument]]
+        actual {:id [:union :null :uuid]}
+        expected {:id :uuid}
+        analysis {:obligations [{:kind :container-type :trigger :container-materialization
+                                 :expected-type expected :address address}]
+                  :scopes {[] {:bindings {source {:expression {:kind :ref :fn-id target} :binding-id id
+                                                  :reference {:mode :value :actual-type actual}}}}
+                           path {:bindings {address {:reference {:mode :projection :source source}}}
+                                 :signature-source {:argument-paths {:parsed [argument]}}
+                                 :signature {:resolved-bindings {:parsed {:address address :type actual
+                                                                          :reference-address source}}}}}}
+        expressions {source {:op :invoke :type :any :binding-id id :target-id target}
+                     address {:op :read :type expected :source source}}
+        plan (#'ir/read-obligations analysis expressions {} {})]
+    (is (= {address [expected]} (:value-obligations plan)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (validator/validate! (get-in plan [:value-obligations address 0]) {:id nil})))
+    (doseq [other [{:key [:union :null :uuid]} {:id [:union :null :text]}
+                   {:id [:union :null :uuid] :extra :text} {:id :uuid}]]
+      (is (not (validator/nullable-id-read? expected other))))
+    (doseq [invalid [(assoc-in expressions [source :binding-id] (random-uuid))
+                     (assoc-in expressions [source :target-id] (random-uuid))
+                     (assoc-in expressions [source :op] :supplied)
+                     (assoc-in expressions [address :source] address)]]
+      (is (not (#'ir/projected-id-read? analysis invalid address expected))))))

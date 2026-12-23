@@ -2122,7 +2122,15 @@
                        paths (concat reads missing)]
                    (or (matching-ports? current origin paths)
                        (when-let [relays (not-empty (reader-relays ctx owner analysis))]
-                         (matching-ports? (assoc current :reader-relays relays) origin paths)))))
+                         (matching-ports? (assoc current :reader-relays relays) origin paths))
+                       (when (::installed-readers ctx)
+                         (let [installed (fn [id]
+                                           (let [local (get-in ctx [:target :by-id id])]
+                                             (when (and local (migration/same-edn? (payload local)
+                                                                                   (payload (get-in ctx [:stock :by-id id]))))
+                                               (label-step ctx id))))
+                               aliases (operand-readers/alias-relays ctx owner analysis installed)]
+                           (and (seq aliases) (matching-ports? (assoc current :reader-relays aliases) origin paths)))))))
         missing))))
 
 

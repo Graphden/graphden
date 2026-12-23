@@ -2720,6 +2720,28 @@
         scopes))
 
 
+(defn- projected-id-read?
+  "Retain the UUID check at the native reader of a computed record.
+   A lazy branch that never calls the reader needs no identifier."
+  [analysis expressions [[_ path] field :as address] expected]
+  (when (types/record-type? expected)
+    (let [{:keys [signature signature-source bindings]} (get-in analysis [:scopes path])
+          [argument & others] (keep (fn [[arg target]] (when (= field target) arg)) (:argument-paths signature-source))
+          fact (get-in signature [:resolved-bindings argument])
+          {:keys [op source type]} (expressions address)
+          ref (get-in bindings [address :reference])
+          producer (get-in analysis [:scopes (get-in source [0 1]) :bindings source])]
+      (and argument (empty? others) (= address (:address fact))
+           (= :projection (:mode ref)) (= :read op) (= expected type)
+           (= source (:source ref) (:reference-address fact))
+           (= :invoke (get-in expressions [source :op]))
+           (= :value (get-in producer [:reference :mode]))
+           (= (:type fact) (get-in producer [:reference :actual-type]))
+           (= (:binding-id producer) (get-in expressions [source :binding-id]))
+           (= (get-in producer [:expression :fn-id]) (get-in expressions [source :target-id]))
+           (validator/nullable-id-read? expected (:type fact))))))
+
+
 (defn- projected-union-arm?
   "Only follow transparent reads back to a supplied whole value. Keep the
    arm validator at the selected consumer, without forcing a sibling branch."
@@ -2770,7 +2792,8 @@
                 (and (or (= [:value-type :field-read] [kind trigger])
                          (= [:container-type :container-materialization] [kind trigger]))
                      (empty? additional-types)
-                     (or (projected-union-arm? expressions address expected-type)
+                     (or (projected-id-read? analysis expressions address expected-type)
+                         (projected-union-arm? expressions address expected-type)
                          (projected-input-literal? analysis expressions address expected-type)))
                 (assoc-in plan [:value-obligations address] [expected-type])
 

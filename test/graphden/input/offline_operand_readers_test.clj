@@ -78,3 +78,27 @@
            (readers/pending ctx (conj issues {:id first-id :code :rename-projection-required}))))
     (is (empty? (readers/pending (update-in ctx [:histories :item item] pop) issues)))
     (is (empty? (readers/pending ctx [(last issues)])))))
+
+
+(deftest inherited-alias-must-precede-the-calling-operand
+  (let [[owner parent child edge helper renamed port field rename reader] (repeatedly 10 random-uuid)
+        source [[owner [edge]] [renamed]]
+        mid [[owner [edge]] [port]]
+        from [[owner [edge helper]] [field]]
+        events {edge {:ref-fn-id child :created-at 3} helper {:created-at 2}
+                rename {:created-at 1} reader {:created-at 2}}
+        ctx {:target {:fields {renamed {:source-slot-id port :required false}}
+                      :fns {child {:parent-ids [parent]}}
+                      :by-id {rename {:id rename :fn-id child :scope-path [] :target-path [port]
+                                      :expression-kind "projection" :projection-scope-path [] :projection-path [renamed]}
+                              reader {:id reader :fn-id parent :scope-path [helper] :target-path [field]
+                                      :expression-kind "projection" :projection-scope-path [] :projection-path [port]}}}}
+        analysis {:projections [{:from from :source mid} {:from mid :source source}]
+                  :scopes {[edge] {:fn-id child :bindings {mid {:binding-id rename}}}
+                           [edge helper] {:bindings {from {:binding-id reader}}}}}
+        relays #(readers/alias-relays % owner analysis events)]
+    (is (= {[[edge helper] [field]] [[edge] [renamed]]} (relays ctx)))
+    (is (empty? (relays (assoc-in ctx [:target :fields renamed :source-slot-id] field))))
+    (is (empty? (relays (assoc-in ctx [:target :fns child :parent-ids] [owner]))))
+    (is (empty? (readers/alias-relays ctx owner analysis (dissoc events rename))))
+    (is (empty? (readers/alias-relays ctx owner analysis (assoc-in events [reader :created-at] 4))))))

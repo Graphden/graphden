@@ -673,7 +673,8 @@
   [{:keys [address expected actual expression substitution outer-parameter-binder]}]
   (cond
     (nil? actual) {:status :deferred :reason :missing-actual-type :substitution substitution}
-    (and (= :projection (:kind expression)) (validator/record-union-arm? expected actual))
+    (or (and (= :projection (:kind expression)) (validator/record-union-arm? expected actual))
+        (and (= :projected-reference (:kind expression)) (validator/nullable-id-read? expected actual)))
     {:status :deferred :reason :runtime-type-obligation :substitution (or substitution {})}
     :else
     (let [expected (or (jsonb-binding-target expected actual) (map-binding-target expected actual))
@@ -2606,9 +2607,12 @@
                       {:address (:address info) :expected (get-in root-entry [:args argument])
                        :actual (:type info) :substitution substitution
                        :outer-parameter-binder (:outer-parameter-binder info)
-                       :expression (if (:value-present info)
-                                     {:kind :value :value (:value info)}
-                                     {:kind :type-fact})})]
+                       :expression (cond
+                                     (:value-present info) {:kind :value :value (:value info)}
+                                     (and (uuid? (:ref info)) (:reference-address info)
+                                          (not= (:address info) (:reference-address info)))
+                                     {:kind :projected-reference}
+                                     :else {:kind :type-fact})})]
           (-> result (assoc :substitution (:substitution proof))
               (assoc-in [:proofs argument]
                         (assoc proof :address (:address info)

@@ -64,6 +64,17 @@
       (and (types/union-type? t) (seq (types/union-members t)) (every? shallow-type? (types/union-members t)))))
 
 
+(defn nullable-id-read?
+  "A parsed identifier may be absent until a guarded reader demands it.
+   The reader still validates the entire declared record."
+  [expected actual]
+  (and (types/record-type? expected) (= 1 (count expected))
+       (types/record-type? actual) (= (keys expected) (keys actual))
+       (= :uuid (first (vals expected)))
+       (let [field (first (vals actual))]
+         (and (types/union-type? field) (= #{:null :uuid} (set (types/union-members field)))))))
+
+
 (defn record-union-arm?
   "A reader may demand a specific shallow record from a supplied union.
    Its read still needs a validator, even for an exact member."

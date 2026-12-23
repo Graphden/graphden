@@ -3011,6 +3011,43 @@
           {:trial trial :support (keep all (sort (remove selected (keys all))))})))))
 
 
+(defn- exported-members
+  "Assign the original public order only when each exported name belongs
+   to one distinct newly generated argument. Never move an installed port."
+  [trial {:keys [owner input routes members]} names]
+  (let [by-slot (into {} (map (juxt :slot-id identity)) members)
+        exports (into {} (keep (fn [{:keys [public-name public-root scope-path expression-kind]}]
+                                 (let [edge (get-in trial [:by-id (first scope-path)])
+                                       [slot & more] (:target-path edge)]
+                                   (when (and public-name public-root (nil? expression-kind)
+                                              (= owner (:fn-id edge)) (= [] (:scope-path edge))
+                                              (= "ref" (:expression-kind edge)) (empty? more) (by-slot slot))
+                                     [(keyword public-name) (by-slot slot)])))) routes)
+        rows (mapv exports names)
+        positions (sort (map :position members))]
+    (when (and (= (count routes) (count exports) (count names) (count members) (count (set positions)))
+               (= (set members) (set rows))
+               (every? #(and (member? %) (= input (:fn-id %))
+                             (= (:id %) (ids/fn-slot-id input (:slot-id %)))) members)
+               (not= positions (map :position rows)))
+      (mapv #(assoc %1 :position %2) rows positions))))
+
+
+(defn- order-exports
+  [{:keys [stock target graph] :as ctx} trial trusted {:keys [owner input routes members] :as frame}]
+  (when (and (next members) (= (count members) (count routes)) (every? :public-root routes)
+             (= input (migration/derived-id :input-type owner))
+             (nil? (get-in trial [:fns input :constraint]))
+             (not-any? (set (map :position members)) (map :position (get-in target [:members input])))
+             (migration/same-edn? (contract stock owner) (contract trial owner)))
+    (when-let [rows (exported-members trial frame (:names (surface/surface-names owner graph)))]
+      (let [revised (assoc frame :members rows)
+            amended (assoc-in trial [:members input] (get-in (add-frame target revised) [:members input]))]
+        (when (and (= :named (checked-inputs ctx graph trial trusted owner))
+                   (= :ordered (checked-inputs ctx graph amended trusted owner)))
+          [owner revised])))))
+
+
 (defn- apply-frames
   [{:keys [target stock] :as ctx} plan graph trusted frames issues]
   (let [bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
@@ -3024,10 +3061,15 @@
         proposed (reduce add-frame target (vals frames))
         callback (cards/installed-callback ctx plan proposed trusted
                                            #(migration/same-edn? (contract stock %2) (contract %1 %2)))
-        trial (:trial callback proposed)
+        proposed (:trial callback proposed)
+        reordered (into {} (keep #(order-exports ctx proposed trusted %)) (keep frames roots))
+        frames (merge frames reordered)
+        trial (reduce (fn [g {:keys [input] :as frame}]
+                        (assoc-in g [:members input] (get-in (add-frame target frame) [:members input])))
+                      proposed (vals reordered))
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
-                                    (or (:local-delegate? (frames id)) (:local-revision? (optional id))
+                                    (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))
                                         (migration/same-edn? (contract stock id) (contract trial id))))))
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)

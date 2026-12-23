@@ -2426,3 +2426,22 @@
                      (update-in ctx [:histories :fn base] conj (birth base))]]
       (is (nil? (infer changed))))
     (is (nil? (#'frames/inherited-result ctx (assoc event :type-override-fn-id domain) domain slot)))))
+
+
+(deftest exported-member-order-needs-one-new-reference-per-name
+  (let [[owner input a b left right] (repeatedly 6 random-uuid)
+        member (fn [id position]
+                 {:fn-id input :slot-id id :position position :id (ids/fn-slot-id input id)})
+        writer (fn [id slot] {:id id :fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref"})
+        label (fn [id public] {:public-root true :scope-path [id] :public-name public})
+        trial {:by-id {left (writer left a) right (writer right b)}}
+        frame {:owner owner :input input :members [(member a 3) (member b 4)]
+               :routes [(label left "left") (label right "right")]}
+        reorder #(#'frames/exported-members trial % [:right :left])]
+    (is (= [(member b 3) (member a 4)] (reorder frame)))
+    (doseq [changed [(assoc-in frame [:routes 0 :scope-path] [right])
+                     (assoc-in frame [:routes 1 :public-name] "left")
+                     (assoc-in frame [:members 0 :id] (random-uuid))
+                     (assoc-in frame [:members 0 :position] 4)
+                     (assoc-in frame [:members 0 :input-default] {:value nil})]]
+      (is (nil? (reorder changed))))))

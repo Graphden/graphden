@@ -1034,3 +1034,78 @@
                         current)
                       current))) plan (sort-by :id (vals (:fn-map original)))))
       plan)))
+
+
+(defn- observed-readers
+  "Each callback site must appear when its last edge becomes visible,
+   and remain present at every later cut. A list item can arrive after
+   the binding that introduces the callback."
+  [{:keys [cuts graph]} owner writer starts]
+  (let [birth (apply min-key #(.getTime %) (vals starts))
+        grouped (group-by val starts)]
+    (when (every? #(contains? cuts %) (keys grouped))
+      (loop [expected #{} [cut & more] (subseq cuts >= birth)]
+        (if cut
+          (let [expected (into expected (map key) (grouped cut))]
+            (when (= expected (positional-reads (graph cut) owner writer))
+              (recur expected more)))
+          expected)))))
+
+
+(defn- historical-callback
+  [{:keys [root graph projected list-paths target timeline]} {:keys [fn-id slot-id id ref-fn-id] :as spec} prefix]
+  (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])
+        sites (when (= spec (select-keys writer (keys spec))) (positional-reads graph fn-id writer))
+        [primary & others] (filter #(empty? (:uses %)) sites)
+        scope (fn [site] (into [id] (first (scoped/replay-address @list-paths [(:uses site) []]))))
+        event (fn [edge]
+                (let [stamp (revisions/historical-event root (projected edge))]
+                  (when (and stamp (= "ref" (:expression-kind stamp))
+                             (= (:ref-fn-id stamp) (get-in target [:by-id edge :ref-fn-id])))
+                    stamp)))
+        edges (set (mapcat scope sites))
+        versions (into {} (map (juxt identity event)) edges)
+        source (conj prefix id)]
+    (when (and primary (empty? others) (= ref-fn-id (:fn-id primary)) (< 1 (count sites))
+               (every? some? (vals versions))
+               (observed-readers @timeline fn-id writer
+                                 (into {} (map (fn [site]
+                                                 [site (last (sort (map (comp :created-at versions) (scope site))))])) sites)))
+      (let [readers (for [site (disj sites primary)
+                          :let [path (into prefix (scope site)) target-path [(:slot-id site)]]]
+                      {:id (migration/derived-id :html-normalizer-callback normalize-owner path target-path)
+                       :fn-id normalize-owner :scope-path path :target-path target-path
+                       :expression-kind "projection" :value-present false
+                       :projection-scope-path source :projection-path [(:slot-id primary)]})]
+        (cond-> (vec readers)
+          (empty? prefix)
+          (conj {:id (migration/derived-id :html-normalizer-instance normalize-owner source (:slot-id primary))
+                 :fn-id normalize-owner :scope-path source :target-path [(:slot-id primary)]
+                 :value-present false :type-override-fn-id (ids/primitive-fn-id :any)}))))))
+
+
+(defn normalizer-frame
+  "Specialize the nested map and update-keys callbacks only under postwalk.
+   Their independent callers keep their own field and callback contracts."
+  [{:keys [target root projected origins installed original] :as ctx} trusted closure]
+  (when (and (seq closure) (every? #(migration/same-edn? (installed %) (original %)) closure))
+    (try-proof
+      (fn []
+        (let [context (view/collect-frozen normalize-owner target)
+              {:keys [analysis]} (compile/analyze-stored context normalize-owner trusted)
+              paths (group-by (comp :fn-id val) (:scopes analysis))
+              groups (mapv (fn [{:keys [fn-id] :as spec}]
+                             (let [[[prefix] & more] (paths fn-id)]
+                               (when (and prefix (empty? more) (= (= normalize-owner fn-id) (empty? prefix)))
+                                 (historical-callback ctx spec prefix)))) allocations)
+              rows (vec (sort-by :id (apply concat groups)))
+              steps (into {} (map (fn [id] [id (revisions/historical-event root (projected id))]))
+                          (mapcat :scope-path rows))
+              locations (map address rows)]
+          (when (and (= :checked (:status analysis)) (every? seq groups)
+                     (= (count rows) (count (set locations)))
+                     (not-any? origins locations)
+                     (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])) rows)
+                     (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps)))
+            {:owner normalize-owner :input (get-in target [:fns normalize-owner :input-type-fn-id])
+             :steps steps :events [(first (sort-by (juxt :created-at :id) (vals steps)))] :routes rows}))))))

@@ -60,3 +60,23 @@
                      (assoc-in ctx [:projected edge 1 :deleted-at] (:created-at current))
                      (assoc-in ctx [:histories :binding edge 1 :branch-id] (random-uuid))]]
       (is (not (proof changed))))))
+
+
+(deftest namespace-alias-covers-every-inheriting-publisher
+  (let [owner (ids/fn-id "app.registry" :export-namespace)
+        [slot child input other first-copy second-copy] (repeatedly 6 random-uuid)
+        member {:id (random-uuid) :fn-id owner :slot-id slot}
+        field {:id slot :name "root" :source-slot-id (random-uuid)}
+        fns {owner {:input-type-fn-id input} child {:parent-ids [owner] :input-type-fn-id other}}
+        ctx {:graph {:fn-map fns :fn-slots-by-fn {owner [member]} :slot-map {slot field}}
+             :target {:fns fns :fields {slot field}
+                      :members {input [{:id first-copy :slot-id slot}] other [{:id second-copy :slot-id slot}]}}
+             :memberships (zipmap [first-copy second-copy] (repeat (select-keys member [:id :fn-id])))}
+        proof #(#'exports/namespace-alias % #{child} (constantly true))]
+    (is (= (:id member) (proof ctx)))
+    (is (nil? (#'exports/namespace-alias ctx #{child} (fn [_ id _] (= owner id)))))
+    (doseq [changed [(assoc-in ctx [:graph :fn-map (random-uuid)] {:parent-ids [owner]})
+                     (assoc-in ctx [:target :fns (random-uuid)] {:parent-ids [child]})
+                     (assoc-in ctx [:target :fields slot :source-slot-id] (random-uuid))
+                     (assoc-in ctx [:memberships second-copy :id] (random-uuid))]]
+      (is (nil? (proof changed))))))

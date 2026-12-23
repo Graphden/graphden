@@ -239,17 +239,47 @@
       {:owner owner :routes labels :adapter-stamps (zipmap (map :id labels) (repeat stamp))})))
 
 
+(defn- namespace-alias
+  "Prove the inherited root membership after all publication inputs
+   are installed. Every copy must retain the original alias and event."
+  [{:keys [graph target memberships] :as ctx} owners copied-port]
+  (let [member (only (get-in graph [:fn-slots-by-fn namespace-export]))
+        slot (:slot-id member)
+        field (get-in graph [:slot-map slot])
+        family (conj owners namespace-export)
+        heirs (fn [fns]
+                (into #{} (keep (fn [[id row]]
+                                  (when (some family (:parent-ids row)) id))) fns))]
+    (when (and (seq owners) (= owners (heirs (:fn-map graph)) (heirs (:fns target)))
+               (uuid? (:id member)) (= namespace-export (:fn-id member))
+               (uuid? (:source-slot-id field)) (= "root" (:name field))
+               (migration/same-edn? field (get-in target [:fields slot]))
+               (every? (fn [owner]
+                         (let [copy (port target owner :root)]
+                           (and (= slot (:slot-id copy))
+                                (= (select-keys member [:id :fn-id]) (get memberships (:id copy)))
+                                (copied-port ctx owner copy)))) family))
+      (:id member))))
+
+
 (defn- bundle-inputs
   "Only the public names change on the namespace exporters. Their
    nested callers must retain the original installed routes."
-  [{:keys [target] :as ctx} plan stamp {:keys [install analyze resolve-plan ordered?]}]
+  [{:keys [target] :as ctx} plan stamp {:keys [install analyze resolve-plan ordered? copied-port]}]
   (let [issues (filter #(and (= :rename-projection-required (:code %))
                              (= [namespace-export] (get-in target [:fns (:id %) :parent-ids]))) (:exceptions plan))
         frames (mapv #(bundle-frame ctx stamp analyze (:id %)) issues)]
     (or (when (and (seq frames) (every? some? frames))
           (let [amended (install target plan frames issues)
                 current (resolve-plan amended)]
-            (when (and current (every? #(ordered? current (:owner %)) frames)) amended)))
+            (when (and current (every? #(ordered? current (:owner %)) frames))
+              (if-let [member (namespace-alias current (set (map :owner frames)) copied-port)]
+                (-> amended
+                    (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) member)
+                    (update :exceptions #(filterv (fn [issue]
+                                                    (not= [:rename-projection-required :fn namespace-export]
+                                                          (mapv issue [:code :entity :id]))) %)))
+                amended))))
         plan)))
 
 

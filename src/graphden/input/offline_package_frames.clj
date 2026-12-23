@@ -5191,6 +5191,7 @@
   (let [ordered? (fn [current owner]
                    (= :ordered (checked-inputs current graph (:target current) trusted owner)))]
     (exports/replay ctx plan {:candidate (partial candidate ctx) :install install-support
+                              :copied-port copied-port-event
                               :analyze #(checked-analysis %1 trusted %2)
                               :resolve-plan (partial installed-context ctx (:source ctx))
                               :ordered? ordered? :request request-readers/installed-relay})))

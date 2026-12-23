@@ -128,7 +128,8 @@
                         ancestor-ids (lookups/inheritance-chain* frame graph)]
                     (for [ancestor ancestor-ids
                           binding (by-port [ancestor relative field])
-                          :when (some? (:expression-kind binding))]
+                          :when (and (some? (:expression-kind binding))
+                                     (not (and (:installed-history context) (seq prefix) (:public-root binding))))]
                       [prefix binding]))))
         (range (inc (count scope)))))
 
@@ -325,9 +326,14 @@
         (nil? row) {:address address :steps steps}
         (seq extra) nil
         (= "projection" (:expression-kind row))
-        (when (or (< (count prefix) (count current))
-                  (and (callback-map/action-result-reader? row)
-                       (not= (:fn-id row) (frame-at context owner prefix))))
+        (when (and (not-any? #(= address (first %)) steps)
+                   (or (< (count prefix) (count current))
+                       (and (callback-map/action-result-reader? row)
+                            (not= (:fn-id row) (frame-at context owner prefix)))
+                       (and (:installed-history context) (= prefix current)
+                            (= (:fn-id row) (frame-at context owner prefix))
+                            (= (:target-path row)
+                               [(get-in context [:stored-fields (first (:projection-path row)) :source-slot-id])]))))
           (when-let [source (callback-map/forwarding-source row)]
             (recur [prefix source] (conj steps [address (:id row)]))))
         (seq steps) {:address address :steps steps :writer (:id row)}
@@ -797,7 +803,7 @@
 
 
 (defn- install
-  [plan context {:keys [source scope rows constraint stamp additions relocated borrowed]}]
+  [plan context {:keys [source scope rows constraint stamp additions relocated borrowed activation]}]
   (let [{writer :id caller :fn-id target :ref-fn-id} source
         retarget (fn [id-key record]
                    (cond-> (rewrite-paths relocated id-key record)
@@ -810,9 +816,9 @@
         (update :exceptions #(filterv (fn [{:keys [code id]}]
                                         (not (and (= :cross-reference-input code) (shifted id)))) %))
         (update-in [:additions :input-binding] #(mapv (partial retarget :id) %))
-        (update-in [:additions :input-binding-version] #(mapv (partial retarget :input-binding-id) %))
+        (cond-> (not activation) (update-in [:additions :input-binding-version] #(mapv (partial retarget :input-binding-id) %)))
         (update-in [:changes :fn] #(mapv (partial attach :id) %))
-        (update-in [:changes :fn-version] #(mapv (partial attach :fn-id) %))
+        (cond-> (not activation) (update-in [:changes :fn-version] #(mapv (partial attach :fn-id) %)))
         (update-in [:mapping :binding-origins]
                    #(into {} (map (fn [[[[owner scope] path] id]]
                                     [[[owner scope] (get relocated id path)] id]))
@@ -865,6 +871,33 @@
         names))))
 
 
+(defn- installed-use
+  [{:keys [branch versions source-rows list-uses item-history projected]} id]
+  (if-let [event (get-in list-uses [id :event])]
+    (when (and (= id (:item-id event))
+               (= event (revisions/single-root-event branch (item-history id))))
+      event)
+    (let [row (source-rows id)
+          event (revisions/single-root-event branch (versions id))
+          projected-event (revisions/single-root-event branch (projected id))]
+      (when (and row event projected-event (nil? (:org-id row))
+                 (= id (:binding-id event) (:input-binding-id projected-event))
+                 (= (:created-at event) (:created-at projected-event))
+                 (migration/same-edn? (compare-row row) (compare-row event)))
+        event))))
+
+
+(defn- installed-read-stamp
+  [{:keys [installed-history] :as context} reads]
+  (let [sites (mapcat (juxt :reader :fallback) reads)
+        paths (set (mapcat :uses sites))
+        events (mapv (partial installed-use context) paths)]
+    (when (and (seq events) (every? some? events)
+               (every? (:reader-isolated? installed-history) (keep :fn-id sites))
+               (apply = (map (comp class :created-at) events)))
+      (last (sort-by (juxt :created-at :id) events)))))
+
+
 (defn- available-readers
   [context writer target version absent]
   (when (and (seq absent) (every? #(= 1 (count %)) (vals absent)))
@@ -873,8 +906,12 @@
           view (:context restored)]
       (when (and (every? #(contains? #{:writer :positional :absent} (get-in % [:fallback :kind])) reads)
                  (every? #(reader-address view writer target (:reader %)) reads)
-                 (every? (partial read-existed? view (:change-revision version)) reads))
-        restored))))
+                 (or (:installed-history context)
+                     (every? (partial read-existed? view (:change-revision version)) reads)))
+        (if (:installed-history context)
+          (when-let [event (installed-read-stamp context reads)]
+            (assoc restored :activation event :observations absent))
+          restored)))))
 
 
 (defn- original-handler-entry
@@ -965,7 +1002,9 @@
   [{:keys [graph functions rows function-versions branch stable-targets] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
   (let [raw (rows writer)
-        version (stable-binding context source)
+        version (if (:installed-history context)
+                  (installed-use context writer)
+                  (stable-binding context source))
         [target-version & newer] (function-versions target)
         target-row (functions target)]
     (when (and (stable-targets target) version target-version (empty? newer)
@@ -984,7 +1023,7 @@
           (let [scope-support (route-reference-scopes context caller)]
             (when (= 1 (count scope-support))
               (let [absent (observed graph caller entry abi #{})]
-                (when-let [{:keys [context relocated borrowed]} (available-readers context writer target version absent)]
+                (when-let [{:keys [context relocated borrowed activation observations]} (available-readers context writer target version absent)]
                   (let [local-observed (map-reads graph caller entry abi absent)
                         {:keys [field record additions]} (private-input target writer)
                         generated (when (seq local-observed)
@@ -996,8 +1035,9 @@
                         fixed (when generated (if cleanup? [] (fixed-projections context writer target local-observed)))]
                     (when (some? fixed)
                       (when-let [claimed (installed-route context source (first scope-support) record generated fixed)]
-                        (assoc claimed :source source :stamp version :additions additions
-                               :relocated relocated :borrowed borrowed)))))))))))))
+                        (cond-> (assoc claimed :source source :stamp version :additions additions
+                                       :relocated relocated :borrowed borrowed)
+                          activation (assoc :activation activation :observations observations))))))))))))))
 
 
 (defn- unresolved-handlers
@@ -2077,3 +2117,135 @@
                                                   (apply merge-with into dictionary (concat titles special)) fixed)]
                 (install plan context (assoc claimed :source row :stamp stamp :additions additions
                                              :relocated {} :borrowed []))))))))))
+
+
+(defn- same-installed-reads?
+  [{:keys [installed-history graph functions function-versions branch]}
+   {:keys [source activation observations]}]
+  (let [{caller :fn-id} source
+        type-id (get-in graph [:slot-map handler :type-fn-id])
+        body (:constraint (functions type-id))
+        versions (function-versions type-id)
+        start (first (sort (map :created-at versions)))
+        {:keys [cuts] :as timeline} installed-history
+        check (fn [cut]
+                (let [raw ((:graph timeline) cut)
+                      g (with-callable-bodies raw [(functions type-id)])
+                      entry (original-handler-entry g caller source)
+                      abi (when entry (routes/callable-writer g caller entry))]
+                  (and (= source (:row abi))
+                       (= (:parameters abi) (published-parameters (functions (:ref-fn-id source))))
+                       (if (neg? (compare cut (:created-at activation)))
+                         (let [trace (routes/callback-map-origin-index g caller entry abi {})
+                               failure (some-> trace :answers ::routes/origins :error ex-data)]
+                           (and (not (:complete? trace))
+                                (= :compile/invalid-lambda-params (:type failure))
+                                (= (:fn-id activation) (:fn-id failure))))
+                         (= observations (observed g caller entry abi #{}))))))]
+    (and start (contains? cuts (:created-at activation))
+         (not (pos? (compare start (:created-at activation))))
+         (= :fn (first body)) (uuid? (:ref-fn-id activation))
+         (every? #(and (= branch (:branch-id %)) (nil? (:deleted-at %))
+                       (= (:constraint %) (:constraint (first versions)))) versions)
+         (every? check (subseq cuts >= start)))))
+
+
+(defn- install-at-activation
+  "Keep the original versions. The envelope and its route become visible
+   together with the reference that made the callback callable."
+  [plan context {:keys [source activation constraint scope] :as proposal}]
+  (let [{target :ref-fn-id writer :id} source
+        [definition & other] (filter #(= target (:fn-id %)) (get-in plan [:changes :fn-version]))
+        [binding & extra] (get-in context [:projected writer])]
+    (when (and definition binding (empty? other) (empty? extra)
+               (nil? (:constraint definition)) (empty? (:scope-path binding))
+               (every? #(neg? (compare (:created-at %) (:created-at activation))) [definition binding]))
+      (let [version (fn [entity key row]
+                      (copy-version entity key (assoc row :id (key row)) activation))]
+        (-> (install plan context (assoc proposal :stamp activation))
+            (update-in [:additions :fn-version] conj (version :fn :fn-id (assoc definition :constraint constraint)))
+            (update-in [:additions :input-binding-version] conj
+                       (version :input-binding :input-binding-id (assoc binding :scope-path scope))))))))
+
+
+(defn- installed-context
+  [{:keys [source graph target root timeline projected histories list-paths]} trusted]
+  (let [type-id (get-in graph [:slot-map handler :type-fn-id])
+        {:keys [members fns fields by-id]} target
+        signature (get-in trusted [selector :signature])
+        arguments (into {} (map (fn [[port t]]
+                                  [port {:type t :required (get-in signature [:physical-abi :arguments port :required])}]))
+                        (:args signature))]
+    (when (and timeline list-paths @timeline (= selector (:fn-id signature))
+               (= selector-ports (vec (keys (:args signature))))
+               (every? :required (vals arguments)))
+      (index-rows
+        {:graph (with-callable-bodies graph [(fns type-id)])
+         :branch root :installed-history @timeline :projected projected
+         :original-items (into {} (map (juxt :id identity)) (mapcat val (:items-by-binding graph)))
+         :source-rows (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
+         :versions (:binding histories) :item-history (:item histories) :function-versions (:fn histories)
+         :functions fns :members members :stored-fields fields :relocated (constantly nil)
+         :fields (update-vals members #(into #{} (map :slot-id) %))
+         :selector-declaration (assoc signature :args arguments :return-type (:return signature))
+         :list-uses @list-paths :callers (route-callers source)}
+        by-id))))
+
+
+(defn- installed-proposal
+  [{:keys [branch function-versions installed-history callers] :as context}
+   {caller :fn-id target :ref-fn-id :as source}]
+  (when (and (= #{caller} (callers target))
+             (every? #(and ((:reader-isolated? installed-history) %)
+                           (revisions/historical-event branch (function-versions %))) [caller target]))
+    (when-let [{:keys [activation relocated borrowed scope stamp] :as proposal}
+               (candidate (assoc context :stable-targets #{target}) source)]
+      (when (and (empty? relocated) (empty? borrowed) (:change-revision activation)
+                 (= (:id source) (:binding-id stamp))
+                 (every? #(= target (:fn-id %)) (:rows proposal))
+                 (every? #(= (:created-at stamp) (:created-at (installed-use context %))) scope)
+                 (same-installed-reads? context proposal))
+        proposal))))
+
+
+(defn- share-public-addresses
+  [{:keys [source additions constraint rows] :as proposal} labels]
+  (let [owner (:ref-fn-id source)
+        [receipt] (callback-map/entries {:constraint constraint})
+        address (juxt :scope-path :target-path)
+        choices (into {} (map (juxt address identity)) rows)
+        view {:bindings (into {} (map (juxt :id identity)) rows)
+              :members (group-by :fn-id (:fn-slot additions))
+              :fields (into {} (map (juxt :id identity)) (:slot additions))}
+        items (mapv #(callback-storage/encode-public-selector view owner receipt (choices (address %)) %) labels)
+        removed (into #{} (mapcat (fn [label]
+                                    (let [id (:id (choices (address label)))]
+                                      (cons id (map #(callback-storage/operand-id id %) selector-ports))))) labels)]
+    (when (and (seq labels) (every? some? items) (= (count removed) (* 5 (count labels)))
+               (every? #(= owner (:fn-id %)) labels))
+      (assoc proposal
+             :constraint (:constraint (callback-map/pack proposal (vec (sort-by first items))))
+             :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
+
+
+(defn replay-installed
+  "Accept an installed map callback only after checking both the original
+   timeline and the public inputs of the mounted and direct calls."
+  [ctx plan trusted labels verify]
+  (if-let [context (installed-context ctx trusted)]
+    (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+          handlers (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
+                           (vals (:source-rows context)))
+          proposals (keep (fn [row]
+                            (when-let [proposal (installed-proposal context row)]
+                              (share-public-addresses proposal (labels proposal)))) handlers)]
+      (first
+        (reduce (fn [[current index :as prior] proposal]
+                  (let [trial (install-at-activation current index proposal)]
+                    (if (and trial (verify trial (:source proposal)))
+                      ;; Subsequent routes can use the same selector from its first activation.
+                      [trial (assoc-in index [:functions selector] {:id selector})]
+                      prior)))
+                [plan context]
+                (sort-by (juxt (comp :created-at :activation) (comp :id :source)) proposals))))
+    plan))

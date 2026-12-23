@@ -188,3 +188,25 @@
                      (assoc reader :target-path [(random-uuid)])
                      (assoc reader :public-root true)]]
       (is (not (callback-map/generated-forwarding? changed))))))
+
+
+(deftest installed-callback-uses-the-last-physical-read
+  (let [[branch owner edge item] (repeatedly 4 random-uuid)
+        row {:id edge :fn-id owner :slot-id (random-uuid) :ref-fn-id (random-uuid)}
+        early (assoc row :id (random-uuid) :binding-id edge :branch-id branch :created-at #inst "2026-01-01")
+        later {:id (random-uuid) :item-id item :binding-id (random-uuid) :branch-id branch
+               :created-at #inst "2026-02-01" :change-id (random-uuid) :change-revision 7}
+        ctx {:branch branch :source-rows {edge row} :versions {edge [early]}
+             :projected {edge [(assoc early :input-binding-id edge)]}
+             :item-history {item [later]} :list-uses {item {:event later}}
+             :installed-history {:reader-isolated? #{owner}}}
+        reads [{:reader {:fn-id owner :uses [edge]} :fallback {:uses [item]}}]
+        proof #(#'callbacks/installed-read-stamp % reads)]
+    (is (= later (proof ctx)))
+    (doseq [changed [(assoc-in ctx [:installed-history :reader-isolated?] #{})
+                     (assoc-in ctx [:versions edge] [early early])
+                     (assoc-in ctx [:projected edge 0 :created-at] (:created-at later))
+                     (assoc-in ctx [:source-rows edge :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:item-history item] [later later])
+                     (assoc-in ctx [:list-uses item :event :branch-id] (random-uuid))]]
+      (is (nil? (proof changed))))))

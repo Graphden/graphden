@@ -5,9 +5,11 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as method]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-chain :as branch-chain]
+    [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-conditional-inputs :as conditional-inputs]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
@@ -2307,9 +2309,11 @@
               (when-let [match (checked-inputs ctx graph named trusted id)]
                 (when (or (nil? params)
                           (and (= match :ordered) (= params (get-in trial [:fns id :lambda-params]))
-                               (empty? readers) (every? :public-root labels)
-                               (named-parameters? params entries
-                                                  (get-in (checked-analysis named trusted id) [:public-input :root :fields]))))
+                               (every? :public-root labels)
+                               (or (::mounted-site ctx)
+                                   (and (empty? readers)
+                                        (named-parameters? params entries
+                                                           (get-in (checked-analysis named trusted id) [:public-input :root :fields]))))))
                   (let [stamp (when shared-event (last (sort-by (juxt :created-at :id) (vals steps))))]
                     {:match match
                      :frame (cond-> (-> frame (update :routes into labels) (update :steps merge steps))
@@ -4924,6 +4928,28 @@
             plan (sort-by key groups))))
 
 
+(defn- mounted-labels
+  [{:keys [graph target] :as ctx} trusted {writer :source stamp :activation :as proposal}]
+  (let [{caller :fn-id owner :ref-fn-id} writer
+        frame {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+               :events [stamp] :routes []}]
+    (when (= [[(:id writer) caller]] (mapv #(subvec % 0 2) (callback-map/entries proposal)))
+      (let [named (restore-input-names (assoc ctx ::mounted-site true) graph target trusted owner frame)
+            support (:frame named)]
+        (when (and (= :ordered (:match named))
+                   (every? #(not (pos? (compare (:created-at %) (:created-at stamp)))) (vals (:steps support))))
+          (:routes support))))))
+
+
+(defn- replay-mounted-callbacks
+  [{:keys [graph source] :as ctx} plan trusted]
+  (callback-maps/replay-installed
+    ctx plan trusted (partial mounted-labels ctx trusted)
+    (fn [trial {caller :fn-id owner :ref-fn-id}]
+      (when-let [{:keys [target] :as current} (installed-context ctx source trial)]
+        (every? #(= :ordered (checked-inputs current graph target trusted %)) [owner caller])))))
+
+
 (defn- replay-operand-readers
   [{:keys [target stock graph] :as ctx} plan trusted]
   (let [pending (operand-readers/pending ctx (:exceptions plan))
@@ -4968,7 +4994,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-mounted-callbacks]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

@@ -71,6 +71,29 @@
     (is (nil? (defaults/install-defaults source (assoc-in plan [:changes :fn-version 0 :id] (random-uuid)) index fields)))))
 
 
+(defn- check-public-selector
+  [indexed owner row selection]
+  (let [{:keys [scope-path target-path id]} selection
+        anchor (migration/derived-id :public-root owner scope-path target-path)
+        reader {:id anchor :fn-id owner :scope-path scope-path :target-path target-path
+                :public-root true :public-name "query" :value-present false}
+        receipt (first (callback-map/entries row))
+        encoded (callback-storage/encode-public-selector indexed owner receipt selection reader)
+        stored (-> indexed
+                   (assoc-in [:fns owner] (callback-map/pack row [encoded]))
+                   (assoc :bindings {anchor reader}))]
+    (is (= (str anchor) (get encoded 4)))
+    (is (= (assoc-in indexed [:bindings anchor] reader) (callback-storage/expand stored)))
+    (is (= anchor (get-in (callback-storage/installed-source stored owner) [:selectors 0 :public-reader])))
+    (doseq [changed [(assoc-in stored [:bindings id] selection)
+                     (assoc-in stored [:bindings anchor :fn-id] (random-uuid))
+                     (assoc-in stored [:bindings anchor :scope-path] [(random-uuid)])
+                     (assoc-in stored [:bindings anchor :target-path] [(random-uuid)])
+                     (assoc-in stored [:fns owner :constraint 2 0 4] (str (random-uuid)))
+                     (update stored :bindings dissoc anchor)]]
+      (is (thrown? clojure.lang.ExceptionInfo (callback-storage/expand changed))))))
+
+
 (deftest compact-selectors-retain-exact-scoped-operands
   (let [owner (random-uuid)
         caller (random-uuid)
@@ -137,6 +160,7 @@
             (stock/verify-authorized! catalog (assoc-in resolved [:bindings (second operand-ids) :value] :altered))))
       (is (thrown? clojure.lang.ExceptionInfo
             (stock/verify-authorized! catalog (update resolved :bindings dissoc (last operand-ids))))))
+    (check-public-selector indexed owner row scoped-binding)
     (check-packed-default packed owner scoped-binding fallback-field (last operand-ids))
     (is (= (collect (assoc-in unpacked [:bindings owner] []))
            (collect (assoc-in packed [:bindings owner] []))))

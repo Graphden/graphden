@@ -91,21 +91,38 @@
             (projection (subvec scope 0 prefix) [field])))))))
 
 
+(defn- public-selector
+  [owner {:keys [fn-id scope-path target-path id public-name expression-kind] :as row}]
+  (let [kind (cond
+               (and public-name (nil? expression-kind)) :public-root
+               (and (nil? public-name) (= "projection" expression-kind)) :public-reader)]
+    (when (and kind (:public-root row) (= owner fn-id) (seq scope-path)
+               (= id (migration/derived-id kind owner scope-path target-path)))
+      (assoc (select-keys row [:fn-id :scope-path :target-path :author-id :author-label])
+             :id (migration/derived-id :callback-envelope-lookup owner scope-path target-path)
+             :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false))))
+
+
 (defn- decode-selector
   [{:keys [bindings] :as view} owner receipts encoded]
-  (when (and (vector? encoded) (= 4 (count encoded)))
-    (let [[id preferred secondary fallback] encoded
+  (when (and (vector? encoded) (<= 4 (count encoded) 5))
+    (let [[id preferred secondary fallback anchor] encoded
           id (canonical-id id)
-          selection (some-> (get bindings id) rows/normalize)
+          shared? (= 5 (count encoded))
+          selection (if shared?
+                      (some->> (get bindings (canonical-id anchor)) rows/normalize (public-selector owner))
+                      (some-> (get bindings id) rows/normalize))
           [receipt & extra] (get receipts id)
           first-key (decode-key preferred)
           second-key (decode-key secondary)
           [_ _ _ locals] receipt]
-      (when (and receipt (empty? extra) first-key (or (nil? secondary) second-key)
+      (when (and (or (not shared?) (and selection (= id (:id selection)) (not (contains? bindings id))))
+                 receipt (empty? extra) first-key (or (nil? secondary) second-key)
                  (every? #(locals (operand-id id %)) ports))
         (if selection
           (when-let [expression (fallback-expression (:scope-path selection) fallback)]
-            (generated-operands view owner receipt selection [first-key second-key expression]))
+            (when-let [operands (generated-operands view owner receipt selection [first-key second-key expression])]
+              (cond-> operands shared? (conj selection))))
           ;; Before the selector's historical birth, its operands are absent too.
           (when (and (or (nil? fallback)
                          (and (vector? fallback) (= 2 (count fallback))
@@ -140,8 +157,17 @@
           encoded)))))
 
 
+(defn encode-public-selector
+  "Store a callback lookup at the address of a direct-call public reader.
+   Both are generated together. Only the public row occupies storage."
+  [view owner receipt selection reader]
+  (when (= selection (public-selector owner reader))
+    (when-let [encoded (encode-selector view owner receipt selection)]
+      (conj encoded (str (:id reader))))))
+
+
 (defn expand
-  "Rehydrate only operands of physical selectors already authorized in this view."
+  "Rehydrate authenticated selectors and operands inside the read view."
   [view]
   (reduce-kv
     (fn [view owner {:keys [constraint] :as row}]
@@ -174,20 +200,25 @@
 
 
 (defn- source-selector
-  [expanded owner claim [text preferred secondary fallback :as encoded]]
+  [expanded owner claim [text preferred secondary fallback anchor :as encoded]]
   (let [id (canonical-id text)
         selection (get-in expanded [:bindings id])]
-    (when-not (and selection (= encoded (encode-selector expanded owner claim selection)))
+    (when-not (and selection (= encoded (if anchor
+                                          (encode-public-selector expanded owner claim selection
+                                                                  (get-in expanded [:bindings (canonical-id anchor)]))
+                                          (encode-selector expanded owner claim selection))))
       (context/reject! :invalid-callback-envelope {:fn-id owner}))
     (cond-> {:binding id :preferred (decode-key preferred)}
+      anchor (assoc :public-reader (canonical-id anchor))
       secondary (assoc :secondary (decode-key secondary))
       fallback (assoc :fallback [(first fallback) (canonical-id (second fallback))]))))
 
 
 (defn- selector-form
-  [{:keys [binding preferred secondary fallback]}]
-  [(str binding) (encode-key preferred) (encode-key secondary)
-   (when fallback [(first fallback) (str (second fallback))])])
+  [{:keys [binding preferred secondary fallback public-reader]}]
+  (cond-> [(str binding) (encode-key preferred) (encode-key secondary)
+           (when fallback [(first fallback) (str (second fallback))])]
+    public-reader (conj (str public-reader))))
 
 
 (defn- operand-ids
@@ -227,7 +258,7 @@
   (let [selection (canonical-id (first item))
         receipts {selection [receipt]}
         operands (decode-selector view owner receipts item)]
-    (when (= (count ports) (count operands))
+    (when (= (count item) (count operands))
       (let [updated (assoc-in item [3 1] (str field))]
         (when (= (assoc-in operands [3 :projection-path] [field])
                  (decode-selector view owner receipts updated))

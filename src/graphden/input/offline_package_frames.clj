@@ -2032,7 +2032,7 @@
   [{:keys [target stock] :as ctx} analysis binding via prefix path target-path]
   (let [id (:binding-id binding)
         row (get-in target [:by-id id])]
-    (when (and (::writer ctx) (seq prefix) (< (count prefix) (count via))
+    (when (and (::installed-readers ctx) (seq prefix) (< (count prefix) (count via))
                (= prefix (subvec via 0 (count prefix))) (uuid? id)
                (= (:fn-id row) (:origin-fn-id binding) (get-in analysis [:scopes prefix :fn-id]))
                (= "projection" (:expression-kind row)) (= [] (:projection-scope-path row))
@@ -2074,9 +2074,9 @@
 
 
 (defn- shared-reference-readers
-  "A root reference can already feed one dependency while another still
-   exposes a differently identified field. Require the exact union of
-   existing and missing addresses in the original writer trace."
+  "Verify the union of existing and missing addresses against the original
+   writer trace. Installed families may have multiple visible aliases and
+   no hidden read when every alias has a distinct field identity."
   [{:keys [list-paths] :as ctx} trial owner analysis slot]
   (when (and list-paths (= :checked (:status analysis)) (not (rejects-nil-branch? analysis)))
     (let [source [[owner []] [slot]]
@@ -2096,7 +2096,7 @@
                      :scope-path via :target-path target :value-present false :expression-kind "projection"
                      :projection-scope-path [] :projection-path [slot]})]
       (when (and writer (empty? more) (= "ref" (:expression-kind writer)) (uuid? (:ref-fn-id writer))
-                 (string? field) (or (seq reads) (and (::writer ctx) (next missing))) (seq missing)
+                 (string? field) (or (seq reads) (and (::installed-readers ctx) (next missing))) (seq missing)
                  (= (:ref-fn-id writer) (get-in ctx [:graph :binding-by-fn-slot [owner slot] :ref-fn-id]))
                  (let [current (current-reader-paths ctx missing)
                        origin {:fn-id owner :binding-id (:id writer) :slot-id slot}
@@ -4738,7 +4738,7 @@
       (when (every? some? helpers)
         (let [trial (reduce add-frame (add-frame target frame) helpers)]
           (when (matched-closure trial (partial same-nested-call? stock trial) owner)
-            (let [checked (restore-input-names proof graph trial trusted owner frame)
+            (let [checked (restore-input-names (assoc proof ::installed-readers true) graph trial trusted owner frame)
                   routes (:routes (:frame checked))
                   sources (set (keep #(when (= [] (:projection-scope-path %)) (:projection-path %)) routes))]
               (when (and (= :ordered (:match checked))
@@ -4749,9 +4749,9 @@
 (defn- writer-family
   [{:keys [target installed original graph] :as ctx} plan trusted owner issues]
   (let [[edge & more] (filter #(next (get-in ctx [:histories :binding %])) (map :id issues))]
-    (when (and edge (empty? more) (installed owner)
+    (when (and (or edge (next issues)) (empty? more) (installed owner)
                (migration/same-edn? (installed owner) (original owner)))
-      (when-let [proof (writer-history ctx edge)]
+      (when-let [proof (if edge (writer-history ctx edge) ctx)]
         (when-let [frame (writer-members proof owner issues)]
           (when-let [support (writer-support ctx proof trusted frame)]
             (let [result (install-support target plan support issues)]

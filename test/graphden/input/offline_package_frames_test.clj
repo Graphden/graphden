@@ -3258,12 +3258,30 @@
         analysis {:scopes {[outer] {:fn-id parent} [outer middle inner] {:bindings {address binding}}}
                   :public-input {:routes {[:arg] field}} :projections [route]}
         target {:by-id {id row} :fields {slot {:name "arg"} local {:name "arg"}}}
-        ctx {::frames/writer (random-uuid) :root root :target target :stock target
+        ctx {::frames/installed-readers true :root root :target target :stock target
              :projected (into {} (map (fn [edge] [edge [{:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}]])
                                       [middle inner id]))}
         infer #(#'frames/reader-relays % owner analysis)]
     (is (= {[[outer middle inner] [local]] [[outer] [slot]]} (infer ctx)))
-    (is (empty? (infer (dissoc ctx ::frames/writer))))
+    (is (empty? (infer (dissoc ctx ::frames/installed-readers))))
     (is (empty? (infer (update ctx :projected dissoc middle))))
     (is (empty? (infer (assoc-in ctx [:target :fields slot :name] "other"))))
     (is (empty? (infer (assoc-in ctx [:stock :by-id id :scope-path] [inner]))))))
+
+
+(deftest installed-reference-can-feed-two-visible-aliases-without-a-hidden-read
+  (let [[owner target writer slot left right a b] (repeatedly 8 random-uuid)
+        row {:id writer :target-path [slot] :scope-path [] :expression-kind "ref" :ref-fn-id target}
+        trial {:fields {slot {:name "arg"}} :bindings {owner [row]}}
+        ctx {::frames/installed-readers true :graph {:binding-by-fn-slot {[owner slot] row}} :list-paths (delay {})}
+        field (fn [edge id] {:kind :input-field :address [[owner [edge]] [id]] :whole-bindable? true})
+        analysis {:status :checked :public-input {:routes {[:left :arg] (field left a) [:right :arg] (field right b)}}}
+        reads [{:uses [left] :slot-id a} {:uses [right] :slot-id b}]
+        check (fn [context actual]
+                (with-redefs [routes/reference-reader-index
+                              (constantly {:complete? true :readers-by-origin {{:binding-id writer} actual}})]
+                  (#'frames/shared-reference-readers context trial owner analysis slot)))]
+    (is (= #{[a] [b]} (set (map :target-path (check ctx reads)))))
+    (is (nil? (check (dissoc ctx ::frames/installed-readers) reads)))
+    (is (nil? (check ctx (pop reads))))
+    (is (nil? (check ctx (assoc-in reads [0 :uses] [right]))))))

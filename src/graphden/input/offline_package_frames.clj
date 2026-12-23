@@ -5430,11 +5430,41 @@
   (usage-rollups/installed-usage ctx plan trusted (partial usage-reports ctx trusted)))
 
 
+(defn- numbered-reader
+  "A newly installed list item can make its containing function callable.
+   Date the read at the item, retaining the original list owner for the
+   earlier invalid-parameter check. Never change the stored event."
+  [{:keys [histories root target installed original projected]} id {:keys [revision path] :as evidence}]
+  (or (when (pos-int? revision)
+        (let [event (revisions/single-root-event root (get-in histories [:item id]))
+              edge (:binding-id event)
+              binding (revisions/single-root-event root (get-in histories [:binding edge]))
+              owner (:fn-id binding)
+              builder (get-in target [:by-id edge :ref-fn-id])
+              {:keys [fn-id target-path ref-fn-id scope-path]} (get-in target [:by-id id])
+              batch (juxt :change-id :change-revision)]
+          (when (and (= id (:item-id event)) (= [edge id] path) (= revision (:change-revision event))
+                     (:list-append binding) (= (batch binding) (batch event))
+                     (= (class (:created-at binding)) (class (:created-at event)))
+                     (not (pos? (compare (:created-at binding) (:created-at event))))
+                     (uuid? owner) (installed owner) (migration/same-edn? (installed owner) (original owner))
+                     (uuid? builder) (= fn-id builder) (= [] scope-path)
+                     (= 1 (count target-path)) (uuid? (first target-path))
+                     (uuid? ref-fn-id) (= ref-fn-id (:ref-fn-id event))
+                     (not-any? event [:value :literal :org-id])
+                     (migration/same-edn? (projected-item-version builder target-path event)
+                                          (revisions/single-root-event root (projected id))))
+            (assoc evidence :reader-event (assoc event :fn-id owner)))))
+      evidence))
+
+
 (defn- replay-mounted-callbacks
   [{:keys [graph source] :as ctx} plan trusted]
   (callback-maps/replay-installed
     (assoc ctx :list-paths (delay (merge (into {} (keep (partial switched-operand ctx)) (get-in ctx [:histories :item]))
-                                         @(:list-paths ctx))))
+                                         (reduce-kv (fn [paths id evidence]
+                                                      (assoc paths id (numbered-reader ctx id evidence)))
+                                                    {} @(:list-paths ctx)))))
     plan trusted (partial mounted-labels ctx trusted)
     (fn [trial {{caller :fn-id owner :ref-fn-id} :source :keys [direct-relay] :as proposal}]
       (when-let [{:keys [target] :as current} (installed-context ctx source trial)]

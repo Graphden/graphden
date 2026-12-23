@@ -264,8 +264,12 @@
              :projected {edge [(migration/path-binding {} event true)]}
              :installed-history {:reader-isolated? #{owner}}}
         failure {:fn-id owner :declared [:input] :unknown [:input]}
-        check #(#'callbacks/activated-parameter? ctx %1 {{:uses [%2]} #{}} %3)]
+        check #(#'callbacks/activated-parameter? ctx %1 {{:uses [%2]} #{}} #inst "2026-01-01" %3)]
     (is (check batch edge failure))
+    (let [later (assoc batch :created-at #inst "2026-02-02")]
+      (is (check later edge failure))
+      (is (not (check (assoc later :change-id (random-uuid)) edge failure)))
+      (is (not (#'callbacks/activated-parameter? ctx later {{:uses [edge]} #{}} (:created-at batch) failure))))
     (is (not (check (assoc batch :change-revision 8) edge failure)))
     (is (not (check (assoc batch :created-at #inst "2026-01-01") edge failure)))
     (is (not (check batch (random-uuid) failure)))

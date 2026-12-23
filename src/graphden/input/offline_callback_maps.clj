@@ -2143,15 +2143,21 @@
 (defn- activated-parameter?
   "Multiple references in the same batch can make a callback callable.
    Require a previously unknown parameter on a reader from this very batch."
-  [{:keys [functions installed-history] :as context} activation observations {:keys [fn-id declared unknown]}]
-  (let [batch (juxt :branch-id :change-id :change-revision :created-at)]
+  [{:keys [functions installed-history] :as context} activation observations cut {:keys [fn-id declared unknown]}]
+  (let [batch (juxt :branch-id :change-id :change-revision)]
     (and (seq unknown) (= declared (published-parameters (functions fn-id)))
          (every? (set declared) unknown)
          ((:reader-isolated? installed-history) fn-id)
          (some (fn [id]
                  (when-let [event (installed-use context id)]
                    (and (= fn-id (:fn-id event)) (uuid? (:ref-fn-id event))
-                        (= (batch activation) (batch event)))))
+                        (= (batch activation) (batch event))
+                        (or (= (:created-at activation) (:created-at event))
+                            (and (pos-int? (:change-revision activation))
+                                 (uuid? (:change-id activation))
+                                 (= (class cut) (class (:created-at event)) (class (:created-at activation)))
+                                 (neg? (compare cut (:created-at event)))
+                                 (neg? (compare (:created-at event) (:created-at activation))))))))
                (set (mapcat :uses (keys observations)))))))
 
 
@@ -2177,7 +2183,7 @@
                            (and (not (:complete? trace))
                                 (= :compile/invalid-lambda-params (:type failure))
                                 (or (= (:fn-id activation) (:fn-id failure))
-                                    (activated-parameter? context activation observations failure))))
+                                    (activated-parameter? context activation observations cut failure))))
                          (= observations (observed g caller entry abi #{}))))))]
     (and start (contains? cuts (:created-at activation))
          (not (pos? (compare start (:created-at activation))))

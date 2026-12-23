@@ -3614,3 +3614,30 @@
                      (assoc-in local [:fields b :required] true)
                      (assoc-in local [:bindings owner] [{:id (random-uuid) :expression-kind "value"}])]]
       (is (not (proof changed :ordered))))))
+
+
+(deftest numbered-callback-reader-keeps-the-list-owner-and-item-stamp
+  (let [[root owner edge builder slot item callee] (repeatedly 7 random-uuid)
+        birth {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7
+               :created-at #inst "2026-01-01" :binding-id edge :fn-id owner :list-append true}
+        row {:id item :binding-id edge :position 0 :ref-fn-id callee}
+        event (-> (merge birth row)
+                  (dissoc :fn-id :list-append)
+                  (assoc :id (random-uuid) :item-id item :created-at #inst "2026-01-02"))
+        frame {owner [nil nil nil nil [row]]}
+        ctx {:root root :original frame :installed frame :histories {:binding {edge [birth]} :item {item [event]}}
+             :target {:by-id {edge {:ref-fn-id builder}
+                              item {:fn-id builder :target-path [slot] :scope-path [] :ref-fn-id callee}}}
+             :projected {item [(#'frames/projected-item-version builder [slot] event)]}}
+        path {:revision 7 :path [edge item]}
+        proof #(#'frames/numbered-reader % item path)]
+    (is (= (assoc path :reader-event (assoc event :fn-id owner)) (proof ctx)))
+    (doseq [changed [(assoc-in ctx [:histories :binding edge 0 :change-id] (random-uuid))
+                     (assoc-in ctx [:histories :binding edge 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:histories :item item] [event event])
+                     (assoc-in ctx [:installed owner 4 0 :position] 1)
+                     (assoc-in ctx [:projected item 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected item 0 :target-path] [(random-uuid)])]]
+      (is (= path (proof changed))))
+    (doseq [changed [(assoc path :revision 8) (assoc path :path [item edge])]]
+      (is (= changed (#'frames/numbered-reader ctx item changed))))))

@@ -413,6 +413,11 @@
         plan [analysis links leader reader]
         accepts? #(apply #'inputs/presence-test? %)]
     (is (accepts? plan))
+    (let [nil-test (signature :nil? 'a :bool)
+          alternate (assoc-in plan [0 :scopes [check] :signature-source] nil-test)]
+      (is (not (accepts? alternate)))
+      (is (accepts? (assoc-in alternate [1 [[owner [check]] (get-in nil-test [:argument-paths :value])]]
+                              (:address reader)))))
     (doseq [changed [(assoc-in plan [0 :scopes [check] :signature-source :root-entry :effects] #{:db})
                      (assoc-in plan [0 :scopes [assertion] :signature-source :root-entry :return] :any)
                      (assoc plan 1 {})

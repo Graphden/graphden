@@ -20,6 +20,7 @@
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-marketplace-cards :as cards]
     [graphden.input.offline-native-returns :as native-returns]
+    [graphden.input.offline-nullable-types :as nullable-types]
     [graphden.input.offline-optional-routes :as optional-routes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
@@ -4299,6 +4300,56 @@
         plan)))
 
 
+(defn- nullable-caller
+  [{:keys [stock target graph installed original] :as ctx} {:keys [code id] :as issue}]
+  (when (= :cross-reference-input code)
+    (let [owner (get-in target [:by-id id :fn-id])
+          [parent & more] (get-in target [:fns owner :parent-ids])
+          approved? (fn [item]
+                      (and (installed item) (migration/same-edn? (installed item) (original item))
+                           (migration/same-edn? (contract stock item) (contract target item))
+                           (original-events ctx (installed item) nil)))
+          claim (when (and parent (empty? more)) (nullable-types/claim ctx parent approved?))]
+      (when (and claim (get-in graph [:fn-map owner])
+                 (isolated-form-closure ctx owner))
+        (when-let [frame (candidate ctx owner)]
+          (let [trial (add-frame target frame)]
+            (when (and (migration/same-edn? (contract stock owner) (contract trial owner))
+                       (matched-closure trial (partial same-nested-call? stock trial) owner))
+              {:parent parent :owner owner :frame frame :issue issue
+               :claim claim})))))))
+
+
+(defn- nullable-support
+  [{:keys [graph target] :as ctx} trusted {:keys [parent owner frame issue]}]
+  (let [trial (add-frame target frame)
+        result (restore-input-names ctx graph trial trusted owner frame)
+        verified (:frame result)
+        binding (some #(when (= (:id issue) (:id %)) %) (get-in graph [:bindings-by-fn owner]))]
+    (when (and (= :ordered (:match result))
+               (covered? {owner verified} #{owner} #{} (constantly false) {(:id issue) binding} issue))
+      (when-let [exposed (public-only ctx graph target trusted parent)]
+        [verified (:frame exposed)]))))
+
+
+(defn- replay-nullable-types
+  [{:keys [source] :as ctx} plan trusted]
+  (let [calls (keep #(nullable-caller ctx %) (:exceptions plan))
+        owners (mapcat (juxt :parent :owner) calls)]
+    (or (when (and (seq calls) (apply distinct? owners))
+          (when-let [proposal (reduce (fn [current call]
+                                        (or (nullable-types/proposal ctx current (:claim call)) (reduced nil)))
+                                      plan calls)]
+            (when-let [updated (installed-context ctx source proposal)]
+              (let [support (mapv (partial nullable-support updated trusted) calls)]
+                (when (every? some? support)
+                  (let [result (install-support (:target updated) proposal (mapcat identity support) (map :issue calls))]
+                    (when-let [actual (installed-context updated source result)]
+                      (when (every? #(= :ordered (checked-inputs actual (:graph actual) (:target actual) trusted %)) owners)
+                        result))))))))
+        plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4306,7 +4357,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

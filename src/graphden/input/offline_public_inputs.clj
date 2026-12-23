@@ -64,7 +64,7 @@
 
 
 (defn- presence-test?
-  "A polymorphic some? observes the same nullable argument as assert-some.
+  "A polymorphic presence test observes the same nullable argument as assert-some.
    Verify the native slots and the projections from both renamed ports."
   [analysis links leader reader]
   (let [matches? (fn [{[scope :as address] :address} op arg result]
@@ -77,7 +77,7 @@
          (types/type-var? (:type reader)) (types/union-type? (:type leader))
          (some #{:null} (types/union-members (:type leader)))
          (matches? leader :assert-some '[:union :null a] 'a)
-         (matches? reader :some? 'a :bool))))
+         (or (matches? reader :some? 'a :bool) (matches? reader :nil? 'a :bool)))))
 
 
 (defn- supplies-all?

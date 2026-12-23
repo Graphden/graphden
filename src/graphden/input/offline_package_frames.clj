@@ -115,7 +115,18 @@
          (migration/same-edn? (visible stock) (visible trial)))))
 
 
-(defn- local-text-vector?
+(defn- constant-data?
+  [template value]
+  (and (if (vector? template)
+         (vector? value)
+         (and (map? template) (map? value) (= (set (keys template)) (set (keys value)))))
+       (every? (fn [item]
+                 (or (nil? item) (boolean? item) (string? item) (integer? item) (vector? item)
+                     (and (map? item) (every? #(or (keyword? %) (string? %)) (keys item)))))
+               (tree-seq coll? #(if (map? %) (vals %) (seq %)) value))))
+
+
+(defn- local-constant?
   "A closed constant may carry different local data. Only reuse callers'
    routes when every local value and version survives unchanged."
   [{:keys [stock installed histories projected root]} trial id]
@@ -127,16 +138,16 @@
         expected {:id key :fn-id id :slot-id port :value-present true}
         local (migration/path-binding {} writer false)
         pinned (first (get-in stock [:bindings id]))
-        texts? #(and (vector? %) (every? string? %))]
+        data? (partial constant-data? (:value pinned))]
     (and (= [base] (:parent-ids owner)) (= id (:id owner)) (uuid? key)
          (empty? members) (empty? fields) (empty? items) (= 1 (count rows))
          (= expected (dissoc writer :value))
-         (texts? (:value writer)) (texts? (:value pinned))
+         (data? (:value writer)) (data? (:value pinned))
          (migration/same-edn? [local] (ordered (get-in trial [:bindings id])))
          (migration/same-edn? (contract stock id)
                               (contract (assoc-in trial [:bindings id] [(assoc local :value (:value pinned))]) id))
          (seq versions)
-         (every? #(and (= root (:branch-id %)) (:created-at %) (texts? (:value %))
+         (every? #(and (= root (:branch-id %)) (:created-at %) (data? (:value %))
                        (= (dissoc local :id :value)
                           (dissoc (payload %) :input-binding-id :id :created-at :branch-id :change-id :change-revision :value))) versions)
          (migration/same-edn? (:value writer) (:value (last (sort-by :created-at versions))))
@@ -3134,7 +3145,7 @@
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))
                                         (migration/same-edn? (contract stock id) (contract trial id))
-                                        (and (not (frames id)) (not (roots id)) (local-text-vector? ctx trial id))))))
+                                        (and (not (frames id)) (not (roots id)) (local-constant? ctx trial id))))))
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)
                                            (= :ordered (checked-inputs ctx graph trial trusted id)))))

@@ -2479,7 +2479,7 @@
                  :stock (assoc-in target [:bindings owner 0 :value] ["release" "extra"])
                  :histories {:binding {writer versions}}
                  :projected {writer (mapv #(migration/path-binding {} % true) versions)}}
-        matches? #(#'frames/local-text-vector? %1 %2 owner)]
+        matches? #(#'frames/local-constant? %1 %2 owner)]
     (is (matches? context target))
     (doseq [changed [(update-in context [:projected writer] subvec 1)
                      (assoc-in context [:projected writer 1 :change-revision] 8)
@@ -2489,3 +2489,11 @@
                      (assoc-in context [:installed owner 0 :parent-ids] [(random-uuid)])]]
       (is (not (matches? changed target))))
     (is (not (matches? context (assoc-in target [:bindings owner 0 :value] ["release" "extra"]))))))
+
+
+(deftest constant-records-retain-their-keys-and-use-only-data-values
+  (let [template {:items [{:visible true :name "one"}]}]
+    (is (#'frames/constant-data? template {:items [{:name "local"} {:name "other"}]}))
+    (doseq [changed [{:other []} {:items [:keyword]} {:items [(random-uuid)]}
+                     {:items [{1 "value"}]} {:items ['(call)]} []]]
+      (is (not (#'frames/constant-data? template changed))))))

@@ -18,6 +18,7 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-try-captures :as attempts]
     [graphden.input.offline-usage-rollups :as rollups]
+    [graphden.input.offline-validation-inputs :as validation-inputs]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
@@ -3663,3 +3664,21 @@
     (is (nil? (prove true [body handler body])))
     (is (nil? (prove true [body (assoc handler :callbacks [])])))
     (is (nil? (prove true [(assoc body :slot-id (random-uuid)) handler])))))
+
+
+(deftest validation-test-keeps-both-reference-versions
+  (let [root (random-uuid)
+        id (random-uuid)
+        old {:id (random-uuid) :branch-id root :binding-id id :slot-id (random-uuid)
+             :ref-fn-id (random-uuid) :created-at (java.util.Date. 1)}
+        current (assoc old :id (random-uuid) :created-at (java.util.Date. 2) :ref-fn-id (random-uuid))
+        binding {:id id :ref-fn-id (:ref-fn-id current)}
+        verify (fn [versions emitted]
+                 (#'validation-inputs/history
+                  {:root root :histories {:binding {id versions}}
+                   :projected {id (mapv #(migration/path-binding {} % true) emitted)}} [binding]))]
+    (is (= [old current] (verify [current old] [old current])))
+    (is (nil? (verify [old current] [current])))
+    (is (nil? (verify [old current] [(assoc old :ref-fn-id (:ref-fn-id current)) current])))
+    (is (nil? (verify [old current] [old (assoc current :created-at (:created-at old))])))
+    (is (nil? (verify [old] [old])))))

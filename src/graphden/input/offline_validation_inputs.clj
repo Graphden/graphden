@@ -1,0 +1,112 @@
+(ns graphden.input.offline-validation-inputs
+  "Restore parsed requests shared by validation and an installed try body."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
+
+
+(defn- projection
+  [owner source [via path]]
+  {:id (migration/derived-id :public-reader owner via path) :fn-id owner
+   :scope-path via :target-path path :expression-kind "projection"
+   :value-present false :projection-scope-path [] :projection-path [source]})
+
+
+(defn- parsed-reader
+  [{:keys [graph target]} owner parsed]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner parsed]])
+        {:keys [complete? reads]} (routes/reference-reader-index graph owner writer {})
+        [{:keys [reader origin]} & more] reads
+        [apply-id body :as via] (:uses reader)
+        edge (get-in target [:by-id body])
+        callee (get-in target [:by-id apply-id :ref-fn-id])]
+    (when (and complete? reader (empty? more) (= (:id writer) (:binding-id origin))
+               (= 2 (count via)) (= :parsed (:name reader))
+               (= [[callee (first (:target-path edge)) (:fn-id reader) body]] (:callbacks reader))
+               (= (:fn-id reader) (:ref-fn-id edge))
+               (some #(and (:public-root %) (= "parsed" (:public-name %))
+                           (= [body] (:scope-path %)) (= [(:slot-id reader)] (:target-path %)))
+                     (get-in target [:bindings callee])))
+      (projection owner parsed [via [(:slot-id reader)]]))))
+
+
+(defn- stable-steps
+  [{:keys [projected root]} rows]
+  (let [ids (set (mapcat :scope-path rows))
+        steps (into {} (map (fn [id] [id (revisions/single-root-event root (projected id))])) ids)]
+    (when (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+      steps)))
+
+
+(defn- supplied
+  [{:keys [graph list-paths]} owner label]
+  (let [sites (:readers (routes/supplied-reader-ownership graph owner label))]
+    (when (and (seq sites) (every? #(and (seq (:uses %)) (empty? (:callbacks %))) sites))
+      (set (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]]) sites)))))
+
+
+(defn- history
+  [{:keys [histories root projected]} bindings]
+  (let [versions (fn [id] (sort-by :created-at (get-in histories [:binding id])))
+        events (mapcat (comp versions :id) bindings)]
+    (when (and (every? #(revisions/historical-event root [%]) events)
+               (every? (fn [{:keys [id ref-fn-id]}]
+                         (let [rows (versions id)]
+                           (and (seq rows) (= ref-fn-id (:ref-fn-id (last rows)))
+                                (= (count rows) (count (set (map :created-at rows))))
+                                (every? #(and (= id (:binding-id %)) (uuid? (:ref-fn-id %)) (not (:value-present %))) rows)
+                                (migration/same-edn? (mapv #(migration/path-binding {} % true) rows)
+                                                     (vec (sort-by :created-at (projected id))))))) bindings))
+      (vec (sort-by (juxt :created-at :id) events)))))
+
+
+(defn- proposal
+  [{:keys [target origins] :as ctx} owner input members request-routes fallback events]
+  (let [by-name (into {} (map (fn [m] [(get-in target [:fields (:slot-id m) :name]) (:slot-id m)])) members)
+        reads (supplied ctx owner :default)
+        request (supplied ctx owner :request)
+        parsed (parsed-reader ctx owner (by-name "parsed"))
+        extra (mapv (partial projection owner fallback) (sort reads))
+        rows (into (conj request-routes parsed) extra)
+        steps (stable-steps ctx rows)]
+    (when (and parsed steps (seq reads) (uuid? fallback)
+               (not (some #{fallback} (vals by-name))) (= #{[fallback]} (set (map second reads)))
+               (= (set (map (comp first :scope-path) request-routes)) (set (map ffirst request)))
+               (every? #(and (= "projection" (:expression-kind %)) (= 1 (count (:scope-path %)))
+                             (= [] (:projection-scope-path %)) (= [(by-name "request")] (:projection-path %))) request-routes)
+               (not-any? #(or (get-in target [:by-id (:id %)])
+                              (origins [[owner (:scope-path %)] (:target-path %)])) rows))
+      (let [birth (first (sort-by (juxt :created-at :id)
+                                  (map #(last (sort-by (juxt :created-at :id) (map steps (:scope-path %)))) extra)))]
+        {:owner owner :input input :routes rows :steps steps :events events :births {fallback birth}
+         :members (conj (mapv #(update % :position inc) members)
+                        {:id (ids/fn-slot-id input fallback) :fn-id input :slot-id fallback :position 3})}))))
+
+
+(defn frame
+  "Use the pinned request routes, but derive default reads from the installed
+   list occurrences. Keep both versions of the original validation test."
+  [{:keys [graph installed original target stock timeline] :as ctx} owner issues]
+  (when (and (= 2 (count issues)) (installed owner) (migration/same-edn? (installed owner) (original owner)))
+    (let [input (get-in stock [:fns owner :input-type-fn-id])
+          local (get-in target [:members input])
+          known (set (map :id local))
+          members (remove #(known (:id %)) (get-in stock [:members input]))
+          field #(get-in target [:fields (:slot-id %) :name])
+          bindings (nth (installed owner) 3)
+          extra (filterv #(not (get-in target [:by-id (:id %)])) (get-in stock [:bindings owner]))]
+      (when (and (= input (get-in target [:fns owner :input-type-fn-id]))
+                 (= 5 (count bindings)) (= 3 (count local) (count members) (count extra))
+                 (= #{"test" "then" "else"} (set (map field local)))
+                 (= #{"parsed" "validation" "request"} (set (map field members)))
+                 (= #{3 4 5} (set (map :position members)))
+                 (= (set (map :id issues)) (set (map :id (filter #(#{"parsed" "validation"} (field %)) bindings))))
+                 ((:root-only? @timeline) owner))
+        (let [[fallback request :as entries] (surface/public-free-entries owner graph)]
+          (when (and (= [:default :request] (mapv :ext-name entries)) (:optional? fallback) (not (:optional? request)))
+            (when-let [events (history ctx bindings)]
+              (proposal ctx owner input members extra (:slot-id fallback) events))))))))

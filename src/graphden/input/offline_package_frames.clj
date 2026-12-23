@@ -56,6 +56,7 @@
     [graphden.input.offline-test-selection :as selection]
     [graphden.input.offline-try-captures :as attempts]
     [graphden.input.offline-usage-rollups :as usage-rollups]
+    [graphden.input.offline-validation-inputs :as validation-inputs]
     [graphden.input.offline-version-resolution :as versions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -5187,18 +5188,28 @@
                                 (= :ordered (checked-inputs current graph (:target current) trusted owner)))))
 
 
-(defn- replay-journals
-  [{:keys [installed graph target] :as ctx} plan trusted]
-  (let [events #(original-events ctx (installed %) nil)
-        groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+(defn- replay-validated-inputs
+  [expected propose {:keys [target graph] :as ctx} plan trusted]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
         pair (fn [[owner issues]]
-               (when-let [frame (attempts/shared-journal ctx trusted owner issues events)]
+               (when-let [frame (propose ctx trusted owner issues)]
                  (when (and (isolated-form-closure ctx owner)
-                            (= :captured (checked-inputs ctx graph (add-frame target frame) trusted owner)))
+                            (= expected (checked-inputs ctx graph (add-frame target frame) trusted owner)))
                    [frame issues])))
         pairs (keep pair (sort-by key groups))]
     (install-support target plan (map first pairs) (mapcat second pairs))))
+
+
+(defn- replay-journals
+  [ctx plan trusted]
+  (let [events #(original-events ctx ((:installed ctx) %) nil)]
+    (replay-validated-inputs :captured #(attempts/shared-journal %1 %2 %3 %4 events) ctx plan trusted)))
+
+
+(defn- replay-validations
+  [ctx plan trusted]
+  (replay-validated-inputs :ordered (fn [current _ owner issues] (validation-inputs/frame current owner issues)) ctx plan trusted))
 
 
 (defn- replay-exports
@@ -5766,7 +5777,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-journals replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-journals replay-validations replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

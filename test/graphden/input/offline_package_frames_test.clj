@@ -1011,6 +1011,16 @@
           label (-> route (dissoc :expression-kind :projection-path :projection-scope-path)
                     (assoc :public-root true :public-name "parsed"))
           read-label #(#'frames/current-label-step %1 [%2] edge)]
+      (let [source (assoc-in pinned [:histories :fn owner]
+                             [{:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"}])
+            copy (assoc route :public-root true :scope-path [(random-uuid)]
+                        :projection-scope-path [edge] :projection-path [field])
+            candidate {:owner owner :routes [route] :events [latest]}
+            shared #(#'frames/shared-label-event %1 %2 [label %3])]
+        (is (= latest (shared source candidate copy)))
+        (is (nil? (shared source candidate (assoc copy :projection-path [slot]))))
+        (is (nil? (shared source (assoc candidate :events [before]) copy)))
+        (is (nil? (shared (update-in source [:projected edge] pop) candidate copy))))
       (is (= (emit after) (read-label pinned label)))
       (is (nil? (read-label pinned route)))
       (is (nil? (read-label (update-in pinned [:projected edge] pop) label)))

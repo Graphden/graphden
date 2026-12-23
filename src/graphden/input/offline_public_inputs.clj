@@ -175,8 +175,20 @@
            (empty? callbacks)))))
 
 
+(defn- captured-lookup?
+  "A lone optional lookup may be read inside a callback. Keep the same
+   physical collection argument even when the callback also takes an item."
+  [original [entry & more] [field & extra]]
+  (let [{:keys [slot-id captured?]} entry
+        slot (get-in original [:slot-map slot-id])]
+    (and captured? (empty? more) (empty? extra) (uuid? slot-id)
+         (= [slot-id] (second (:address field))) (false? (:required slot))
+         (= (ids/slot-id (ids/fn-id "core.collections" :get) :coll) (:source-slot-id slot))
+         (= :any (:type field)) (false? (:required field)) (false? (:required-now? field)))))
+
+
 (defn nested-callback-labels
-  "Prove named calls with a mix of ordinary and captured fields. Resolve
+  "Prove named calls with ordinary and captured fields or one captured lookup. Resolve
    every original read to its one public address through the checked
    callback and projection chain. This does not certify display order."
   [owner entries analysis original uses]
@@ -184,7 +196,8 @@
         names (mapv :ext-name entries)
         routes (fields analysis)
         by-name (into {} (map (juxt (comp peek :path) identity)) routes)]
-    (when (and (= :checked (:status analysis)) (seq ordinary) (some :captured? entries)
+    (when (and (= :checked (:status analysis)) (some :captured? entries)
+               (or (seq ordinary) (captured-lookup? original entries routes))
                (nil? (get-in original [:fn-map owner :lambda-params]))
                (= (mapv :ext-name ordinary) (:names (surface/surface-names owner original)))
                (= (count routes) (count by-name) (count names) (count (set names)))

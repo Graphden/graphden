@@ -3,7 +3,8 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.offline-public-inputs :as inputs]
-    [graphden.input.source-env-routes :as env]))
+    [graphden.input.source-env-routes :as env]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest recovered-labels-preserve-physical-identities
@@ -341,6 +342,18 @@
                               env/supplied-reader-ownership (constantly {:readers [{:fn-id owner :uses [] :slot-id x}]})]
                   (inputs/nested-callback-labels owner entries a {} {})))]
     (is (= [] (check analysis [site])))
+    (let [slot (ids/slot-id (ids/fn-id "core.collections" :get) :coll)
+          graph {:slot-map {y {:source-slot-id slot :required false}}}
+          only (assoc-in analysis [:public-input :routes]
+                         {[:func :y] (assoc (field [edge] y) :type :any :required false :required-now? false)})
+          recover (fn [g a]
+                    (with-redefs [surface/surface-names (constantly {:names []})
+                                  env/captured-readers (constantly [site])]
+                      (inputs/nested-callback-labels owner (rest entries) a g {})))]
+      (is (= ["y"] (mapv :public-name (recover graph only))))
+      (is (nil? (recover (assoc-in graph [:slot-map y :source-slot-id] x) only)))
+      (is (nil? (recover graph (assoc-in only [:public-input :routes [:func :y] :required] true))))
+      (is (nil? (recover graph (assoc-in only [:scopes [] :bindings call :reference :capture-resolved?] false)))))
     (doseq [sites [[] [site (assoc site :slot-id x)] [(assoc site :callbacks [])]
                    [(assoc site :uses [])] [(assoc site :fn-id owner)]]]
       (is (nil? (check analysis sites))))

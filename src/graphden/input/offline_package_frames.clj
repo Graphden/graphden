@@ -1894,6 +1894,26 @@
                (map vector entries fields))))
 
 
+(defn- shared-label-event
+  "One named field and all its public projections must become visible
+   together. Verify the retargeted call against its full original history."
+  [ctx frame labels]
+  (let [[leader & more] (filter :public-name labels)
+        edge (first (:scope-path leader))
+        source (juxt :scope-path :target-path)
+        reads (juxt :projection-scope-path :projection-path)]
+    (when (and edge (next labels) (empty? more) (seq (:routes frame))
+               (every? #(and (:public-root %) (route? %)
+                             (or (= leader %) (and (= "projection" (:expression-kind %))
+                                                   (= (source leader) (reads %))))) labels))
+      (when-let [event (current-label-step ctx [leader] edge)]
+        (when (and (= (:owner frame) (:fn-id event))
+                   (some #(= (:id %) (:id event)) (:events frame))
+                   (original-events (assoc ctx :current-projections? true)
+                                    (get-in ctx [:installed (:owner frame)]) (:routes frame)))
+          event)))))
+
+
 (defn- restore-input-names
   "An inherited reader can expose a group instead of the original names.
    Add only unoccupied public names, then compile the exact amended frame."
@@ -1919,14 +1939,16 @@
                                        (when-let [uses (:list-paths ctx)]
                                          (public/supplied-labels id entries exposed graph @uses))))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
+              shared-event (shared-label-event ctx frame labels)
               steps (into {} (map (fn [edge]
                                     [edge (or (label-step ctx edge)
+                                              (when (= edge (:input-binding-id shared-event)) shared-event)
                                               (current-label-step ctx labels edge)
                                               (when (and (some #{edge} (mapcat :scope-path shared))
                                                          (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))
                                                 (current-step (assoc ctx :current-projections? true) shared edge)))]))
                           (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))]
-          (when (and (seq labels) (original-events ctx (installed id) nil)
+          (when (and (seq labels) (or shared-event (original-events ctx (installed id) nil))
                      (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
                                     (occupied [(:scope-path %) (:target-path %)])) labels)
                      (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
@@ -1938,7 +1960,10 @@
                                (empty? readers) (every? :public-root labels)
                                (named-parameters? params entries
                                                   (get-in (checked-analysis named trusted id) [:public-input :root :fields]))))
-                  {:match match :frame (-> frame (update :routes into labels) (update :steps merge steps))})))))))))
+                  (let [stamp (when shared-event (last (sort-by (juxt :created-at :id) (vals steps))))]
+                    {:match match
+                     :frame (cond-> (-> frame (update :routes into labels) (update :steps merge steps))
+                              stamp (update :adapter-stamps merge (zipmap (map :id labels) (repeat stamp))))}))))))))))
 
 
 (defn- nested-callback
@@ -1947,7 +1972,7 @@
   [{:keys [list-paths installed projected] :as ctx} graph trial trusted owner frame]
   (when (and list-paths frame (seq (:routes frame)))
     (let [entries (surface/public-free-entries owner graph)]
-      (when (and (some :captured? entries) (some (complement :captured?) entries))
+      (when (and (some :captured? entries) (or (= 1 (count entries)) (some (complement :captured?) entries)))
         (let [check #(public/nested-callback-labels owner entries (checked-analysis % trusted owner) graph @list-paths)
               labels (check trial)
               steps (into {} (map (fn [id] [id (label-step ctx id)])) (mapcat :scope-path labels))

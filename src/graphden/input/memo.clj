@@ -629,6 +629,12 @@
                                              (and (types/map-type? type) (map? known))))
                                     (and (= :supplied op) (contains? supplied address) (get cells address)
                                          (types/list-type? type) (deferred-items? known))
+                                    ;; A materialized list may contain host functions
+                                    ;; (for example Ring handlers in route data). Never
+                                    ;; hash those values or share their key across calls.
+                                    (and (= :supplied op) (= [:list :any] type) (contains? supplied address)
+                                         (get cells address) (= PersistentVector (class known))
+                                         (capture/bounded-value? known fn?))
                                     (and (= :supplied op) (= :any type) (fn? known) (get cells address)
                                          (contains? (:guarded-host-inputs ir) address))
                                     ;; Pure native walks can visit route values

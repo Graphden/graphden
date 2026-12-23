@@ -579,3 +579,26 @@
     (is (false? (:copy (check layout {:outer false}))))
     (is (true? (:copy (check layout visible))))
     (is (false? (:copy (check (assoc-in layout [:presence-program 0 :sources] [:other]) visible))))))
+
+
+(deftest materialized-handler-lists-use-only-the-supplying-cell
+  (let [scope [(random-uuid) []]
+        field (random-uuid)
+        address [scope [field]]
+        cell (Object.)
+        calls (atom 0)
+        handler (fn [_] (swap! calls inc))
+        routes [["/ping" {:get handler}]]
+        input {:ir {:expressions {address {:op :supplied :type [:list :any]}}
+                    :scopes {scope {:argument-paths {:routes [field]}}}}
+               :present {address true} :supplied {address routes} :cells {address cell}}
+        keys-for #(try (memo/scope-keys %)
+                       (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))
+        keys-before (keys-for input)]
+    (is (= {:routes [:cell [:list :any] cell]} (get keys-before scope)))
+    (is (not= keys-before (keys-for (assoc-in input [:cells address] (Object.)))))
+    (doseq [changed [(assoc-in input [:ir :expressions address :type] :any)
+                     (assoc-in input [:supplied address 0 1 :post] (Object.))
+                     (assoc-in input [:supplied address 0 1 :post] (lazy-seq (swap! calls inc) []))]]
+      (is (= :opaque-input-key-required (keys-for changed))))
+    (is (zero? @calls))))

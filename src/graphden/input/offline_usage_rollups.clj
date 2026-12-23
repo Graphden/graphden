@@ -567,18 +567,20 @@
           (prove! (and (= :checked (:status analysis))
                        (= (:names (surface/surface-names id graph))
                           (mapv :name (get-in analysis [:public-input :root :fields])))))))
-      (update (close-writers candidate originals) :exceptions
-              #(filterv (fn [{:keys [id code]}] (not (and (= :rename-projection-required code) (producers id)))) %)))))
+      [(update (close-writers candidate originals) :exceptions
+               #(filterv (fn [{:keys [id code]}] (not (and (= :rename-projection-required code) (producers id)))) %))
+       stamp (disj (apply disj users heirs) owner)])))
 
 
 (defn installed-usage
   "Activate the installed usage family at its final list operand."
-  [ctx plan trusted]
+  [ctx plan trusted reports]
   (if (and (:timeline ctx) @(:timeline ctx)
            (every? (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))
                    (keys producers)))
     (try
-      (installed-rollup ctx plan trusted)
+      (let [[candidate stamp owners] (installed-rollup ctx plan trusted)]
+        (reports candidate stamp owners))
       (catch clojure.lang.ExceptionInfo error
         (if (or (= ::unproved (:type (ex-data error)))
                 (= ::optionality/unproved (:type (ex-data error)))

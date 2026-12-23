@@ -13,6 +13,7 @@
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-refinements :as refinements]
+    [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-usage-rollups :as rollups]
@@ -3536,3 +3537,38 @@
     (is (thrown? clojure.lang.ExceptionInfo (replay [current] (assoc stamp :branch-id (random-uuid)))))
     (is (thrown? clojure.lang.ExceptionInfo (replay [current] (assoc stamp :created-at (:created-at prior)))))
     (is (thrown? clojure.lang.ExceptionInfo (replay [current (assoc current :id (random-uuid))] stamp)))))
+
+
+(deftest usage-reports-forward-only-checked-requests
+  (let [[report exporter unrelated] (repeatedly 3 random-uuid)
+        pins {report [:report] exporter [:export] unrelated [:other]}
+        issue (fn [id] {:code :rename-projection-required :id id})
+        plan {:exceptions (mapv issue [report exporter unrelated])}
+        target {:bindings {exporter [{:ref-fn-id report}]}}
+        replay (fn [installed matches]
+                 (with-redefs [frames/installed-context (fn [_ _ current] {:target target :plan current})
+                               requests/installed-relay (fn [ctx id _]
+                                                          (when (or (= report id)
+                                                                    (not-any? #{(issue report)} (get-in ctx [:plan :exceptions])))
+                                                            {:owner id}))
+                               frames/install-support (fn [_ current _ lifted]
+                                                        (update current :exceptions (partial remove (set lifted))))
+                               frames/checked-inputs (fn [_ _ _ _ id] (matches id))]
+                   (:exceptions (#'frames/usage-reports {:original pins :installed installed}
+                                                        {} plan {} #{report}))))]
+    (is (= [(issue unrelated)] (replay pins {report :ordered exporter :ordered})))
+    (is (= [(issue exporter) (issue unrelated)] (replay pins {report :ordered exporter :named})))
+    (is (= (:exceptions plan) (replay pins {report :different exporter :ordered})))
+    (is (= (:exceptions plan) (replay (assoc pins report [:changed]) {report :ordered exporter :ordered})))))
+
+
+(deftest revised-input-does-not-inherit-a-future-constraint
+  (let [[input other] (repeatedly 2 random-uuid)
+        birth {:fn-id input :created-at #inst "2026-01-01"}
+        typed (assoc birth :constraint [:list :text])
+        revision (assoc birth :created-at #inst "2026-02-01" :constraint [:list :int])
+        constraints {input {:constraint [:list :int]} other {:constraint [:list :uuid]}}
+        prior {:fn-id other}]
+    (is (= [(assoc birth :constraint nil) (merge prior (constraints other)) revision]
+           (#'frames/input-versions [birth prior] constraints [revision])))
+    (is (= [typed revision] (#'frames/input-versions [typed] constraints [revision])))))

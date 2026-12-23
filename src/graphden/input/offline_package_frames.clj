@@ -3411,6 +3411,18 @@
           proposals)))
 
 
+(defn- input-versions
+  "An absent constraint in a generated birth must resolve to SQL NULL
+   even when the identity now carries a later constraint."
+  [versions constraints revisions]
+  (let [later (set (map :fn-id revisions))]
+    (into (mapv (fn [event]
+                  (if (later (:fn-id event))
+                    (assoc event :constraint (:constraint event))
+                    (project constraints :fn-id event))) versions)
+          revisions)))
+
+
 (defn- install-support
   [target plan support lifted]
   (let [request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
@@ -3434,9 +3446,7 @@
           (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))
           (update-in [:additions :fn-slot-version] #(mapv (partial project defaults :fn-slot-id) %))
           (update-in [:additions :fn] #(mapv (partial project constraints :id) %))
-          (update-in [:additions :fn-version]
-                     #(into (mapv (partial project (apply dissoc constraints (map :fn-id revisions)) :fn-id) %)
-                            revisions))
+          (update-in [:additions :fn-version] input-versions constraints revisions)
           (apply-writer-edits edits transitions)
           (assoc-in [:mapping :package-reference] (:pins *reference*))
           (update :exceptions #(filterv (complement (set lifted)) %)))
@@ -5350,6 +5360,37 @@
             [id {:path [edge id] :reader-event latest}]))))))
 
 
+(defn- usage-reports
+  "Restore request arguments on usage readers before forwarding them
+   through their callers. Check the physical input after each layer."
+  [{:keys [source graph installed original] :as ctx} trusted plan stamp owners]
+  (loop [current plan pending owners]
+    (if-let [{:keys [target] :as actual} (and (seq pending) (installed-context ctx source current))]
+      (let [issues (filter #(and (= :rename-projection-required (:code %))
+                                 (pending (:id %))) (:exceptions current))
+            support (keep (fn [{:keys [id]}]
+                            (when (and (installed id) (migration/same-edn? (installed id) (original id)))
+                              (request-readers/installed-relay actual id stamp))) issues)
+            lifted (set (map :owner support))]
+        (if (seq lifted)
+          (let [result (install-support target current support (filter (comp lifted :id) issues))
+                trial (installed-context ctx source result)
+                callers (into #{} (keep (fn [{:keys [id code]}]
+                                          (when (and (= :rename-projection-required code)
+                                                     (some (comp lifted :ref-fn-id) (get-in target [:bindings id])))
+                                            id))) (:exceptions result))]
+            (if (and trial (every? #(= :ordered (checked-inputs trial graph (:target trial) trusted %)) lifted))
+              (recur result callers)
+              current))
+          current))
+      current)))
+
+
+(defn- replay-usage
+  [ctx plan trusted]
+  (usage-rollups/installed-usage ctx plan trusted (partial usage-reports ctx trusted)))
+
+
 (defn- replay-mounted-callbacks
   [{:keys [graph source] :as ctx} plan trusted]
   (callback-maps/replay-installed
@@ -5639,7 +5680,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv usage-rollups/installed-usage replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

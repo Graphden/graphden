@@ -579,6 +579,25 @@
          (= :null (:type else)) (true? (:value-present else)) (nil? (:value else)))))
 
 
+(defn- conditional-list-result
+  "Keep a checked list element type when the other branch is literally
+   empty. The signature engine has already checked the sequence declaration."
+  [{:keys [base-fn-id root-entry]} {:keys [bindings-info]}]
+  (when (and (= base-fn-id (ids/fn-id "core.logic" :if))
+             (= ["core.logic" :if #{} '{:test :any :then a :else b} '[:union a b]]
+                ((juxt :namespace :name :effects :args :return) root-entry)))
+    (let [{:keys [then else]} bindings-info
+          refine (fn [{:keys [ref address reference-address type]} literal]
+                   (when (and (uuid? ref) address (= address reference-address)
+                              (vector? type) (= 2 (count type)) (= :list (first type))
+                              (not-any? symbol? (tree-seq coll? seq type))
+                              (types/subtype? type :sequence)
+                              (= [:list :never] (:type literal)) (true? (:value-present literal))
+                              (vector? (:value literal)) (empty? (:value literal)))
+                     type))]
+      (or (refine then else) (refine else then)))))
+
+
 (def ^:private invoke-id (ids/fn-id "core.system" :invoke))
 
 
@@ -672,10 +691,13 @@
                                 :signature-view (frozen-view ctx graph base-fn-id root-entry)
                                 :declaration declaration)
                    static-return (assoc :static-return static-return)))
+        precise-list (when (= :sequence stored-return (:return result))
+                       (conditional-list-result implementation facts))
         optional (or (optional-identity-input graph scope implementation node declaration result)
                      (optional-get/input graph scope implementation node declaration))
         signature (-> result
-                      (cond-> optional (assoc ::optional-identity optional)
+                      (cond-> precise-list (assoc :return precise-list)
+                              optional (assoc ::optional-identity optional)
                               (and optional (or (:nullable-return? optional) (optional-writer-scope? graph scope (second (:source optional)))))
                               (assoc :return (types/make-union [:null (:type optional)])))
                       (dissoc :substitution :argument-proofs)

@@ -354,3 +354,21 @@
     (is (not (infer? implementation (assoc-in bindings [:then :type] :any))))
     (is (not (infer? implementation (assoc-in bindings [:then :reference-address] nil))))
     (is (not (infer? implementation (assoc-in bindings [:else :value-present] false))))))
+
+
+(deftest sequence-conditional-preserves-a-proven-element-type
+  (let [implementation {:base-fn-id (ids/fn-id "core.logic" :if)
+                        :root-entry {:namespace "core.logic" :name :if :effects #{}
+                                     :args '{:test :any :then a :else b} :return '[:union a b]}}
+        address [[(random-uuid) []] [(random-uuid)]]
+        domain [:list {:id :uuid}]
+        reader {:ref (random-uuid) :type domain :address address :reference-address address}
+        blank {:type [:list :never] :value-present true :value []}
+        infer (fn [native a b] (#'signatures/conditional-list-result native {:bindings-info {:then a :else b}}))]
+    (is (= domain (infer implementation reader blank)))
+    (is (= domain (infer implementation blank reader)))
+    (is (nil? (infer (assoc implementation :base-fn-id (random-uuid)) reader blank)))
+    (is (nil? (infer implementation (dissoc reader :reference-address) blank)))
+    (is (nil? (infer implementation (assoc reader :type '[:list a]) blank)))
+    (is (nil? (infer implementation reader (assoc blank :value [1]))))
+    (is (nil? (infer implementation reader (assoc blank :value-present false))))))

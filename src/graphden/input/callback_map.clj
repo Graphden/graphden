@@ -395,7 +395,10 @@
            (= [fn-id [] [field]] (mapv writer [:fn-id :scope-path :target-path]))
            (#{"ref" "value"} (:expression-kind writer))
            (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :public-name]))
-           (= id (migration/derived-id :archived-ordinary-lexical-reader writer-id scope-path target-path))))))
+           (or (= id (migration/derived-id :archived-ordinary-lexical-reader writer-id scope-path target-path))
+               (and (= "ref" (:expression-kind writer)) (= writer-id (ids/binding-id fn-id field))
+                    (not (:public-root writer)) (not (:public-root row))
+                    (= id (migration/derived-id :public-reader fn-id scope-path target-path))))))))
 
 
 (defn cohort-reader?
@@ -445,6 +448,13 @@
                    (= target-path [(ids/slot-id (ids/fn-id "core.strings" :str-to-keyword) :string)]))) :param-name)))))
 
 
+(def ^:private error-response (ids/fn-id "web.crud" :html-error-response))
+
+
+(def ^:private error-body-via
+  (ids/binding-id error-response (ids/slot-id (ids/fn-id "core.collections" :assoc) :value)))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
@@ -452,6 +462,11 @@
       (or (= id (migration/derived-id :forwarded-field fn-id scope-path field))
           (and (= source [(migration/derived-id :json-request-field fn-id)])
                (= id (migration/derived-id :json-request-reader fn-id scope-path field)))
+          (and (= fn-id error-response) (= scope-path [error-body-via])
+               (= source [(ids/slot-id fn-id :reason)])
+               (= field (ids/slot-id (ids/fn-id "web.crud" :_html-error-body) :reason))
+               (not (:public-root row))
+               (= id (migration/derived-id :html-error-input fn-id scope-path field)))
           (action-result-reader? row)
           (form-data-reader? row)))))
 

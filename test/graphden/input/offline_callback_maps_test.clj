@@ -1,7 +1,10 @@
 (ns graphden.input.offline-callback-maps-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.offline-callback-maps :as callbacks]))
+    [graphden.input.callback-map :as callback-map]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest historical-route-requires-visible-immutable-edges
@@ -148,3 +151,40 @@
                  (update-in latest [:abi :captured] dissoc old)]]
       (is (not (check fields bad))))
     (is (not (#'callbacks/same-route? {} owner original latest)))))
+
+
+(deftest public-reader-requires-its-own-reference-writer
+  (let [[owner field edge target] (repeatedly 4 random-uuid)
+        writer (ids/binding-id owner field)
+        binding {:id writer :fn-id owner :scope-path [] :target-path [field]
+                 :expression-kind "ref" :ref-fn-id (random-uuid) :value-present false}
+        reader {:id (migration/derived-id :public-reader owner [edge] [target])
+                :fn-id owner :scope-path [edge] :target-path [target] :value-present false
+                :expression-kind "projection" :projection-scope-path [] :projection-path [field]}
+        accepted? #(callback-map/ordinary-lexical-reader? {writer %1} %2)]
+    (is (accepted? binding reader))
+    (doseq [changed [(assoc binding :expression-kind "value" :ref-fn-id nil :value-present true :value 1)
+                     (assoc binding :id (random-uuid))
+                     (assoc binding :fn-id (random-uuid))]]
+      (is (not (accepted? changed reader))))
+    (doseq [changed [(assoc reader :public-root true)
+                     (assoc reader :scope-path [(random-uuid)])
+                     (assoc reader :projection-path [(random-uuid)])]]
+      (is (not (accepted? binding changed))))))
+
+
+(deftest error-response-forwards-only-the-declared-body-reason
+  (let [owner (ids/fn-id "web.crud" :html-error-response)
+        edge (ids/binding-id owner (ids/slot-id (ids/fn-id "core.collections" :assoc) :value))
+        body (ids/slot-id (ids/fn-id "web.crud" :_html-error-body) :reason)
+        reader {:id (migration/derived-id :html-error-input owner [edge] body)
+                :fn-id owner :scope-path [edge] :target-path [body] :value-present false
+                :expression-kind "projection" :projection-scope-path []
+                :projection-path [(ids/slot-id owner :reason)]}]
+    (is (callback-map/generated-forwarding? reader))
+    (doseq [changed [(assoc reader :id (random-uuid))
+                     (assoc reader :projection-path [(random-uuid)])
+                     (assoc reader :scope-path [])
+                     (assoc reader :target-path [(random-uuid)])
+                     (assoc reader :public-root true)]]
+      (is (not (callback-map/generated-forwarding? changed))))))

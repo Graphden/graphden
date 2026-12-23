@@ -2497,3 +2497,37 @@
     (doseq [changed [{:other []} {:items [:keyword]} {:items [(random-uuid)]}
                      {:items [{1 "value"}]} {:items ['(call)]} []]]
       (is (not (#'frames/constant-data? template changed))))))
+
+
+(deftest shared-member-belongs-to-the-writer-before-the-sibling-changes
+  (let [[owner input root slot edge other child source] (repeatedly 8 random-uuid)
+        member {:id (random-uuid) :fn-id input :slot-id slot :position 0}
+        owner-row {:id owner :input-type-fn-id input}
+        birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"}
+        writer (assoc birth :id (random-uuid) :binding-id edge :slot-id slot :ref-fn-id source)
+        before (assoc birth :id (random-uuid) :binding-id other :slot-id (random-uuid) :ref-fn-id (random-uuid))
+        after (assoc before :id (random-uuid) :created-at #inst "2026-01-03" :ref-fn-id child)
+        original (fn [e] (assoc (dissoc e :branch-id :created-at :binding-id) :id (:binding-id e)))
+        archived [owner-row [] [] (mapv original [writer after]) []]
+        emit #(migration/path-binding {} % true)
+        rows (mapv #(migration/path-binding {} (original %) false) [writer after])
+        trial {:fns {owner owner-row input {:id input}} :members {} :fields {slot {:id slot}}
+               :bindings {owner rows} :by-id (into {} (map (juxt :id identity)) rows)}
+        ctx {:root root :target trial :stock (assoc-in trial [:members input] [member])
+             :installed {owner archived} :original {owner archived}
+             :histories {:fn {owner [birth]} :binding {edge [writer] other [before after]}}
+             :projected {edge [(emit writer)] other [(emit after) (emit before)]}}
+        reader {:id (random-uuid) :fn-id owner :scope-path [other] :target-path [(random-uuid)]
+                :projection-scope-path [] :projection-path [slot] :expression-kind "projection" :value-present false}
+        check (fn [c readers]
+                (with-redefs [frames/checked-analysis (constantly {:status :checked})
+                              frames/shared-reference-readers (constantly readers)]
+                  (#'frames/shared-member c trial {} owner)))
+        candidate (check ctx [reader])]
+    (is (= [member] (:members candidate)))
+    (is (= writer (get-in candidate [:births slot])))
+    (is (= #{reader} (:shared-readers candidate)))
+    (is (nil? (check ctx [(assoc reader :scope-path [edge])])))
+    (is (nil? (check (update-in ctx [:projected other] pop) [reader])))
+    (is (nil? (check (assoc-in ctx [:projected edge 0 :ref-fn-id] child) [reader])))
+    (is (nil? (check (assoc-in ctx [:histories :binding other 1 :branch-id] (random-uuid)) [reader])))))

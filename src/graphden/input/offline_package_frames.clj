@@ -1886,6 +1886,36 @@
         missing))))
 
 
+(defn- shared-member
+  "A reference writer can predate a retargeted sibling. Restore the
+   membership at the writer's event and each read at its own call site."
+  [{:keys [installed original stock root projected histories] :as ctx} trial trusted id]
+  (let [owner (get-in trial [:fns id])
+        input (:input-type-fn-id owner)
+        existing (set (map :id (get-in trial [:members input])))
+        [member & more] (remove #(existing (:id %)) (get-in stock [:members input]))
+        slot (:slot-id member)
+        rows (get-in trial [:bindings id])
+        [writer & extra] (filter #(= [slot] (:target-path %)) rows)
+        [changed & others] (filter #(next (projected (:id %))) rows)
+        frame {:owner id :input input :members [member]}]
+    (when (and input member (empty? more) (member? member) (not (:org-id owner)) (not (:branch-local? owner))
+               writer (empty? extra) (= [] (:scope-path writer)) (= "ref" (:expression-kind writer))
+               changed (empty? others) (not= writer changed) (installed id)
+               (migration/same-edn? (installed id) (original id))
+               (revisions/single-root-event root (projected (:id writer))))
+      (let [source (revisions/single-root-event root (get-in histories [:binding (:id writer)]))
+            amended (add-frame trial frame)]
+        (when (and source (= slot (:slot-id source)) (= id (:fn-id source))
+                   (migration/same-edn? [(migration/path-binding {} source true)] (projected (:id writer)))
+                   (migration/same-edn? (contract stock id) (contract amended id)))
+          (let [analysis (checked-analysis amended trusted id)
+                readers (shared-reference-readers ctx amended id analysis slot)]
+            (when (some #{(:id changed)} (mapcat :scope-path readers))
+              (when-let [events (original-events (assoc ctx :current-projections? true) (installed id) readers)]
+                (assoc frame :events events :shared-readers (set readers) :births {slot source})))))))))
+
+
 (defn- inherited-alias-default
   "An archived rename can leave both the alias and the inherited name
    public. Preserve the original binding as a default, not a forced read."
@@ -2000,7 +2030,9 @@
                                                          (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))
                                                 (current-step (assoc ctx :current-projections? true) shared edge)))]))
                           (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))]
-          (when (and (seq labels) (or shared-event (original-events ctx (installed id) nil))
+          (when (and (seq labels) (if-let [expected (:shared-readers frame)]
+                                    (= expected (set shared))
+                                    (or shared-event (original-events ctx (installed id) nil)))
                      (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
                                     (occupied [(:scope-path %) (:target-path %)])) labels)
                      (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
@@ -3141,6 +3173,12 @@
         optional (merge (optional-proposals ctx frames roots) (optional-support ctx frames roots))
         frames (merge frames optional (:frames response))
         proposed (reduce add-frame target (vals frames))
+        shared-members (into {} (keep (fn [id]
+                                        (when-not (frames id)
+                                          (when-let [frame (shared-member ctx proposed trusted id)]
+                                            [id frame])))) roots)
+        frames (merge frames shared-members)
+        proposed (reduce add-frame proposed (vals shared-members))
         callback (cards/installed-callback ctx plan proposed trusted
                                            #(migration/same-edn? (contract stock %2) (contract %1 %2)))
         proposed (:trial callback proposed)
@@ -3180,17 +3218,20 @@
                                      [id result])))) issues)
         frames (into frames (map (fn [[id result]] [id (:frame result)])) exposed)
         tested (memoize (fn [id]
-                          (or (exposed id)
-                              (if-let [match (checked-inputs ctx graph trial trusted id)]
-                                {:match match :frame (frames id)}
-                                (or (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
-                                                         graph trial trusted id (frames id))
-                                    (when-not (optional id)
-                                      (or (restore-alias-default ctx graph trial trusted id (frames id))
-                                          (nested-callback ctx graph trial trusted id (frames id)))))))))
+                          (cond
+                            (exposed id) (exposed id)
+                            (shared-members id) (restore-input-names ctx graph trial trusted id (frames id))
+                            :else
+                            (if-let [match (checked-inputs ctx graph trial trusted id)]
+                              {:match match :frame (frames id)}
+                              (or (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
+                                                       graph trial trusted id (frames id))
+                                  (when-not (optional id)
+                                    (or (restore-alias-default ctx graph trial trusted id (frames id))
+                                        (nested-callback ctx graph trial trusted id (frames id)))))))))
         inputs (fn [id]
                  (let [match (:match (tested id))]
-                   (when (or (not (optional id)) (= :ordered match)) match)))
+                   (when (or (not (or (optional id) (shared-members id))) (= :ordered match)) match)))
         nested? (memoize (fn [id]
                            (or (compatible? id)
                                (and (not (frames id))

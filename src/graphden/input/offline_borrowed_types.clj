@@ -77,6 +77,19 @@
          (migration/same-edn? (mapv row columns) (mapv version columns)))))
 
 
+(defn- earlier-identity?
+  "The native identity and its sole member can predate revision numbers.
+   Compare each actual timestamp with the writer, never invent a revision."
+  [native-stamp native member writer]
+  (let [cut (:created-at writer)]
+    (and (nil? (second native-stamp)) (nil? (last native-stamp))
+         (inst? cut)
+         (every? (fn [event]
+                   (let [at (:created-at event)]
+                     (and (uuid? (:id event)) (= (class cut) (class at)) (neg? (compare at cut)))))
+                 [native member]))))
+
+
 (defn- nullable-list-proof
   "A unary binding copies its optional list parameter through a direct const
    alias. Its shared cell can contain nil before the nested consumer reads it."
@@ -151,8 +164,12 @@
                (= erased-id (:return-type-fn-id native)) (nil? (:base-fn-id native)) (nil? (:lambda-params native))
                (nil? (:expects-effects native)) (empty? extra-native) (= identity-port (:slot-id native-member))
                (= (:id native-member) (ids/fn-slot-id identity-fn identity-port)) (nil? (:input-default native-member))
-               (= branch (first native-stamp)) (uuid? (second native-stamp)) (pos-int? (last native-stamp))
-               (<= (last native-stamp) (last stamp))
+               (= branch (first native-stamp))
+               (or (and (uuid? (second native-stamp)) (pos-int? (last native-stamp))
+                        (<= (last native-stamp) (last stamp)))
+                   (earlier-identity? native-stamp (first native-history)
+                                      (first (member-versions (:id native-member)))
+                                      (first (binding-versions writer))))
                (same-birth? native-stamp native-history native fn-columns)
                (same-birth? native-stamp (member-versions (:id native-member))
                             native-member [:fn-id :slot-id :position :input-default]))
@@ -165,8 +182,13 @@
   (let [candidate? #(let [slot (:slot-id (bindings (:writer %))) d (get domains slot)]
                       (and (= [:list :any] (:type d)) (= identity-port (get-in d [:row :source-slot-id]))))
         candidates (filter candidate? generated)
-        [branch & more] (:branch source)]
-    (when (and (seq candidates) branch (empty? more) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+        [branch & more] (filter #(nil? (:base-branch-id %)) (:branch source))]
+    (when (and (seq candidates) (uuid? (:id branch)) (empty? more) (empty? (:branch-merge source))
+               (every? #(or (= branch %) (= (:id branch) (:base-branch-id %))) (:branch source))
+               (not-any? #(= identity-fn (:fn-id %)) (:binding-version source))
+               (every? #(or (not= identity-fn (:fn-id %))
+                            (= (:fn-slot-id %) (ids/fn-slot-id identity-fn identity-port)))
+                       (:fn-slot-version source)))
       (let [context {:branch (:id branch) :functions (into {} (map (juxt :id identity)) (:fn source))
                      :fn-versions (group-by :fn-id (:fn-version source))
                      :bindings-by-owner (group-by :fn-id (:binding source)) :binding-versions versions

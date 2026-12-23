@@ -251,6 +251,21 @@
         domains {slot {:type [:list :any] :canonical? true :membership member :row field}}
         check #(#'borrowed/nullable-list-proof %1 %2 {id writer} generated)]
     (is (= {:physical (ids/primitive-fn-id :any) :type [:union :null [:list :any]]} (check context domains)))
+    (let [early (fn [event]
+                  (-> event
+                      (dissoc :change-id :change-revision)
+                      (assoc :id (random-uuid) :created-at #inst "2025-01-01")))
+          native [:fn-versions constant 0]
+          input [:member-versions (:id native-member) 0]
+          installed (-> context
+                        (update-in native early)
+                        (update-in input early)
+                        (assoc-in [:binding-versions id 0 :created-at] #inst "2025-02-01"))]
+      (is (= (check context domains) (check installed domains)))
+      (doseq [path [native input]
+              event [{:branch-id (random-uuid)} {:change-id (random-uuid)}
+                     {:created-at #inst "2025-02-01"} {:created-at nil} {:deleted-at #inst "2025-01-02"}]]
+        (is (nil? (check (update-in installed path merge event) domains)))))
     (let [with-rows #(#'borrowed/nullable-list-proof context domains {id writer}
                                                      (assoc-in generated [:additions :input-binding] %))
           consumers (get-in generated [:additions :input-binding])]

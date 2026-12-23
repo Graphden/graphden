@@ -414,6 +414,17 @@
         event))))
 
 
+(defn- effect-declaration-birth
+  "An effect declaration does not move an input. Keep the actual first
+   version and recheck the signature with each stored declaration."
+  [root owner events]
+  (when (and (next events) (every? #(= (:id owner) (:fn-id %)) events)
+             (revisions/historical-function root (mapv #(dissoc % :expects-effects) events)))
+    (let [timeline (sort-by :created-at events)]
+      (when (= (:expects-effects owner) (:expects-effects (last timeline)))
+        (first timeline)))))
+
+
 (defn- original-events
   [{:keys [root histories] :as ctx} [owner members _ bindings items :as frame] routes]
   (let [events (into [] (mapcat (fn [[kind rows]]
@@ -425,6 +436,7 @@
                                               (when (= :binding kind) (sealed-reference ctx % events items))
                                               (when (= :fn kind)
                                                 (or (revisions/historical-function root events)
+                                                    (effect-declaration-birth root owner events)
                                                     (public-label-birth ctx owner events routes)
                                                     (parameter-event ctx frame routes))))) rows)))
                      [[:fn [owner]] [:fn-slot members] [:binding bindings] [:item items]])]
@@ -1315,13 +1327,25 @@
     (zipmap (concat (map :slot-id members) (mapcat :projection-path routes)) (repeat latest))))
 
 
+(defn- label-step
+  [{:keys [root projected installed original histories] :as ctx} id]
+  (let [events (projected id)]
+    (or (revisions/single-root-event root events)
+        (when (= 2 (count events))
+          (let [owner (:fn-id (first events))
+                frame (installed owner)
+                binding (some #(when (= id (:id %)) %) (nth frame 3 nil))]
+            (when (and binding (migration/same-edn? frame (original owner)))
+              (sealed-reference ctx binding (get-in histories [:binding id]) (nth frame 4))))))))
+
+
 (defn- route-steps
   "Resolve every reference on both sides of a route at its verified version."
-  [{:keys [root projected] :as proof} routes events additive? labels-only?]
+  [proof routes events additive? labels-only?]
   (let [references (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) routes))
         latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)]
     (into {} (map (fn [id]
-                    [id (or (latest id) (revisions/single-root-event root (projected id))
+                    [id (or (latest id) (label-step proof id)
                             (when additive? (current-step proof routes id))
                             (when labels-only? (current-label-step proof routes id)))])) references)))
 
@@ -1913,25 +1937,14 @@
 (defn- checked-inputs
   [{:keys [histories list-paths]} graph trial trusted id]
   (when-let [match (input-match graph trial trusted id list-paths)]
-    (let [current (get-in trial [:fns id :return-type-fn-id])
-          earlier (disj (set (map :return-type-fn-id (get-in histories [:fn id]))) current)]
-      (when (every? (fn [result]
-                      (let [version (assoc-in trial [:fns id :return-type-fn-id] result)]
+    (let [declaration (juxt :return-type-fn-id :expects-effects)
+          current (declaration (get-in trial [:fns id]))
+          earlier (disj (set (map declaration (get-in histories [:fn id]))) current)]
+      (when (every? (fn [[result effects]]
+                      (let [version (update-in trial [:fns id] assoc :return-type-fn-id result :expects-effects effects)]
                         (= match (input-match graph version trusted id list-paths))))
                     earlier)
         match))))
-
-
-(defn- label-step
-  [{:keys [root projected installed original histories] :as ctx} id]
-  (let [events (projected id)]
-    (or (revisions/single-root-event root events)
-        (when (= 2 (count events))
-          (let [owner (:fn-id (first events))
-                frame (installed owner)
-                binding (some #(when (= id (:id %)) %) (nth frame 3 nil))]
-            (when (and binding (migration/same-edn? frame (original owner)))
-              (sealed-reference ctx binding (get-in histories [:binding id]) (nth frame 4))))))))
 
 
 (defn- rejects-nil-branch?

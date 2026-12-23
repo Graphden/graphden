@@ -2828,3 +2828,16 @@
     (is (nil? (propose (assoc-in ctx [:origins [[owner [edge]] [field]]] (random-uuid)))))
     (is (nil? (propose (assoc-in ctx [:histories :binding key] [{}]))))
     (is (nil? (propose (update-in ctx [:projected key] conj (event key row)))))))
+
+
+(deftest effect-only-changes-retain-the-original-function-event
+  (let [[root owner] (repeatedly 2 random-uuid)
+        before {:fn-id owner :branch-id root :id (random-uuid) :created-at #inst "2026-01-01"
+                :expects-effects ["io"]}
+        after (assoc before :id (random-uuid) :created-at #inst "2026-01-02" :expects-effects [])
+        birth #(#'frames/effect-declaration-birth root {:id owner :expects-effects []} [% before])]
+    (is (= before (birth after)))
+    (is (nil? (birth (assoc after :expects-effects ["network"]))))
+    (is (nil? (birth (assoc after :branch-id (random-uuid)))))
+    (is (nil? (birth (assoc after :return-type-fn-id (random-uuid)))))
+    (is (nil? (birth (assoc after :lambda-params ["request"]))))))

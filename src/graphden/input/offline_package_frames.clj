@@ -4928,6 +4928,39 @@
             plan (sort-by key groups))))
 
 
+(defn- forwarded-member
+  "A helper may have no unresolved writer yet expose a nested operand
+   instead of its original argument. Require an unchanged physical field
+   at every forwarding site and a single public argument in the source."
+  [{:keys [graph target] :as ctx} id]
+  (when-let [{:keys [members routes] :as frame} (missing-projections ctx id)]
+    (let [[{field :slot-id} & others] members
+          label (get-in target [:fields field :name])]
+      (when (and field (empty? others) (string? label)
+                 (every? #(and (not (:public-root %)) (= [field] (:target-path %) (:projection-path %))) routes)
+                 (= {:names [(keyword label)] :accepted #{(keyword label)}} (surface/surface-names id graph)))
+        frame))))
+
+
+(defn- replay-forwarded-members
+  [{:keys [graph target stock installed] :as ctx} plan trusted]
+  (let [frames (into {} (keep (fn [id]
+                                (when-let [frame (forwarded-member ctx id)]
+                                  [id frame]))) (keys installed))]
+    (if (seq frames)
+      (let [trial (reduce add-frame target (vals frames))
+            compatible? (memoize (partial same-nested-call? stock trial))
+            ordered? (memoize #(= :ordered (checked-inputs ctx graph trial trusted %)))
+            ;; Install a whole dependency chain or leave it unchanged. A
+            ;; successful check may have relied on another proposed field.
+            complete? (fn [id]
+                        (when-let [dependencies (matched-closure trial compatible? id)]
+                          (every? ordered? (filter frames dependencies))))
+            support (map frames (filter complete? (sort (keys frames))))]
+        (install-support target plan support []))
+      plan)))
+
+
 (defn- inherited-lexical-path
   "When a parent shares a writer, its projection occupies the old path.
    A child must bind inside the physical reference, before the projection."
@@ -5048,7 +5081,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

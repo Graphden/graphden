@@ -3366,3 +3366,37 @@
                      (assoc-in ctx [:projected key-id 0 :created-at] #inst "2026-04-05")
                      (update ctx :projected dissoc head)]]
       (is (nil? (redirect changed))))))
+
+
+(deftest forwarded-members-require-the-original-single-input
+  (let [[owner field edge] (repeatedly 3 random-uuid)
+        ctx {:target {:fields {field {:name "request"}}}}
+        frame {:members [{:slot-id field}] :routes [{:scope-path [edge] :target-path [field] :projection-path [field]}]}
+        plan (fn [proposed accepted]
+               (with-redefs [frames/missing-projections (constantly proposed)
+                             surface/surface-names (constantly {:names [:request] :accepted accepted})]
+                 (#'frames/forwarded-member ctx owner)))]
+    (is (= frame (plan frame #{:request})))
+    (is (nil? (plan frame #{:request :alias})))
+    (doseq [changed [(assoc-in frame [:routes 0 :target-path] [(random-uuid)])
+                     (assoc-in frame [:routes 0 :projection-path] [(random-uuid)])
+                     (assoc-in frame [:routes 0 :public-root] true)
+                     (update frame :members conj {:slot-id (random-uuid)})]]
+      (is (nil? (plan changed #{:request}))))))
+
+
+(deftest forwarded-members-install-only-complete-ordered-chains
+  (let [[outer inner unrelated] (repeatedly 3 random-uuid)
+        ctx {:installed {outer [] inner [] unrelated []}
+             :target {:bindings {outer [{:ref-fn-id inner}]}}}
+        selected (fn [failure]
+                   (with-redefs [frames/forwarded-member (fn [_ id] {:owner id})
+                                 frames/add-frame (fn [trial _] trial)
+                                 frames/same-nested-call? (fn [_ _ id] (not= failure [:contract id]))
+                                 frames/checked-inputs (fn [_ _ _ _ id] (if (= failure [:order id]) :named :ordered))
+                                 frames/install-support (fn [_ _ support _] (set (map :owner support)))]
+                     (#'frames/replay-forwarded-members ctx {} {})))]
+    (is (= #{outer inner unrelated} (selected nil)))
+    (is (= #{inner unrelated} (selected [:order outer])))
+    (is (= #{unrelated} (selected [:order inner])))
+    (is (= #{unrelated} (selected [:contract inner])))))

@@ -170,37 +170,6 @@
       frame)))
 
 
-(defn frames
-  "Follow the original supplied request through the first physical
-   request port. Resolve inner calls first so no reader is bound twice."
-  [{:keys [installed original target graph] :as ctx} pending add-frame ordered?]
-  (let [public? (memoize #(and (installed %) (request-only? graph %)))
-        used (occupied target)
-        candidate (fn [id]
-                    (when (and (not (used id)) (not (pending id)) (empty? (get-in graph [:children-by-fn id]))
-                               (empty? (ports target id)) (public? id)
-                               (migration/same-edn? (installed id) (original id)))
-                      (when-let [paths (trace ctx public? id)]
-                        (when-let [stamp (activation ctx id paths)]
-                          [id [paths stamp]]))))
-        proposals (into {} (keep candidate) (keys installed))]
-    (loop [trial target accepted {} result [] [id & more] (ordered-owners target proposals)]
-      (if id
-        (let [[paths stamp] (proposals id)
-              direct (shorten target accepted paths)
-              field (:slot-id (second (first paths)))
-              active (last (sort-by (juxt :created-at :id) (cons stamp (keep #(nth % 2 nil) direct))))
-              frame (when (and (every? #(= field (:slot-id (second %))) direct)
-                               (or (= stamp active) (@(:fixed ctx) id active)))
-                      (when-let [relay (proposal ctx id direct active)]
-                        (relay-domain ctx trial direct active relay)))
-              next-target (when frame (add-frame trial frame))]
-          (if (and frame (ordered? next-target id))
-            (recur next-target (assoc accepted id frame) (conj result frame) more)
-            (recur trial accepted result more)))
-        result))))
-
-
 (defn- writer-paths
   [{:keys [graph list-paths]} owner writer]
   (let [readers (routes/reference-reader-index graph owner writer {})
@@ -254,6 +223,78 @@
                        [(revisions/single-root-event root (input-events input))])]
     (when (and (every? some? events) (apply = (map (comp class :created-at) events)))
       (last (sort-by (juxt :created-at :id) events)))))
+
+
+(defn- request-sites
+  [graph owner]
+  (try
+    (when (request-only? graph owner)
+      (let [sites (:readers (routes/supplied-reader-ownership graph owner :request))]
+        (when (and (seq sites) (every? #(empty? (:callbacks %)) sites))
+          (set (map (juxt :uses :slot-id) sites)))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (= ::routes/unsupported (:type (ex-data error))) (throw error)))))
+
+
+(defn- observed-activation
+  [{:keys [graph timeline] :as ctx} owner paths]
+  (when-let [root-only? (when timeline (:root-only? @timeline))]
+    (when-let [sites (when (root-only? owner) (request-sites graph owner))]
+      (when-let [rows (:routes (proposal ctx owner paths nil))]
+        (when-let [stamp (shared-stamp ctx owner [] rows sites)]
+          [stamp sites])))))
+
+
+(defn- stable-sites?
+  [{:keys [cuts graph]} owner stamp sites]
+  (let [cutoff (:created-at stamp)]
+    (and (contains? cuts cutoff)
+         (every? #(= sites (request-sites (graph %) owner)) (subseq cuts >= cutoff)))))
+
+
+(defn single-effect?
+  "Multiple effectful scopes or an effectful operation receiving a callback
+   need a separate proof of invocation count and argument ownership."
+  [trusted {:keys [scopes]}]
+  (let [[signature & more] (keep (fn [{:keys [signature-source]}]
+                                   (let [s (get-in trusted [(:base-fn-id signature-source) :signature])]
+                                     (when (seq (:effects s)) s))) (vals scopes))]
+    (and (empty? more)
+         (not-any? #{:fn} (tree-seq coll? seq (:args signature))))))
+
+
+(defn frames
+  "Follow the original supplied request through the first physical
+   request port. Resolve inner calls first so no reader is bound twice."
+  [{:keys [installed original target graph] :as ctx} pending add-frame ordered? observe?]
+  (let [public? (memoize #(and (installed %) (request-only? graph %)))
+        used (occupied target)
+        candidate (fn [id]
+                    (when (and (not (used id)) (not (pending id)) (empty? (get-in graph [:children-by-fn id]))
+                               (empty? (ports target id)) (public? id)
+                               (migration/same-edn? (installed id) (original id)))
+                      (when-let [paths (trace ctx public? id)]
+                        (when-let [[stamp sites] (if observe?
+                                                   (observed-activation ctx id paths)
+                                                   (when-let [event (activation ctx id paths)] [event]))]
+                          [id [paths stamp sites]]))))
+        proposals (into {} (keep candidate) (keys installed))]
+    (loop [trial target accepted {} result [] [id & more] (ordered-owners target proposals)]
+      (if id
+        (let [[paths stamp sites] (proposals id)
+              direct (shorten target accepted paths)
+              field (:slot-id (second (first paths)))
+              active (last (sort-by (juxt :created-at :id) (cons stamp (keep #(nth % 2 nil) direct))))
+              frame (when (and (every? #(= field (:slot-id (second %))) direct)
+                               (or sites (= stamp active) (@(:fixed ctx) id active)))
+                      (when-let [relay (proposal ctx id direct active)]
+                        (relay-domain ctx trial direct active relay)))
+              next-target (when frame (add-frame trial frame))]
+          (if (and frame (ordered? next-target id)
+                   (or (not sites) (stable-sites? @(:timeline ctx) id active sites)))
+            (recur next-target (assoc accepted id frame) (conj result frame) more)
+            (recur trial accepted result more)))
+        result))))
 
 
 (defn- shared-frame

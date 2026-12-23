@@ -157,3 +157,30 @@
     (is (check lookup [:union :null :uuid] :any root))
     (is (check parser :text :text root))
     (is (check parser :any :text [owner [edge]]))))
+
+
+(deftest historical-request-must-agree-at-intermediate-batches
+  (let [[owner step slot] (repeatedly 3 random-uuid)
+        sites #{[[step] slot]}
+        timeline {:cuts (sorted-set 1 2 3 4) :graph identity}
+        check (fn [cut]
+                (with-redefs [readers/request-sites (fn [batch _] (when (not= 2 batch) sites))]
+                  (#'readers/stable-sites? timeline owner {:created-at cut} sites)))]
+    (is (nil? (#'readers/observed-activation {:timeline (delay nil)} owner [])))
+    (is (check 3))
+    (is (not (check 1)))
+    (is (not (check 5)))))
+
+
+(deftest historical-request-does-not-duplicate-effects
+  (let [[read-id write pure] (repeatedly 3 random-uuid)
+        trusted {read-id {:signature {:effects #{:db} :args {:id :uuid}}}
+                 write {:signature {:effects #{:db} :args {:selector [:fn {:input :text} :bool]}}}
+                 pure {:signature {:effects #{} :args {:x :any}}}}
+        accept? (fn [& ids]
+                  (readers/single-effect? trusted
+                                          {:scopes (zipmap (range) (map #(hash-map :signature-source {:base-fn-id %}) ids))}))]
+    (is (accept? pure pure))
+    (is (accept? read-id pure))
+    (is (not (accept? read-id read-id)))
+    (is (not (accept? write)))))

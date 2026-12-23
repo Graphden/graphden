@@ -5,6 +5,7 @@
     [graphden.input.offline-branch-chain :as chain]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reference-owners :as owners]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -59,8 +60,8 @@
                                                   {:binding-id :writer :branch-id :other :created-at 4}]
                       :fn-slot-version [{:fn-id :query :branch-id :root :created-at 5}]
                       :fn-version [{:fn-id :nested :branch-id :root :created-at 6}]}}]
-    (is (= [1 2 5 6] (vec (#'owners/query-cuts ctx #{:query :nested}))))
-    (is (= [6] (vec (#'owners/query-cuts ctx #{:nested}))))))
+    (is (= [1 2 5 6] (vec (revisions/closure-cuts ctx #{:query :nested}))))
+    (is (= [6] (vec (revisions/closure-cuts ctx #{:nested}))))))
 
 
 (deftest filter-target-stops-at-first-public-reader

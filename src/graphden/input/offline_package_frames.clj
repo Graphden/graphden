@@ -5484,6 +5484,25 @@
                                (original-events ctx (installed %) nil) (isolated-form-closure ctx %))}))
 
 
+(defn- replay-rendered-literals
+  [{:keys [target installed original graph] :as ctx} plan trusted]
+  (let [analyze (memoize #(checked-analysis target trusted %))
+        frame (fn [{:keys [code id] :as issue}]
+                (let [{owner :fn-id :as row} (get-in target [:by-id id])
+                      [parent & extra] (get-in target [:fns owner :parent-ids])]
+                  (when (and (= :cross-reference-input code) parent (empty? extra)
+                             (= "value" (:expression-kind row)) (= [] (:scope-path row))
+                             (= [row] (get-in target [:bindings owner]))
+                             (not-any? row [:resolver-fn-id :type-override-fn-id :terminal])
+                             (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner parent]))
+                    (when-let [closure (isolated-form-closure ctx owner)]
+                      (when-let [support (representations/literal-frame ctx row parent (analyze parent) closure)]
+                        (when (= :ordered (checked-inputs ctx graph (add-frame target support) trusted owner))
+                          [support issue]))))))
+        pairs (keep frame (:exceptions plan))]
+    (install-support target plan (map first pairs) (map second pairs))))
+
+
 (defn- replay-representations
   [{:keys [installed original] :as ctx} plan trusted]
   (representations/replay-installed
@@ -5501,7 +5520,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-html-page (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-rendered-literals replay-version-inputs replay-provenance replay-normalizer replay-html-page (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

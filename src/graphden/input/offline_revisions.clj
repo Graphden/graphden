@@ -609,3 +609,15 @@
                             (= expected (readers original owner writer)))))]
       (and (matches? latest)
            (every? matches? (subseq cuts >= birth < latest))))))
+
+
+(defn closure-cuts
+  "An unrelated edit cannot change the path to a reader. Visit every change
+   to functions, members, writers and list items in this installed closure."
+  [{:keys [source root]} closure]
+  (let [writers (filter #(closure (:fn-id %)) (:binding-version source))
+        ids (set (map :binding-id writers))]
+    (into (sorted-set) (comp (filter #(= root (:branch-id %))) (map :created-at))
+          (concat writers (filter #(ids (:binding-id %)) (:binding-list-item-version source))
+                  (filter #(closure (:fn-id %)) (:fn-version source))
+                  (filter #(closure (:fn-id %)) (:fn-slot-version source))))))

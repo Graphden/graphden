@@ -300,3 +300,78 @@
                       (when (every? (partial checked-renderer? current analyze (:id writer) offered) family)
                         result))))))))
         plan)))
+
+
+(defn- same-blocked-dispatch?
+  "A historical sort callback can be declared before its operands. Prove
+   the same downstream failure and full set of observed reads on the parent
+   with a fresh supplied cell, independently of this literal."
+  [graph owner trace reads]
+  (let [[parent & extra] (get-in graph [:fn-map owner :parent-ids])
+        failure (fn [idx] (mapv (comp ex-data :error) (vals (:answers idx))))
+        [error & others] (failure trace)]
+    (when (and parent (empty? extra) (empty? others) (seq reads)
+               (= :compile/invalid-lambda-params (:type error))
+               (= [:pair] (:declared error) (:unknown error))
+               (= (ids/fn-id "app.forms" :_dispatch-sort-key) (:fn-id error)))
+      (let [marker (Object.)
+            baseline (routes/origin-cell-index graph parent {:value marker})]
+        (and (= [error] (failure baseline))
+             (= (set reads) (set (mapcat val (filter #(identical? marker (:value (key %)))
+                                                     (:readers-by-origin baseline))))))))))
+
+
+(defn- literal-sites
+  [graph paths owner {:keys [id target-path]} scope historical?]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner (first target-path)]])]
+    (when (= id (:id writer))
+      (let [trace (routes/literal-reader-index graph owner writer)
+            reads (mapcat val (filter #(= id (:binding-id (key %))) (:readers-by-origin trace)))
+            n (count scope)]
+        (when (and (every? #(= scope (take n (:uses %))) reads)
+                   (or (:complete? trace) (and historical? (same-blocked-dispatch? graph owner trace reads))))
+          (set (map (fn [{:keys [uses slot-id]}]
+                      [:value (scoped/replay-address paths [(subvec uses n) [slot-id]])]) reads)))))))
+
+
+(defn- rendered-port
+  [target parent analysis]
+  (let [[leaf & others] (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
+        [[root scope] [field & extra]] (:address leaf)
+        callee (get-in target [:by-id (peek scope) :ref-fn-id])
+        [binding & more] (filter #(= [field] (:target-path %)) (get-in target [:bindings callee]))]
+    (when (and (= :checked (:status analysis)) (= parent root) (seq scope) (empty? others) (empty? extra)
+               (= [(ids/fn-id "app.reprs" :render-value-repr)] (get-in target [:fns callee :parent-ids]))
+               (= "value" (get-in target [:fields field :name]))
+               (= (ids/primitive-fn-id :any) (get-in target [:fields field :type-fn-id]))
+               binding (empty? more) (= [] (:scope-path binding))
+               (not-any? binding [:value-present :ref-fn-id :expression-kind :resolver-fn-id :type-override-fn-id]))
+      [callee binding {:scope-path scope :target-path [field]}])))
+
+
+(defn literal-frame
+  "Use the installed parent's sole rendered input. A package upgrade can
+   replace the anonymous calls in the reference image. Match the original
+   port and every active read before moving the unchanged literal."
+  [{:keys [target stock graph list-paths histories projected origins root timeline] :as ctx}
+   row parent analysis closure]
+  (when-let [[callee binding {:keys [scope-path target-path] :as edit}] (rendered-port target parent analysis)]
+    (let [{owner :fn-id id :id} row
+          approved (get-in stock [:by-id id])
+          stamp #(revisions/historical-event root (projected %))
+          source (revisions/historical-event root (get-in histories [:binding (:id binding)]))
+          start (:created-at (stamp id))
+          paths @list-paths
+          sites (literal-sites graph paths owner row scope-path false)
+          cuts (revisions/closure-cuts ctx closure)]
+      (when (and start (cuts start) source (= [(:slot-id source)] (:target-path approved))
+                 (migration/same-edn? (:value row) (:value approved))
+                 (= id (origins [[owner []] (:target-path row)]))
+                 (not (origins [[owner scope-path] target-path]))
+                 (every? #(= start (:created-at (stamp %))) (conj scope-path (:id binding)))
+                 (seq sites) (= sites (supplied-sites graph paths callee [:value]))
+                 (every? (fn [cut]
+                           (let [reads (literal-sites ((:graph @timeline) cut) paths owner row scope-path true)]
+                             (or (= #{} reads) (= sites reads))))
+                         (subseq cuts >= start)))
+        {:owner owner :edits {id edit}}))))

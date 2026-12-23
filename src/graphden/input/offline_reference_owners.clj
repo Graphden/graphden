@@ -460,18 +460,6 @@
       (not= prefix projection-scope-path) (assoc :projection-scope-path prefix :projection-path source))))
 
 
-(defn- query-cuts
-  "An unrelated edit cannot change the path to a reader. Visit every change
-   to functions, members, writers and list items in this installed closure."
-  [{:keys [source root]} closure]
-  (let [writers (filter #(closure (:fn-id %)) (:binding-version source))
-        ids (set (map :binding-id writers))]
-    (into (sorted-set) (comp (filter #(= root (:branch-id %))) (map :created-at))
-          (concat writers (filter #(ids (:binding-id %)) (:binding-list-item-version source))
-                  (filter #(closure (:fn-id %)) (:fn-version source))
-                  (filter #(closure (:fn-id %)) (:fn-slot-version source))))))
-
-
 (defn- installed-query-reads
   [{:keys [graph list-paths target timeline] :as ctx} changes owner]
   (let [read-at (fn [g] (set (map (partial read-address @list-paths) (target-readers g owner))))
@@ -515,7 +503,7 @@
   [{:keys [target graph original installed timeline] :as ctx} frames closure]
   (try
     (let [owners (get-in graph [:children-by-fn (crud :owner-live-fn-index)])
-          claims (mapv (partial installed-query-reads ctx (query-cuts ctx closure)) (sort owners))
+          claims (mapv (partial installed-query-reads ctx (revisions/closure-cuts ctx closure)) (sort owners))
           pairs (set (for [{:keys [field pairs]} claims pair pairs] [field pair]))
           sites (into {} (map (fn [[field pair]] [(first pair) (query-site ctx field pair)])) pairs)
           labels (set (map :label (vals sites)))
@@ -589,7 +577,7 @@
    inputs. All four filters must agree with the installed declarations."
   [{:keys [timeline installed original] :as ctx} frames closure]
   (try
-    (let [cuts (query-cuts ctx closure)
+    (let [cuts (revisions/closure-cuts ctx closure)
           claims (mapv (partial installed-query-reads ctx cuts) (sort installed-filters))
           filters (into {} (map (juxt :owner :field)) claims)]
       (paths/prove! (every? #(and ((:root-only? @timeline) %) (installed %)
@@ -639,7 +627,7 @@
    The inherited list readers can arrive in a later generation."
   [{:keys [timeline installed original] :as ctx} owners closure]
   (try
-    (let [cuts (query-cuts ctx closure)
+    (let [cuts (revisions/closure-cuts ctx closure)
           known (conj owners (crud :_delete-target-id))]
       (paths/prove! (every? #(and ((:root-only? @timeline) %) (installed %)
                                   (migration/same-edn? (installed %) (original %))) known))

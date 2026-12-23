@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-representation-dispatch :as dispatch]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -49,3 +50,20 @@
     (is (nil? (project (assoc-in ctx [:target :fields copy] {}) frame)))
     (is (nil? (project ctx (assoc-in frame [:routes 0 :scope-path] [3]))))
     (is (nil? (project ctx (assoc-in frame [:routes 0 :projection-path] [copy]))))))
+
+
+(deftest historical-dispatch-requires-the-parent-to-fail-at-the-same-readers
+  (let [sort-key (ids/fn-id "app.forms" :_dispatch-sort-key)
+        failure {:type :compile/invalid-lambda-params :fn-id sort-key :declared [:pair] :unknown [:pair]}
+        graph {:fn-map {:child {:parent-ids [:parent]}}}
+        answer (fn [error] {:answers {:query {:error (ex-info "Incomplete callback" error)}}})
+        checked (fn [error sites]
+                  (with-redefs [routes/origin-cell-index
+                                (fn [_ parent {:keys [value]}]
+                                  (when (= :parent parent)
+                                    (assoc (answer error) :readers-by-origin {{:value value} sites})))]
+                    (#'dispatch/same-blocked-dispatch? graph :child (answer failure) #{:one :two})))]
+    (is (checked failure #{:two :one}))
+    (is (not (checked failure #{:one})))
+    (is (not (checked (assoc failure :fn-id (random-uuid)) #{:one :two})))
+    (is (not (checked (assoc failure :unknown []) #{:one :two})))))

@@ -1,0 +1,52 @@
+(ns graphden.input.offline-method-readers-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.ambient-method :as method]
+    [graphden.input.offline-method-readers :as readers]
+    [graphden.input.source-env-routes :as routes]))
+
+
+(deftest activation-follows-the-last-required-reader
+  (let [[owner handler root binding step request] (repeatedly 6 random-uuid)
+        row {:id binding :fn-id owner :expression-kind "ref" :scope-path []
+             :target-path [method/method-port] :ref-fn-id handler}
+        edge (assoc row :id step)
+        reader (assoc row :id request :fn-id handler :ref-fn-id (random-uuid))
+        event (fn [r t] (assoc r :id (random-uuid) :branch-id root :created-at (java.util.Date. t)))
+        ctx {:root root :target {:by-id {binding row step edge request reader}}
+             :origins {[[owner []] [method/method-port]] binding}
+             :projected {binding [(event row 2)] step [(event edge 3) (event edge 1)] request [(event reader 4)]}}
+        place (fn [context uses] (#'readers/placement context row [step] uses))
+        uses #{[[request] (random-uuid)]}
+        version (:transition (place ctx uses))]
+    (is (nil? (:transition (place ctx nil))))
+    (is (= [[step] binding (java.util.Date. 4)] ((juxt :scope-path :input-binding-id :created-at) version)))
+    (doseq [[k v] [[:deleted-at (java.util.Date. 1)] [:ref-fn-id (random-uuid)] [:branch-id (random-uuid)]]]
+      (is (nil? (place (assoc-in ctx [:projected step 0 k] v) uses))))
+    (is (nil? (place (assoc-in ctx [:origins [[owner [step]] [method/method-port]]] step) uses)))))
+
+
+(deftest only-one-complete-method-reader-owns-the-handler
+  (let [[owner edge handler item step] (repeatedly 5 random-uuid)
+        graph {:binding-by-fn-slot {[owner method/method-port] {:id edge :ref-fn-id handler}}}
+        site {:origin {:binding-id edge} :reader {:slot-id method/method-port :uses [item]}}
+        scope (fn [complete? sites]
+                (with-redefs [routes/reference-reader-index (constantly {:complete? complete? :reads sites})]
+                  (#'readers/method-scope graph {item {:path [step item]}} owner edge handler)))]
+    (is (= [step item] (scope true [site])))
+    (is (nil? (scope false [site])))
+    (is (nil? (scope true [site site])))
+    (is (nil? (scope true [(assoc-in site [:reader :callbacks] [step])])))))
+
+
+(deftest callable-keeps-its-arguments-inside-the-factory
+  (let [owner (random-uuid)
+        scope [(random-uuid)]
+        ref-path [:scopes scope :bindings [[owner scope] [method/method-port]] :reference]
+        analysis (assoc-in {:status :checked} ref-path
+                           {:mode :graph-callable :capture-resolved? true :callable-type [:fn {:request :any}]})
+        valid? (fn [a args] (#'readers/same-call? a owner scope args))]
+    (is (valid? analysis [:request]))
+    (is (not (valid? analysis [])))
+    (is (not (valid? (assoc-in analysis [:public-input :root :fields] [:request]) [:request])))
+    (is (not (valid? (assoc-in analysis (conj ref-path :capture-resolved?) false) [:request])))))

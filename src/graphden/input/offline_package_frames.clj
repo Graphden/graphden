@@ -26,6 +26,7 @@
     [graphden.input.offline-installed-filters :as filters]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-marketplace-cards :as cards]
+    [graphden.input.offline-method-readers :as method-readers]
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-nullable-types :as nullable-types]
@@ -5027,6 +5028,23 @@
       plan)))
 
 
+(defn- replay-method-readers
+  [{:keys [target] :as ctx} plan trusted]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        ready? (memoize (fn [id] (not (groups id))))
+        support (keep (fn [[owner [issue & extra]]]
+                        (let [id (:id issue)
+                              edge (get-in target [:by-id id])]
+                          (when (and owner (empty? extra) (= [method/method-port] (:target-path edge))
+                                     (:ref-fn-id edge) (matched-closure target ready? (:ref-fn-id edge)))
+                            (when-let [frame (method-readers/frame ctx owner id
+                                                                   #(checked-analysis (add-frame target %) trusted owner))]
+                              [frame issue]))))
+                      (sort-by key groups))]
+    (install-support target plan (map first support) (map second support))))
+
+
 (defn- replay-secret-handlers
   [ctx plan trusted]
   (inline-secret/replay-handlers ctx plan
@@ -5156,7 +5174,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-request-readers replay-shared-requests]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-request-readers replay-shared-requests replay-method-readers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

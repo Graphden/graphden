@@ -162,6 +162,20 @@
                           (string? value) (re-find #"\S" value)))) operands)))))
 
 
+(defn- empty-cond-append?
+  [graph scope implementation clauses]
+  (when (and (= :cond (get-in implementation [:root-entry :name]))
+             (= (ids/fn-id "core.logic" :cond) (:base-fn-id implementation))
+             (= [] (:list-elements clauses)))
+    (let [address (:address clauses)
+          {:keys [mode to]} (dependency-at graph address)
+          child (get-in graph [:scopes (second to)])
+          tail (get-in child [:signature :resolved-bindings :tail])]
+      (and (= :value mode) (= address [scope (get-in implementation [:argument-paths :clauses])])
+           (lazy-list/empty-append? (get-in child [:signature-source :generated-list]))
+           (true? (:value-present tail)) (= [] (:value tail))))))
+
+
 (defn reference-signature
   "Use a proved nonblank string only at the read that demands the refinement."
   [graph scope expected]
@@ -641,6 +655,9 @@
         inferred-entry (if (and (= keys-id base-fn-id)
                                 (lookup-abi/literal-text-keys? graph (get-in facts [:bindings-info :map :address])))
                          (-> inferred-entry (assoc :return [:list :text]) (dissoc :return-type-rule))
+                         inferred-entry)
+        inferred-entry (if (empty-cond-append? graph scope implementation (get-in facts [:bindings-info :clauses]))
+                         (-> inferred-entry (assoc :return :null) (dissoc :return-type-rule))
                          inferred-entry)
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)

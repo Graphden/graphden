@@ -35,6 +35,13 @@
         (:type (peek list-elements))))))
 
 
+(defn empty-append?
+  "An installed append-only list can exist before its first item.
+   A closed declaration or a caller-supplied tail is a different case."
+  [{:keys [append-only? operands infer-return?]}]
+  (and (true? append-only?) (false? infer-return?) (= [] operands)))
+
+
 (defn- results-covered?
   [expressions edge producer tail return-type]
   (let [operands (get-in producer [:generated-list :operands])
@@ -45,10 +52,12 @@
     ;; The cond rule infers branch returns from its checked prefix. A caller
     ;; can extend an open tail with arbitrary results, unless a test in that
     ;; prefix has already guaranteed a match or the checked result is :any.
-    (and (seq operands) (even? (count operands))
-         (or (= {:op :literal :value []} (select-keys tail [:op :value]))
-             (and (= :supplied (:op tail))
-                  (or (= :any return-type) (some literal-test (take-nth 2 operands))))))))
+    (if (empty-append? (:generated-list producer))
+      (and (= :null return-type) (= {:op :literal :value []} (select-keys tail [:op :value])))
+      (and (seq operands) (even? (count operands))
+           (or (= {:op :literal :value []} (select-keys tail [:op :value]))
+               (and (= :supplied (:op tail))
+                    (or (= :any return-type) (some literal-test (take-nth 2 operands)))))))))
 
 
 (defn- generated-operands?

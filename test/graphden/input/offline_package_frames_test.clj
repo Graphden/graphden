@@ -3439,3 +3439,19 @@
                      (#'frames/replay-forwarded-members ctx {} {})))]
     (is (= [child parent] (selected :ordered)))
     (is (= [] (selected :different)))))
+
+
+(deftest conditional-labels-require-the-same-port-in-both-references
+  (let [[test then port field] (repeatedly 4 random-uuid)
+        branch (fn [id] {:id id :scope-path [] :expression-kind "ref"})
+        reader (fn [id]
+                 {:scope-path [id (random-uuid)] :target-path [field]
+                  :expression-kind "projection" :projection-scope-path [] :projection-path [port]})
+        rows [(branch test) (branch then) (reader test) (reader then)]
+        shared #'frames/shared-condition-port]
+    (is (= [port] (shared rows)))
+    (doseq [[key value] [[:public-root true] [:scope-path [test]] [:target-path [(random-uuid)]]
+                         [:projection-path [(random-uuid)]] [:projection-scope-path [test]]]]
+      (is (nil? (shared (assoc-in rows [3 key] value)))))
+    (is (nil? (shared (pop rows))))
+    (is (nil? (shared (conj rows (reader test)))))))

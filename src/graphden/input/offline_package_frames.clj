@@ -5004,6 +5004,53 @@
     (install-support target plan (concat support (sort-by :owner existing)) [])))
 
 
+(defn- shared-condition-port
+  "Both branches read the same slot through one root argument. A
+   specialization may fix this argument while still sharing other inputs."
+  [rows]
+  (let [[a b & more] (filter :projection-path rows)
+        edges (set (keep #(when (and (= "ref" (:expression-kind %)) (= [] (:scope-path %))) (:id %)) rows))
+        port (:projection-path a)]
+    (when (and (= 2 (count edges)) b (empty? more)
+               (= 1 (count port)) (uuid? (first port))
+               (= 1 (count (:target-path a))) (= (:target-path a) (:target-path b))
+               (= port (:projection-path b))
+               (= [] (:projection-scope-path a) (:projection-scope-path b))
+               (= edges (set (map (comp first :scope-path) [a b])))
+               (not-any? :public-root rows))
+      port)))
+
+
+(defn- replay-condition-labels
+  "Recover direct-call names even when the archived conditional has no
+   rename issue of its own. Public rows stay local to each invocation."
+  [{:keys [graph target] :as ctx} plan trusted]
+  (let [conditional (ids/fn-id "core.logic" :if)
+        family (fn [[owner children]]
+                 (when (= [conditional] (get-in target [:fns owner :parent-ids]))
+                   (when-let [port (shared-condition-port (get-in target [:bindings owner]))]
+                     (cons owner
+                           (filter (fn [id]
+                                     (let [[row & more] (get-in target [:bindings id])]
+                                       (and (empty? more) (= [owner] (get-in target [:fns id :parent-ids]))
+                                            (= [] (:scope-path row)) (= port (:target-path row))
+                                            (= "value" (:expression-kind row)) (:value-present row))))
+                                   children)))))
+        owners (sort (set (mapcat family (:children-by-fn graph))))
+        support (keep (fn [id]
+                        (when (isolated-form-closure ctx id)
+                          (let [frame (:frame (public-only ctx graph target trusted id))]
+                            (when (and frame (every? :public-root (:routes frame))) frame))))
+                      owners)]
+    (if (seq support)
+      (let [result (install-support target plan support [])
+            current (installed-context ctx (:source ctx) result)]
+        (if (and current (every? #(= :ordered (checked-inputs current graph (:target current) trusted (:owner %))) support))
+          result
+          plan))
+      plan)))
+
+
 (defn- replay-query-parser
   [{:keys [graph] :as ctx} plan trusted]
   (query-parser/replay-direct ctx plan install-support (partial installed-context ctx (:source ctx))
@@ -5196,7 +5243,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

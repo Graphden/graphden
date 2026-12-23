@@ -4264,6 +4264,20 @@
            (reader-history/stable? ctx source row (:created-at source))))))
 
 
+(defn- complete-selector
+  [plan ctx trusted]
+  (or (when-let [{:keys [target graph stock] :as actual} (installed-context ctx (:source ctx) plan)]
+        (when-let [{:keys [frame issues]} (semver/installed-inputs actual (:exceptions plan)
+                                                                   (partial candidate actual)
+                                                                   (partial copied-port-event actual))]
+          (let [owner (:owner frame)
+                trial (add-frame target frame)]
+            (when (and (migration/same-edn? (contract stock owner) (contract trial owner))
+                       (= :ordered (checked-inputs actual graph trial trusted owner)))
+              (install-support target plan [frame] issues)))))
+      plan))
+
+
 (defn- replay-receivers
   [ctx source plan trusted]
   (if-let [updated (installed-context ctx source plan)]
@@ -4280,6 +4294,7 @@
           closed (close-mounted-inputs updated moved trusted (set (keep #(when (:transition %) (:owner %)) (vals receivers))))
           selected (semver/replay-installed source closed updated verify)]
       (cond-> selected
+        (not (identical? selected closed)) (complete-selector updated trusted)
         (not (identical? selected moved)) (assoc-in [:mapping :package-reference] (:pins *reference*))))
     plan))
 

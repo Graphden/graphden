@@ -44,3 +44,24 @@
     (is (= (mapv field [local primary sibling]) (ordered ctx)))
     (is (nil? (ordered (dissoc ctx :fns))))
     (is (nil? (ordered (assoc-in ctx [:fields sibling :source-slot-id] primary))))))
+
+
+(deftest alias-type-starts-at-the-copied-membership
+  (let [[input slot member] (repeatedly 3 random-uuid)
+        prior [:receipt [["original"]]]
+        entry [(str slot) "type" (str member) 0 [:token]]
+        approved (update prior 1 conj entry)
+        birth {:fn-id input :created-at #inst "2026-01-01" :constraint prior :id (random-uuid)}
+        port {:fn-id input :created-at #inst "2026-01-02" :fn-slot-id member
+              :position 0 :slot-id slot :id (random-uuid) :branch-id (random-uuid)}
+        revision #(#'replay/alias-revision birth %1 prior %2)
+        result (revision port approved)]
+    (is (= approved (:constraint result)))
+    (is (= (select-keys port [:created-at :branch-id]) (select-keys result [:created-at :branch-id])))
+    (is (not= (:id birth) (:id result)))
+    (is (= result (revision port approved)))
+    (doseq [changed [(assoc port :fn-id (random-uuid)) (assoc port :fn-slot-id (random-uuid))
+                     (assoc port :position 1) (assoc port :created-at (:created-at birth))]]
+      (is (nil? (revision changed approved))))
+    (is (nil? (revision port (assoc-in approved [1 0] ["changed"]))))
+    (is (nil? (revision port (update approved 1 conj entry))))))

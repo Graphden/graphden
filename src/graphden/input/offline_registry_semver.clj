@@ -270,6 +270,63 @@
       plan)))
 
 
+(defn- alias-revision
+  "Record only the copied alias at the time its membership first existed."
+  [birth port prior approved]
+  (let [[tag rows] approved
+        [entry & more] (filter #(= (str (:slot-id port)) (first %)) rows)]
+    (when (and birth port (vector? entry) (= 5 (count entry)) (empty? more)
+               (= (:fn-id birth) (:fn-id port))
+               (= [(str (:fn-slot-id port)) (:position port)] (subvec entry 2 4))
+               (= prior (:constraint birth) [tag (filterv #(not= entry %) rows)])
+               (= (class (:created-at birth)) (class (:created-at port)))
+               (neg? (compare (:created-at birth) (:created-at port))))
+      (merge birth (select-keys port event-keys)
+             {:constraint approved :id (migration/derived-id :installed-alias-type (:fn-id birth) (:id port))}))))
+
+
+(defn- original-path?
+  [{:keys [root histories projected target origins]} id]
+  (let [event (revisions/historical-event root (get-in histories [:binding id]))
+        saved (revisions/historical-event root (projected id))
+        row (get-in target [:by-id id])]
+    (and event saved (= id (:binding-id event) (origins [[(:fn-id row) []] (:target-path row)]))
+         (migration/same-edn? saved (migration/path-binding {} event true))
+         (= (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])
+            (mapv saved [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))))
+
+
+(defn installed-inputs
+  "Complete a newly replayed precedence declaration with its original
+   alias type and the unoccupied package-name argument to the lookup."
+  [{:keys [root target graph input-events] :as ctx} issues frame-for copied-port]
+  (let [marker (Object.)
+        [reads] (observed graph aliased [{:pkg-name marker}])
+        [{:keys [uses slot-id callbacks]} & others] (marked reads marker)
+        writer (get-in graph [:binding-by-fn-slot [aliased slot-id]])
+        input (get-in target [:fns aliased :input-type-fn-id])
+        [member & more] (filter #(= spec (get-in target [:fields (:slot-id %) :source-slot-id]))
+                                (get-in target [:members input]))
+        prior (get-in target [:fns input :constraint])
+        approved (:constraint (frame-for aliased))
+        events (filterv (fn [{:keys [id code]}]
+                          (or (and (= :rename-projection-required code) (= aliased id))
+                              (and (= :cross-reference-input code) (= (:id writer) id)))) issues)]
+    (when (and (= 2 (count events)) (= 2 (count (set (map :code events))))
+               (seq uses) (empty? others) (empty? callbacks) member (empty? more)
+               (uuid? (:id writer)) (= [slot-id] (get-in target [:by-id (:id writer) :target-path]))
+               (= "pkg-name" (get-in target [:fields slot-id :name]))
+               (= [resolver] (get-in target [:fns aliased :parent-ids]))
+               (= resolver (get-in target [:by-id (first uses) :fn-id]))
+               (not-any? writer [:ref-fn-id :value-present :type-override-fn-id :resolver-fn-id :terminal])
+               (every? (partial original-path? ctx) (conj uses (:id writer)))
+               (alias-reads/precedence? (get-in target [:fns aliased :constraint])))
+      (when-let [revision (alias-revision (revisions/historical-event root (input-events input))
+                                          (copied-port aliased member) prior approved)]
+        {:frame {:owner aliased :input input :constraint approved :input-revision revision}
+         :issues events}))))
+
+
 (defn- replay-selector
   "Keep the original SemVer inputs and select each aliased value by presence."
   [source plan {:keys [graph latest cuts]}]

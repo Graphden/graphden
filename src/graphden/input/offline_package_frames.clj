@@ -34,6 +34,7 @@
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-router-inputs :as router]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-service-calls :as service-calls]
     [graphden.input.offline-test-selection :as selection]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -2507,8 +2508,9 @@
 
 
 (defn- install
-  [plan {:keys [members routes events steps slots births retirement adapter-stamps]}]
-  (let [member-stamp (fn [row] (or (get births (:slot-id row)) (some #(when (= (:slot-id row) (:slot-id %)) %) events) (first events)))]
+  [plan {:keys [members routes events steps slots births retirement adapter-stamps labels]}]
+  (let [rows (concat routes labels)
+        member-stamp (fn [row] (or (get births (:slot-id row)) (some #(when (= (:slot-id row) (:slot-id %)) %) events) (first events)))]
     (-> plan
         (cond-> (seq slots) (update-in [:additions :slot] into (ordered (vals slots))))
         (update-in [:additions :fn-slot] into members)
@@ -2517,12 +2519,12 @@
           (update-in [:additions :fn-slot-version] conj
                      (assoc (member-version (:stamp retirement) (:member retirement))
                             :deleted-at (get-in retirement [:stamp :created-at]))))
-        (update-in [:additions :input-binding] into routes)
+        (update-in [:additions :input-binding] into rows)
         (update-in [:additions :input-binding-version] into
                    (map (fn [route]
                           (let [stamp (or (get adapter-stamps (:id route)) (route-stamp events steps births route))]
                             (ordinary/projection-version stamp route)))
-                        routes))
+                        rows))
         (update-in [:mapping :binding-origins] into
                    (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) routes))))
 
@@ -4431,13 +4433,46 @@
                  :births (into {} (map (fn [r] [(first (:projection-path r)) (route-stamp events steps {} r)])) routes)))))))
 
 
+(defn- service-frame
+  [{:keys [target stock installed original origins projected root] :as ctx}
+   {:keys [owner input shadow members routes] :as frame}]
+  (let [events (original-events ctx (installed owner) nil)
+        parent (first (get-in target [:fns owner :parent-ids]))
+        [preset & more] (get-in target [:bindings parent])
+        writer (revisions/single-root-event root (projected (:id preset)))
+        steps (route-steps ctx routes events false false)
+        trial (add-frame (update-in target [:members input] #(remove #{shadow} %)) frame)]
+    (when (and events writer (empty? more) (installed owner)
+               (migration/same-edn? (installed owner) (original owner))
+               (isolated-form-closure ctx owner)
+               (every? #(copied-port-version ctx owner % revisions/single-root-event) (get-in target [:members input]))
+               (every? member? members)
+               (every? #(and (not (projected (:id %))) (not (get-in target [:by-id (:id %)]))
+                             (or (:public-name %) (not (origins [[owner (:scope-path %)] (:target-path %)])))) routes)
+               (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+               (apply = (map (comp class :created-at) (concat events [writer] (vals steps))))
+               (neg? (compare (:created-at writer) (:created-at (first events))))
+               (migration/same-edn? (contract stock owner) (contract trial owner)))
+      (let [births (into {} (for [[field reads] (group-by (comp first :projection-path) routes)
+                                  :when field]
+                              [field (first (sort-by (juxt :created-at :id) (map #(route-stamp events steps {} %) reads)))]))]
+        (assoc frame :events events :steps steps :births births
+               :labels (filterv :public-name routes) :routes (filterv (complement :public-name) routes)
+               :adapter-stamps (into {} (keep (fn [{:keys [id target-path public-name]}]
+                                                (when-let [event (and public-name (births (first target-path)))]
+                                                  [id event]))) routes))))))
+
+
 (defn- replay-inherited-writers
   [{:keys [source root graph target] :as ctx} plan trusted]
   (let [index (delay (native-links/child-index source root))
         pending (filter #(= :rename-projection-required (:code %)) (:exceptions plan))
-        frames (into {} (keep (fn [{:keys [id]}]
-                                (when-let [frame (installed-writer-frame ctx index id)]
-                                  [id frame]))) pending)]
+        services (service-calls/installed-frames ctx (set (map :id pending)) trusted)
+        verified (mapv (partial service-frame ctx) services)
+        frames (into (if (every? some? verified) (into {} (map (juxt :owner identity)) verified) {})
+                     (keep (fn [{:keys [id]}]
+                             (when-let [frame (installed-writer-frame ctx index id)]
+                               [id frame]))) pending)]
     (or (when (seq frames)
           (let [support (map frames (sort (keys frames)))
                 clean (inherited-writers/remove-copies plan support)

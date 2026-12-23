@@ -195,14 +195,38 @@
                                               (not (and (= code :rename-projection-required) (family id)))) %))))
 
 
+(defn- unverified?
+  [error]
+  (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
+               "input" "types" "compile"} (some-> error ex-data :type namespace)))
+
+
+(defn installed-frames
+  "An installed listener may already have its own projections. Derive the
+   service ports directly from that graph, leaving the listener untouched."
+  [{:keys [graph target list-paths]} pending trusted]
+  (when (every? pending (keys calls))
+    (try
+      (let [copies (mapv (partial duplicate-method target) (keys calls))
+            clean (reduce (fn [t row] (update-in t [:members (:fn-id row)] #(remove #{row} %))) target copies)
+            edits (proposal clean graph @list-paths (fn [f] (f)) trusted)]
+        (mapv (fn [id copy {:keys [changes labels]}]
+                {:owner id :input (:fn-id copy) :shadow copy
+                 :slots (into {} (map (juxt :id identity)) (keep :slot changes))
+                 :members (mapv :member changes)
+                 :routes (into labels (mapcat :rows) changes)})
+              (keys calls) copies edits))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (unverified? error) (throw error))))))
+
+
 (defn replay
   [source plan history original trusted]
   (let [pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))]
     (if (and (:graph history) (= 1 (count (:branch source))) (every? pending family))
       (try (restore source plan history original trusted)
            (catch clojure.lang.ExceptionInfo error
-             (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
-                              "input" "types" "compile"} (some-> error ex-data :type namespace))
+             (if (unverified? error)
                plan
                (throw error))))
       plan)))

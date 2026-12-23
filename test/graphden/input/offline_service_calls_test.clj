@@ -36,3 +36,17 @@
 (deftest incomplete-service-families-preserve-the-diagnostic
   (let [plan {:exceptions [{:code :rename-projection-required :id (ids/fn-id "web.service" :service-get)}]}]
     (is (= plan (service/replay {:branch [{}]} plan {:graph {}} identity {})))))
+
+
+(deftest installed-service-presets-are-proved-together
+  (let [owners (set (keys @#'service/calls))
+        stamp (random-uuid)
+        missing (fn [& _] (paths/prove! false))]
+    (is (nil? (service/installed-frames {} (disj owners (first owners)) {})))
+    (is (nil? (service/installed-frames {:target {}} owners {})))
+    (with-redefs-fn {#'service/duplicate-method (fn [_ id] {:fn-id stamp :id id})
+                     #'service/proposal missing}
+      #(is (nil? (service/installed-frames {:list-paths (delay {})} owners {}))))
+    (with-redefs-fn {#'service/duplicate-method (fn [_ id] {:fn-id stamp :id id})
+                     #'service/proposal (fn [& _] (throw (ex-info "unexpected" {:type :unexpected})))}
+      #(is (thrown? clojure.lang.ExceptionInfo (service/installed-frames {:list-paths (delay {})} owners {}))))))

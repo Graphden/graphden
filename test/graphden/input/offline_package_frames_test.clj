@@ -3175,3 +3175,22 @@
                      (update trace :reads pop)
                      (update trace :reads conj (occurrence a))]]
       (is (not (accepted? graph (constantly changed)))))))
+
+
+(deftest naming-an-occupied-service-port-preserves-the-writer-origin
+  (let [[owner field writer input edge] (repeatedly 5 random-uuid)
+        stamp {:id (random-uuid) :branch-id (random-uuid) :created-at #inst "2026-01-01"}
+        birth (assoc stamp :id (random-uuid) :created-at #inst "2026-01-02")
+        label {:id (random-uuid) :fn-id owner :scope-path [] :target-path [field]
+               :public-name "merged-headers" :value-present false}
+        route {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [input]
+               :expression-kind "projection" :projection-scope-path [] :projection-path [field] :value-present false}
+        address [[owner []] [field]]
+        plan {:mapping {:binding-origins {address writer}}
+              :additions {:input-binding [] :input-binding-version []}}
+        result (#'frames/install plan {:events [stamp] :steps {edge stamp} :routes [route]
+                                       :labels [label] :adapter-stamps {(:id label) birth}})]
+    (is (= {address writer [[owner [edge]] [input]] (:id route)} (get-in result [:mapping :binding-origins])))
+    (is (= [route label] (get-in result [:additions :input-binding])))
+    (is (= [[(:id route) (:created-at stamp)] [(:id label) (:created-at birth)]]
+           (mapv (juxt :input-binding-id :created-at) (get-in result [:additions :input-binding-version]))))))

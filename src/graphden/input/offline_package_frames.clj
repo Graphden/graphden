@@ -39,6 +39,7 @@
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-reordered-inputs :as reordered]
+    [graphden.input.offline-request-readers :as request-readers]
     [graphden.input.offline-response-domains :as response-domains]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-router-inputs :as router]
@@ -4994,6 +4995,14 @@
     (install-support target plan (concat support (sort-by :owner existing)) [])))
 
 
+(defn- replay-request-readers
+  [{:keys [target graph] :as ctx} plan trusted]
+  (let [pending (into #{} (map #(or (get-in target [:by-id (:id %) :fn-id]) (:id %))) (:exceptions plan))
+        support (request-readers/frames ctx pending add-frame
+                                        (fn [trial owner] (= :ordered (checked-inputs ctx graph trial trusted owner))))]
+    (install-support target plan support [])))
+
+
 (defn- replay-secret-handlers
   [ctx plan trusted]
   (inline-secret/replay-handlers ctx plan
@@ -5123,7 +5132,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-request-readers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

@@ -111,6 +111,14 @@
         emitted (:additions (scoped/shared-writer {} {} row claim (random-uuid) 0 [start]))
         stamps (into {} (map (juxt :scope-path :created-at)) (:input-binding-version emitted))]
     (is (= {[item] birth} (delayed ctx)))
+    (let [change {:change-id (random-uuid) :change-revision 7}
+          item-event (merge birth change)
+          numbered (assoc ctx :versions {writer [(merge start change)]}
+                          :list-uses {item {:revision 7}} :item-history {item [item-event]})]
+      (is (= {[item] item-event} (delayed numbered)))
+      (is (nil? (delayed (assoc-in numbered [:list-uses item :revision] 8))))
+      (is (nil? (delayed (assoc-in numbered [:item-history item 0 :change-id] (random-uuid)))))
+      (is (nil? (delayed (update-in numbered [:item-history item] conj item-event)))))
     (is (nil? (delayed (assoc-in ctx [:list-uses item :event :author-label] "other"))))
     (is (nil? (delayed (assoc-in ctx [:list-uses item :event :change-revision] 4))))
     (is (= {[other] (:created-at start) [append item] (:created-at birth)} stamps))

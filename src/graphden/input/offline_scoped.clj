@@ -675,19 +675,26 @@
   "An operand added after a literal must not move that literal into an
    absent scope. Keep its membership at the original stamp and introduce
    each projection when the last operand on that path becomes visible."
-  [{:keys [root-branch versions] items :list-uses} binding addresses]
+  [{:keys [root-branch versions item-history] items :list-uses} binding addresses]
   (when (bindings/value-binding? binding)
-    (when-let [writer (revisions/historical-event root-branch (versions (:id binding)))]
+    (when-let [writer (revisions/single-root-event root-branch (versions (:id binding)))]
       (let [created (:created-at writer)
-            author (juxt :author-id :author-label)]
+            batch (juxt :author-id :author-label :change-id :change-revision)
+            operand (fn [id]
+                      (let [{:keys [event revision]} (items id)]
+                        (or event
+                            (when (and revision item-history)
+                              (let [birth (revisions/single-root-event root-branch (item-history id))]
+                                (when (and (= id (:item-id birth)) (= revision (:change-revision birth)))
+                                  birth))))))]
         (not-empty
           (into {}
                 (keep (fn [[uses]]
-                        (let [events (keep #(get-in items [% :event]) uses)]
+                        (let [events (keep operand uses)]
                           (when (and (seq events)
                                      (every? #(and (= (class created) (class (:created-at %)))
-                                                   (= (author writer) (author %))
-                                                   (revisions/historical-event root-branch [%])) events))
+                                                   (= (batch writer) (batch %))
+                                                   (revisions/single-root-event root-branch [%])) events))
                             (let [last-item (last (sort-by (juxt :created-at :id) events))]
                               (when (pos? (compare (:created-at last-item) created))
                                 [uses last-item]))))))
@@ -908,6 +915,7 @@
                                         (with-edges id (routes/origin-cell-index graph id (into {} args))))))
             context {:graph graph :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
                      :versions versions :function-versions functions
+                     :item-history (group-by :item-id (:binding-list-item-version source))
                      :versions-by-field (group-by (juxt :fn-id :slot-id) (:binding-version source))
                      :root-branch (:id root) :migrated-lists migrated-lists :list-uses list-readers}]
         (complete-public-claims

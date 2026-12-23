@@ -186,9 +186,32 @@
           (throw error))))))
 
 
+(defn- reuse-presence
+  "An installed sibling can already own the anonymous presence record.
+   Reuse only a complete identical record available in the same change."
+  [{:keys [root target input-events member-events]} stamp {functions :fn :keys [slot fn-slot] :as rows}]
+  (let [[record & others] functions
+        id (:id record)
+        members (filterv #(= id (:fn-id %)) fn-slot)
+        fields (set (map :slot-id members))
+        clean #(dissoc % :author-id :author-label)
+        change (juxt :change-id :change-revision)
+        same? #(= (change stamp) (change (revisions/single-root-event root %)))]
+    (when (and record (empty? others) (seq members) (:change-revision stamp)
+               (= record (clean (get-in target [:fns id])))
+               (= (sort-by :id members) (sort-by :id (map clean (get-in target [:members id]))))
+               (= fields (set (keep #(when (and (fields (:id %)) (= % (clean (get-in target [:fields (:id %)]))))
+                                       (:id %)) slot)))
+               (same? (input-events id)) (every? #(same? (member-events (:id %))) members))
+      (-> rows
+          (dissoc :fn)
+          (update :slot #(filterv (comp not fields :id) %))
+          (update :fn-slot #(filterv (fn [m] (not= id (:fn-id m))) %))))))
+
+
 (defn- replay-one
-  [source history trusted stamps approved? destination plan {:keys [fn-id slot-id id type-override-fn-id] :as writer}]
-  (let [target (ordinary/index-target source plan)
+  [source history trusted stamps approved? destination installed plan {:keys [fn-id slot-id id type-override-fn-id] :as writer}]
+  (let [target (or (:target installed) (ordinary/index-target source plan))
         input (get-in target [:fns fn-id :input-type-fn-id])
         type (ids/primitive-fn-id :any)
         legacy (get-in target [:fields slot-id])
@@ -222,9 +245,13 @@
               (if (and (every? some? readers)
                        (= (count readers) (count (set (map address readers)))))
                 (let [additions (update rows :input-binding into readers)
-                      candidate (install plan target original (:id input-alias) stamp additions)]
-                  (if (and candidate (verify source candidate fn-id names trusted
-                                             (conj (:input-binding additions) (assoc original :target-path [(:id input-alias)]))))
+                      generated (if installed (reuse-presence installed stamp additions) additions)
+                      current (cond-> original installed (dissoc :author-id :author-label))
+                      candidate (when generated (install plan target current (:id input-alias) stamp generated))]
+                  (if (and candidate
+                           (or installed
+                               (verify source candidate fn-id names trusted
+                                       (conj (:input-binding additions) (assoc original :target-path [(:id input-alias)])))))
                     candidate plan))
                 plan))
             plan)
@@ -236,8 +263,20 @@
   "Convert both archived names and keep the original policy row and version."
   [source plan history trusted stamps approved? destination writers]
   (let [parents (into #{} (mapcat :parent-ids) (:fn source))]
-    (reduce (partial replay-one source history trusted stamps approved? destination)
+    (reduce (partial replay-one source history trusted stamps approved? destination nil)
             plan (remove (comp parents :fn-id) writers))))
+
+
+(defn installed-proposal
+  "Build the priority readers for a numbered installation. The caller must
+   complete the missing ports and compile the entire group before committing."
+  [{:keys [source histories root] :as ctx} plan history writer]
+  (let [stamps {:branch root :writers (:binding histories) :functions (:fn histories)}
+        direct (fn [_ _ reader] reader)
+        approved? (fn [_ {:keys [fn-id callbacks item-id]}]
+                    (and (empty? callbacks) (nil? item-id) ((:reader-isolated? @(:timeline ctx)) fn-id)))
+        candidate (replay-one source history nil stamps approved? direct ctx plan writer)]
+    (when-not (identical? plan candidate) candidate)))
 
 
 (defn relay-reader

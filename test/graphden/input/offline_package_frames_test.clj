@@ -5,6 +5,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
@@ -2988,3 +2989,61 @@
     (is (nil? (recover (assoc-in ctx [:member-events (:id input) 0 :change-id] (random-uuid)))))
     (is (nil? (recover (assoc-in ctx [:member-events (:id base) 0 :created-at] (:created-at stamp)))))
     (is (nil? (recover (assoc-in ctx [:target :members shape 0 :input-default] {:value 3}))))))
+
+
+(deftest installed-presence-record-must-be-complete-and-contemporaneous
+  (let [root (random-uuid)
+        event {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7 :created-at (java.util.Date.)}
+        owner (random-uuid)
+        input (random-uuid)
+        rows (:rows (form-aliases/two-selectors {} owner input (random-uuid) :value))
+        [record] (:fn rows)
+        id (:id record)
+        members (filterv #(= id (:fn-id %)) (:fn-slot rows))
+        fields (set (map :slot-id members))
+        target {:fns {id record} :members {id members}
+                :fields (into {} (keep #(when (fields (:id %)) [(:id %) %])) (:slot rows))}
+        ctx {:root root :target target :input-events {id [event]}
+             :member-events (zipmap (map :id members) (repeat [event]))}
+        reuse #(#'form-aliases/reuse-presence % event rows)
+        proposal (reuse ctx)]
+    (is (nil? (:fn proposal)))
+    (is (= (:input-binding rows) (:input-binding proposal)))
+    (is (= (remove (comp fields :id) (:slot rows)) (:slot proposal)))
+    (is (= (remove (comp fields :slot-id) (:fn-slot rows)) (:fn-slot proposal)))
+    (is (nil? (reuse (update-in ctx [:target :members id] pop))))
+    (is (nil? (reuse (assoc-in ctx [:target :fields (first fields) :required] :changed))))
+    (is (nil? (reuse (assoc-in ctx [:input-events id 0 :change-revision] 8))))
+    (is (nil? (reuse (assoc-in ctx [:member-events (:id (first members)) 0 :change-id] (random-uuid)))))
+    (is (nil? (reuse (update-in ctx [:input-events id] conj event))))))
+
+
+(deftest installed-alias-order-precedes-new-branch-ports
+  (let [existing [{:id :base :position 0} {:id :current :position 0} {:id :value :position 1}]
+        expected [{:id :index :position 3} {:id :type :position 1}
+                  {:id :current :position 0} {:id :value :position 2} {:id :base :position 0}]
+        result (#'frames/branch-members expected existing)]
+    (is (= {:base 0 :current 0 :value 1 :type 2 :index 3}
+           (into {} (map (juxt :id :position)) result)))
+    (is (= result (#'frames/branch-members expected result)))))
+
+
+(deftest selector-origins-never-overwrite-a-different-writer
+  (let [owner (random-uuid)
+        root (random-uuid)
+        id (random-uuid)
+        field (random-uuid)
+        path [[owner []] [field]]
+        row {:id id :fn-id owner :scope-path [] :target-path [field] :expression-kind "projection"}
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7 :created-at (java.util.Date.)}
+        frame {:owner owner :events [stamp]}
+        ctx {:root root :target {:bindings {owner [row]}}
+             :projected {id [(assoc (merge row stamp) :input-binding-id id)]}}
+        recover #(#'frames/selector-origins %1 %2 frame)]
+    (is (= {path id} (recover ctx {})))
+    (is (= {path id} (recover ctx {path id})))
+    (is (nil? (recover ctx {path (random-uuid)})))
+    (is (nil? (recover ctx {[[owner []] [(random-uuid)]] id})))
+    (is (nil? (recover (assoc-in ctx [:projected id 0 :change-revision] 8) {})))
+    (is (nil? (recover (assoc-in ctx [:projected id 0 :scope-path] [(random-uuid)]) {})))
+    (is (nil? (recover (update-in ctx [:target :bindings owner] conj (assoc row :id (random-uuid))) {})))))

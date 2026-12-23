@@ -9,6 +9,7 @@
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-form-records :as form-records]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
@@ -4104,6 +4105,26 @@
     (every? #(migration/same-edn? (contract stock %) (contract comparable %)) owners)))
 
 
+(defn- selector-origins
+  "Include projections from the earlier scoped pass only when their unique
+   live address and numbered origin agree with the installed selector."
+  [{:keys [root projected target]} origins {:keys [owner events]}]
+  (let [address (juxt (juxt :fn-id :scope-path) :target-path)
+        change (juxt :change-id :change-revision)
+        stamp (first events)
+        rows (get-in target [:bindings owner])
+        missing (remove (comp origins address) rows)
+        known (set (vals origins))]
+    (when (and (:change-revision stamp) (= (count rows) (count (set (map address rows))))
+               (every? #(= (:id %) (get origins (address %) (:id %))) rows)
+               (every? (fn [{:keys [id] :as row}]
+                         (let [event (revisions/single-root-event root (projected id))]
+                           (and (= "projection" (:expression-kind row)) (not (known id))
+                                (= id (:input-binding-id event)) (= (address row) (address event))
+                                (= (change stamp) (change event))))) missing))
+      (into origins (map (juxt address :id)) missing))))
+
+
 (defn- replay-selectors
   [{:keys [timeline graph histories installed original root target] :as ctx} plan trusted]
   (let [registry (ids/fn-id "app.forms" :form-registry-target)
@@ -4121,10 +4142,96 @@
         frames (keep recover (sort-by :id writers))
         resolved (set (map (comp :binding-id first) frames))]
     (if (seq frames)
-      (-> (reduce install plan (map second frames))
-          (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                          (not (and (= :cross-reference-input code) (resolved id)))) %)))
+      (if-let [origins (reduce (fn [index [_ frame]]
+                                 (or (selector-origins ctx index frame) (reduced nil)))
+                               (get-in plan [:mapping :binding-origins]) frames)]
+        (-> (reduce install (assoc-in plan [:mapping :binding-origins] origins) (map second frames))
+            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                            (not (and (= :cross-reference-input code) (resolved id)))) %)))
+        plan)
       plan)))
+
+
+(defn- branch-members
+  "The installed alias selectors precede the newly exposed type input.
+   Preserve existing positions and append missing members in reference order."
+  [expected current]
+  (let [positions (into {} (map (juxt :id :position)) current)
+        missing (sort-by :position (remove (comp positions :id) expected))
+        first-free (inc (reduce max -1 (vals positions)))
+        order (into positions (map-indexed (fn [n row] [(:id row) (+ first-free n)]) missing))]
+    (mapv #(assoc % :position (order (:id %))) expected)))
+
+
+(defn- branch-labels
+  [{:keys [graph list-paths projected root] :as ctx} history trial trusted {:keys [owner input] :as frame}]
+  (let [entries (surface/public-free-entries owner graph)
+        analysis (checked-analysis trial trusted owner)
+        index (ids/slot-id (ids/fn-id "app.forms" :_render-indexed-branch) :branches)
+        [reader & more] (:readers (routes/supplied-reader-ownership graph owner :branches))
+        labels (if (and (= index (:slot-id reader)) (empty? more) (empty? (:callbacks reader)))
+                 (let [ports (into {} (map (fn [{:keys [slot-id ext-name]}]
+                                             [(if (#{:current-value :value} ext-name)
+                                                (ids/slot-id owner ext-name) slot-id) ext-name])) entries)]
+                   (public/labels owner ports analysis))
+                 (public/supplied-labels owner entries analysis graph @list-paths))
+        edges (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))
+        steps (into {} (map #(vector % (revisions/single-root-event root (projected %)))) edges)
+        stamp (first (:events frame))
+        revision (:change-revision stamp)
+        sites (supplied-sites graph owner)
+        change (juxt :change-id :change-revision)]
+    (when (and input revision (= revision (get-in history [:births owner])) (seq labels)
+               (or (nil? reader)
+                   (and (= 1 (count labels)) (= (:uses reader) (:scope-path (first labels)))
+                        (= [index] (:target-path (first labels)))))
+               (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
+                              (get-in ctx [:histories :binding (:id %)])) labels)
+               (every? #(= (change stamp) (change %)) (concat (:events frame) (vals (:steps frame))))
+               (every? (fn [[id event]]
+                         (and (= id (:input-binding-id event)) (= (change stamp) (change event))
+                              (= "ref" (:expression-kind event))
+                              (= (:ref-fn-id event) (get-in trial [:by-id id :ref-fn-id])))) steps)
+               (every? #(= sites (supplied-sites ((:graph history) %) owner)) (subseq (:cuts history) >= revision)))
+      (-> frame (update :routes into labels) (update :steps merge steps)))))
+
+
+(defn- verify-branch
+  [{:keys [graph target] :as ctx} plan history trusted [predicate :as owners]]
+  (let [input (get-in target [:fns predicate :input-type-fn-id])
+        adjusted (update-in ctx [:stock :members input] branch-members (get-in target [:members input]))
+        proposals (mapv (partial candidate adjusted) owners)
+        bindings (into {} (map (juxt :id identity)) (mapcat #(get-in graph [:bindings-by-fn %]) owners))]
+    (when (every? #(and % (empty? (:edits %)) (empty? (:defaults %)) (empty? (:slots %))
+                        (not-any? % [:request :constraint :retirement])) proposals)
+      (let [trial (reduce add-frame target proposals)
+            named (mapv (partial branch-labels ctx history trial trusted) proposals)]
+        (when (every? some? named)
+          (let [final (reduce add-frame target named)
+                frames (into {} (map (juxt :owner identity)) named)
+                issues (filterv #(or (bindings (:id %)) (frames (:id %))) (:exceptions plan))]
+            (when (and (seq issues)
+                       (every? #(covered? frames (set owners) #{} (constantly false) bindings %) issues)
+                       (every? #(migration/same-edn? (contract (:stock adjusted) %) (contract trial %)) owners)
+                       (every? #(= :ordered (checked-inputs ctx graph final trusted %)) owners))
+              (install-support target plan named issues))))))))
+
+
+(defn- replay-branch
+  [{:keys [graph timeline histories root installed original source] :as ctx} plan trusted]
+  (let [predicate (ids/fn-id "app.forms" :_render-branch-fits?)
+        [writer & others] (filter #(nil? (:ref-fn-id %)) (get-in graph [:bindings-by-fn predicate]))
+        [edge & more] (filter #(= predicate (:ref-fn-id %)) (mapcat val (:bindings-by-fn graph)))
+        owners [predicate (:fn-id edge)]]
+    (or (when (and writer edge (empty? others) (empty? more)
+                   (some #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan))
+                   (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                                 (isolated-form-closure ctx %)) owners))
+          (when-let [history (revisions/numbered-root-readers @timeline histories root)]
+            (when-let [proposal (form-aliases/installed-proposal ctx plan history writer)]
+              (when-let [updated (installed-context ctx source proposal)]
+                (verify-branch updated proposal history trusted owners)))))
+        plan)))
 
 
 (defn- replay-form-records
@@ -4132,11 +4239,14 @@
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
                                                (partial installed-record-inputs ctx trusted))]
     (if-let [updated (installed-context ctx (:source ctx) records)]
-      (let [selected (replay-selectors updated records trusted)]
-        (if (identical? plan records)
-          selected
-          (form-resolver/replay-installed updated selected trusted apply-writer-edits
-                                          (partial resolver-contracts? (:stock ctx)))))
+      (let [resolved (if (identical? plan records)
+                       records
+                       (form-resolver/replay-installed updated records trusted apply-writer-edits
+                                                       (partial resolver-contracts? (:stock ctx))))
+            current (if (identical? resolved records) updated (installed-context ctx (:source ctx) resolved))]
+        (if current
+          (replay-branch current (replay-selectors current resolved trusted) trusted)
+          resolved))
       records)))
 
 

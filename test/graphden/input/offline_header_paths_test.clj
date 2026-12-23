@@ -84,3 +84,19 @@
     (is (not (verified? (assoc-in analysis [:scopes [edge] :bindings address :origin-fn-id] other))))
     (is (not (verified? (assoc analysis :status :incomplete))))
     (is (not (verified? (assoc analysis :projections []))))))
+
+
+(deftest installed-header-projections-follow-the-local-family
+  (let [{:keys [history plan source trusted]} (fixture)
+        graph ((:graph history) (:latest history))
+        pending (set (map id [:header-get :pick-encoding :local :_accept-encoding]))
+        groups (headers/installed-groups graph pending)
+        after (headers/replay source plan history trusted)
+        expected (drop (count (get-in plan [:additions :input-binding])) (get-in after [:additions :input-binding]))]
+    (is (= [4 2] (mapv (comp count :rows) groups)))
+    (is (= pending (set (mapcat :owners groups))))
+    (is (= (set expected) (set (mapcat :rows groups))))
+    (doseq [owner pending]
+      (is (nil? (headers/installed-groups graph (disj pending owner)))))
+    (is (nil? (headers/installed-groups
+                (assoc-in graph [:children-by-fn (id :local)] #{(random-uuid)}) pending)))))

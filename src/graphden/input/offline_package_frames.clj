@@ -15,6 +15,7 @@
     [graphden.input.offline-form-records :as form-records]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-forwarded-defaults :as forwarded]
+    [graphden.input.offline-header-paths :as headers]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-inherited-writers :as inherited-writers]
     [graphden.input.offline-inline-secret :as inline-secret]
@@ -4580,6 +4581,51 @@
             plan (forwarded/families ctx pending))))
 
 
+(defn- header-frame
+  [{:keys [root histories installed target projected origins] :as ctx} {id :root rows :rows}]
+  (let [events (original-events ctx (installed id) nil)
+        steps (route-steps ctx rows events false false)
+        stamp (juxt :change-id :change-revision)
+        source (fn [slot]
+                 (let [versions (get-in histories [:fn-slot (ids/fn-slot-id id slot)])]
+                   (or (revisions/single-root-event root versions)
+                       (revisions/installed-position root versions))))
+        fields (into {} (map (fn [r] (let [slot (first (:projection-path r))] [slot (source slot)]))) rows)]
+    (when (and events (seq steps) (every? some? (vals fields))
+               (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))
+                             (pos-int? (:change-revision %))) (vals steps))
+               (apply = (map stamp (vals steps)))
+               (apply = (map (comp class :created-at) (concat events (vals fields) (vals steps))))
+               (every? #(and (not (projected (:id %))) (not (origins [[id (:scope-path %)] (:target-path %)]))) rows))
+      {:owner id :input (get-in target [:fns id :input-type-fn-id]) :routes rows
+       :events events :births fields :steps steps})))
+
+
+(defn- replay-headers
+  [{:keys [target graph source installed] :as ctx} plan trusted]
+  (let [pending (filter #(= :rename-projection-required (:code %)) (:exceptions plan))]
+    (or (when-let [groups (headers/installed-groups graph (set (map :id pending)))]
+          (let [owners (set (mapcat :owners groups))
+                parents (mapv (partial header-frame ctx) groups)]
+            (when (and (every? some? parents) (every? #(isolated-form-closure ctx %) owners))
+              (let [trial (reduce add-frame target parents)
+                    children (sort (remove (set (map :owner parents)) owners))
+                    restore (fn [id]
+                              (when-let [events (original-events ctx (installed id) nil)]
+                                (let [frame {:owner id :input (get-in target [:fns id :input-type-fn-id]) :events events}]
+                                  (if (= :ordered (checked-inputs ctx graph trial trusted id))
+                                    frame
+                                    (:frame (restore-input-names ctx graph trial trusted id frame))))))
+                    frames (into parents (map restore) children)]
+                (when (every? some? frames)
+                  (let [result (install-support target plan frames (filter (comp owners :id) pending))]
+                    (when-let [actual (installed-context ctx source result)]
+                      (when (and (headers/verified? (:target actual) trusted groups)
+                                 (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) owners))
+                        result))))))))
+        plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4587,7 +4633,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

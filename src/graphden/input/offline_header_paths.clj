@@ -88,23 +88,30 @@
       {:root root :owners owners :paths paths})))
 
 
+(defn- reader-rows
+  [root paths field]
+  (let [slot (ids/slot-id root field)
+        member (ids/fn-slot-id root slot)
+        targets (filter (fn [[scope path]] (and (seq scope) (or (= root lookup) (= [headers] path)))) (paths field))]
+    (when (= (if (= root choice) 2 (if (= field :headers) 1 3)) (count targets))
+      (for [[scope path] (sort targets)]
+        {:id (migration/derived-id :archived-header-reader member scope path)
+         :fn-id root :scope-path scope :target-path path :expression-kind "projection"
+         :projection-scope-path [] :projection-path [slot] :value-present false}))))
+
+
 (defn- project
   "A choice branch supplies the lookup's headers once. Its nested lookup
    already forwards that input to the second dictionary read."
   [source history {:keys [root paths]} field]
   (let [slot (ids/slot-id root field)
         member (ids/fn-slot-id root slot)
-        [stamp & more] (filter #(= member (:fn-slot-id %)) (:fn-slot-version source))
-        targets (filter (fn [[scope path]] (and (seq scope) (or (= root lookup) (= [headers] path)))) (paths field))]
-    (when (and (= (if (= root choice) 2 (if (= field :headers) 1 3)) (count targets))
-               stamp (empty? more) (nil? (:deleted-at stamp))
+        [stamp & more] (filter #(= member (:fn-slot-id %)) (:fn-slot-version source))]
+    (when (and stamp (empty? more) (nil? (:deleted-at stamp))
                (= [root slot (get-in source [:branch 0 :id]) (get-in history [:births root])]
                   ((juxt :fn-id :slot-id :branch-id :change-revision) stamp)))
-      (for [[scope path] (sort targets)]
-        (let [row {:id (migration/derived-id :archived-header-reader member scope path)
-                   :fn-id root :scope-path scope :target-path path :expression-kind "projection"
-                   :projection-scope-path [] :projection-path [slot] :value-present false}]
-          [row (ordinary/projection-version stamp row)])))))
+      (for [row (reader-rows root paths field)]
+        [row (ordinary/projection-version stamp row)]))))
 
 
 (def ^:private header-domain [:union :null [:map [:union :keyword :text] :text]])
@@ -202,6 +209,32 @@
           (update-in [:additions :input-binding-version] into versions)
           (update-in [:mapping :binding-origins] into (map (juxt address :id)) rows)
           (update :exceptions #(filterv (complement issues) %))))))
+
+
+(defn- installed-family
+  [graph pending root]
+  (let [owners (conj (set (get-in graph [:children-by-fn root])) root)
+        paths (observations graph root root)]
+    (when (and (every? pending owners)
+               (= (counts root) (update-vals paths count))
+               (every? #(empty? (get-in graph [:children-by-fn %])) (disj owners root))
+               (every? #(= paths (observations graph root %)) (disj owners root)))
+      {:root root :owners owners :paths paths
+       :rows (vec (mapcat (partial reader-rows root paths) (sort (keys paths))))})))
+
+
+(defn installed-groups
+  "Derive paths from the installed anonymous functions. Their identities
+   can differ from a fresh install even with identical physical reads."
+  [graph pending]
+  (when (and (pending lookup) (pending choice))
+    (let [groups (mapv (partial installed-family graph pending) [lookup choice])]
+      (when (= [4 2] (mapv (comp count :rows) groups)) groups))))
+
+
+(defn verified?
+  [target trusted groups]
+  (every? (partial checked? target trusted) groups))
 
 
 (defn replay

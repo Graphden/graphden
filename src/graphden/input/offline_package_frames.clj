@@ -4994,6 +4994,15 @@
     (install-support target plan (concat support (sort-by :owner existing)) [])))
 
 
+(defn- replay-secret-handlers
+  [ctx plan trusted]
+  (inline-secret/replay-handlers ctx plan
+                                 {:add-frame add-frame :install install-support
+                                  :resolve-plan (partial installed-context ctx (:source ctx))
+                                  :ordered? (fn [actual id]
+                                              (= :ordered (checked-inputs actual (:graph ctx) (:target actual) trusted id)))}))
+
+
 (defn- inherited-lexical-path
   "When a parent shares a writer, its projection occupies the old path.
    A child must bind inside the physical reference, before the projection."
@@ -5114,7 +5123,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

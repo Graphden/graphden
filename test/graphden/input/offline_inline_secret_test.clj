@@ -128,3 +128,51 @@
                        (assoc-in context [:projected (first edges) 0 :change-revision] 4)
                        (assoc-in context [:member-events (:id (first (:members frame)))] [birth])]]
         (is (nil? (run changed domain)))))))
+
+
+(deftest receipt-activation-follows-the-final-operand
+  (let [[root receipt writer call] (repeatedly 4 random-uuid)
+        event {:branch-id root :change-id (random-uuid) :change-revision 7 :created-at #inst "2026-03-01"
+               :id (random-uuid) :expression-kind "ref" :ref-fn-id (random-uuid)}
+        stamp (assoc event :id (random-uuid) :ref-fn-id receipt :created-at #inst "2026-03-02")
+        ctx {:root root :histories {:item {call [stamp]}}
+             :projected {writer [event] call [stamp]}
+             :target {:by-id {writer event call stamp}}}
+        run #(#'secret/activation % {:receipt receipt :writer writer} [{:routes [{:scope-path [call writer]}]}])]
+    (is (= stamp (run ctx)))
+    (doseq [changed [(assoc-in ctx [:projected writer 0 :change-revision] 8)
+                     (assoc-in ctx [:projected writer 0 :created-at] #inst "2026-03-03")
+                     (assoc-in ctx [:projected call 0 :created-at] #inst "2026-03-01")
+                     (update-in ctx [:histories :item call] conj event)]]
+      (is (thrown? clojure.lang.ExceptionInfo (run changed))))))
+
+
+(deftest changed-item-retains-its-physical-position
+  (let [[root list-id item builder child] (repeatedly 5 random-uuid)
+        event {:branch-id root :id (random-uuid) :created-at #inst "2026-03-01"
+               :binding-id list-id :position 2 :ref-fn-id (random-uuid)}
+        next-event (assoc event :id (random-uuid) :ref-fn-id child :created-at #inst "2026-03-02")
+        row {:fn-id builder :scope-path [] :target-path [(ids/slot-id builder "item-2")]
+             :expression-kind "ref" :ref-fn-id child}
+        ctx {:root root :histories {:item {item [next-event event]}}
+             :target {:by-id {list-id {:ref-fn-id builder} item row}}}]
+    (is (= [list-id item] (#'secret/item-path ctx item)))
+    (doseq [changed [(assoc-in ctx [:histories :item item 1 :position] 3)
+                     (assoc-in ctx [:target :by-id item :ref-fn-id] (:ref-fn-id event))
+                     (assoc-in ctx [:target :by-id item :target-path] [(random-uuid)])]]
+      (is (thrown? clojure.lang.ExceptionInfo (#'secret/item-path changed item))))))
+
+
+(deftest guarded-call-has-its-own-activation-version
+  (let [[attempt guarded] (repeatedly 2 random-uuid)
+        template {:id attempt :name "ordinary" :input-type-fn-id (random-uuid)}
+        birth {:fn-id attempt :id (random-uuid) :created-at #inst "2026-03-01"}
+        stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid)
+               :created-at #inst "2026-04-01" :change-revision 10}
+        plan {:changes {:fn [template] :fn-version [birth]}}
+        result (#'secret/guarded-definition plan stamp {:attempt attempt :guarded guarded})
+        private-version (first (get-in result [:additions :fn-version]))]
+    (is (= (:changes plan) (:changes result)))
+    (is (= guarded (:fn-id private-version)))
+    (is (= (dissoc stamp :id) (select-keys private-version [:branch-id :change-id :change-revision :created-at])))
+    (is (nil? (:name (first (get-in result [:additions :fn])))))))

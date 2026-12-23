@@ -1,5 +1,5 @@
 (ns graphden.input.secret-list-memo
-  "Request-local reads in the archived secret list."
+  "Request-local reads in the archived secret handlers."
   (:require
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.scoped-program-memo :as scoped]
@@ -56,7 +56,7 @@
       #{query})))
 
 
-(defn reads
+(defn- list-reads
   "Share the archived GET's identical read programs within its own handler
    frame. Resolving candidate identities starts a separate version lookup
    even though it shares the leaf identities and the current branch chain."
@@ -93,3 +93,35 @@
                               (when-let [first-program (program (first entries))]
                                 (when (every? #(= first-program (program %)) (rest entries)) entries)))))]
             (into {} (map #(vector % anchor)) (mapcat checked expected))))))))
+
+
+(defn- creation-reads
+  "The leaf and name checks read the same branch chain before the
+   guarded write. Share only that closed program within one parsed request."
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [data (secret :_create-secret-data)
+        branch (ids/fn-id "storage.branches" :current-branch-chain)
+        parents #{(secret :_create-secret-name-taken-resolved) (secret :_secret-leaf-rows-resolved)}]
+    (when (and (#{data (secret :create-secret-handler)} (first root-scope))
+               (every? owned/owned-fn-id? (conj parents data branch)))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+            by-target (group-by (comp :target-id val) calls)
+            [[anchor] & more] (by-target (secret :_create-secret-parsed))
+            root (first anchor)
+            entries (mapv #(list-domain/value-scope analysis expressions (key %)) (by-target branch))
+            parent (fn [[owner path]] (get-in scopes [[owner (pop path)] :target-id]))]
+        (when (and anchor (empty? more) (= data (get-in scopes [root :target-id]))
+                   (list-domain/value-scope analysis expressions anchor)
+                   (= 2 (count entries)) (every? #(and % (scoped/inside? root %)) entries)
+                   (= parents (set (map parent entries))))
+          (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+                program #(scoped/program analysis plan % #{} creators (partial leaf-read-program? analysis scopes branch-queries))]
+            (when-let [left (program (first entries))]
+              (when (= left (program (second entries)))
+                (zipmap entries (repeat anchor))))))))))
+
+
+(defn reads
+  "Identify equivalent read programs scoped to a single secret handler."
+  [plan analysis]
+  (or (list-reads plan analysis) (creation-reads plan analysis)))

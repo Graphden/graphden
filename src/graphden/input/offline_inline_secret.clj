@@ -8,6 +8,7 @@
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-try-captures :as captures]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.stored-route-scopes :as partitions]
@@ -207,9 +208,177 @@
                (:id log-read) {:scope-path (:scope-path journal-link)}} ports)}))
 
 
+(defn- item-path
+  [{:keys [histories root target]} id]
+  (when-let [events (seq (get-in histories [:item id]))]
+    (let [{:keys [binding-id position ref-fn-id]} (last (sort-by :created-at events))
+          builder (get-in target [:by-id binding-id :ref-fn-id])
+          operand (get-in target [:by-id id])]
+      (prove! (and (uuid? builder) (uuid? ref-fn-id) (nat-int? position)
+                   (every? #(and (revisions/single-root-event root [%])
+                                 (= [binding-id position] ((juxt :binding-id :position) %))) events)
+                   (= [builder [] [(ids/slot-id builder (str "item-" position))] "ref" ref-fn-id]
+                      ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) operand))))
+      [binding-id id])))
+
+
+(defn- reader-scope
+  [{:keys [list-paths] :as ctx} reader]
+  (prove! (seq (:uses reader)))
+  (into [] (mapcat #(or (get-in @list-paths [% :path]) (item-path ctx %) [%])) (:uses reader)))
+
+
+(defn- installed-frame
+  [{:keys [graph target] :as ctx} {:keys [data parser]} owner issues]
+  (let [pending (set (map :id issues))
+        writers (filter #(pending (:id %)) (get-in graph [:bindings-by-fn owner]))
+        refs (filter :ref-fn-id writers)
+        fields (cond-> (mapv :slot-id refs) (= owner data) (conj request))
+        links (fn [writer]
+                (let [trace (routes/reference-reader-index graph owner writer {})
+                      reads (filter #(= (:id writer) (:binding-id (:origin %))) (:reads trace))]
+                  (prove! (and (:complete? trace) (seq reads)))
+                  (map (fn [{:keys [reader]}]
+                         (projection owner (reader-scope ctx reader) [(:slot-id reader)] (:slot-id writer))) reads)))]
+    (prove! (and (seq pending) (= (count issues) (count writers) (count pending))
+                 (every? (fn [{:keys [id ref-fn-id slot-id]}]
+                           (= [owner [] [slot-id] ref-fn-id (when ref-fn-id "ref") false]
+                              ((juxt :fn-id :scope-path :target-path :ref-fn-id :expression-kind :value-present)
+                               (get-in target [:by-id id])))) writers)))
+    {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+     :members (vec (member-rows target owner fields))
+     :edits (into {} (for [b writers :when (not (:ref-fn-id b))]
+                       [(:id b) {:scope-path (reader-scope ctx (captures/body-reader graph owner b))}]))
+     :routes (cond-> (vec (mapcat links refs))
+               (= owner data) (conj (projection data [parser] [request] request)))}))
+
+
+(defn- activation
+  "The try annotations and the item calling the receipt may land in
+   separate batches of the same change. Use the actual receipt call."
+  [{:keys [root projected histories target]} {:keys [receipt writer]} frames]
+  (let [steps (set (mapcat :scope-path (mapcat :routes frames)))
+        call (only (filter #(= receipt (get-in target [:by-id % :ref-fn-id])) steps))
+        stamp (revisions/single-root-event root (get-in histories [:item call]))
+        generation (juxt :branch-id :change-id :change-revision)
+        active? (fn [id]
+                  (let [events (projected id)
+                        latest (last (sort-by :created-at events))]
+                    (and latest (every? #(revisions/single-root-event root [%]) events)
+                         (not (pos? (compare (:created-at latest) (:created-at stamp))))
+                         (= "ref" (:expression-kind latest))
+                         (= (:ref-fn-id latest) (get-in target [:by-id id :ref-fn-id])))))]
+    (prove! (and stamp (= receipt (:ref-fn-id stamp)) (pos-int? (:change-revision stamp))
+                 (= (generation stamp) (generation (revisions/single-root-event root (projected writer))))
+                 (= (:created-at stamp) (:created-at (revisions/single-root-event root (projected call))))
+                 (every? active? steps)))
+    stamp))
+
+
+(defn- handler-frames
+  [{:keys [target graph list-paths] :as ctx} {:keys [data attempt route envelope receipt parser parser-fn] :as config} issues]
+  (let [rows (rest (receipt-rows config (sites graph @list-paths config)))]
+    (prove! (and (= parser-fn (get-in target [:by-id parser :ref-fn-id]))
+                 (or (nil? envelope) (= [route [] "ref" data]
+                                        ((juxt :fn-id :scope-path :expression-kind :ref-fn-id) (get-in target [:by-id envelope]))))
+                 (= (set (map :id rows)) (disj (set (map :id (get-in target [:bindings receipt]))) (:writer config)))
+                 (every? #(= % (select-keys (get-in target [:by-id (:id %)]) (keys %))) rows)))
+    (cond-> [(installed-frame ctx config data (issues data))
+             (installed-frame ctx config attempt (issues attempt))]
+      envelope (conj {:owner route :input (get-in target [:fns route :input-type-fn-id])
+                      :members (vec (member-rows target route [request]))
+                      :routes [(projection route [envelope] [request] request)]}))))
+
+
 (defn- address
   [{:keys [fn-id scope-path target-path]}]
   [[fn-id scope-path] target-path])
+
+
+(defn- guarded-frames
+  [{:keys [target root projected origins member-events]} frames stamp {:keys [guarded receipt attempt] :as config} add-frame]
+  (let [trial (reduce add-frame target frames)
+        readers (remove #(= (:writer config) (:id %)) (get-in trial [:bindings receipt]))
+        {:keys [copies edits]} (guarded-call (update trial :by-id #(apply dissoc % (map :id readers))) config)
+        existing (into {} (filter (comp (:by-id target) key)) edits)
+        moves (map (fn [[id edit]]
+                     (let [before (get-in target [:by-id id])
+                           event (revisions/single-root-event root (projected id))]
+                       (prove! (and event (= id (origins (address before)))
+                                    (neg? (compare (:created-at event) (:created-at stamp)))
+                                    (or (= attempt (:ref-fn-id before))
+                                        (and (= attempt (:fn-id before)) (nil? (:expression-kind before))
+                                             (= (:change-id stamp) (:change-id event))))))
+                       (-> (merge before edit)
+                           (dissoc :author-id :author-label :org-id)))) existing)
+        finish (fn [frame]
+                 (let [rows (mapv #(merge % (edits (:id %))) (:routes frame))]
+                   (assoc frame :routes rows :events [stamp] :edits nil
+                          :adapter-stamps (zipmap (map :id rows) (repeat stamp)))))
+        support (mapv finish (conj frames {:owner guarded :input (get-in target [:fns attempt :input-type-fn-id])
+                                           :routes (mapv #(dissoc % :author-id :author-label :org-id) copies)}))
+        rows (mapcat :routes support)
+        addresses (map address (concat moves rows))
+        members (mapcat :members support)]
+    (prove! (and (= (inc (count (:ports config))) (count existing))
+                 (not (get-in target [:fns guarded]))
+                 (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])) rows)
+                 (not-any? (comp member-events :id) members)
+                 (apply distinct? (map :id rows)) (apply distinct? addresses)
+                 (every? #(or (nil? (origins %)) (contains? existing (origins %))) addresses)))
+    (into support (map (fn [row]
+                         {:edits (select-keys existing [(:id row)])
+                          :transition (ordinary/projection-version stamp row)})) moves)))
+
+
+(defn- guarded-definition
+  [plan stamp {:keys [attempt guarded]}]
+  (let [template (only (filter #(= attempt (:id %)) (get-in plan [:changes :fn])))
+        version (only (filter #(= attempt (:fn-id %)) (get-in plan [:changes :fn-version])))
+        clone {:name nil :description nil}]
+    (-> plan
+        (update-in [:additions :fn] conj (merge template clone {:id guarded}))
+        (update-in [:additions :fn-version] conj
+                   (merge version clone (select-keys stamp stamps)
+                          {:id (migration/derived-id guarded (:id stamp)) :fn-id guarded})))))
+
+
+(defn- installed-handler
+  [{:keys [graph target timeline installed original] :as ctx} plan issues
+   {:keys [data attempt route receipt] :as config} {:keys [add-frame install resolve-plan ordered?]}]
+  (let [owners [data attempt receipt route]
+        {:keys [root-only? cuts] at :graph} @timeline]
+    (prove! (and root-only? (every? root-only? owners)
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) owners)
+                 (not-any? #(some #{attempt} (:parent-ids %)) (vals (:fn-map graph)))))
+    (let [frames (handler-frames ctx config issues)
+          stamp (activation ctx config frames)
+          support (guarded-frames ctx frames stamp config add-frame)
+          lifted (concat (issues data) (issues attempt))
+          candidate (install target (guarded-definition plan stamp config) support lifted)
+          actual (resolve-plan candidate)]
+      (prove! (and actual (contains? cuts (:created-at stamp))
+                   (every? #(ordered? actual %) owners)
+                   (every? #(= frames (handler-frames (assoc ctx :graph (at %)) config issues))
+                           (subseq cuts >= (:created-at stamp)))))
+      candidate)))
+
+
+(defn replay-handlers
+  "Recover the two guarded calls independently after their request and
+   storage readers have been installed. Preserve the earlier call versions."
+  [{:keys [target] :as ctx} plan helpers]
+  (let [issues (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))]
+    (reduce (fn [current {:keys [data attempt] :as config}]
+              (if (and (issues data) (issues attempt))
+                (try (installed-handler ctx current issues config helpers)
+                     (catch clojure.lang.ExceptionInfo error
+                       (if (#{::unproved ::routes/unsupported} (:type (ex-data error)))
+                         current
+                         (throw error))))
+                current))
+            plan [inline named])))
 
 
 (defn- install-rows

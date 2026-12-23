@@ -8,8 +8,11 @@
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.history-method-memo :as history-method]
     [graphden.input.hof-memo :as hof-memo]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
+    [graphden.input.scoped-program-memo :as scoped]
+    [graphden.input.secret-list-memo :as secrets]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.test-infra.native-packages :as native-packages]))
@@ -435,3 +438,35 @@
              (try (#'history-method/request-closure invalid owner)
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
     (is (nil? (check (assoc-in plan [:expressions (first parameters) :op] :literal) closure)))))
+
+
+(deftest ^:serial creation-shares-only-equivalent-branch-reads
+  (let [secret (partial ids/fn-id "app.secrets")
+        data (secret :_create-secret-data)
+        query (ids/fn-id "storage.branches" :current-branch-chain)
+        [a b c d] (repeatedly 4 random-uuid)
+        root [data []]
+        anchor [root [a]]
+        first-call [data [a c]]
+        second-call [data [b d]]
+        expr (fn [id scope] {:target-id id :scope scope :op :invoke})
+        plan {:root-scope root
+              :expressions {anchor (expr (secret :_create-secret-parsed) [data [a]])
+                            [[data [a]] [c]] (expr query first-call)
+                            [[data [b]] [d]] (expr query second-call)}
+              :scopes {root {:target-id data}
+                       [data [a]] {:target-id (secret :_secret-leaf-rows-resolved)}
+                       [data [b]] {:target-id (secret :_create-secret-name-taken-resolved)}}}
+        run (fn [p programs]
+              (with-redefs [domain/value-scope (fn [_ exprs addr] (:scope (exprs addr)))
+                            scoped/program (fn [_ _ scope & _] (programs scope))]
+                (secrets/reads p {})))
+        programs {first-call :same second-call :same}]
+    (with-redefs [owned/owned-fn-id? (constantly true)]
+      (is (= {first-call anchor second-call anchor} (run plan programs)))
+      (is (nil? (run plan (assoc programs first-call :other))))
+      (is (nil? (run plan {})))
+      (is (nil? (run (update plan :expressions dissoc anchor) programs)))
+      (is (nil? (run (assoc-in plan [:scopes [data [b]] :target-id] (random-uuid)) programs))))
+    (with-redefs [owned/owned-fn-id? (constantly false)]
+      (is (nil? (run plan programs))))))

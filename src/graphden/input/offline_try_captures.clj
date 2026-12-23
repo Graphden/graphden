@@ -14,7 +14,8 @@
 (def ^:private body (ids/slot-id attempt :body))
 
 
-(defn- body-reader
+(defn body-reader
+  "Recover the unique native read below the original try body callback."
   [graph owner {:keys [slot-id]}]
   (when (and (= [attempt] (get-in graph [:fn-map owner :parent-ids]))
              (empty? (:accepted (surface/surface-names owner graph))))

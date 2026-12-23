@@ -5668,6 +5668,24 @@
          (migration/same-edn? (mapv retained (sort-by :id (projected id))) (mapv retained (sort-by :id current))))))
 
 
+(defn- replay-html-routes
+  [{:keys [graph target] :as ctx} plan trusted]
+  (let [owners (get-in graph [:children-by-fn (ids/fn-id "app.page" :html-page-route)])
+        pending (group-by #(get-in target [:by-id (:id %) :fn-id])
+                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        frames (keep (fn [id]
+                       (when-let [issues (seq (pending id))]
+                         (when-let [frame (html-page/installed-route ctx id (sort-by :id issues))]
+                           (let [steps (route-steps ctx (:routes frame) (:events frame) false false)]
+                             (when (and (isolated-form-closure ctx id)
+                                        (every? member? (:members frame))
+                                        (every? #(= "ref" (:expression-kind %)) (vals steps))
+                                        (= :ordered (checked-inputs ctx graph (add-frame target frame) trusted id)))
+                               (assoc frame :steps steps))))))
+                     (sort owners))]
+    (install-support target plan frames (mapcat (comp pending :owner) frames))))
+
+
 (defn- replay-html-page
   [{:keys [target root source graph installed original timeline] :as ctx} plan trusted]
   (let [page (ids/fn-id "web.html" :html-page)
@@ -5870,7 +5888,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

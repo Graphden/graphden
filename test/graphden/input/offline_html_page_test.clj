@@ -1,7 +1,10 @@
 (ns graphden.input.offline-html-page-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.offline-html-page :as page]))
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as page]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest positional-readers-appear-at-the-original-list-item
@@ -64,3 +67,36 @@
     (is (not (check [event (assoc event :branch-id :other)])))
     (is (not (check [event (assoc event :target-path [:child])])))
     (is (not (check [event (assoc event :input-binding-id :missing)])))))
+
+
+(deftest installed-page-literal-follows-its-callback-edge
+  (let [[owner id field read-slot first-use second-use root input record] (repeatedly 9 random-uuid)
+        handler (ids/fn-id "app.page" :html-page-handler)
+        renderer (ids/fn-id "app.page" :html-page-rendered)
+        port (migration/derived-id :public-html-field read-slot)
+        stamp {:id (random-uuid) :branch-id root :created-at (java.util.Date. 1)}
+        current {:fn-id owner :scope-path [] :target-path [field] :expression-kind "value" :value "T" :value-present true}
+        ctx {:root root
+             :graph {:binding-by-fn-slot {[owner field] (assoc current :id id)}
+                     :slot-map {field {:name "title"} read-slot {:name "title"}}}
+             :histories {:binding {id [(merge stamp current {:binding-id id :slot-id field})]}}
+             :projected {id [(merge stamp current {:input-binding-id id})]}
+             :origins {[[owner []] [field]] id}
+             :stock {:by-id {id {:target-path [port]}} :members {input [{:slot-id port :id :public}]}}
+             :target {:by-id {id current first-use {:ref-fn-id handler} second-use {:ref-fn-id renderer}}
+                      :fns {renderer {:input-type-fn-id record}}
+                      :fields {port {:name "title"}}
+                      :members {record [{:slot-id port :id :destination}]}}
+             :member-events {:destination [(assoc stamp :id (random-uuid))]}}
+        reader {:slot-id read-slot :callbacks [[owner nil handler first-use]] :uses [first-use second-use]}
+        check (fn [c readers]
+                (with-redefs [routes/literal-reader-index (fn [& _] {:complete? true :readers-by-origin {{:binding-id id} readers}})]
+                  (#'page/route-literal c owner input id)))
+        result (check ctx [reader])]
+    (is (= [first-use second-use] (get-in result [:route :scope-path])))
+    (is (= [id {:target-path [port]}] (:edit result)))
+    (is (nil? (check ctx [reader reader])))
+    (is (nil? (check ctx [(assoc-in reader [:callbacks 0 3] second-use)])))
+    (is (nil? (check (assoc-in ctx [:member-events :destination 0 :created-at] (java.util.Date. 2)) [reader])))
+    (is (nil? (check (assoc-in ctx [:origins [[owner []] [port]]] (random-uuid)) [reader])))
+    (is (nil? (check (assoc-in ctx [:target :fields port :name] "body") [reader])))))

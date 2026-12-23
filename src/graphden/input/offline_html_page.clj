@@ -1215,3 +1215,69 @@
                   elements (literal-element-instances source native)
                   candidate (:plan (public-operand-rows source elements options nil plan {:activation activation :list-paths @(:list-paths ctx)}))]
               {:plan candidate :options options :activation activation})))))))
+
+
+(defn- route-literal
+  [{:keys [graph stock target root histories projected member-events origins]} owner input id]
+  (let [event (revisions/single-root-event root (get-in histories [:binding id]))
+        field (:slot-id event)
+        writer (get-in graph [:binding-by-fn-slot [owner field]])
+        current (get-in target [:by-id id])
+        saved (revisions/single-root-event root (projected id))
+        [port & extra] (get-in stock [:by-id id :target-path])
+        [member & others] (filter #(= port (:slot-id %)) (get-in stock [:members input]))]
+    (when (and event saved (uuid? field) (= id (:id writer) (:binding-id event) (:input-binding-id saved))
+               (= owner (:fn-id event) (:fn-id saved)) (= (:id event) (:id saved))
+               (= (:created-at event) (:created-at saved)) (every? :value-present [event writer saved])
+               (= [owner [] "value" true] (mapv current [:fn-id :scope-path :expression-kind :value-present]))
+               (= (:target-path current) (:target-path saved))
+               (some #{(:target-path current)} [[field] [port]])
+               (= id (origins [[owner []] (:target-path current)]))
+               (or (= [port] (:target-path current)) (not (origins [[owner []] [port]])))
+               (every? #(migration/same-edn? (:value writer) (:value %)) [current saved event])
+               (uuid? port) (empty? extra) member (empty? others) (nil? (:input-default member))
+               (not (member-events (:id member))) (not-any? #(= port (:slot-id %)) (get-in target [:members input])))
+      (let [trace (routes/literal-reader-index graph owner writer)
+            [reader & more] (mapcat val (filter #(= id (:binding-id (key %))) (:readers-by-origin trace)))
+            [[caller _ handler edge] & callbacks] (:callbacks reader)
+            [first-use second-use] (:uses reader)
+            renderer (get-in target [:by-id second-use :ref-fn-id])
+            record (get-in target [:fns renderer :input-type-fn-id])
+            [destination & duplicates] (filter #(= port (:slot-id %)) (get-in target [:members record]))
+            joined (revisions/single-root-event root (member-events (:id destination)))
+            via [first-use second-use]
+            route-id (migration/derived-id :installed-page-option owner via port)]
+        (when (and (:complete? trace) reader (empty? more) (empty? callbacks) (= caller owner)
+                   (= handler (ids/fn-id "app.page" :html-page-handler) (get-in target [:by-id first-use :ref-fn-id]))
+                   (= edge first-use) (= renderer (ids/fn-id "app.page" :html-page-rendered))
+                   joined (empty? duplicates) (not (pos? (compare (:created-at joined) (:created-at event))))
+                   (uuid? (:slot-id reader)) (string? (get-in target [:fields port :name]))
+                   (some #(= port (migration/derived-id :public-html-field %)) [field (:slot-id reader)])
+                   (= (get-in graph [:slot-map field :name]) (get-in graph [:slot-map (:slot-id reader) :name])
+                      (get-in target [:fields port :name]))
+                   (nil? (projected route-id)) (nil? (origins [[owner via] [port]])))
+          {:event event :member member
+           :route {:id route-id :fn-id owner :scope-path via :target-path [port]
+                   :expression-kind "projection" :projection-scope-path [] :projection-path [port] :value-present false}
+           :edit (when (not= [port] (:target-path current)) [id {:target-path [port]}])})))))
+
+
+(defn installed-route
+  "Derive the route through the actual callback writer. A lexical handler
+   has a shorter path than the equivalent method-map declaration."
+  [{:keys [target graph installed original] :as ctx} owner issues]
+  (let [input (get-in target [:fns owner :input-type-fn-id])]
+    (when (and input (= [(ids/fn-id "app.page" :html-page-route)] (get-in target [:fns owner :parent-ids]))
+               (installed owner) (migration/same-edn? (installed owner) (original owner))
+               (= {:names [] :accepted #{}} (surface/surface-names owner graph)))
+      (let [ports (mapv #(route-literal ctx owner input (:id %)) issues)
+            members (mapv :member ports)
+            fields (set (map :slot-id members))
+            positions (map :position members)]
+        (when (and (every? some? ports) (= (count fields) (count issues))
+                   (= #{"title" "head" "body" "scripts"} (set (map #(get-in target [:fields % :name]) fields)))
+                   (= (count positions) (count (set positions)))
+                   (not-any? (set positions) (map :position (get-in target [:members input]))))
+          {:owner owner :input input :members members :events (mapv :event ports)
+           :routes (mapv :route ports) :edits (into {} (keep :edit) ports)
+           :births (zipmap (map :slot-id members) (map :event ports))})))))

@@ -3572,3 +3572,25 @@
     (is (= [(assoc birth :constraint nil) (merge prior (constraints other)) revision]
            (#'frames/input-versions [birth prior] constraints [revision])))
     (is (= [typed revision] (#'frames/input-versions [typed] constraints [revision])))))
+
+
+(deftest historical-failure-lists-retain-their-versions-across-a-move
+  (let [[root binding slot new-slot] (repeatedly 4 random-uuid)
+        first-edit {:id (random-uuid) :branch-id root :input-binding-id binding :created-at #inst "2026-01-01"
+                    :target-path [slot] :scope-path [(random-uuid)] :value [{:runs 1}]}
+        second-edit (assoc first-edit :id (random-uuid) :value [{:runs 2}] :created-at #inst "2026-03-01")
+        stamp {:id (random-uuid) :branch-id root :created-at #inst "2026-02-01"
+               :change-id (random-uuid) :change-revision 7}
+        location {:target-path [new-slot] :scope-path []}
+        move #(#'rollups/writer-transition root stamp % location)
+        [prior transition current] (move [second-edit first-edit])]
+    (is (= first-edit prior))
+    (is (= (merge second-edit location) current))
+    (is (= [binding (:value first-edit) [] [new-slot] (:created-at stamp) 7]
+           (mapv transition [:input-binding-id :value :scope-path :target-path :created-at :change-revision])))
+    (doseq [changed [(assoc second-edit :branch-id (random-uuid))
+                     (assoc second-edit :input-binding-id (random-uuid))
+                     (assoc second-edit :created-at (:created-at stamp))
+                     (assoc second-edit :created-at (:created-at first-edit))
+                     (assoc second-edit :deleted-at (:created-at second-edit))]]
+      (is (thrown? clojure.lang.ExceptionInfo (move [first-edit changed]))))))

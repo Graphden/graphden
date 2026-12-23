@@ -589,3 +589,107 @@
           plan
           (throw error))))
     plan))
+
+
+(defn- writer-transition
+  "Retain the original path before activation and all subsequent list
+   values. Only the address changes for later edits."
+  [root stamp events location]
+  (let [ordered (sort-by :created-at events)
+        [prior later] (split-with #(neg? (compare (:created-at %) (:created-at stamp))) ordered)
+        last-row (last prior)]
+    (prove! (and last-row (every? #(revisions/single-root-event root [%]) ordered)
+                 (= (count events) (count (set (map :created-at ordered))))
+                 (not= (:created-at stamp) (:created-at (first later)))
+                 (= 1 (count (set (map :input-binding-id events))))))
+    (let [row (-> (apply dissoc last-row :input-binding-id stamps)
+                  (assoc :id (:input-binding-id last-row))
+                  (merge location))]
+      (into (conj (vec prior) (ordinary/projection-version stamp row))
+            (map #(merge % location)) later))))
+
+
+(defn- failure-frame
+  [{:keys [graph source target list-paths] :as ctx} plan stamp]
+  (let [uses @list-paths
+        run (fn [f] (f))
+        claims (into {} (map (fn [[id :as entry]]
+                               [id (failure-input target graph run uses (constantly stamp) entry)])) failure-inputs)
+        site (only (get-in claims [failure-selector :sites]))
+        heirs (into #{} (keep (fn [[id f]] (when (some #{failure-selector} (:parent-ids f)) id))) (:fns target))
+        writers (failure-writers source plan target heirs (only (second site)) site)
+        supplied (archived-sites graph failure-counts :days uses)
+        field (ids/slot-id failure-counts :days)
+        routes (mapv (partial projection failure-counts field) (sort supplied))
+        temporary (update target :by-id into (map (juxt :id identity)) routes)
+        days (failure-days source temporary (constantly stamp) run graph uses (only (filter :ref-fn-id writers)))
+        [id location] (:location days)
+        outer (mapv #(if (= id (:id %)) (merge % location) %) routes)
+        additions (apply merge-with into (:additions days) (map :additions (vals claims)))
+        members (:fn-slot additions)
+        rows (into (:input-binding additions) outer)]
+    (prove! (and (= 2 (count supplied))
+                 (not-any? (:member-events ctx) (map :id members))
+                 (not-any? (:by-id target) (map :id rows))
+                 (not-any? (:projected ctx) (map :id rows))
+                 (not-any? (:origins ctx) (map (juxt (juxt :fn-id :scope-path) :target-path) rows))))
+    {:writers writers :heirs heirs
+     :sites (assoc (update-vals claims :sites) failure-counts supplied (:owner days) #{(:site days)})
+     :additions (-> additions (assoc :input-binding rows)
+                    (update :input-binding-version into (map (partial ordinary/projection-version stamp)) outer))}))
+
+
+(defn- installed-failure-plan
+  [{:keys [root source target projected input-events list-paths timeline installed original] :as ctx} plan trusted]
+  (let [stamp (revisions/single-root-event root (input-events qualified-list-id))
+        {:keys [cuts reader-isolated?] at :graph} @timeline
+        api (execution :_api-failures-data)]
+    (prove! (and (:change-revision stamp) (contains? cuts (:created-at stamp))
+                 (= list-type (get-in target [:fns qualified-list-id :constraint]))
+                 (= [:union :null list-type] (get-in target [:fns nullable-list-id :constraint]))))
+    (let [{:keys [sites writers heirs additions]} (failure-frame ctx plan stamp)
+          owners (into heirs [failure-counts failure-selector failure-callback api])
+          locations (into {} (map #(vector (:id %) {:scope-path [] :target-path [(ids/slot-id failure-selector :rows)]})) writers)
+          revised (mapcat (fn [[id loc]] (writer-transition root stamp (projected id) loc)) (sort locations))
+          previous (get-in plan [:additions :input-binding-version])
+          candidate (-> (restore-failure-writers plan locations (:input-binding additions))
+                        (assoc-in [:additions :input-binding-version]
+                                  (into (filterv (complement (comp locations :input-binding-id)) previous) revised))
+                        (update :additions #(merge-with into % additions)))
+          after (ordinary/index-target (revisions/structured-root source candidate root) {})]
+      (prove! (and (= [failure-counts] (get-in target [:fns api :parent-ids]))
+                   (every? reader-isolated? owners)
+                   (every? #(and (installed %) (migration/same-edn? (installed %) (original %)))
+                           (into [failure-counts failure-selector failure-callback api]
+                                 (keep #(when (:ref-fn-id %) (:fn-id %))) writers))))
+      (doseq [cut (subseq cuts >= (:created-at stamp))
+              :let [snapshot (at cut)]
+              [id expected] sites]
+        (prove! (= expected (archived-sites snapshot id (first (failure-inputs id [:days])) @list-paths))))
+      (verify-retargeted! target after (keys locations) (ids/slot-id failure-selector :rows))
+      (doseq [row (:input-binding additions)]
+        (inputs/validate-row! (assoc after :bindings (:by-id after)) row))
+      (doseq [id owners]
+        (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id after) id trusted))]
+          (prove! (and (= :checked (:status analysis))
+                       (= (:names (surface/surface-names id (:graph ctx)))
+                          (mapv :name (get-in analysis [:public-input :root :fields])))))))
+      (update (close-writers candidate (set (keys locations))) :exceptions
+              #(filterv (fn [{:keys [id code]}]
+                          (not (and (= :rename-projection-required code) (#{failure-counts api} id)))) %)))))
+
+
+(defn installed-failures
+  "Reconstruct failure counts once the shared list types are available."
+  [ctx plan trusted]
+  (if (and (:timeline ctx) @(:timeline ctx)
+           (some #(= [:rename-projection-required failure-counts] ((juxt :code :id) %)) (:exceptions plan)))
+    (try
+      (installed-failure-plan ctx plan trusted)
+      (catch clojure.lang.ExceptionInfo error
+        (if (or (= ::unproved (:type (ex-data error)))
+                (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                           (some-> error ex-data :type namespace)))
+          plan
+          (throw error))))
+    plan))

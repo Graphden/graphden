@@ -3371,11 +3371,10 @@
 (deftest forwarded-members-require-the-original-single-input
   (let [[owner field edge] (repeatedly 3 random-uuid)
         ctx {:target {:fields {field {:name "request"}}}}
-        frame {:members [{:slot-id field}] :routes [{:scope-path [edge] :target-path [field] :projection-path [field]}]}
+        frame {:owner owner :members [{:slot-id field}] :routes [{:scope-path [edge] :target-path [field] :projection-path [field]}]}
         plan (fn [proposed accepted]
-               (with-redefs [frames/missing-projections (constantly proposed)
-                             surface/surface-names (constantly {:names [:request] :accepted accepted})]
-                 (#'frames/forwarded-member ctx owner)))]
+               (with-redefs [surface/surface-names (constantly {:names [:request] :accepted accepted})]
+                 (#'frames/forwarded-member ctx proposed)))]
     (is (= frame (plan frame #{:request})))
     (is (nil? (plan frame #{:request :alias})))
     (doseq [changed [(assoc-in frame [:routes 0 :target-path] [(random-uuid)])
@@ -3390,7 +3389,8 @@
         ctx {:installed {outer [] inner [] unrelated []}
              :target {:bindings {outer [{:ref-fn-id inner}]}}}
         selected (fn [failure]
-                   (with-redefs [frames/forwarded-member (fn [_ id] {:owner id})
+                   (with-redefs [frames/missing-projections (fn [_ id] {:owner id :members [id]})
+                                 frames/forwarded-member (fn [_ frame] frame)
                                  frames/add-frame (fn [trial _] trial)
                                  frames/same-nested-call? (fn [_ _ id] (not= failure [:contract id]))
                                  frames/checked-inputs (fn [_ _ _ _ id] (if (= failure [:order id]) :named :ordered))
@@ -3400,3 +3400,42 @@
     (is (= #{inner unrelated} (selected [:order outer])))
     (is (= #{unrelated} (selected [:order inner])))
     (is (= #{unrelated} (selected [:contract inner])))))
+
+
+(deftest existing-field-needs-a-unique-direct-reader
+  (let [[owner input field target edge root] (repeatedly 6 random-uuid)
+        frame {:owner owner :input input :members []
+               :routes [{:scope-path [edge] :target-path [target] :projection-path [field]}]}
+        source {:ext-name :chain :slot-id target}
+        site {:uses [edge] :slot-id target}
+        ctx {:root root :projected {edge [{:id (random-uuid) :branch-id root :created-at #inst "2026-03-04"}]}
+             :target {:members {input [{:slot-id field}]}
+                      :fields {field {:name "chain"} target {:name "chain"}}
+                      :by-id {edge {:expression-kind "ref" :ref-fn-id (random-uuid)}}}}
+        accepted? (fn [context entries reads]
+                    (with-redefs [frames/same-nested-call? (constantly true)
+                                  surface/public-free-entries (constantly entries)
+                                  routes/supplied-reader-ownership (constantly {:readers reads})]
+                      (#'frames/forwarded-existing? context frame)))]
+    (is (accepted? ctx [source] [site]))
+    (is (not (accepted? ctx [source] [site site])))
+    (is (not (accepted? ctx [source] [(assoc site :callbacks [[owner]])])))
+    (is (not (accepted? ctx [source] [(assoc site :uses [(random-uuid)])])))
+    (is (not (accepted? ctx [(assoc source :captured? true)] [site])))
+    (is (not (accepted? (assoc ctx :projected {}) [source] [site])))))
+
+
+(deftest existing-reader-sees-installed-forwarding-chain
+  (let [[parent child] (repeatedly 2 random-uuid)
+        ctx {:installed {parent [] child []} :target {}}
+        selected (fn [order]
+                   (with-redefs [frames/missing-projections (fn [_ id] {:owner id :members (when (= child id) [id])})
+                                 frames/forwarded-member (fn [_ frame] (seq (:members frame)))
+                                 frames/forwarded-existing? (constantly true)
+                                 frames/add-frame (fn [trial frame] (assoc trial (:owner frame) true))
+                                 frames/same-nested-call? (constantly true)
+                                 frames/checked-inputs (fn [_ _ trial _ id] (if (= id child) order (when (trial child) :ordered)))
+                                 frames/install-support (fn [_ _ support _] (mapv :owner support))]
+                     (#'frames/replay-forwarded-members ctx {} {})))]
+    (is (= [child parent] (selected :ordered)))
+    (is (= [] (selected :different)))))

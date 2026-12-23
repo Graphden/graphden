@@ -4932,33 +4932,66 @@
   "A helper may have no unresolved writer yet expose a nested operand
    instead of its original argument. Require an unchanged physical field
    at every forwarding site and a single public argument in the source."
-  [{:keys [graph target] :as ctx} id]
-  (when-let [{:keys [members routes] :as frame} (missing-projections ctx id)]
-    (let [[{field :slot-id} & others] members
-          label (get-in target [:fields field :name])]
-      (when (and field (empty? others) (string? label)
-                 (every? #(and (not (:public-root %)) (= [field] (:target-path %) (:projection-path %))) routes)
-                 (= {:names [(keyword label)] :accepted #{(keyword label)}} (surface/surface-names id graph)))
-        frame))))
+  [{:keys [graph target]} {:keys [members routes owner] :as frame}]
+  (let [[{field :slot-id} & others] members
+        label (get-in target [:fields field :name])]
+    (when (and field (empty? others) (string? label)
+               (every? #(and (not (:public-root %)) (= [field] (:target-path %) (:projection-path %))) routes)
+               (= {:names [(keyword label)] :accepted #{(keyword label)}} (surface/surface-names owner graph)))
+      frame)))
+
+
+(defn- forwarded-existing?
+  "An inherited member and a downstream reader can have distinct IDs.
+   Match the public declaration to the original read, then follow only
+   unchanged references to that exact physical address."
+  [{:keys [graph stock target root projected]} {:keys [input owner routes]}]
+  (let [[{:keys [scope-path target-path projection-path public-root]} & extra] routes
+        [field] projection-path
+        label (some-> (get-in target [:fields field :name]) keyword)
+        [member & more] (filter #(= field (:slot-id %)) (get-in target [:members input]))]
+    (when (and member (empty? more) (empty? extra) (not public-root)
+               (= projection-path [field]) (= 1 (count target-path)) label
+               (= label (some-> (get-in target [:fields (first target-path) :name]) keyword))
+               (some #(and (= label (:ext-name %)) (= target-path [(:slot-id %)]) (not (:captured? %)))
+                     (surface/public-free-entries owner graph))
+               (every? (fn [id]
+                         (let [edge (get-in target [:by-id id])]
+                           (and (= "ref" (:expression-kind edge))
+                                (revisions/single-root-event root (projected id))
+                                (same-nested-call? stock target (:ref-fn-id edge)))))
+                       scope-path))
+      (try
+        (let [reads (:readers (routes/supplied-reader-ownership graph owner label))
+              [site & others] (filter #(= target-path [(:slot-id %)]) reads)]
+          (and site (empty? others) (empty? (:callbacks site)) (= scope-path (:uses site))))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= ::routes/unsupported (:type (ex-data error))) (throw error)))))))
 
 
 (defn- replay-forwarded-members
   [{:keys [graph target stock installed] :as ctx} plan trusted]
-  (let [frames (into {} (keep (fn [id]
-                                (when-let [frame (forwarded-member ctx id)]
-                                  [id frame]))) (keys installed))]
-    (if (seq frames)
-      (let [trial (reduce add-frame target (vals frames))
-            compatible? (memoize (partial same-nested-call? stock trial))
-            ordered? (memoize #(= :ordered (checked-inputs ctx graph trial trusted %)))
-            ;; Install a whole dependency chain or leave it unchanged. A
-            ;; successful check may have relied on another proposed field.
-            complete? (fn [id]
-                        (when-let [dependencies (matched-closure trial compatible? id)]
-                          (every? ordered? (filter frames dependencies))))
-            support (map frames (filter complete? (sort (keys frames))))]
-        (install-support target plan support []))
-      plan)))
+  (let [available (into {} (keep (fn [id]
+                                   (when-let [frame (missing-projections ctx id)]
+                                     [id frame]))) (keys installed))
+        frames (into {} (filter #(forwarded-member ctx (val %))) available)
+        trial (reduce add-frame target (vals frames))
+        compatible? (memoize (partial same-nested-call? stock trial))
+        ordered? (memoize #(= :ordered (checked-inputs ctx graph trial trusted %)))
+        ;; Install a whole dependency chain or leave it unchanged. A
+        ;; successful check may have relied on another proposed field.
+        complete? (fn [id]
+                    (when-let [dependencies (matched-closure trial compatible? id)]
+                      (every? ordered? (filter frames dependencies))))
+        support (map frames (filter complete? (sort (keys frames))))
+        base (reduce add-frame target support)
+        existing (keep (fn [[id frame]]
+                         (when (and (empty? (:members frame)) (forwarded-existing? ctx frame))
+                           (let [result (add-frame base frame)]
+                             (when (and (same-nested-call? stock result id)
+                                        (= :ordered (checked-inputs ctx graph result trusted id)))
+                               frame)))) available)]
+    (install-support target plan (concat support (sort-by :owner existing)) [])))
 
 
 (defn- inherited-lexical-path

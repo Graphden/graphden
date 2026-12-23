@@ -457,6 +457,8 @@
   (let [events (into [] (mapcat (fn [[kind rows]]
                                   (map #(let [events (get-in histories [kind (:id %)])]
                                           (or (revisions/single-root-event root events)
+                                              (when (and (= :binding kind) (= (:id %) (::writer ctx)))
+                                                (::writer-birth ctx))
                                               (when (= :fn-slot kind) (moved-input ctx % events bindings))
                                               (latest-label-reference ctx kind % events routes)
                                               (when (= :item kind) (literal-item-event ctx % events routes))
@@ -2024,6 +2026,26 @@
     (if (seq items) (assoc ctx :list-paths (delay (into @list-paths items))) ctx)))
 
 
+(defn- installed-relay?
+  "Follow the exact stored projection from an optional input to a descendant.
+   Distinct field identities require the pinned binding and all intermediate calls."
+  [{:keys [target stock] :as ctx} analysis binding via prefix path target-path]
+  (let [id (:binding-id binding)
+        row (get-in target [:by-id id])]
+    (when (and (::writer ctx) (seq prefix) (< (count prefix) (count via))
+               (= prefix (subvec via 0 (count prefix))) (uuid? id)
+               (= (:fn-id row) (:origin-fn-id binding) (get-in analysis [:scopes prefix :fn-id]))
+               (= "projection" (:expression-kind row)) (= [] (:projection-scope-path row))
+               (= (subvec via (count prefix)) (:scope-path row))
+               (= path (:target-path row)) (= target-path (:projection-path row))
+               (= (get-in target [:fields (first path) :name])
+                  (get-in target [:fields (first target-path) :name]))
+               (string? (get-in target [:fields (first path) :name]))
+               (migration/same-edn? (payload row) (payload (get-in stock [:by-id id])))
+               (label-step ctx id))
+      (every? #(label-step ctx %) (:scope-path row)))))
+
+
 (defn- reader-relays
   "A native child may now receive its input from a declared field on its
    immediate caller. An optional relay must expose the same untyped
@@ -2038,8 +2060,11 @@
           (keep (fn [{[[root via] path :as from] :from [[parent prefix] target :as source] :source
                       :keys [required? actual-type]}]
                   (let [binding (get-in analysis [:scopes via :bindings from])]
-                    (when (and (or required? (and (false? required?) (= path target) (= :any actual-type) (optional source)))
-                               (= owner root parent) (seq via) (= prefix (pop via))
+                    (when (and (= owner root parent) (seq via)
+                               (or (and required? (= prefix (pop via)))
+                                   (and (false? required?) (= :any actual-type) (optional source)
+                                        (or (and (= path target) (= prefix (pop via)))
+                                            (installed-relay? ctx analysis binding via prefix path target))))
                                (= 1 (count path) (count target))
                                (= :projection (get-in binding [:expression :kind]))
                                (= actual-type (:expected-type binding))
@@ -2071,7 +2096,7 @@
                      :scope-path via :target-path target :value-present false :expression-kind "projection"
                      :projection-scope-path [] :projection-path [slot]})]
       (when (and writer (empty? more) (= "ref" (:expression-kind writer)) (uuid? (:ref-fn-id writer))
-                 (string? field) (seq reads) (seq missing)
+                 (string? field) (or (seq reads) (and (::writer ctx) (next missing))) (seq missing)
                  (= (:ref-fn-id writer) (get-in ctx [:graph :binding-by-fn-slot [owner slot] :ref-fn-id]))
                  (let [current (current-reader-paths ctx missing)
                        origin {:fn-id owner :binding-id (:id writer) :slot-id slot}
@@ -2224,6 +2249,10 @@
                                     [edge (or (label-step ctx edge)
                                               (when (= edge (:input-binding-id shared-event)) shared-event)
                                               (current-label-step ctx labels edge)
+                                              (when (and (= edge (::writer ctx)) (some #{edge} (mapcat :scope-path shared))
+                                                         (not-any? #{edge} (mapcat :projection-scope-path labels))
+                                                         (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))
+                                                (::writer-current ctx))
                                               (when (and (some #{edge} (mapcat :scope-path shared))
                                                          (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))
                                                 (current-step (assoc ctx :current-projections? true) shared edge)))]))
@@ -4663,6 +4692,83 @@
         plan)))
 
 
+(defn- writer-history
+  "A root reference can change its callee without changing its input field.
+   Preserve both versions. Only the field exists from the first write."
+  [{:keys [root histories projected target origins] :as ctx} id]
+  (let [rows (get-in histories [:binding id])
+        [before after] (sort-by :created-at rows)
+        row (get-in target [:by-id id])
+        path (:target-path row)
+        stable #(dissoc % :created-at :author-id :author-label :id :ref-fn-id :change-id :change-revision)]
+    (when (and (= 2 (count rows)) (every? #(revisions/single-root-event root [%]) rows)
+               (= (class (:created-at before)) (class (:created-at after)))
+               (neg? (compare (:created-at before) (:created-at after)))
+               (not= (:id before) (:id after)) (= (stable before) (stable after))
+               (= id (:binding-id before) (:id row) (origins [[(:fn-id row) []] path]))
+               (= [] (:scope-path row)) (= [(:slot-id before)] path)
+               (= (:fn-id before) (:fn-id row)) (= "ref" (:expression-kind row))
+               (every? uuid? [(:ref-fn-id before) (:ref-fn-id after) (:slot-id before)])
+               (not= (:ref-fn-id before) (:ref-fn-id after)) (= (:ref-fn-id after) (:ref-fn-id row))
+               (migration/same-edn? (sort-by :id (map #(migration/path-binding {} % true) rows))
+                                    (sort-by :id (projected id))))
+      (assoc ctx ::writer id ::writer-birth before ::writer-current (last (sort-by :created-at (projected id)))))))
+
+
+(defn- writer-members
+  [{:keys [target origins] :as proof} owner issues]
+  (when-let [frame (candidate proof owner)]
+    (let [members (set (map :slot-id (:members frame)))
+          writers (map #(get-in target [:by-id (:id %)]) issues)]
+      (when (and (= (count issues) (count members))
+                 (= members (set (map (comp first :target-path) writers)))
+                 (every? #(and (= [] (:scope-path %)) (= "ref" (:expression-kind %))
+                               (= 1 (count (:target-path %)))
+                               (= (:id %) (origins [[owner []] (:target-path %)]))) writers)
+                 (not-any? seq ((juxt :edits :routes :defaults :slots) frame))
+                 (not-any? frame [:constraint :retirement :request]))
+        frame))))
+
+
+(defn- writer-support
+  [{:keys [target stock graph] :as ctx} proof trusted {:keys [owner members] :as frame}]
+  (when-let [closure (isolated-form-closure ctx owner)]
+    (let [needed (sort (remove #(same-nested-call? stock target %) (disj closure owner)))
+          helpers (mapv (partial candidate ctx) needed)]
+      (when (every? some? helpers)
+        (let [trial (reduce add-frame (add-frame target frame) helpers)]
+          (when (matched-closure trial (partial same-nested-call? stock trial) owner)
+            (let [checked (restore-input-names proof graph trial trusted owner frame)
+                  routes (:routes (:frame checked))
+                  sources (set (keep #(when (= [] (:projection-scope-path %)) (:projection-path %)) routes))]
+              (when (and (= :ordered (:match checked))
+                         (every? #(sources [(:slot-id %)]) members))
+                (conj helpers (:frame checked))))))))))
+
+
+(defn- writer-family
+  [{:keys [target installed original graph] :as ctx} plan trusted owner issues]
+  (let [[edge & more] (filter #(next (get-in ctx [:histories :binding %])) (map :id issues))]
+    (when (and edge (empty? more) (installed owner)
+               (migration/same-edn? (installed owner) (original owner)))
+      (when-let [proof (writer-history ctx edge)]
+        (when-let [frame (writer-members proof owner issues)]
+          (when-let [support (writer-support ctx proof trusted frame)]
+            (let [result (install-support target plan support issues)]
+              (when-let [actual (installed-context ctx (:source ctx) result)]
+                (when (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted (:owner %))) support)
+                  [actual result])))))))))
+
+
+(defn- replay-writers
+  [ctx plan trusted]
+  (let [issues (filter #(= :cross-reference-input (:code %)) (:exceptions plan))
+        groups (group-by #(get-in ctx [:target :by-id (:id %) :fn-id]) issues)]
+    (second (reduce (fn [[current result :as state] [owner pending]]
+                      (or (writer-family current result trusted owner pending) state))
+                    [ctx plan] (sort-by key groups)))))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4670,7 +4776,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

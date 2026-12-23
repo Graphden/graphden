@@ -3220,3 +3220,50 @@
     (with-redefs-fn {#'frames/header-caller check}
       #(is (empty? (:exceptions (#'frames/header-callers ctx plan {} #{})))))
     (is (= [parent child] @calls))))
+
+
+(deftest retargeting-preserves-the-writer-birth-and-the-current-call-separately
+  (let [[root owner slot id] (repeatedly 4 random-uuid)
+        before {:branch-id root :fn-id owner :slot-id slot :binding-id id :id (random-uuid)
+                :value-present false :ref-fn-id (random-uuid) :created-at #inst "2025-01-01"}
+        after (assoc before :id (random-uuid) :ref-fn-id (random-uuid) :created-at #inst "2025-03-01")
+        versions (mapv #(migration/path-binding {} % true) [after before])
+        row (migration/path-binding {} (assoc (dissoc after :binding-id) :id id) false)
+        ctx {:root root :histories {:binding {id [after before]}} :projected {id versions}
+             :origins {[[owner []] [slot]] id} :target {:by-id {id row}}}
+        check #(#'frames/writer-history % id)
+        proof (check ctx)]
+    (is (= before (::frames/writer-birth proof)))
+    (is (= (first versions) (::frames/writer-current proof)))
+    (is (nil? (check (assoc ctx :origins {}))))
+    (is (nil? (check (update-in ctx [:projected id] pop))))
+    (is (nil? (check (assoc-in ctx [:target :by-id id :ref-fn-id] (:ref-fn-id before)))))
+    (doseq [changed [(assoc after :branch-id (random-uuid)) (assoc after :slot-id (random-uuid))
+                     (assoc after :created-at (:created-at before)) (assoc after :deleted-at (:created-at after))
+                     (assoc after :value-present true) (assoc after :ref-fn-id (:ref-fn-id before))]]
+      (is (nil? (check (-> ctx
+                           (assoc-in [:histories :binding id 0] changed)
+                           (assoc-in [:projected id 0] (migration/path-binding {} changed true)))))))))
+
+
+(deftest optional-descendant-relays-require-the-pinned-projection-and-every-step
+  (let [[owner parent root outer middle inner slot local id] (repeatedly 9 random-uuid)
+        source [[owner [outer]] [slot]]
+        address [[owner [outer middle inner]] [local]]
+        row {:id id :fn-id parent :expression-kind "projection" :scope-path [middle inner]
+             :projection-scope-path [] :target-path [local] :projection-path [slot]}
+        binding {:binding-id id :origin-fn-id parent :expression {:kind :projection} :expected-type :any}
+        route {:from address :source source :required? false :actual-type :any}
+        field {:kind :input-field :address source :type :any :required false :required-now? false :whole-bindable? true}
+        analysis {:scopes {[outer] {:fn-id parent} [outer middle inner] {:bindings {address binding}}}
+                  :public-input {:routes {[:arg] field}} :projections [route]}
+        target {:by-id {id row} :fields {slot {:name "arg"} local {:name "arg"}}}
+        ctx {::frames/writer (random-uuid) :root root :target target :stock target
+             :projected (into {} (map (fn [edge] [edge [{:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}]])
+                                      [middle inner id]))}
+        infer #(#'frames/reader-relays % owner analysis)]
+    (is (= {[[outer middle inner] [local]] [[outer] [slot]]} (infer ctx)))
+    (is (empty? (infer (dissoc ctx ::frames/writer))))
+    (is (empty? (infer (update ctx :projected dissoc middle))))
+    (is (empty? (infer (assoc-in ctx [:target :fields slot :name] "other"))))
+    (is (empty? (infer (assoc-in ctx [:stock :by-id id :scope-path] [inner]))))))

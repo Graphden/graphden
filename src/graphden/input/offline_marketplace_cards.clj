@@ -2,10 +2,12 @@
   "Give the two aggregation callbacks one group parameter each. Keep
    the card's existing standalone descendants and their bindings intact."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -55,24 +57,145 @@
             {:member (assoc m :fn-id (:id carrier) :id (ids/fn-slot-id (:id carrier) (:slot-id m)))}) fields)))
 
 
-(defn- adapter
-  [source plan index [items values]]
-  (let [event (one (filter #(= fold (:fn-id %)) (:fn-version source)))
-        definition {:id callback :parent-ids [card] :input-type-fn-id (:id carrier)
+(defn- callback-definition
+  [index event]
+  (let [definition {:id callback :parent-ids [card] :input-type-fn-id (:id carrier)
                     :name (str "_marketplace-card-" callback) :lambda-params ["item"]
                     :namespace-id (get-in index [:fns fold :namespace-id])}
         stamp (fn [f]
                 (merge (select-keys event [:branch-id :change-id :change-revision :created-at :author-id :author-label])
                        (select-keys f [:name :input-type-fn-id :lambda-params])
-                       {:fn-id (:id f) :id (migration/derived-id :marketplace-callback-version (:id f) (:id event))}))
-        redirect (fn [row]
+                       {:fn-id (:id f) :id (migration/derived-id :marketplace-callback-version (:id f) (:id event))}))]
+    [definition stamp]))
+
+
+(defn- redirect-callback
+  [plan definition stamp]
+  (let [redirect (fn [row]
                    (prove! (= [fold [] [map-func] "ref" card] (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
-                   (assoc row :ref-fn-id callback))
-        prepared (-> plan
-                     (update-in [:additions :fn] into [definition carrier])
-                     (update-in [:additions :fn-version] into (map stamp [definition carrier]))
-                     (update-in [:additions :input-binding] changes/revise :id edge redirect)
-                     (update-in [:additions :input-binding-version] changes/revise :input-binding-id edge redirect))
+                   (assoc row :ref-fn-id callback))]
+    (-> plan
+        (update-in [:additions :fn] into [definition carrier])
+        (update-in [:additions :fn-version] into (map stamp [definition carrier]))
+        (update-in [:additions :input-binding] changes/revise :id edge redirect)
+        (update-in [:additions :input-binding-version] changes/revise :input-binding-id edge redirect))))
+
+
+(defn- check-steps!
+  [{:keys [timeline list-paths projected histories root]} event paths]
+  (let [{:keys [root-only?]} @timeline
+        lists @list-paths
+        at (:created-at event)]
+    (doseq [[previous id] (distinct (mapcat #(partition 2 1 (cons nil (first %))) paths))]
+      (let [step (revisions/single-root-event root (projected id))
+            item (revisions/single-root-event root (get-in histories [:item id]))]
+        (prove! (and step (= id (:input-binding-id step)) (uuid? (:ref-fn-id step)) (= "ref" (:expression-kind step))
+                     (if item
+                       (and previous (= previous (:binding-id item)) (= id (:item-id item))
+                            (= [previous id] (get-in lists [id :path]))
+                            (= (:ref-fn-id item) (:ref-fn-id step)) (= (:created-at item) (:created-at step)))
+                       (root-only? (:fn-id step)))
+                     (not (pos? (compare (:created-at step) at)))))))))
+
+
+(defn- stable-observations
+  [{:keys [timeline list-paths] :as ctx} event]
+  (let [{:keys [cuts graph root-only?]} @timeline
+        lists @list-paths
+        at (:created-at event)
+        current (observations (graph (last cuts)) lists)]
+    (prove! (and (contains? cuts at) (every? root-only? [card fold aggregate])))
+    (check-steps! ctx event (apply concat current))
+    (doseq [cut (subseq cuts >= at)]
+      (prove! (= current (observations (graph cut) lists))))
+    current))
+
+
+(defn- with-callback
+  [index definition ports]
+  (let [rows (vec (mapcat :rows ports))
+        field (:slot (peek ports))
+        redirect #(if (= edge (:id %)) (assoc % :ref-fn-id callback) %)]
+    (-> index
+        (assoc-in [:fns callback] definition)
+        (assoc-in [:fns (:id carrier)] carrier)
+        (assoc-in [:fields (:id field)] field)
+        (assoc-in [:members (:id carrier)] (mapv :member ports))
+        (assoc-in [:bindings callback] rows)
+        (update-in [:bindings fold] #(mapv redirect %))
+        (update :by-id into (map (juxt :id identity) rows))
+        (update-in [:by-id edge] redirect))))
+
+
+(defn- fold-labels
+  [graph index trusted]
+  (let [entries (surface/public-free-entries fold graph)
+        check (fn [target] (:analysis (compile/compile-stored (view/collect-frozen fold target) fold trusted)))
+        names (mapv :ext-name entries)
+        labels (public/labels fold (into {} (map (juxt :slot-id :ext-name)) entries) (check index))
+        named (-> index
+                  (update-in [:bindings fold] into labels)
+                  (update :by-id into (map (juxt :id identity) labels)))
+        analysis (check named)
+        fields (get-in analysis [:public-input :root :fields])]
+    (prove! (and (= [:coll :reviews :installs] names)
+                 (every? #(and (:captured? %) (= card (:via %))) (rest entries))
+                 (every? (comp false? :optional?) entries)
+                 (= :checked (:status analysis))
+                 (= [:reviews :installs :coll] (mapv :name fields))
+                 (every? :required fields)
+                 (= 2 (count labels))
+                 (every? #(= edge (first (:scope-path %))) labels)))
+    [named labels]))
+
+
+(defn installed-callback
+  "Reconstruct the callback only at the original call event. Recheck
+   all historical readers and expose both captured maps on standalone Run."
+  [{:keys [root histories projected original installed origins timeline stock] :as ctx} plan trial trusted matches?]
+  (let [source (revisions/single-root-event root (get-in histories [:binding edge]))
+        event (revisions/single-root-event root (get projected edge))]
+    (when (and timeline source event (= card (:ref-fn-id source))
+               (= edge (get origins [[fold []] [map-func]]))
+               (= [fold map-func edge] (mapv source [:fn-id :slot-id :binding-id]))
+               (migration/same-edn? (migration/path-binding {} source true) event)
+               (every? #(and (get installed %) (migration/same-edn? (get installed %) (get original %)))
+                       [card fold aggregate])
+               (not-any? (:fns trial) [callback (:id carrier)])
+               (not-any? #(#{callback (:id carrier)} (:id %)) (get-in plan [:additions :fn]))
+               (not-any? #(get-in histories [:fn %]) [callback (:id carrier)]))
+      (try
+        (let [[items] (stable-observations ctx event)
+              [definition stamp] (callback-definition trial event)
+              approved (group-by (juxt :scope-path :target-path) (get-in stock [:bindings callback]))
+              align (fn [row]
+                      (let [pin (one (approved [(:scope-path row) (:target-path row)]))]
+                        (prove! (and (uuid? (:id pin)) (not (projected (:id pin)))
+                                     (not (get-in trial [:by-id (:id pin)]))))
+                        (assoc row :id (:id pin))))
+              ports (conj (inherited trial) (update (port callback (:id carrier) :item items) :rows #(mapv align %)))
+              index (with-callback trial definition ports)]
+          (prove! (and (not (get-in trial [:fields (get-in (peek ports) [:slot :id])]))
+                       (every? #(matches? index %) [callback fold card aggregate])))
+          (let [[named labels] (fold-labels (:graph ctx) index trusted)
+                _ (check-steps! ctx event (map (juxt :scope-path :target-path) labels))
+                prepared (redirect-callback plan definition stamp)
+                added (changes/install-at (:source ctx {}) prepared (assoc-in trial [:fns callback] definition)
+                                          (conj ports {:rows labels}) [callback fold]
+                                          :marketplace-callback-member (constantly event))]
+            {:trial named :plan added :owner fold}))
+        (catch clojure.lang.ExceptionInfo error
+          (let [type (:type (ex-data error))]
+            (when-not (or (= ::paths/unsupported type)
+                          (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"} (some-> type namespace)))
+              (throw error))))))))
+
+
+(defn- adapter
+  [source plan index [items values]]
+  (let [event (one (filter #(= fold (:fn-id %)) (:fn-version source)))
+        [definition stamp] (callback-definition index event)
+        prepared (redirect-callback plan definition stamp)
         edited (assoc-in index [:fns callback] definition)
         input (get-in index [:fns aggregate :input-type-fn-id])
         ports (conj (inherited index) (port callback (:id carrier) :item items) (port aggregate input :value values))]

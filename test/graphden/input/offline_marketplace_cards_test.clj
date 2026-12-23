@@ -30,3 +30,26 @@
                      (assoc-in source [:binding 0 :value] previous)
                      (assoc-in source [:binding-version 0 :value] current)]]
       (is (= plan (cards/replay-item changed plan))))))
+
+
+(deftest historical-card-readers-must-exist-at-the-call-and-stay-fixed
+  (let [[root owner edge field] (repeatedly 4 random-uuid)
+        begin #inst "2026-01-01"
+        middle #inst "2026-01-02"
+        end #inst "2026-01-03"
+        paths [[[[edge] [field]]] []]
+        event {:created-at begin}
+        step {:branch-id root :fn-id owner :created-at begin :id (random-uuid)
+              :input-binding-id edge :expression-kind "ref" :ref-fn-id (random-uuid)}
+        timeline {:cuts (sorted-set begin middle end) :graph (constantly paths) :root-only? (constantly true)}
+        ctx {:root root :timeline (delay timeline) :list-paths (delay {}) :projected {edge [step]}}
+        observe (fn [c]
+                  (with-redefs-fn {#'cards/observations (fn [graph _] graph)}
+                    #(#'cards/stable-observations c event)))]
+    (is (= paths (observe ctx)))
+    (doseq [changed [(assoc-in ctx [:projected edge 0 :created-at] middle)
+                     (assoc-in ctx [:projected edge 0 :branch-id] (random-uuid))
+                     (update-in ctx [:projected edge] conj step)
+                     (assoc ctx :timeline (delay (assoc timeline :root-only? (complement #{owner}))))
+                     (assoc ctx :timeline (delay (assoc timeline :graph {begin paths middle [[] []] end paths})))]]
+      (is (thrown? clojure.lang.ExceptionInfo (observe changed))))))

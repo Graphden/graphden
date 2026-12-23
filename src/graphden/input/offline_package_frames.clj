@@ -10,6 +10,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-inline-secret :as inline-secret]
+    [graphden.input.offline-marketplace-cards :as cards]
     [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-optional-routes :as optional-routes]
     [graphden.input.offline-ordinary-captures :as ordinary]
@@ -3017,7 +3018,10 @@
                                   nil))) issues)
         optional (merge (optional-proposals ctx frames roots) (optional-support ctx frames roots))
         frames (merge frames optional)
-        trial (reduce add-frame target (vals frames))
+        proposed (reduce add-frame target (vals frames))
+        callback (cards/installed-callback ctx plan proposed trusted
+                                           #(migration/same-edn? (contract stock %2) (contract %1 %2)))
+        trial (:trial callback proposed)
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (:local-delegate? (frames id)) (:local-revision? (optional id))
@@ -3092,6 +3096,7 @@
                           id)) remaining)
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))
+        plan (if (and callback (selected (:owner callback))) (:plan callback) plan)
         group (router/installed ctx issues trusted
                                 #(router-support ctx trusted frames (into {} (map (juxt :owner identity)) support) %1 %2 %3))]
     (cond-> (install-support target plan (concat support (:support group)) (concat lifted (:lifted group)))
@@ -3240,7 +3245,7 @@
               lists (delay (let [ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
                              (merge (scoped/list-uses source (:by-id target) ids root)
                                     (scoped/historical-list-uses source (:by-id target) ids root))))
-              ctx {:graph graph :timeline (delay (revisions/root-reader-timeline source root))
+              ctx {:source source :graph graph :timeline (delay (revisions/root-reader-timeline source root))
                    :fixed fixed :checked-annotation (:annotation checked) :list-paths lists
                    :versioned (set (map :fn-id (concat (:fn-version source) (:binding-version source) (:fn-slot-version source))))
                    :target target :stock stock

@@ -5381,13 +5381,22 @@
    Close it only where the original callback reads the raw dictionary
    and the installed method has one optional, otherwise unused input."
   [{:keys [target stock installed original origins] :as ctx} trusted
-   {:keys [source scope direct-relay activation observations]}]
+   {:keys [source scope direct-relay activation observations prefix]}]
   (let [{caller :fn-id owner :ref-fn-id writer :id} source
         {:keys [scope-path target-path projection-path]} direct-relay
         path (into (conj scope writer) scope-path)
         address [[caller path] target-path]
         [pinned & more] (remove (comp (:by-id target) :id) (get-in stock [:bindings caller]))
         reads (filter #(= :request (:name (key %))) observations)
+        initial (filter #(= :request (:name (key %))) (:observations prefix))
+        stable? (and prefix (nil? pinned) (= direct-relay (:direct-relay prefix))
+                     (= (set initial) (set reads)) (= "projection" (:expression-kind direct-relay))
+                     (= owner (:fn-id direct-relay)) (:public-root direct-relay)
+                     (some #(and (= projection-path [(:slot-id (key %))])
+                                 (let [path (into [writer] (:projection-scope-path direct-relay))
+                                       [uses] (scoped/replay-address @(:list-paths ctx) [(:uses (key %)) []])]
+                                   (= path (take (count path) uses)))) reads))
+        id (if stable? (migration/derived-id :archived-request caller path target-path) (:id pinned))
         exported? (and (:public-root direct-relay) (= "request" (:public-name direct-relay))
                        (nil? (:expression-kind direct-relay)) (= 1 (count scope-path))
                        (= owner (:fn-id direct-relay))
@@ -5402,12 +5411,13 @@
                (= {:names [] :accepted #{}} (surface/surface-names caller (:graph ctx)))
                (empty? extra) (:whole-bindable? field) (false? (:required-now? field))
                (= [:request :any address] (mapv field [:name :type :address]))
-               (not (origins address)) (empty? more) (uuid? (:id pinned))
-               (not (get-in ctx [:projected (:id pinned)]))
-               (= [caller (if exported? (conj scope writer) path) target-path "value" true nil]
-                  (mapv pinned [:fn-id :scope-path :target-path :expression-kind :value-present :value])))
-      {:owner caller :adapter-stamps {(:id pinned) activation}
-       :routes [{:id (:id pinned) :fn-id caller :scope-path path :target-path target-path
+               (not (origins address)) (empty? more) (uuid? id)
+               (not (get-in ctx [:projected id])) (not (get-in target [:by-id id]))
+               (or stable?
+                   (= [caller (if exported? (conj scope writer) path) target-path "value" true nil]
+                      (mapv pinned [:fn-id :scope-path :target-path :expression-kind :value-present :value]))))
+      {:owner caller :adapter-stamps {id (:activation prefix activation)}
+       :routes [{:id id :fn-id caller :scope-path path :target-path target-path
                  :expression-kind "value" :value-present true :value nil}]})))
 
 
@@ -5508,13 +5518,16 @@
     plan trusted (partial mounted-labels ctx trusted)
     (fn [trial {{caller :fn-id owner :ref-fn-id} :source :keys [direct-relay] :as proposal}]
       (when-let [{:keys [target] :as current} (installed-context ctx source trial)]
-        (let [frame (when direct-relay (mounted-request-default current trusted proposal))
-              pending (filter #(and (= :cross-reference-input (:code %))
+        (let [pending (filter #(and (= :cross-reference-input (:code %))
                                     (= caller (get-in target [:by-id (:id %) :fn-id]))) (:exceptions trial))
               literal (when (= 1 (count pending))
-                        (method-readers/literal-frame current caller (:id (first pending)) proposal))
+                        (method-readers/literal-frame current caller (:id (first pending)) (:prefix proposal proposal)))
+              positioned (if literal (assoc current :target (add-frame target literal)) current)
+              frame (when direct-relay (mounted-request-default positioned trusted proposal))
               support (keep identity [frame literal])
-              result (install-support target trial support (when literal pending))
+              rename (when (and frame (:prefix proposal) (isolated-form-closure current owner))
+                       (filter #(= [:rename-projection-required :fn owner] ((juxt :code :entity :id) %)) (:exceptions trial)))
+              result (install-support target trial support (concat rename (when literal pending)))
               actual (if (seq support) (installed-context ctx source result) current)]
           (when (and (or (not direct-relay) frame) actual
                      (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) [owner caller]))

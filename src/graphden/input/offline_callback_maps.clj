@@ -206,7 +206,12 @@
           field (:target-path row)]
       (when (and row (= fn-id (frame-at context owner scope))
                  (= [] (:scope-path row)) (some? (:expression-kind row))
-                 (or (= [slot-id] field) (= field (relocated binding-id))))
+                 (or (= [slot-id] field) (= field (relocated binding-id))
+                     (and (:installed-history context)
+                          (= field [(migration/derived-id :lexical-field binding-id)])
+                          (= [(:fn-id row) slot-id] ((juxt :fn-id :slot-id) (get-in context [:source-rows binding-id])))
+                          (or (= fn-id (:fn-id row)) (= [(:fn-id row)] (get-in context [:graph :fn-map fn-id :parent-ids])))
+                          (#{"ref" "value"} (:expression-kind row)))))
         [scope field]))))
 
 
@@ -371,6 +376,8 @@
                              (or query (callback-map/generated-forwarding? (rows projection))
                                  (and (:installed-history context) (callback-map/branch-command-reader? (rows projection)))
                                  (callback-map/ordinary-lexical-reader? rows (rows projection))
+                                 (and (:installed-history context)
+                                      (callback-map/lexical-reader? {:bindings rows :fields stored-fields} (rows projection)))
                                  (callback-map/cohort-reader? rows (rows projection)))
                              (every? (partial matching-selection? claim) others))
                     (when-let [{:keys [address projection edges claims parts]}
@@ -2194,6 +2201,20 @@
       event)))
 
 
+(defn- extended-layout
+  "Allow a single append within an installation. Earlier rows must be
+   byte-for-byte identical and all source observations must persist."
+  [proposal prior cut]
+  (let [layout #(dissoc % :constraint :rows)
+        rows (set (:rows proposal))]
+    (when (and (earlier-layout (layout proposal) (layout prior) cut)
+               (neg? (compare (get-in prior [:activation :created-at]) (get-in proposal [:activation :created-at])))
+               (seq (:rows prior)) (< (count (:rows prior)) (count rows))
+               (every? rows (:rows prior))
+               (:constraint prior) (:constraint proposal))
+      {:activation (:activation prior) :prefix prior})))
+
+
 (defn- installed-activation
   [{:keys [installed-history graph functions function-versions branch] :as context}
    {:keys [source activation observations] :as proposal}]
@@ -2214,8 +2235,10 @@
                          (let [trace (routes/callback-map-origin-index g caller entry abi {})
                                failure (some-> trace :answers ::routes/origins :error ex-data)]
                            (if (:complete? trace)
-                             (let [scope (assoc context :graph g :stable-targets #{(:ref-fn-id source)})]
-                               (earlier-layout proposal (candidate scope source) cut))
+                             (let [scope (assoc context :graph g :stable-targets #{(:ref-fn-id source)})
+                                   prior (candidate scope source)]
+                               (or (earlier-layout proposal prior cut)
+                                   (extended-layout proposal prior cut)))
                              (when (and (= :compile/invalid-lambda-params (:type failure))
                                         (or (= (:fn-id activation) (:fn-id failure))
                                             (activated-parameter? context activation observations cut failure)))
@@ -2234,9 +2257,30 @@
              (when-let [event (check cut)]
                (if (= :waiting event)
                  (when-not first-event (recur more nil))
-                 (when (or first-event (= cut (:created-at event)))
+                 (when (and (or first-event (= cut (:created-at (:activation event event))))
+                            (or (not first-event) (= event activation)
+                                (and (not (:prefix first-event)) (not (:prefix event)))
+                                (= first-event event)))
                    (recur more (or first-event event)))))
              first-event)))))
+
+
+(defn- install-extended
+  [plan context {:keys [source prefix activation constraint rows] :as proposal} definition]
+  (let [earlier (set (:rows prefix))
+        later (remove earlier rows)
+        target (:ref-fn-id source)
+        version (fn [event receipt]
+                  (copy-version :fn :fn-id (assoc definition :id target :constraint receipt) event))]
+    (-> (install plan context (assoc proposal :stamp (:activation prefix) :rows (:rows prefix)))
+        (update-in [:additions :fn-version] into [(version (:activation prefix) (:constraint prefix))
+                                                  (version activation constraint)])
+        (update-in [:additions :input-binding] into later)
+        (update-in [:additions :input-binding-version] into
+                   (map #(copy-version :input-binding :input-binding-id % activation) later))
+        (update-in [:mapping :binding-origins] into
+                   (map (fn [{:keys [fn-id scope-path target-path id]}]
+                          [[[fn-id scope-path] target-path] id]) later)))))
 
 
 (defn- install-at-activation
@@ -2244,15 +2288,19 @@
    together with the reference that made the callback callable."
   [plan context {:keys [source activation constraint scope] :as proposal}]
   (let [{target :ref-fn-id writer :id} source
+        start (get-in proposal [:prefix :activation] activation)
         [definition & other] (filter #(= target (:fn-id %)) (get-in plan [:changes :fn-version]))
         [binding & extra] (get-in context [:projected writer])]
     (when (and definition binding (empty? other) (empty? extra)
                (nil? (:constraint definition)) (empty? (:scope-path binding))
-               (every? #(neg? (compare (:created-at %) (:created-at activation))) [definition binding]))
+               (every? #(neg? (compare (:created-at %) (:created-at start))) [definition binding]))
       (let [version (fn [entity key row]
-                      (copy-version entity key (assoc row :id (key row)) activation))]
-        (-> (install plan context (assoc proposal :stamp activation))
-            (update-in [:additions :fn-version] conj (version :fn :fn-id (assoc definition :constraint constraint)))
+                      (copy-version entity key (assoc row :id (key row)) start))
+            result (if (:prefix proposal)
+                     (install-extended plan context proposal definition)
+                     (-> (install plan context (assoc proposal :stamp activation))
+                         (update-in [:additions :fn-version] conj (version :fn :fn-id (assoc definition :constraint constraint)))))]
+        (-> result
             (update-in [:additions :input-binding-version] conj
                        (version :input-binding :input-binding-id (assoc binding :scope-path scope))))))))
 
@@ -2321,8 +2369,11 @@
                      (every? #(= target (:fn-id %)) (:rows proposal))
                      (installed-scope? context scope stamp event))
             (when-let [first-event (installed-activation context active)]
-              (when (installed-scope? context scope stamp first-event)
-                (assoc active :activation first-event)))))))))
+              (let [start (:activation first-event first-event)]
+                (when (installed-scope? context scope stamp start)
+                  (if (:prefix first-event)
+                    (assoc active :prefix (:prefix first-event))
+                    (assoc active :activation start)))))))))))
 
 
 (defn- share-public-addresses
@@ -2347,13 +2398,26 @@
              :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
 
 
+(defn- named-layout
+  [{:keys [prefix] :as proposal} labels]
+  (let [public (labels proposal)]
+    (when-let [final (share-public-addresses proposal public)]
+      (if prefix
+        (when (= public (labels prefix))
+          (when-let [initial (share-public-addresses prefix public)]
+            (when (and (= (:direct-relay initial) (:direct-relay final))
+                       (every? (set (:rows final)) (:rows initial)))
+              (assoc final :prefix initial))))
+        final))))
+
+
 (defn- after-selector
   "An earlier pass may already have installed the shared selector.
    Keep the verified read interval, but publish no use before its source."
   [{:keys [input-events root]} {:keys [activation] :as proposal}]
   (let [[first-use & later] (sort-by :created-at (get input-events selector))]
-    (if (and first-use (pos? (compare (:created-at first-use) (:created-at activation))))
-      (when (and (empty? later) (= selector (:fn-id first-use))
+    (if (and first-use (pos? (compare (:created-at first-use) (get-in proposal [:prefix :activation :created-at] (:created-at activation)))))
+      (when (and (not (:prefix proposal)) (empty? later) (= selector (:fn-id first-use))
                  (revisions/single-root-event root [first-use]))
         (assoc proposal :activation first-use))
       proposal)))
@@ -2369,7 +2433,7 @@
                            (vals (:source-rows context)))
           proposals (keep (fn [row]
                             (when-let [proposal (some->> (installed-proposal context row) (after-selector ctx))]
-                              (share-public-addresses proposal (labels proposal)))) handlers)]
+                              (named-layout proposal labels))) handlers)]
       (first
         (reduce (fn [[current index :as prior] proposal]
                   (let [trial (install-at-activation current index proposal)]
@@ -2378,5 +2442,5 @@
                       [verified (assoc-in index [:functions selector] {:id selector})]
                       prior)))
                 [plan context]
-                (sort-by (juxt (comp :created-at :activation) (comp :id :source)) proposals))))
+                (sort-by (juxt #(get-in % [:prefix :activation :created-at] (get-in % [:activation :created-at])) (comp :id :source)) proposals))))
     plan))

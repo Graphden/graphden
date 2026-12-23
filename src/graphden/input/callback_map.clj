@@ -430,7 +430,12 @@
            (= [hidden-field] (:target-path writer))
            (#{"ref" "value"} (:expression-kind writer))
            (or (nil? lexical-writer) (= source hidden-field))
-           (= id (migration/derived-id :lexical-read writer-id scope-path target-path))))))
+           (or (= id (migration/derived-id :lexical-read writer-id scope-path target-path))
+               (and (nil? lexical-writer) (= [writer-id] scope-path)
+                    (= "ref" (:expression-kind writer))
+                    (= target-path [(get-in fields [source :source-slot-id])])
+                    (uuid? (first target-path))
+                    (= id (migration/derived-id :forwarded-input (ids/fn-slot-id fn-id source) writer-id))))))))
 
 
 (defn query-reader

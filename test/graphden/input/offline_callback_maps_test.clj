@@ -319,3 +319,52 @@
     (is (nil? (check (assoc-in prior [:observations :one] #{:absent}))))
     (is (nil? (check (assoc prior :observations {}))))
     (is (nil? (check (assoc prior :rows []))))))
+
+
+(deftest extending-a-callback-preserves-earlier-readers-and-their-stamps
+  (let [[branch handler caller writer item first-id second-id] (repeatedly 7 random-uuid)
+        first-event {:id (random-uuid) :branch-id branch :change-id (random-uuid) :change-revision 8
+                     :created-at #inst "2026-03-01"}
+        last-event (assoc first-event :id (random-uuid) :created-at #inst "2026-03-02")
+        row {:id first-id :fn-id handler :scope-path [] :target-path [item]}
+        later (assoc row :id second-id :scope-path [writer])
+        prior {:source {:fn-id caller :id writer :ref-fn-id handler}
+               :rows [row] :activation first-event :observations {:one #{:writer}} :constraint [:initial]}
+        final (assoc prior :activation last-event :rows [row later] :constraint [:final]
+                     :observations {:one #{:writer} :two #{:writer}})
+        check #(#'callbacks/extended-layout final % (:created-at first-event))
+        definition {:fn-id handler :id (random-uuid) :created-at #inst "2026-02-01"}
+        binding {:id (random-uuid) :input-binding-id writer :scope-path [] :created-at #inst "2026-02-01"}
+        ctx {:functions {callback-map/selector-id {}} :projected {writer [binding]}}
+        plan {:changes {:fn [{:id handler}] :fn-version [definition]}
+              :additions {:fn-version [] :input-binding [{:id writer}] :input-binding-version [binding]}}
+        proposal (assoc final :prefix prior :scope [item] :relocated {})
+        result (#'callbacks/install-at-activation plan ctx proposal)
+        versions (get-in result [:additions :input-binding-version])]
+    (is (= {:activation first-event :prefix prior} (check prior)))
+    (is (= [definition] (get-in result [:changes :fn-version])))
+    (is (= [[:initial] [:final]] (mapv :constraint (get-in result [:additions :fn-version]))))
+    (is (= [binding] (filterv #(= (:created-at binding) (:created-at %)) versions)))
+    (is (= [[first-id (:created-at first-event)] [second-id (:created-at last-event)] [writer (:created-at first-event)]]
+           (mapv (juxt :input-binding-id :created-at) (rest versions))))
+    (is (= [:final] (get-in result [:changes :fn 0 :constraint])))
+    (is (nil? (check (assoc-in prior [:rows 0 :target-path] [(random-uuid)]))))
+    (is (nil? (check (assoc-in prior [:activation :branch-id] (random-uuid)))))
+    (is (nil? (check (assoc-in prior [:observations :one] #{:absent}))))
+    (is (nil? (check (assoc prior :activation last-event))))
+    (is (nil? (check (assoc prior :rows []))))))
+
+
+(deftest lexical-forwarding-requires-the-declared-field-and-original-edge
+  (let [[owner source target edge] (repeatedly 4 random-uuid)
+        writer {:id edge :fn-id owner :scope-path [] :target-path [(migration/derived-id :lexical-field edge)]
+                :expression-kind "ref" :ref-fn-id (random-uuid) :value-present false}
+        ctx {:bindings {edge writer} :fields {source {:source-slot-id target}}}
+        row {:id (migration/derived-id :forwarded-input (ids/fn-slot-id owner source) edge)
+             :fn-id owner :scope-path [edge] :target-path [target] :value-present false
+             :expression-kind "projection" :projection-scope-path [] :projection-path [source]}]
+    (is (callback-map/lexical-reader? ctx row))
+    (is (not (callback-map/lexical-reader? ctx (assoc row :scope-path [edge edge]))))
+    (is (not (callback-map/lexical-reader? ctx (assoc row :id (random-uuid)))))
+    (is (not (callback-map/lexical-reader? ctx (assoc row :target-path [(random-uuid)]))))
+    (is (not (callback-map/lexical-reader? (assoc-in ctx [:bindings edge :fn-id] (random-uuid)) row)))))

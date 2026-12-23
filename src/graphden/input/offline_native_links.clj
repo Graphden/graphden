@@ -174,14 +174,32 @@
         (when (seq accepted) [owner accepted])))))
 
 
+(defn- inherited-return-birth
+  "An existing wrapper can drop its explicit return declaration after
+   installing a parent with that exact result. Compare effective declarations
+   for the input proof only. Both stored versions remain unchanged."
+  [root parent events]
+  (let [[first-event last-event & more] (sort-by :created-at events)
+        result (:return-type-fn-id parent)]
+    (when (and last-event (empty? more) (uuid? result)
+               (= result (:return-type-fn-id first-event)) (nil? (:return-type-fn-id last-event))
+               (pos-int? (:change-revision parent)) (pos-int? (:change-revision last-event))
+               (< (:change-revision parent) (:change-revision last-event))
+               (apply = (map (comp class :created-at) [first-event parent last-event]))
+               (neg? (compare (:created-at first-event) (:created-at parent)))
+               (neg? (compare (:created-at parent) (:created-at last-event))))
+      (revisions/historical-function root [first-event (assoc last-event :return-type-fn-id result)]))))
+
+
 (defn- earlier-local-link
   "A package upgrade can introduce a native parent after the caller
    already declared its port. Copy only the caller's membership when
    it spans the parent's entire lifetime and neither port has a writer."
   [{:keys [graph root functions members versions]} owner links]
   (let [[base & more] (get-in graph [:fn-map owner :parent-ids])
-        birth (revisions/historical-function root (functions owner))
         parent (revisions/single-root-event root (functions base))
+        birth (or (revisions/historical-function root (functions owner))
+                  (inherited-return-birth root parent (functions owner)))
         stamp (juxt :change-id :change-revision)
         body (juxt :name :constraint :base-fn-id :return-type-fn-id :lambda-params :expects-effects)
         member (fn [id slot]

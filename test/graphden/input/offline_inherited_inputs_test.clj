@@ -123,6 +123,27 @@
                 (with-redefs-fn {#'links/port-link (fn [_ _ _ _ [_ native]] [(ids/fn-slot-id owner local) native])}
                   #(#'links/earlier-local-link ctx owner {local physical})))]
     (is (= [owner {(ids/fn-slot-id owner local) physical}] (claim index)))
+    (let [release (assoc install :fn-id owner :id (random-uuid) :created-at #inst "2026-03-01"
+                         :change-id (random-uuid) :change-revision 8 :return-type-fn-id nil)
+          inherited (-> index
+                        (assoc-in [:graph :fn-map base :return-type-fn-id] domain)
+                        (assoc-in [:graph :fn-map owner :return-type-fn-id] domain)
+                        (assoc-in [:functions base 0 :return-type-fn-id] domain)
+                        (assoc-in [:functions owner 0 :return-type-fn-id] domain)
+                        (update-in [:functions owner] conj release))]
+      (is (= (claim index) (claim inherited)))
+      (is (= (claim index) (claim (update-in inherited [:functions owner] reverse))))
+      (doseq [changed [(assoc-in inherited [:functions owner 1 :return-type-fn-id] (random-uuid))
+                       (assoc-in inherited [:functions owner 1 :change-revision] 7)
+                       (assoc-in inherited [:functions owner 1 :created-at] #inst "2026-01-15")
+                       (assoc-in inherited [:functions owner 1 :expects-effects] #{:db})
+                       (assoc-in inherited [:functions owner 1 :branch-id] (random-uuid))
+                       (assoc-in inherited [:functions owner 1 :deleted-at] #inst "2026-04-01")
+                       (update-in inherited [:functions owner] conj release)
+                       (-> inherited
+                           (assoc-in [:functions base 0 :return-type-fn-id] physical)
+                           (assoc-in [:graph :fn-map base :return-type-fn-id] physical))]]
+        (is (nil? (claim changed)))))
     (doseq [changed [(assoc-in index [:versions [owner local]] [event])
                      (assoc-in index [:versions [owner physical]] [event])
                      (assoc-in index [:versions [base physical]] [event])

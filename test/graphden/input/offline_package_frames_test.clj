@@ -491,6 +491,31 @@
              :histories {:fn-slot {original [source]}} :memberships {member {:id original :fn-id owner}}}
         edit {:slot-id optional :input-default {:value nil}}
         check #(#'frames/omitted-nil % owner {} row (merge row edit))]
+    (let [caller (random-uuid)
+          edge (random-uuid)
+          local (migration/derived-id :input-type caller)
+          port (assoc row :id (ids/fn-slot-id local slot) :fn-id local :input-default {:value nil})
+          birth {:id (random-uuid) :branch-id root :fn-id caller :created-at #inst "2025-12-01"}
+          route {:id (random-uuid) :fn-id caller :scope-path [edge] :target-path [slot] :expression-kind "projection"
+                 :projection-path [slot] :projection-scope-path [] :value-present false}
+          relay (-> ctx
+                    (assoc-in [:graph :fn-by-slot slot] owner)
+                    (assoc-in [:histories :fn caller] [birth])
+                    (assoc-in [:target :fields slot :required] false)
+                    (assoc-in [:target :fns owner :input-type-fn-id] input)
+                    (assoc-in [:target :members input] [row])
+                    (assoc-in [:stock :fields slot] (assoc field :required false))
+                    (assoc-in [:stock :bindings caller] [route])
+                    (assoc-in [:stock :by-id edge :ref-fn-id] owner))
+          proposal #(#'frames/added-default % caller {} port)]
+      (is (= [slot event] (proposal relay)))
+      (doseq [changed [(assoc-in relay [:stock :by-id edge :ref-fn-id] caller)
+                       (assoc-in relay [:stock :bindings caller 0 :projection-path] [optional])
+                       (assoc-in relay [:member-events member 0 :slot-id] optional)
+                       (assoc-in relay [:histories :fn caller 0 :change-id] (random-uuid))
+                       (assoc-in relay [:target :fields slot :required] true)
+                       (assoc-in relay [:member-events (:id port)] [event])]]
+        (is (nil? (proposal changed)))))
     (is (= [member edit] (check ctx)))
     (doseq [changed [(assoc-in ctx [:stock :fields optional :required] true)
                      (assoc-in ctx [:target :fields optional] field)
@@ -2480,6 +2505,23 @@
                  :histories {:binding {writer versions}}
                  :projected {writer (mapv #(migration/path-binding {} % true) versions)}}
         matches? #(#'frames/local-constant? %1 %2 owner)]
+    (let [result (random-uuid)
+          sequence-id (ids/primitive-fn-id :sequence)
+          local-target (assoc-in target [:fns owner :return-type-fn-id] sequence-id)
+          birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01" :return-type-fn-id sequence-id}
+          typed (-> context
+                    (assoc-in [:histories :fn owner] [birth])
+                    (assoc-in [:stock :bindings] (:bindings target))
+                    (assoc-in [:stock :fns owner :return-type-fn-id] result)
+                    (assoc-in [:stock :fns result] {:id result :parent-ids [] :element-fn-id (ids/primitive-fn-id :text)}))]
+      (is (matches? typed local-target))
+      (doseq [changed [(assoc-in typed [:stock :fns result :constraint] {:min 2})
+                       (assoc-in typed [:stock :bindings owner 0 :value] ["other"])
+                       (assoc-in typed [:histories :fn owner 0 :return-type-fn-id] result)
+                       (-> typed
+                           (assoc-in [:histories :binding writer 0 :value] [42])
+                           (assoc-in [:projected writer 0 :value] [42]))]]
+        (is (not (matches? changed local-target)))))
     (is (matches? context target))
     (doseq [changed [(update-in context [:projected writer] subvec 1)
                      (assoc-in context [:projected writer 1 :change-revision] 8)

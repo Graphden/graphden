@@ -127,10 +127,26 @@
                (tree-seq coll? #(if (map? %) (vals %) (seq %)) value))))
 
 
+(defn- text-vector-result?
+  "A narrower release result is safe only for a closed sequence of
+   strings at every stored revision. Leave the local signature intact."
+  [{:keys [stock histories root]} trial id versions]
+  (let [local (get-in trial [:fns id :return-type-fn-id])
+        result (get-in stock [:fns id :return-type-fn-id])
+        birth (revisions/single-root-event root (get-in histories [:fn id]))]
+    (and (= local (ids/primitive-fn-id :sequence) (:return-type-fn-id birth))
+         (= id (:fn-id birth)) (uuid? result)
+         (= {:id result :parent-ids [] :element-fn-id (ids/primitive-fn-id :text)}
+            (payload (get-in stock [:fns result])))
+         (every? #(and (vector? (:value %)) (every? string? (:value %))) versions)
+         (migration/same-edn? (contract stock id)
+                              (contract (assoc-in trial [:fns id :return-type-fn-id] result) id)))))
+
+
 (defn- local-constant?
   "A closed constant may carry different local data. Only reuse callers'
    routes when every local value and version survives unchanged."
-  [{:keys [stock installed histories projected root]} trial id]
+  [{:keys [stock installed histories projected root] :as ctx} trial id]
   (let [base (ids/fn-id "core.logic" :const)
         port (ids/slot-id base :value)
         [owner members fields [writer :as rows] items] (get installed id)
@@ -145,8 +161,9 @@
          (= expected (dissoc writer :value))
          (data? (:value writer)) (data? (:value pinned))
          (migration/same-edn? [local] (ordered (get-in trial [:bindings id])))
-         (migration/same-edn? (contract stock id)
-                              (contract (assoc-in trial [:bindings id] [(assoc local :value (:value pinned))]) id))
+         (or (migration/same-edn? (contract stock id)
+                                  (contract (assoc-in trial [:bindings id] [(assoc local :value (:value pinned))]) id))
+             (text-vector-result? ctx trial id versions))
          (seq versions)
          (every? #(and (= root (:branch-id %)) (:created-at %) (data? (:value %))
                        (= (dissoc local :id :value)
@@ -961,11 +978,35 @@
         [id {:input-default {:value nil}}]))))
 
 
+(defn- forwarded-source
+  "A new relay may expose a nested nullable alias. Require the exact
+   declaration, its unchanged copy and a direct read on the pinned path."
+  [{:keys [graph stock target root histories memberships member-events] :as ctx}
+   owner {:keys [fn-id slot-id id] :as row}]
+  (let [parent (get-in graph [:fn-by-slot slot-id])
+        input (get-in target [:fns parent :input-type-fn-id])
+        [member & more] (filter #(= slot-id (:slot-id %)) (get-in target [:members input]))
+        birth (revisions/single-root-event root (get-in histories [:fn owner]))
+        source (revisions/single-root-event root (get member-events (:id member)))]
+    (when (and parent (not= owner parent) member (empty? more) birth source
+               (= owner (:fn-id birth)) (= fn-id (migration/derived-id :input-type owner))
+               (= id (ids/fn-slot-id fn-id slot-id)) (not (contains? memberships id))
+               (member? row) (false? (get-in target [:fields slot-id :required]))
+               (forwarded-alias? ctx parent (get-in target [:fields slot-id]) row)
+               (omitted-nil ctx parent (get-in stock [:fns input]) member (assoc member :input-default {:value nil}))
+               (some #(and (route? %) (= [slot-id] (:projection-path %) (:target-path %))
+                           (= [] (:projection-scope-path %))
+                           (= parent (get-in stock [:by-id (peek (:scope-path %)) :ref-fn-id])))
+                     (get-in stock [:bindings owner])))
+      [birth source])))
+
+
 (defn- added-default
   "New implicit members start at the later of two immutable declarations."
   [ctx owner approved {:keys [id slot-id input-default] :as row}]
   (when (and (= {:value nil} input-default) (empty? (get-in ctx [:member-events id])))
-    (when-let [[birth source] (default-source ctx owner approved (dissoc row :input-default))]
+    (when-let [[birth source] (or (default-source ctx owner approved (dissoc row :input-default))
+                                  (forwarded-source ctx owner (dissoc row :input-default)))]
       (when (and (= (class (:created-at source)) (class (:created-at birth)))
                  (or (and (nil? (:change-id birth)) (nil? (:change-id source)))
                      (= (mapv birth [:change-id :change-revision]) (mapv source [:change-id :change-revision]))))

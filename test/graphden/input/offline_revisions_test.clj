@@ -372,3 +372,30 @@
                      (assoc-in history [:fn old 0 :change-id] change)
                      (assoc-in history [:fn new 0 :created-at] d)]]
       (is (nil? (read-history changed))))))
+
+
+(deftest generated-projections-wait-for-every-item-in-the-same-import
+  (let [[root change edge nested a b writer] (repeatedly 7 random-uuid)
+        stamp {:branch-id root :change-id change :change-revision 12 :created-at #inst "2026-01-01"}
+        item (fn [id parent at]
+               (assoc stamp :id (random-uuid) :binding-id parent :item-id id :created-at at :ref-fn-id (random-uuid)))
+        items [(item a edge #inst "2026-01-03") (item b nested #inst "2026-01-02")]
+        source {:branch [{:id root}] :binding-list-item-version items}
+        uses (mapv #(assoc % :expression-kind "ref" :input-binding-id (:item-id %)) items)
+        projection (assoc stamp :id (random-uuid) :input-binding-id writer :expression-kind "projection"
+                          :scope-path [edge a nested b])
+        path [:additions :input-binding-version]
+        plan (assoc-in {} path (conj uses projection))
+        aligned (revisions/align-list-projections source plan)
+        unchanged? (fn [s p] (= p (revisions/align-list-projections s p)))]
+    (is (= (conj uses (assoc projection :created-at #inst "2026-01-03")) (get-in aligned path)))
+    (is (unchanged? source aligned))
+    (is (unchanged? (assoc source :binding [{:id writer}]) plan))
+    (is (unchanged? (assoc source :binding-version [{:id (:id projection)}]) plan))
+    (is (unchanged? source (update-in plan path conj (assoc projection :id (random-uuid)))))
+    (is (unchanged? source (assoc-in plan (into path [2 :change-id]) (random-uuid))))
+    (is (unchanged? source (assoc-in plan (into path [2 :author-label]) "other")))
+    (is (unchanged? source (assoc-in plan (into path [2 :scope-path 2]) edge)))
+    (is (unchanged? source (assoc-in plan (into path [1 :id]) (random-uuid))))
+    (is (unchanged? source (assoc-in plan (into path [0 :ref-fn-id]) (random-uuid))))
+    (is (unchanged? source (assoc-in plan (into path [2 :expression-kind]) "ref")))))

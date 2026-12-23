@@ -649,3 +649,53 @@
                                     (assoc result dest id)))
                                 origins operands)))))
     plan))
+
+
+(defn- projection-start
+  [root items versions row]
+  (let [stamp (juxt :branch-id :change-id :change-revision :author-id :author-label)
+        steps (partition 2 1 (:scope-path row))]
+    (reduce (fn [start [edge id]]
+              (if-let [events (items id)]
+                (let [item (single-root-event root events)
+                      operand (single-root-event root (versions id))]
+                  (if (and item operand (= edge (:binding-id item)) (= id (:item-id item) (:input-binding-id operand))
+                           (= (:id item) (:id operand)) (= "ref" (:expression-kind operand))
+                           (uuid? (:ref-fn-id item)) (= (:ref-fn-id item) (:ref-fn-id operand))
+                           (= (:created-at item) (:created-at operand))
+                           (= (class start) (class (:created-at item))))
+                    (cond
+                      (not (pos? (compare (:created-at item) (:created-at row)))) start
+                      (not= (stamp row) (stamp item) (stamp operand)) (reduced nil)
+                      (pos? (compare (:created-at item) start)) (:created-at item)
+                      :else start)
+                    (reduced nil)))
+                start))
+            (:created-at row) steps)))
+
+
+(defn align-list-projections
+  "A generated projection through a list operand cannot exist before that
+   operand. Use the latest actual item timestamp within the same change.
+   Keep every authored row and every multi-version history untouched."
+  [source plan]
+  (let [[branch & others] (remove :base-branch-id (:branch source))
+        root (:id branch)]
+    (if (and (uuid? root) (empty? others) (seq (:binding-list-item-version source)))
+      (let [items (group-by :item-id (:binding-list-item-version source))
+            versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+            authored (into (set (keys items)) (concat (map :id (:binding source))
+                                                      (map :binding-id (:binding-version source))
+                                                      (map :id (:binding-list-item source))))
+            stamps (into #{} (map :id) (concat (:binding-version source) (:binding-list-item-version source)))
+            align (fn [{:keys [input-binding-id expression-kind change-id scope-path] :as row}]
+                    (if (and (= "projection" expression-kind) (uuid? input-binding-id)
+                             (uuid? change-id) (seq scope-path) (some items scope-path)
+                             (not (authored input-binding-id)) (not (stamps (:id row)))
+                             (single-root-event root (versions input-binding-id)))
+                      (if-let [start (projection-start root items versions row)]
+                        (assoc row :created-at start)
+                        row)
+                      row))]
+        (update-in plan [:additions :input-binding-version] #(mapv align %)))
+      plan)))

@@ -610,7 +610,7 @@
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]
-      (revisions/list-operand-origins source (update plan :exceptions into collisions)))))
+      (revisions/list-operand-origins source (revisions/align-list-projections source (update plan :exceptions into collisions))))))
 
 
 (defn artifact

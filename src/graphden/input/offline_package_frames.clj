@@ -1423,11 +1423,12 @@
 
 
 (defn- add-frame
-  [target {:keys [owner input constraint defaults members routes edits slots request retirement]}]
+  [target {:keys [owner input constraint defaults members routes edits slots request retirement response-field]}]
   (let [rows (into (mapv (partial project edits :id) (get-in target [:bindings owner])) routes)]
     (-> target
         (cond-> constraint (assoc-in [:fns input :constraint] constraint)
                 request (assoc-in [:fns (get-in request [:type :id])] (:type request)))
+        (cond-> response-field (assoc-in [:fields (:id response-field)] response-field))
         (update :fields merge slots)
         (update-in [:members input] #(into (mapv (partial project defaults :id) (remove #{(:member retirement)} %)) members))
         (assoc-in [:bindings owner] rows)
@@ -2863,6 +2864,7 @@
   (let [request (first (sort-by (comp (juxt :created-at :id) :event) (keep :request support)))
         edits (into {} (mapcat :edits) support)
         revisions (keep :input-revision support)
+        response-fields (keep :response-field support)
         transitions (keep :transition support)
         defaults (into {} (mapcat :defaults) support)
         constraints (into {} (keep (fn [{:keys [input constraint]}] (when constraint [input {:constraint constraint}]))) support)
@@ -2874,6 +2876,7 @@
     (if (seq support)
       (-> plan
           (update-in [:mapping :binding-origins] move-origins moves)
+          (cond-> (seq response-fields) (update-in [:changes :slot] (fnil into []) response-fields))
           (cond-> request (query/install-request-type (:type request) (:event request)))
           (as-> moved (reduce install moved support))
           (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))

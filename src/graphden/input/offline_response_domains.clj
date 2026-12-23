@@ -63,6 +63,34 @@
       [(assoc row :constraint constraint) (assoc event :constraint constraint)])))
 
 
+(defn- nullable-reason
+  "A child can rename the optional reason field. Preserve its identity
+   and its one original empty writer, including explicit nil arguments."
+  [{:keys [source target installed projected root]} plan {:keys [owner input] :as frame}]
+  (let [[field & more] (get-in installed [owner 2])
+        slot (:id field)
+        reason (ids/slot-id response :reason)]
+    (when (and (= [response] (get-in target [:fns owner :parent-ids]))
+               (empty? more) (uuid? slot) (string? (:name field))
+               (= slot (ids/slot-id owner (:name field))) (false? (:required field))
+               (= reason (:source-slot-id field)) (= (ids/primitive-fn-id :text) (:type-fn-id field)))
+      (let [local (some #(when (= slot (:id %)) %) (:slot source))
+            [writer & extras] (filter #(= [reason] (:target-path %)) (get-in target [:bindings owner]))
+            event (revisions/single-root-event root (projected (:id writer)))
+            member? #(= slot (:slot-id %))]
+        (when (and (= local (get-in target [:fields slot])) (nil? (:org-id local))
+                   (= [owner] (mapv :fn-id (filter member? (:fn-slot-version source))))
+                   (= #{owner input} (into #{} (keep #(when (member? %) (:fn-id %))) (mapcat val (:members target))))
+                   (not-any? member? (:binding-version source))
+                   (not-any? #(= slot (:source-slot-id %)) (:slot source))
+                   (not-any? #(= slot (:id %)) (get-in plan [:changes :slot]))
+                   (empty? extras) event (= owner (:fn-id event) (:fn-id writer))
+                   (= [] (:scope-path writer) (:scope-path event)) (= [reason] (:target-path event))
+                   (not-any? #(or (:expression-kind %) (:value-present %) (:type-override-fn-id %)) [writer event]))
+          (assoc frame :response-field (assoc local :type-fn-id (ids/fn-id "core.refinements" :nullable-text))
+                 :edits {(:id writer) {:expression-kind "projection" :projection-scope-path [] :projection-path [slot]}}))))))
+
+
 (defn- domain-frame
   [{:keys [installed original target stock root input-events member-events] :as ctx} id helper item routes events]
   (let [frame (installed id)
@@ -104,7 +132,8 @@
             (let [children (keep (fn [[id [f]]] (when (= [response] (:parent-ids f)) id)) installed)
                   frames (into {} (keep (fn [id]
                                           (when-let [frame (domain-frame ctx id helper item (if (= id response) routes []) events)]
-                                            (when (same? (contract stock id) (contract (add-frame target frame) id))
-                                              [id frame])))) (concat [response helper] children))]
+                                            (let [candidate (or (nullable-reason ctx plan frame) frame)]
+                                              (when (same? (contract stock id) (contract (add-frame target candidate) id))
+                                                [id candidate]))))) (concat [response helper] children))]
               (when (and (frames response) (frames helper))
                 {:owner response :frames frames :row row :version version}))))))))

@@ -51,3 +51,32 @@
                      (assoc-in ctx [:stock :members output 0 :position] 4)
                      (assoc-in ctx [:stock :fields] {})]]
       (is (nil? (domain changed))))))
+
+
+(deftest optional-reason-retains-its-field-and-writer
+  (let [[owner input writer root] (repeatedly 4 random-uuid)
+        parent (ids/fn-id "web.crud" :html-error-response)
+        reason (ids/slot-id parent :reason)
+        slot (ids/slot-id owner :message)
+        field {:id slot :name "message" :type-fn-id (ids/primitive-fn-id :text)
+               :source-slot-id reason :required false}
+        edge {:id writer :fn-id owner :target-path [reason] :scope-path [] :value-present false}
+        stamp (assoc edge :input-binding-id writer :id (random-uuid) :branch-id root :created-at #inst "2026-01-02")
+        membership {:fn-id owner :slot-id slot}
+        frame {:owner owner :input input}
+        ctx {:root root :source {:slot [field] :fn-slot-version [membership]}
+             :target {:fns {owner {:parent-ids [parent]}} :fields {slot field} :bindings {owner [edge]}
+                      :members {owner [membership] input [(assoc membership :fn-id input)]}}
+             :installed {owner [{} [membership] [field]]}
+             :projected {writer [stamp]}}
+        propose #(#'domains/nullable-reason % {} frame)]
+    (is (= (assoc frame :response-field (assoc field :type-fn-id (ids/fn-id "core.refinements" :nullable-text))
+                  :edits {writer {:expression-kind "projection" :projection-scope-path [] :projection-path [slot]}})
+           (propose ctx)))
+    (doseq [changed [(assoc-in ctx [:installed owner 2 0 :required] true)
+                     (assoc-in ctx [:source :binding-version] [{:slot-id slot}])
+                     (assoc-in ctx [:target :bindings owner 0 :value-present] true)
+                     (assoc-in ctx [:target :bindings owner 0 :target-path] [slot])
+                     (update-in ctx [:projected writer] conj (assoc stamp :id (random-uuid)))
+                     (update-in ctx [:source :fn-slot-version] conj (assoc membership :fn-id (random-uuid)))]]
+      (is (nil? (propose changed))))))

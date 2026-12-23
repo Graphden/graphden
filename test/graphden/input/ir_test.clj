@@ -3398,3 +3398,38 @@
     (is (nil? (check (assoc-in analysis [:scopes [right] :declared-contract :fields 0 :default] {}) expressions)))
     (is (nil? (check (assoc-in analysis [:scopes [left] :declared-contract :fields 0 :name] :other) expressions)))
     (is (nil? (check (assoc analysis ::ir/callback-scopes #{(first source)}) expressions)))))
+
+
+(deftest mapped-hiccup-children-finish-inside-their-callback-lifetime
+  (let [hiccup [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
+        owner (random-uuid)
+        root [owner []]
+        mapper [owner [(random-uuid)]]
+        callback [owner [(random-uuid) (random-uuid)]]
+        vec-id (ids/fn-id "core.collections" :vec)
+        map-id (ids/fn-id "core.hof" :map)
+        input [root [(ids/slot-id vec-id :coll)]]
+        run (fn [root-scope op callback-type]
+              (let [open? (volatile! true)
+                    seen (atom [])
+                    node (fn [k] (lazy-seq (swap! seen conj [k @open?]) (list k)))
+                    result (lazy-seq (list ["option" {:attr (node :attr)} (node :child)]))
+                    descriptor {:argument-paths {} :impl (fn [_ _] result)}
+                    plan {:root-scope root-scope
+                          :scopes {root (assoc descriptor :base-fn-id vec-id)
+                                   mapper (assoc descriptor :base-fn-id map-id)}
+                          :expressions {input {:op op :scope mapper}}
+                          :closures {[mapper [(ids/slot-id map-id :func)]] {:scope callback}}}
+                    signature (fn [t] {:signature {:return t}})
+                    analysis {:scopes {[] (signature [:list hiccup])
+                                       (second mapper) (signature [:list hiccup])
+                                       (second callback) (signature callback-type)}}
+                    invocation {:ir (frame/with-ui-boundaries plan analysis) :lifetime {:open? open?}}]
+                (is (identical? result (frame/invoke-root invocation {})))
+                (is (false? @open?))
+                @seen))]
+    (is (= [[:child true]] (run root :invoke hiccup)))
+    (is (= [[:child true]] (run mapper :invoke hiccup)))
+    (is (empty? (run root :read hiccup)))
+    (is (empty? (run root :invoke :any)))
+    (is (empty? (run mapper :invoke :any)))))

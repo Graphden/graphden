@@ -39,12 +39,15 @@
 (def ^:private layout-reader (ids/fn-id "app.layout" :_layout-read-json-body))
 
 
+(declare ^:private realize-form!)
+
+
 (defn invoke-scope
   "Invoke a resolved base implementation with the legacy outer-thunk ABI.
    Root orchestration remains graphden.executor.compile-runtime/execute."
   [frame scope ctx]
   (executor/check-cancel!)
-  (let [{:keys [impl argument-paths record-constructor? base-fn-id]} (get-in frame [:ir :scopes scope])
+  (let [{:keys [impl argument-paths record-constructor? base-fn-id] :as descriptor} (get-in frame [:ir :scopes scope])
         args (if record-constructor?
                ;; The registry constructor expects IDeref values, unlike defbase's
                ;; tagged thunks. Missing native fields still contribute a nil key.
@@ -52,12 +55,14 @@
                                (let [address [scope path]]
                                  [name (delay (when (get-in frame [:present address])
                                                 @(get-in frame [:cells address])))]))) argument-paths)
-               (legacy-arguments frame scope argument-paths))]
-    (impl args (cond-> ctx
-                 (= layout-reader base-fn-id)
-                 (assoc ::executor/layout-bodies (:layout-bodies frame))
-                 (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
-                 (assoc ::executor/registry-version-reads (:registry-version-reads frame))))))
+               (legacy-arguments frame scope argument-paths))
+        result (impl args (cond-> ctx
+                            (= layout-reader base-fn-id)
+                            (assoc ::executor/layout-bodies (:layout-bodies frame))
+                            (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
+                            (assoc ::executor/registry-version-reads (:registry-version-reads frame))))]
+    (when (::form-vector descriptor) (realize-form! result))
+    result))
 
 
 (declare ^:private instantiate-frame ^:private invoke-frame)
@@ -322,16 +327,42 @@
   (into #{} (map #(ids/fn-id "app.forms" %)) [:build-form :_render-leaf :_render-exact]))
 
 
+(def ^:private hiccup [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]])
+(def ^:private map-id (ids/fn-id "core.hof" :map))
+(def ^:private vec-id (ids/fn-id "core.collections" :vec))
+(def ^:private vec-input (ids/slot-id vec-id :coll))
+
+
+(defn- mapped-nodes
+  "A vector consumes the map but its children can still hold callback cells.
+   Mark the consuming vector, leaving any enclosing lazy sequence alone."
+  [plan analysis]
+  (let [result (fn [[_ via]] (get-in analysis [:scopes via :signature :return]))
+        mapped (into #{} (keep (fn [[[scope _] callback]]
+                                 (when (and (= map-id (get-in plan [:scopes scope :base-fn-id]))
+                                            (= hiccup (result (:scope callback)))
+                                            (= [:list hiccup] (result scope)))
+                                   scope))) (:closures plan))]
+    (if (seq mapped)
+      (reduce-kv (fn [ir scope {:keys [base-fn-id]}]
+                   (let [input (get-in plan [:expressions [scope [vec-input]]])]
+                     (if (and (= vec-id base-fn-id) (= :invoke (:op input)) (mapped (:scope input))
+                              (= [:list hiccup] (result scope)))
+                       (assoc-in ir [:scopes scope ::form-vector] true)
+                       ir)))
+                 (cond-> plan (mapped (:root-scope plan)) (assoc ::form-result true))
+                 (:scopes plan))
+      plan)))
+
+
 (defn with-ui-boundaries
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
   (let [{:keys [fn-id signature]} (get-in analysis [:scopes []])]
-    (cond-> plan
+    (cond-> (mapped-nodes plan analysis)
       (some #(= layout-reader (:base-fn-id %)) (vals (:scopes plan)))
       (assoc ::layout-reads true)
-      (and (form-renderers fn-id)
-           (= [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]
-              (:return signature)))
+      (and (form-renderers fn-id) (= hiccup (:return signature)))
       (assoc ::form-result true))))
 
 

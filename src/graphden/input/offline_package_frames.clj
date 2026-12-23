@@ -4916,6 +4916,20 @@
             plan (sort-by key groups))))
 
 
+(defn- replay-operand-readers
+  [{:keys [target stock graph] :as ctx} plan trusted]
+  (let [pending (operand-readers/pending ctx (:exceptions plan))
+        frames (into {} (keep (fn [owner]
+                                (when-let [frame (candidate ctx owner)]
+                                  (when (seq (:prior-readers frame)) [owner frame])))) (keys pending))]
+    (if (seq frames)
+      (let [dependencies (mapcat #(matched-closure target (constantly true) %) (keys frames))
+            helpers (remove #(or (frames %) (same-nested-call? stock target %)) (set dependencies))
+            support (into frames (keep (fn [id] (when-let [frame (candidate ctx id)] [id frame]))) helpers)]
+        (apply-frames ctx plan graph trusted support (mapcat pending (sort (keys frames)))))
+      plan)))
+
+
 (defn- replay-refinements
   [{:keys [target stock graph source] :as ctx} plan trusted]
   (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
@@ -4946,7 +4960,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

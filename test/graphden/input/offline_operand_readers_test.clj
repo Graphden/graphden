@@ -66,3 +66,15 @@
         (is (nil? (check (assoc ctx :timeline (delay changed))))))
       (is (nil? (check (assoc-in ctx [:member-events member 0 :created-at] middle))))
       (is (nil? (check (assoc-in ctx [:origins [[owner [builder edge leaf]] [field]]] (random-uuid))))))))
+
+
+(deftest changed-operands-retry-all-pending-writers-of-the-same-owner
+  (let [[owner peer item first-id second-id other] (repeatedly 6 random-uuid)
+        ctx {:target {:by-id {first-id {:fn-id owner} second-id {:fn-id owner} other {:fn-id peer}}}
+             :histories {:item {item [{:position 1} {:position 2}]}}
+             :stock {:bindings {owner [{:scope-path [other item]}] peer [{:scope-path [other]}]}}}
+        issues (mapv #(hash-map :code :cross-reference-input :id %) [first-id second-id other])]
+    (is (= {owner (subvec issues 0 2)}
+           (readers/pending ctx (conj issues {:id first-id :code :rename-projection-required}))))
+    (is (empty? (readers/pending (update-in ctx [:histories :item item] pop) issues)))
+    (is (empty? (readers/pending ctx [(last issues)])))))

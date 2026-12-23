@@ -96,3 +96,17 @@
                                 (previous-read ctx source edge route)))) changed)]
         (when (and (every? some? earlier) (= (count earlier) (count (set (map :input-binding-id earlier)))))
           (assoc frame :adapter-stamps stamps :prior-readers earlier))))))
+
+
+(defn pending
+  "A reader through a changed operand may need the receiving field
+   installed by the first pass. Retry only still unresolved owners."
+  [{:keys [histories stock target]} issues]
+  (let [changed? (fn [id] (next (get-in histories [:item id])))
+        affected? (fn [[owner _]]
+                    (some #(some changed? (:scope-path %)) (get-in stock [:bindings owner])))]
+    (->> issues
+         (filter #(= :cross-reference-input (:code %)))
+         (group-by #(get-in target [:by-id (:id %) :fn-id]))
+         (filter affected?)
+         (into (sorted-map)))))

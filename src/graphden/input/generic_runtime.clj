@@ -82,16 +82,27 @@
         (and site (empty? others)))))
 
 
+(def ^:private selection-ids (set (map (partial ids/fn-id "core.hof") [:filter :sort-by])))
+
+
 (defn- filter-input?
   [analysis scopes address [scope path :as reader]]
-  (let [filter-id (ids/fn-id "core.hof" :filter)
+  (let [filter-id (get-in scopes [scope :base-fn-id])
         port [(ids/slot-id filter-id :coll)]
         node (get-in analysis [:scopes (second scope)])
         abi (juxt :root-entry :base-fn-id :argument-paths)
         reads? (fn [from source]
                  (let [ref (get-in node [:bindings from :reference])]
                    (and (= :projection (:mode ref)) (= source (:source ref)))))]
-    (and (= path (second address))
+    (and (selection-ids filter-id)
+         (or (= path (second address))
+             (let [source (descriptor/find-node (get-in analysis [:scopes [] :declared-contract]) (second address))
+                   target (descriptor/find-node (:declared-contract node) path)]
+               (and (simple-keyword? (:name source)) (= (:name source) (:name target))
+                    (= (:type-id source) (:type-id target) (ids/primitive-fn-id :sequence))
+                    (= (variables/canonical-value-binders (:type source))
+                       (variables/canonical-value-binders (:type target))
+                       (variables/canonical-value-binders (quote [:union :null [:list a]]))))))
          (= (first scope) (ffirst address))
          (= filter-id (get-in scopes [scope :base-fn-id]) (get-in scopes [scope :root-entry :fn-id]))
          (= (abi (:signature-source node)) (abi (get scopes scope)))
@@ -115,7 +126,7 @@
 
 
 (defn filtered-lookup-domain
-  "A public list shared by filters can acquire the private key binder of
+  "A public list shared by filters and sort keys can acquire the private key binder of
    get on an individual result. Only instantiate that exact fresh binder.
    Preserve the list, nullability and all collection arms of each item."
   [analysis scopes [[_ via] _ :as address] expected]

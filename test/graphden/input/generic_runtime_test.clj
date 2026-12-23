@@ -92,6 +92,23 @@
         domain #(generic/filtered-lookup-domain %1 %2 root expected)]
     (is (= [:union :null [:list [:union [:list :any] [:map :any :any] [:set :any]]]]
            (domain graph scopes)))
+    (let [sort-id (ids/fn-id "core.hof" :sort-by)
+          sort-port [(ids/slot-id sort-id :coll)]
+          sort-abi {:base-fn-id sort-id :argument-paths {:coll sort-port} :root-entry {:fn-id sort-id}}
+          field (random-uuid)
+          other [receiver [field]]
+          declaration {:type-id (ids/primitive-fn-id :sequence) :name :items :type '[:union :null [:list a]]}
+          sorted (-> graph
+                     (assoc-in [:scopes [] :declared-contract :fields] [(assoc declaration :id input)])
+                     (assoc-in [:scopes [call] :declared-contract :fields] [(assoc declaration :id field)])
+                     (assoc-in [:scopes [call] :signature-source] sort-abi)
+                     (assoc-in [:scopes [call] :bindings] {other {:reference {:mode :projection :source root}}
+                                                           [receiver sort-port] {:reference {:mode :projection :source other}}})
+                     (assoc-in [:projections 0 :from] other))
+          sorted-scopes (assoc scopes receiver sort-abi)]
+      (is (= (domain graph scopes) (domain sorted sorted-scopes)))
+      (is (nil? (domain (assoc-in sorted [:scopes [] :declared-contract :fields 0 :name] :other) sorted-scopes)))
+      (is (nil? (domain (assoc-in sorted [:scopes [] :declared-contract :fields 0 :type] [:list :text]) sorted-scopes))))
     (is (nil? (domain (assoc-in graph [:substitution key-type] :text) scopes)))
     (is (nil? (domain (assoc graph :projections []) scopes)))
     (is (nil? (domain (assoc-in graph [:scopes [call] :bindings reader :reference :source] nil) scopes)))

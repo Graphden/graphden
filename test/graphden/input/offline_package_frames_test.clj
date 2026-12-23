@@ -3594,3 +3594,23 @@
                      (assoc second-edit :created-at (:created-at first-edit))
                      (assoc second-edit :deleted-at (:created-at second-edit))]]
       (is (thrown? clojure.lang.ExceptionInfo (move [first-edit changed]))))))
+
+
+(deftest restored-writer-helpers-require-the-original-public-order
+  (let [[owner input a b] (repeatedly 4 random-uuid)
+        stock {:fns {owner {:id owner :input-type-fn-id input} input {:id input}}
+               :members {input [{:id (random-uuid) :slot-id a :position 0}
+                                {:id (random-uuid) :slot-id b :position 1}]}
+               :fields {a {:id a} b {:id b}} :bindings {}}
+        local (-> stock (assoc-in [:members input 0 :position] 1) (assoc-in [:members input 1 :position] 0))
+        pinned {owner [:installed]}
+        proof (fn [target match]
+                (with-redefs [frames/checked-inputs (constantly match)]
+                  (#'frames/restored-helper? {:stock stock :target target :installed pinned :original pinned} {} owner)))]
+    (is (proof local :ordered))
+    (is (not (proof local :named)))
+    (doseq [changed [(assoc-in local [:members input 0 :input-default] {:value nil})
+                     (assoc-in local [:members input 0 :id] (random-uuid))
+                     (assoc-in local [:fields b :required] true)
+                     (assoc-in local [:bindings owner] [{:id (random-uuid) :expression-kind "value"}])]]
+      (is (not (proof changed :ordered))))))

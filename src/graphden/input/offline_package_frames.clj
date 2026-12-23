@@ -2115,21 +2115,25 @@
           (:projections analysis))))
 
 
+(defn- hidden-writer-reads
+  [analysis owner slot]
+  (for [{:keys [from role] origin :source} (:input-routes analysis)
+        :when (and (= :dependency-input role) (= [[owner []] [slot]] origin)
+                   (contains? (:hidden-input-addresses analysis) from)
+                   (= owner (ffirst from)) (= [slot] (second from)))]
+    {:scope-path (second (first from)) :target-path [slot]}))
+
+
 (defn- shared-reference-readers
   "Verify the union of existing and missing addresses against the original
    writer trace. Installed families may have multiple visible aliases and
    no hidden read when every alias has a distinct field identity."
   [{:keys [list-paths] :as ctx} trial owner analysis slot]
   (when (and list-paths (= :checked (:status analysis)) (not (rejects-nil-branch? analysis)))
-    (let [source [[owner []] [slot]]
-          [writer & more] (filter #(and (= [] (:scope-path %)) (= [slot] (:target-path %)))
+    (let [[writer & more] (filter #(and (= [] (:scope-path %)) (= [slot] (:target-path %)))
                                   (get-in trial [:bindings owner]))
           field (get-in trial [:fields slot :name])
-          reads (for [{:keys [from role] origin :source} (:input-routes analysis)
-                      :when (and (= :dependency-input role) (= source origin)
-                                 (contains? (:hidden-input-addresses analysis) from)
-                                 (= owner (ffirst from)) (= [slot] (second from)))]
-                  {:scope-path (second (first from)) :target-path [slot]})
+          reads (hidden-writer-reads analysis owner slot)
           missing (for [[path {:keys [kind address whole-bindable?]}] (get-in analysis [:public-input :routes])
                         :let [[[root via] target] address]
                         :when (and (= :input-field kind) whole-bindable? (= owner root) (seq via)
@@ -4911,14 +4915,49 @@
         frame))))
 
 
+(defn- same-member-set?
+  [stock target owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        local (get-in target [:members input])
+        positions (into {} (map (juxt :id :position)) (get-in stock [:members input]))]
+    (and (seq local) (= (count local) (count positions))
+         (every? #(contains? positions (:id %)) local)
+         (same-nested-call? stock (assoc-in target [:members input]
+                                            (mapv #(assoc % :position (positions (:id %))) local)) owner))))
+
+
+(defn- restored-helper?
+  "A previously restored helper may already forward a writer to its
+   aliases. Verify every original read including implicit dependencies."
+  [{:keys [target stock installed original graph histories] :as ctx} trusted owner]
+  (when (and (installed owner) (migration/same-edn? (installed owner) (original owner)))
+    (let [rows (get-in target [:bindings owner])
+          added (remove #(get-in stock [:by-id (:id %)]) rows)
+          projections (remove :public-root added)
+          [writer & other] (filter :ref-fn-id rows)
+          [slot] (:target-path writer)]
+      (and (or (same-member-set? stock target owner)
+               (and writer (empty? other) (seq projections)
+                    (every? #(and (route? %) (nil? (get-in histories [:binding (:id %)]))
+                                  (nil? (get-in histories [:item (:id %)]))) added)
+                    (every? #(= ["projection" [] [slot]]
+                                (mapv % [:expression-kind :projection-scope-path :projection-path])) projections)
+                    (same-nested-call? stock (update-in target [:bindings owner] (partial remove (set added))) owner)
+                    (when-let [analysis (checked-analysis target trusted owner)]
+                      (matching-ports? ctx {:fn-id owner :binding-id (:id writer) :slot-id slot}
+                                       (concat projections (hidden-writer-reads analysis owner slot))))))
+           (= :ordered (checked-inputs ctx graph target trusted owner))))))
+
+
 (defn- writer-support
   [{:keys [target stock graph] :as ctx} proof trusted {:keys [owner members] :as frame}]
   (when-let [closure (isolated-form-closure ctx owner)]
     (let [needed (sort (remove #(same-nested-call? stock target %) (disj closure owner)))
-          helpers (mapv (partial candidate ctx) needed)]
-      (when (every? some? helpers)
+          restored (set (filter (partial restored-helper? ctx trusted) needed))
+          helpers (mapv (partial candidate ctx) (remove restored needed))]
+      (when (and (or (next members) (::writer proof) (seq restored)) (every? some? helpers))
         (let [trial (reduce add-frame (add-frame target frame) helpers)]
-          (when (matched-closure trial (partial same-nested-call? stock trial) owner)
+          (when (matched-closure trial #(or (restored %) (same-nested-call? stock trial %)) owner)
             (let [checked (restore-input-names (assoc proof ::installed-readers true) graph trial trusted owner frame)
                   routes (:routes (:frame checked))
                   sources (set (keep #(when (= [] (:projection-scope-path %)) (:projection-path %)) routes))]
@@ -4936,7 +4975,7 @@
 (defn- writer-family
   [{:keys [target installed original graph] :as ctx} plan trusted owner issues]
   (let [[edge & more] (filter #(next (get-in ctx [:histories :binding %])) (map :id issues))]
-    (when (and (or edge (next issues)) (empty? more) (installed owner)
+    (when (and (empty? more) (installed owner)
                (migration/same-edn? (installed owner) (original owner)))
       (when-let [proof (if edge (writer-history ctx edge) ctx)]
         (when-let [frame (writer-members proof owner issues)]

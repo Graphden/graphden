@@ -81,11 +81,10 @@
                        types)}))
 
 
-(defn normalization
-  "Project a nullable list into a native map reader, normalizing nil to an empty input."
-  [root target-field source-field scope]
-  (let [id (migration/derived-id :archived-export-list-reader root scope target-field)
-        value-slot (ids/slot-id coalesce :value)
+(defn normalized-reader
+  "Read an optional list as an empty vector when its native consumer treats nil as empty."
+  [id root target-field source-field scope]
+  (let [value-slot (ids/slot-id coalesce :value)
         default-slot (ids/slot-id coalesce :default)
         inner {:fn-id root :scope-path (conj scope id)}]
     ;; Native map yields the same empty sequence for nil and [], and its
@@ -96,6 +95,12 @@
             :expression-kind "projection" :projection-scope-path [] :projection-path [source-field] :value-present false)
      (assoc inner :id (migration/derived-id id default-slot) :target-path [default-slot]
             :expression-kind "value" :value [] :value-present true)]))
+
+
+(defn normalization
+  [root target-field source-field scope]
+  (normalized-reader (migration/derived-id :archived-export-list-reader root scope target-field)
+                     root target-field source-field scope))
 
 
 (defn- namespace-reader?

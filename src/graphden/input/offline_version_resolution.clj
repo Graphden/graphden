@@ -4,7 +4,9 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-export-list-inputs :as lists]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -227,3 +229,99 @@
                         candidate))))))
             plan))
       plan)))
+
+
+(defn- installed-readers?
+  [{:keys [stock target root projected origins]} owner]
+  (let [expected (get-in stock [:bindings owner])
+        columns [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :projection-path :projection-scope-path]
+        approved (set (map :id expected))
+        additional (remove #(approved (:id %)) (get-in target [:bindings owner]))]
+    (and (seq expected)
+         (= (if (= owner mapper) {"version-rows" 1 "version-id-field" 1} {})
+            (frequencies (map :public-name additional)))
+         (every? #(nil? (:expression-kind %)) additional)
+         (every? (fn [{:keys [id scope-path target-path] :as row}]
+                   (let [live (get-in target [:by-id id])
+                         event (revisions/historical-event root (projected id))]
+                     (and live event (= id (origins [[owner scope-path] target-path]))
+                          (= (mapv row columns) (mapv live columns) (mapv event columns)))))
+                 expected))))
+
+
+(defn- optional-list
+  "Keep the original selector's slot in its own scope. Only the mapper
+   accepts a missing list. The outer resolver still requires both fields."
+  [{:keys [target projected root member-events memberships]} port element uses]
+  (let [input (get-in target [:fns mapper :input-type-fn-id])
+        member (unique (filter #(= port (get-in target [:fields (:slot-id %) :name])) (get-in target [:members input])))
+        slot (:slot-id member)
+        field (get-in target [:fields slot])
+        local (migration/derived-id :version-list-input mapper slot)
+        type-id (migration/derived-id :version-list-type local)
+        declared (revisions/historical-event root (member-events (:id member)))
+        consumers (filter #(= [slot] (:projection-path %)) (get-in target [:bindings mapper]))
+        writers (filter #(and (= [slot] (:target-path %)) (<= (count (:scope-path %)) 1)) (mapcat (:bindings target) [mapper resolver]))
+        direct (unique (filter #(empty? (:scope-path %)) writers))
+        relay (unique (filter #(= resolver (:fn-id %)) writers))
+        routes (mapv #(lists/normalized-reader (:id %) mapper slot local (:scope-path %)) (sort-by :id consumers))
+        available? (fn [row]
+                     (and (nil? (get-in target [:by-id (:id row)]))
+                          (nil? (get-in target [:fns (:id row)]))))
+        stamp (select-keys declared [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+        body [:union :null [:list element]]]
+    (when (and member declared (nil? (memberships (:id member))) (nil? (:input-default member))
+               (= (:id member) (ids/fn-slot-id input slot))
+               (= [input slot (:position member) nil] (mapv declared [:fn-id :slot-id :position :input-default]))
+               (= (ids/primitive-fn-id :sequence) (:type-fn-id field)) (false? (:required field))
+               (uuid? (:source-slot-id field)) (nil? (:org-id field))
+               (not (get-in target [:fields local])) (not (get-in target [:fns type-id]))
+               (= 2 (count writers)) (= mapper (:fn-id direct)) (nil? (:expression-kind direct))
+               (= (:created-at declared) (:created-at (first (projected (:id direct)))))
+               (= "projection" (:expression-kind relay)) (= 1 (count (:scope-path relay)))
+               (= uses (count consumers))
+               (every? available? (mapcat rest routes))
+               (every? #(and (= "projection" (:expression-kind %)) (= [] (:projection-scope-path %))
+                             (= [slot] (:target-path %)) (seq (:scope-path %))) consumers))
+      {:type {:id type-id :parent-ids [] :constraint body}
+       :version (assoc stamp :fn-id type-id :constraint body
+                       :id (migration/derived-id :version-list-type-event type-id (:id declared)))
+       :writer (:id direct)
+       :slots {local (assoc field :id local :type-fn-id type-id)}
+       :defaults {(:id member) {:slot-id local :input-default {:value nil}}}
+       :edits (into {(:id direct) {:target-path [local]} (:id relay) {:target-path [local]}}
+                    (map (fn [[row]]
+                           [(:id row) {:expression-kind "ref" :ref-fn-id (:ref-fn-id row)
+                                       :projection-path nil :projection-scope-path nil}])) routes)
+       :adapter-stamps (into {} (mapcat (fn [[row & nested]]
+                                          (map #(vector (:id %) (first (projected (:id row)))) nested))) routes)
+       :routes (vec (mapcat rest routes))})))
+
+
+(defn replay-installed
+  "Recover the two optional lists and the approved index callback together."
+  [{:keys [target graph] :as ctx} plan {:keys [install resolve-plan analyze approved?]}]
+  (let [pending (into {} (keep (fn [{:keys [id code] :as issue}]
+                                 (when (and (= :cross-reference-input code) (= mapper (get-in target [:by-id id :fn-id])))
+                                   [id issue]))) (:exceptions plan))]
+    (or (when (and (= 3 (count pending)) (every? approved? [mapper resolver])
+                   (every? (partial installed-readers? ctx) [mapper resolver]))
+          (let [index (writer graph mapper (versioned-id :_rv-versions-by-eid))
+                support [(optional-list ctx "branch-chain" :any 3) (optional-list ctx "version-data-fields" :keyword 1)]
+                wrappers (get-in graph [:children-by-fn resolver])]
+            (when (and (every? some? support) (= (set (keys pending)) (conj (set (map :writer support)) (:id index)))
+                       (= 3 (count wrappers)))
+              (let [result (-> (install target plan support (vals pending))
+                               (update-in [:additions :fn] into (map :type support))
+                               (update-in [:additions :fn-version] into (map :version support)))
+                    current (:target (resolve-plan result))
+                    fields (fn [t owner] (get-in (analyze t owner) [:public-input :root :fields]))
+                    public (when current (fields current mapper))]
+                (when (and (= inputs (set (map :name public))) (= (count inputs) (count public))
+                           (every? #(false? (:required-now? %)) public)
+                           (every? (fn [owner]
+                                     (let [before (fields target owner)]
+                                       (and (seq before) (= before (fields current owner)))))
+                                   (cons resolver wrappers)))
+                  result)))))
+        plan)))

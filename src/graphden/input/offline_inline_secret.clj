@@ -56,6 +56,11 @@
                      :description [:union :null :text] :custom-metadata :jsonb}}))
 
 
+(def guarded-attempts
+  "Original list calls whose input versions are moved during package replay."
+  #{(:attempt inline) (:attempt named)})
+
+
 (def guarded-writers
   "Local receipt writers that must be installed with their guarded parser inputs."
   #{(:writer inline) (:writer named)})

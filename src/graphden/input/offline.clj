@@ -436,6 +436,14 @@
     plan))
 
 
+(defn- guarded-origins
+  "Guarded calls need their original address before the first transition.
+   Leave other operands to the final pass after list rewrites."
+  [source plan]
+  (let [calls (filter (comp inline-secret/guarded-attempts :ref-fn-id) (:binding-list-item source))]
+    (list-operand-origins {:binding-list-item calls} plan)))
+
+
 (defn- source-plan
   [source package-names]
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)
@@ -618,7 +626,7 @@
           plan (if (and packages (package-frames/enabled?))
                  (package-identity/verify-with-packages
                    field-domains
-                   (fn [] (with-schema #(package-frames/replay source plan (native-links/stored-native-roots packages)))))
+                   (fn [] (with-schema #(package-frames/replay source (guarded-origins source plan) (native-links/stored-native-roots packages)))))
                  plan)
           plan (if archived-domains
                  (with-schema #(identity-lists/replay source plan archived-domains (native-links/stored-native-roots packages)))

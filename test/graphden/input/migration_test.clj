@@ -222,3 +222,20 @@
     (is (= expected (migration/fingerprint raw)))
     (is (= expected (binding [*print-level* 1 *print-length* 1] (migration/fingerprint source))))
     (is (not= expected (migration/fingerprint (update-in raw [:input-binding 0 :value] dissoc :missing))))))
+
+
+(deftest guarded-calls-have-origins-before-package-replay
+  (let [[owner field item other] (repeatedly 4 random-uuid)
+        row {:id item :fn-id owner :scope-path [] :target-path [field]}
+        address [[owner []] [field]]
+        plan {:mapping {:binding-origins {}}
+              :additions {:input-binding [row] :input-binding-version [(assoc row :input-binding-id item)]}}
+        origins (fn [plan target]
+                  (get-in (#'offline/guarded-origins {:binding-list-item [{:id item :ref-fn-id target}]} plan)
+                          [:mapping :binding-origins address]))]
+    (doseq [operation [:_inline-bind-apply :_create-secret-apply]]
+      (let [target (ids/fn-id "app.secrets" operation)]
+        (is (= item (origins plan target)))
+        (is (nil? (origins (update-in plan [:additions :input-binding] conj (assoc row :id other)) target)))
+        (is (nil? (origins (assoc-in plan [:additions :input-binding-version 0 :scope-path] [other]) target)))))
+    (is (nil? (origins plan other)))))

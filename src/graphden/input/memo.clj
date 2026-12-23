@@ -372,12 +372,19 @@
 (defn- provenance-reads
   "The winner test and its tier callbacks read the same parsed binding.
    Key the native read by that invocation's cell, never by its value."
-  [{:keys [root-scope scopes expressions frame-layouts]}]
+  [{:keys [root-scope scopes expressions frame-layouts closures]}]
   (let [readers (filter #(= provenance-query (:target-id (val %))) scopes)]
     (when (and (next readers) (package-identity/known? provenance-query))
       (let [domain (zipmap [:binding-id :fn-id :slot-id :item-id] (repeat [:union :null :uuid]))
             parsed [(ids/slot-id provenance-query :parsed)]
-            local (set (get-in frame-layouts [root-scope :scopes]))
+            ;; Mounted Ring handlers own a fresh frame per request. A parsed
+            ;; cell in that frame is also shared by its nested tier callbacks.
+            local (into (set (get-in frame-layouts [root-scope :scopes]))
+                        (mapcat (fn [{:keys [scope detachable? raw-ring-method? parameters]}]
+                                  (when (and detachable? raw-ring-method? (= [:request] parameters)
+                                             (= 1 (count (get-in frame-layouts [scope :parameters]))))
+                                    (get-in frame-layouts [scope :scopes]))))
+                        (vals closures))
             sources (mapv (fn [[scope {:keys [base-fn-id effects argument-paths root-entry]}]]
                             (when (and (= base-fn-id provenance-query) (= #{:db} effects)
                                        (= {:parsed parsed} argument-paths) (= {:parsed domain} (:args root-entry)))

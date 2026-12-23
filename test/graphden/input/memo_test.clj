@@ -703,7 +703,17 @@
       (is (nil? (reads (assoc-in plan [:expressions [left parsed] :nil-when-absent?] true))))
       (is (nil? (reads (assoc-in plan [:expressions anchor :target-id] (random-uuid)))))
       (is (nil? (reads (assoc-in plan [:scopes right :effects] #{:db :http}))))
-      (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [left])))))
+      (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [left]))))
+      (let [route [(random-uuid) []]
+            mounted (assoc plan :root-scope route
+                           :closures {:handler {:scope root :parameters [:request] :detachable? true :raw-ring-method? true}}
+                           :frame-layouts {route {:scopes [route]} root {:scopes [root] :parameters #{other}}})]
+        (is (= {left anchor right anchor} (reads mounted)))
+        (is (nil? (reads (assoc-in mounted [:closures :handler :detachable?] false))))
+        (is (nil? (reads (assoc-in mounted [:closures :handler :raw-ring-method?] false))))
+        (is (nil? (reads (assoc-in mounted [:closures :handler :parameters] [:item]))))
+        (is (nil? (reads (assoc-in mounted [:frame-layouts root :parameters] #{}))))
+        (is (nil? (reads (assoc-in mounted [:frame-layouts root :scopes] [left right]))))))
     (with-redefs [package-identity/known? #{}]
       (is (nil? (reads plan))))))
 

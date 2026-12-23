@@ -5265,6 +5265,74 @@
         plan)))
 
 
+(defn- repeated-alias-type?
+  "An older declaration can repeat the type of the alias on its source.
+   Require the same approved projection, including the native port type."
+  [target id fields local approved]
+  (let [[field & more] (filter #(= (:slot-id local) (:source-slot-id %)) fields)
+        row (get-in target [:by-id (:id local)])
+        declared (:type-override-fn-id approved)]
+    (and field (empty? more) (uuid? declared) (uuid? (:type-fn-id field))
+         (= (:type-fn-id field) (:type-override-fn-id local))
+         (= declared (get-in target [:fields (:slot-id local) :type-fn-id]))
+         (false? (:value-present local)) (not-any? local [:ref-fn-id :value :resolver-fn-id])
+         (= local (assoc approved :type-override-fn-id (:type-fn-id field)))
+         (= [id [] [(:slot-id local)] "projection" [] [(:id field)] declared]
+            ((juxt :fn-id :scope-path :target-path :expression-kind :projection-scope-path
+                   :projection-path :type-override-fn-id) row)))))
+
+
+(defn- installed-alias-parent?
+  [{:keys [installed original stock target]} id]
+  (let [[_ _ fields bindings :as local] (installed id)
+        approved (original id)
+        inputs (get approved 3)]
+    (and local approved (migration/same-edn? (contract stock id) (contract target id))
+         (= (count inputs) (count bindings))
+         (migration/same-edn? (assoc local 3 inputs) approved)
+         (every? true? (map #(or (migration/same-edn? %1 %2)
+                                 (repeated-alias-type? target id fields %1 %2)) bindings inputs)))))
+
+
+(defn- closed-inherited-alias?
+  [{:keys [graph target installed original root histories projected] :as ctx} trusted owner]
+  (let [[child members _ [writer & extra] items :as local] (installed owner)
+        [parent & others] (:parent-ids child)
+        id (:id writer)
+        row (get-in target [:by-id id])
+        live (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        chain (when (and child writer (empty? extra) (empty? members))
+                (matched-closure (select-keys target [:fns]) installed owner))
+        ports (set (map :slot-id (get-in target [:members (get-in target [:fns owner :input-type-fn-id])])))
+        aliases (for [ancestor (disj chain owner)
+                      field (nth (installed ancestor) 2)
+                      :when (:source-slot-id field)] [ancestor field])]
+    (and chain parent (empty? others) (empty? items)
+         (= [parent] (get-in target [:fns owner :parent-ids]))
+         (or (true? (:value-present writer))
+             (and (uuid? (:ref-fn-id writer)) (callback-map/packed? (get-in target [:fns owner]))))
+         (migration/same-edn? local (original owner))
+         source (uuid? id) (= id (:binding-id source) (:id live))
+         (migration/same-edn? row (migration/path-binding {} live false))
+         (migration/same-edn? (revisions/single-root-event root (projected id)) (migration/path-binding {} source true))
+         (some #(= (:slot-id writer) (:id (second %))) aliases)
+         (every? #(installed-alias-parent? ctx %) (disj chain owner))
+         (every? #(original-events ctx (installed %) nil) chain)
+         (every? (fn [[ancestor field]]
+                   (and (ports (:id field)) (alias-read? (get-in target [:bindings ancestor]) field))) aliases)
+         (isolated-form-closure ctx owner)
+         (= :ordered (checked-inputs ctx graph target trusted owner)))))
+
+
+(defn- replay-closed-aliases
+  [ctx plan trusted]
+  (update plan :exceptions
+          #(filterv (fn [{:keys [id code]}]
+                      (not (and (= :rename-projection-required code)
+                                (closed-inherited-alias? ctx trusted id)))) %)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -5272,7 +5340,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

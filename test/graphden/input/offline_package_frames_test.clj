@@ -3455,3 +3455,21 @@
       (is (nil? (shared (assoc-in rows [3 key] value)))))
     (is (nil? (shared (pop rows))))
     (is (nil? (shared (conj rows (reader test)))))))
+
+
+(deftest historical-alias-can-repeat-only-its-own-type
+  (let [[owner port source narrow native id] (repeatedly 6 random-uuid)
+        field {:id port :source-slot-id source :type-fn-id narrow}
+        writer {:id id :slot-id source :value-present false :type-override-fn-id narrow}
+        approved (assoc writer :type-override-fn-id native)
+        row {:fn-id owner :scope-path [] :target-path [source] :expression-kind "projection"
+             :projection-scope-path [] :projection-path [port] :type-override-fn-id native}
+        target {:fields {source {:type-fn-id native}} :by-id {id row}}
+        matches #(boolean (#'frames/repeated-alias-type? %1 owner %2 %3 approved))]
+    (is (matches target [field] writer))
+    (is (not (matches target [field field] writer)))
+    (is (not (matches target [(assoc field :type-fn-id native)] writer)))
+    (is (not (matches target [field] (assoc writer :ref-fn-id (random-uuid)))))
+    (doseq [[key value] [[:fn-id (random-uuid)] [:projection-path [source]] [:target-path [port]]
+                         [:scope-path [(random-uuid)]] [:type-override-fn-id narrow]]]
+      (is (not (matches (assoc-in target [:by-id id key] value) [field] writer))))))

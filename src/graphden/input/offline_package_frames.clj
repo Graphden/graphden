@@ -18,6 +18,7 @@
     [graphden.input.offline-reader-history :as reader-history]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-router-inputs :as router]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-test-selection :as selection]
     [graphden.input.read-view :as view]
@@ -2910,6 +2911,51 @@
           (remove #(or (frames %) (calls %)) dependencies))))
 
 
+(defn- router-frame
+  [ctx owner edits]
+  (let [[[id [member position]] & more] (keep :move edits)
+        change {id {:position position}}
+        adjusted (update-in ctx [:target :members (:fn-id member)] #(mapv (partial project change :id) %))]
+    (when (and id (empty? more) (copied-port-event ctx owner member))
+      (when-let [frame (candidate adjusted owner)]
+        (when (and (not-any? frame [:constraint :retirement :request])
+                   (every? empty? (map frame [:edits :defaults :slots]))
+                   (= (set (keep :member edits)) (set (:members frame)))
+                   (every? (fn [event]
+                             (let [[kind key] (cond (:binding-id event) [:binding :binding-id]
+                                                    (:fn-slot-id event) [:fn-slot :fn-slot-id]
+                                                    :else [:fn :fn-id])]
+                               (= [event] (get-in ctx [:histories kind (key event)])))) (:events frame)))
+          (assoc frame :defaults change))))))
+
+
+(defn- router-support
+  [{:keys [target stock graph] :as ctx} trusted frames selected application edits rows]
+  (let [family (into {} (keep (fn [[owner changes]]
+                                (when-let [frame (router-frame ctx owner changes)] [owner frame]))) edits)
+        shapes #(frequencies (map (fn [row] (dissoc row :id)) %))]
+    (when (and (= (count family) (count edits))
+               (not-any? frames (keys family))
+               (= (shapes rows) (shapes (mapcat :routes (vals family)))))
+      ;; The application mounts a separately compiled method table. Only
+      ;; traverse the router side of this boundary for dependency selection.
+      (let [roots (keys (dissoc family application))
+            deps (into #{} (mapcat #(matched-closure stock (constantly true) %)) roots)
+            helpers (select-keys frames deps)
+            all (merge helpers family)
+            trial (reduce add-frame target (vals all))
+            matches? #(migration/same-edn? (contract stock %) (contract trial %))]
+        (when (and (matches? application)
+                   (every? #(matched-closure trial matches? %) roots)
+                   (every? (fn [[id frame]]
+                             (and (or (not (selected id)) (= frame (selected id)))
+                                  (seq (:routes frame))
+                                  (every? empty? (map frame [:members :defaults :edits :slots]))
+                                  (not-any? frame [:constraint :retirement :request :transition :input-revision]))) helpers)
+                   (every? #(= :ordered (checked-inputs ctx graph trial trusted %)) (remove #{application} (keys all))))
+          {:trial trial :support (keep all (sort (remove selected (keys all))))})))))
+
+
 (defn- apply-frames
   [{:keys [target stock] :as ctx} plan graph trusted frames issues]
   (let [bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
@@ -2994,8 +3040,11 @@
                                    (= :ordered (checked-inputs ctx graph trial trusted id)))
                           id)) remaining)
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
-                      (sort (into (into (into labels selected) shared) natives)))]
-    (install-support target plan support lifted)))
+                      (sort (into (into (into labels selected) shared) natives)))
+        group (router/installed ctx issues trusted
+                                #(router-support ctx trusted frames (into {} (map (juxt :owner identity)) support) %1 %2 %3))]
+    (cond-> (install-support target plan (concat support (:support group)) (concat lifted (:lifted group)))
+      group (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:alias group)))))
 
 
 (defn- original-item-stamp

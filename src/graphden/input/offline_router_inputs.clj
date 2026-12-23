@@ -149,6 +149,13 @@
     (update-in candidate [:mapping :proved-rename-memberships] (fnil conj #{}) (:id input-alias))))
 
 
+(defn- unsupported?
+  [error]
+  (let [type (:type (ex-data error))]
+    (or (= ::paths/unsupported type)
+        (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"} (some-> type namespace)))))
+
+
 (defn replay
   "Require the complete shipped router family and matching readers at every revision."
   [source plan history original trusted]
@@ -162,9 +169,48 @@
                                      (= [:cross-reference-input (:binding-id fixture-routes)]
                                         ((juxt :code :id) issue))))) %))
         (catch clojure.lang.ExceptionInfo error
-          (let [type (:type (ex-data error))]
-            (if (or (= ::paths/unsupported type)
-                    (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"} (some-> type namespace)))
-              plan
-              (throw error)))))
+          (if (unsupported? error) plan (throw error))))
       plan)))
+
+
+(defn- installed-writer?
+  [{:keys [graph target histories origins projected root]} id]
+  (let [{:keys [fn-id target-path ref-fn-id scope-path expression-kind]} (get-in target [:by-id id])
+        field (first target-path)
+        writer (get-in graph [:binding-by-fn-slot [fn-id field]])]
+    (and (some #{fn-id} family) (some #{field} (butlast fields))
+         (= [[] [field] "ref"] [scope-path target-path expression-kind])
+         (= id (:id writer) (get origins [[fn-id []] [field]]))
+         (revisions/single-root-event root (get-in histories [:binding id]))
+         (revisions/single-root-event root (projected id))
+         (or (= id (:binding-id fixture-routes))
+             (and (uuid? ref-fn-id) (= ref-fn-id (:ref-fn-id writer)))))))
+
+
+(defn installed
+  "Reconstruct the shared interface from local readers. The package pass
+   must independently match every frame and its dependencies before use."
+  [{:keys [graph target histories] :as ctx} issues trusted check]
+  (let [owners (set family)
+        pending (filterv #(and (= :rename-projection-required (:code %)) (owners (:id %))) issues)]
+    (when (= owners (set (map :id pending)))
+      (try
+        (let [input-alias (one (aliases/aliases graph router))
+              rows (proposal graph)
+              edits (into {} (map (fn [id] [id (memberships target id)])) family)
+              writers (filterv #(and (= :cross-reference-input (:code %))
+                                     (installed-writer? ctx (:id %))) issues)]
+          (prove! (and (= (peek fields) (:slot-id input-alias))
+                       (= [combined] (get-in graph [:fn-map application :parent-ids]))
+                       (= presets (get-in graph [:fn-map combined :parent-ids]))
+                       (= {:names [] :accepted #{}} (surface/surface-names application graph))
+                       (empty-routes? graph target)
+                       (not-any? #(= (:binding-id fixture-routes) (:binding-id %)) (mapcat val (:item histories)))))
+          (doseq [owner family]
+            (prove! (and (= #{input-alias} (aliases/aliases graph owner))
+                         (every? owners (get-in graph [:children-by-fn owner])))))
+          (when-let [{:keys [trial support]} (check application edits rows)]
+            (verify-mount! trial trusted)
+            {:support support :lifted (into pending writers) :alias (:id input-alias)}))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (unsupported? error) (throw error)))))))

@@ -2361,3 +2361,32 @@
     (is (= 2 (count (sites graph analysis [a (assoc b :slot-id alias-id)]))))
     (is (= 2 (count (sites graph analysis [a (assoc b :uses [right owner])]))))
     (is (= 3 (count (sites graph analysis [a b a]))))))
+
+
+(deftest router-position-repair-requires-an-unchanged-generated-copy
+  (let [[owner parent root slot origin extra] (repeatedly 6 random-uuid)
+        input (migration/derived-id :input-type owner)
+        id (migration/derived-id :membership owner origin)
+        member {:id id :fn-id input :slot-id slot :position 0}
+        stored {:id (random-uuid) :branch-id root :fn-id parent :fn-slot-id origin :slot-id slot
+                :position 0 :created-at #inst "2026-01-01"}
+        copy (assoc stored :id (migration/derived-id :membership-version owner (:id stored)) :fn-slot-id id :fn-id input)
+        start {:id (random-uuid) :fn-id owner :branch-id root :created-at #inst "2026-01-02"}
+        added {:id (ids/fn-slot-id input extra) :fn-id input :slot-id extra :position 2}
+        local {:fns {owner {:id owner :input-type-fn-id input} input {:id input}}
+               :members {input [member]} :fields {slot {:id slot} extra {:id extra}}}
+        original {owner [{:id owner} [] [] [] []]}
+        ctx {:root root :target local :original original :installed original
+             :stock (assoc-in local [:members input] [(assoc member :position 5) added])
+             :histories {:fn {owner [start]} :fn-slot {origin [stored]}}
+             :memberships {id {:id origin :fn-id parent}} :member-events {id [copy]} :projected {}}
+        propose #(#'frames/router-frame % owner [{:move [id [member 5]]} {:member added}])
+        frame (propose ctx)]
+    (is (= {id {:position 5}} (:defaults frame)))
+    (is (= [added] (:members frame)))
+    (doseq [changed [(assoc-in ctx [:member-events id 0 :position] 1)
+                     (assoc-in ctx [:histories :fn-slot origin 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:stock :members input 0 :position] 4)
+                     (assoc-in ctx [:stock :members input 1 :slot-id] (random-uuid))
+                     (update-in ctx [:histories :fn owner] conj start)]]
+      (is (nil? (propose changed))))))

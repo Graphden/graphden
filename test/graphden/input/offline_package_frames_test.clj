@@ -1018,6 +1018,15 @@
             candidate {:owner owner :routes [route] :events [latest]}
             shared #(#'frames/shared-label-event %1 %2 [label %3])]
         (is (= latest (shared source candidate copy)))
+        (let [caller (random-uuid)
+              first-edge (random-uuid)
+              public {:owner caller :events [before]}
+              nested (assoc label :fn-id caller :scope-path [first-edge edge])
+              linked (assoc copy :fn-id caller :projection-scope-path [first-edge edge])
+              check #(#'frames/shared-label-event %1 %2 [nested linked])]
+          (is (= latest (check source public)))
+          (is (nil? (check source (assoc public :edits {edge {}}))))
+          (is (nil? (check (assoc-in source [:projected first-edge] [before after]) public))))
         (is (nil? (shared source candidate (assoc copy :projection-path [slot]))))
         (is (nil? (shared source (assoc candidate :events [before]) copy)))
         (is (nil? (shared (update-in source [:projected edge] pop) candidate copy))))

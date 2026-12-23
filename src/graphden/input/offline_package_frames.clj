@@ -1928,19 +1928,28 @@
    together. Verify the retargeted call against its full original history."
   [ctx frame labels]
   (let [[leader & more] (filter :public-name labels)
-        edge (first (:scope-path leader))
+        path (:scope-path leader)
+        [changed & others] (filter #(next (get-in ctx [:projected %])) path)
+        edge (if (seq (:routes frame)) (first path) changed)
         source (juxt :scope-path :target-path)
         reads (juxt :projection-scope-path :projection-path)]
-    (when (and edge (next labels) (empty? more) (seq (:routes frame))
+    (when (and edge (next labels) (empty? more)
                (every? #(and (:public-root %) (route? %)
                              (or (= leader %) (and (= "projection" (:expression-kind %))
                                                    (= (source leader) (reads %))))) labels))
       (when-let [event (current-label-step ctx [leader] edge)]
-        (when (and (= (:owner frame) (:fn-id event))
-                   (some #(= (:id %) (:id event)) (:events frame))
-                   (original-events (assoc ctx :current-projections? true)
-                                    (get-in ctx [:installed (:owner frame)]) (:routes frame)))
-          event)))))
+        (if (seq (:routes frame))
+          (when (and (= (:owner frame) (:fn-id event))
+                     (some #(= (:id %) (:id event)) (:events frame))
+                     (original-events (assoc ctx :current-projections? true)
+                                      (get-in ctx [:installed (:owner frame)]) (:routes frame)))
+            event)
+          ;; A public-only frame may pass through a changed nested call.
+          ;; The root has no writer edits and the nested edge has its own history.
+          (when (and (empty? others) (not= (:owner frame) (:fn-id event))
+                     (every? #(= (:owner frame) (:fn-id %)) labels)
+                     (seq (:events frame)) (not-any? frame [:edits :members :constraint :defaults]))
+            event))))))
 
 
 (defn- restore-input-names

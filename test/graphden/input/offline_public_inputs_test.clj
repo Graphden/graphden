@@ -259,6 +259,12 @@
                                 (constantly {:readers [{:uses path :slot-id slot} {:uses [right] :slot-id slot}]})]
                     (inputs/supplied-labels owner [{:slot-id slot :ext-name :key}] a {} {})))]
     (is (= [[left] [right]] (mapv :scope-path (recover analysis))))
+    (let [required (-> analysis
+                       (assoc :input-routes [(assoc link :required? true :actual-type :text)])
+                       (update-in [:public-input :routes [:left :key]] assoc :type :text :required true :required-now? true))]
+      (is (= [[left] [right]] (mapv :scope-path (recover required))))
+      (is (nil? (recover (assoc-in required [:input-routes 0 :actual-type] :int))))
+      (is (nil? (recover (assoc-in required [:public-input :routes [:left :key] :required] false)))))
     (doseq [changed [(dissoc analysis :hidden-input-addresses)
                      (assoc analysis :input-routes [link link])
                      (assoc analysis :projections [{:from from :source source}])
@@ -362,3 +368,31 @@
                      (assoc-in analysis [:public-input :routes [:z :y]] (field [] y))
                      (assoc-in analysis [:public-input :routes [:y]] (field [] y))]]
       (is (nil? (check invalid [site]))))))
+
+
+(deftest nullable-input-may-also-feed-its-polymorphic-presence-test
+  (let [[owner check assertion a b] (repeatedly 5 random-uuid)
+        signature (fn [op arg result]
+                    (let [id (ids/fn-id "core.logic" op)]
+                      {:base-fn-id id :argument-paths {:value [(ids/slot-id id :value)]}
+                       :root-entry {:fn-id id :name op :namespace "core.logic" :args {:value arg}
+                                    :return result :effects #{}}}))
+        test-abi (signature :some? 'a :bool)
+        value-abi (signature :assert-some '[:union :null a] 'a)
+        analysis {:scopes {[check] {:signature-source test-abi} [assertion] {:signature-source value-abi}}}
+        field (fn [edge slot type]
+                {:address [[owner [edge]] [slot]] :type type :required true :required-now? true})
+        leader (field assertion a [:union :null :uuid])
+        reader (field check b 'a)
+        links {[[owner [check]] (get-in test-abi [:argument-paths :value])] (:address reader)
+               [[owner [assertion]] (get-in value-abi [:argument-paths :value])] (:address leader)}
+        plan [analysis links leader reader]
+        accepts? #(apply #'inputs/presence-test? %)]
+    (is (accepts? plan))
+    (doseq [changed [(assoc-in plan [0 :scopes [check] :signature-source :root-entry :effects] #{:db})
+                     (assoc-in plan [0 :scopes [assertion] :signature-source :root-entry :return] :any)
+                     (assoc plan 1 {})
+                     (assoc-in plan [2 :type] :uuid)
+                     (assoc-in plan [3 :required] false)
+                     (assoc-in plan [3 :type] :text)]]
+      (is (not (accepts? changed))))))

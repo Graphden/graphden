@@ -7,6 +7,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as ambient]
     [graphden.input.compile :as compile]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as aliases]
@@ -62,12 +63,31 @@
             (sort-by key by-slot)))))
 
 
+(defn- presence-test?
+  "A polymorphic some? observes the same nullable argument as assert-some.
+   Verify the native slots and the projections from both renamed ports."
+  [analysis links leader reader]
+  (let [matches? (fn [{[scope :as address] :address} op arg result]
+                   (let [id (ids/fn-id "core.logic" op)
+                         input [(ids/slot-id id :value)]
+                         signature (get-in analysis [:scopes (second scope) :signature-source])]
+                     (and (domain/native-source? signature id {:value arg} result #{})
+                          (= address (links [scope input])))))]
+    (and (:required leader) (:required reader) (:required-now? leader) (:required-now? reader)
+         (types/type-var? (:type reader)) (types/union-type? (:type leader))
+         (some #{:null} (types/union-members (:type leader)))
+         (matches? leader :assert-some '[:union :null a] 'a)
+         (matches? reader :some? 'a :bool))))
+
+
 (defn- supplied-group
-  [owner original uses links routes {:keys [ext-name slot-id]}]
+  [owner original uses links analysis routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
         targets (set (map (partial aliases/terminal links uses owner) sites))
-        [leader & others] (sort-by (fn [{:keys [address type path required]}]
-                                     [(= type :any) (not required) (not= [slot-id] (second address)) path]) routes)
+        [leader & others] (sort-by (fn [{:keys [address type path required] :as route}]
+                                     [(= type :any)
+                                      (and (types/type-var? type) (boolean (some #(presence-test? analysis links % route) routes)))
+                                      (not required) (not= [slot-id] (second address)) path]) routes)
         [[_ source] path] (:address leader)]
     (paths/prove!
       (and (seq sites) (every? #(empty? (:callbacks %)) sites)
@@ -78,7 +98,8 @@
            (or (empty? others) (seq source))
            (every? (fn [{[[_ via] _] :address :as route}]
                      (and (seq via) (not= source via)
-                          (or (= (dissoc leader :address :path) (dissoc route :address :path))
+                          (or (presence-test? analysis links leader route)
+                              (= (dissoc leader :address :path) (dissoc route :address :path))
                               (and (false? (:required route)) (false? (:required-now? route))
                                    (or (= :any (:type route))
                                        (and (not= :any (:type leader))
@@ -111,6 +132,20 @@
         links (into (into {} explicit) forwarded)]
     (paths/prove! (= (count links) (+ (count explicit) (count forwarded))))
     links))
+
+
+(defn- supplied-field-links
+  [owner analysis routes]
+  (let [links (supplied-links owner analysis)
+        exposed (into {} (map (juxt :address identity)) routes)]
+    (reduce (fn [out {:keys [required? from source actual-type] :as route}]
+              (let [field (exposed source)]
+                (if (and required? (:required field) (:whole-bindable? field)
+                         (= actual-type (:type field))
+                         (hidden-dependency? owner (:hidden-input-addresses analysis) route))
+                  (do (paths/prove! (not (contains? out from))) (assoc out from source))
+                  out)))
+            links (:input-routes analysis))))
 
 
 (defn- optional-readers
@@ -261,8 +296,8 @@
     (when (and ports (= :checked (:status analysis)) (< (count ports) (count routes))
                (= (set (vals ports)) (set (keys groups))))
       (try
-        (let [links (supplied-links owner analysis)
-              shared (mapv #(supplied-group owner original uses links (groups (:ext-name %)) %) entries)
+        (let [links (supplied-field-links owner analysis routes)
+              shared (mapv #(supplied-group owner original uses links analysis (groups (:ext-name %)) %) entries)
               leaders (map :leader shared)
               exposed (into {} (map (fn [{[_ [id]] :address :keys [path]}] [id (peek path)])) leaders)
               selected (select-keys (get-in analysis [:public-input :routes]) (map :path leaders))]

@@ -19,6 +19,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-inherited-writers :as inherited-writers]
     [graphden.input.offline-inline-secret :as inline-secret]
+    [graphden.input.offline-installed-filters :as filters]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-marketplace-cards :as cards]
     [graphden.input.offline-native-links :as native-links]
@@ -4781,6 +4782,57 @@
                     [ctx plan] (sort-by key groups)))))
 
 
+(defn- install-filter-defaults
+  "Existing memberships keep their old versions. Add the defaults at
+   the actual installation revision, retaining the current positions."
+  [plan frame]
+  (let [stamp (first (:events frame))
+        members (:installed-defaults frame)
+        defaults (into {} (map (juxt :id #(select-keys % [:input-default]))) members)]
+    (-> plan
+        (update-in [:additions :fn-slot] #(mapv (partial project defaults :id) %))
+        (update-in [:additions :fn-slot-version] into (map #(member-version stamp (payload %)) (ordered members))))))
+
+
+(defn- filter-support
+  [{:keys [target stock] :as ctx} parent child frames]
+  (when-let [closure (isolated-form-closure ctx child)]
+    (let [changed (sort (remove #(same-nested-call? stock target %) (disj closure child parent)))
+          adjusted (assoc ctx :stock (filters/comparison ctx changed))
+          helpers (mapv (partial candidate adjusted) changed)
+          support (into frames helpers)]
+      (when (and (closure parent) (every? some? helpers)
+                 (filters/single-installation? ctx support))
+        [(:stock adjusted) support]))))
+
+
+(defn- filter-family
+  [{:keys [graph target] :as ctx} plan trusted owner pending issues]
+  (let [[parent & more] (get-in target [:fns owner :parent-ids])]
+    (when (and (empty? more) (pending owner) (pending parent) (next issues))
+      (when-let [frames (filters/proposals ctx parent owner issues)]
+        (when-let [[index support] (filter-support ctx parent owner frames)]
+          (let [lifted (conj issues (pending parent) (pending owner))
+                amended (reduce install-filter-defaults (install-support target plan support lifted) frames)
+                result (filters/complete-readers ctx amended support)]
+            (when-let [actual (and result (installed-context ctx (:source ctx) result))]
+              (let [compiled (:target actual)]
+                (when (and (every? #(migration/same-edn? (contract index (:owner %)) (contract compiled (:owner %))) support)
+                           (matched-closure compiled (partial same-nested-call? index compiled) owner)
+                           (every? #(= :ordered (checked-inputs actual graph compiled trusted %)) [parent owner]))
+                  [actual result])))))))))
+
+
+(defn- replay-filters
+  [ctx plan trusted]
+  (let [pending (into {} (keep #(when (= :rename-projection-required (:code %)) [(:id %) %])) (:exceptions plan))
+        groups (group-by #(get-in ctx [:target :by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))]
+    (second (reduce (fn [[current result :as state] [owner issues]]
+                      (or (filter-family current result trusted owner pending issues) state))
+                    [ctx plan] (sort-by key groups)))))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4788,7 +4840,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

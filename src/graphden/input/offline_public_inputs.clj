@@ -471,6 +471,33 @@
             (throw error)))))))
 
 
+(defn collection-readers?
+  "Check every archived call site, including repeated uses of one predicate
+   under different branches, against its stored public field."
+  [analysis uses owner entries]
+  (let [inputs (get-in analysis [:public-input :root :fields])
+        links (into {} (map (juxt :from :source)) (:projections analysis))]
+    (and (= :checked (:status analysis))
+         (= (count links) (count (:projections analysis)))
+         (= (mapv (comp :ext-name first) entries) (mapv :name inputs))
+         (every? true?
+                 (map (fn [[{:keys [ext-name slot-id via captured? optional?]} sites] field]
+                        (let [address [[owner []] [slot-id]]]
+                          (and (= address (:address field) (get-in analysis [:public-input :routes [ext-name] :address]))
+                               (= :input-field (:kind field)) (:whole-bindable? field)
+                               (or (not captured?) (and (uuid? via) (= (not optional?) (:required field))))
+                               (seq sites)
+                               (every? (fn [{:keys [fn-id callbacks item-id] :as site}]
+                                         (let [[path] (scoped/replay-address uses [(:uses site) []])]
+                                           (and (nil? item-id) (= fn-id (get-in analysis [:scopes path :fn-id]))
+                                                (or (not captured?)
+                                                    (and (= slot-id (:slot-id site)) (some #(= via (get % 2)) callbacks)))
+                                                (every? (partial captured-edge? analysis owner path) callbacks)
+                                                (= address (aliases/terminal links uses owner site)))))
+                                       sites))))
+                      entries inputs)))))
+
+
 (defn relayed-capture?
   "Trace a captured argument through nested callbacks to the same whole
    public field, including projections inherited from a parent function."

@@ -4,7 +4,9 @@
   (:require
     [clojure.set :as set]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.lookup-abi :as lookup]
     [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]
     [graphden.types.validator :as validator]))
@@ -78,6 +80,51 @@
                                   :when (= address target)]
                               (and (= [] value-path) (= [parameter] parameters) (keyword? parameter)))]
         (and site (empty? others)))))
+
+
+(defn- filter-input?
+  [analysis scopes address [scope path :as reader]]
+  (let [filter-id (ids/fn-id "core.hof" :filter)
+        port [(ids/slot-id filter-id :coll)]
+        node (get-in analysis [:scopes (second scope)])
+        abi (juxt :root-entry :base-fn-id :argument-paths)
+        reads? (fn [from source]
+                 (let [ref (get-in node [:bindings from :reference])]
+                   (and (= :projection (:mode ref)) (= source (:source ref)))))]
+    (and (= path (second address))
+         (= (first scope) (ffirst address))
+         (= filter-id (get-in scopes [scope :base-fn-id]) (get-in scopes [scope :root-entry :fn-id]))
+         (= (abi (:signature-source node)) (abi (get scopes scope)))
+         (= port (get-in scopes [scope :argument-paths :coll]))
+         (reads? reader address) (reads? [scope port] reader))))
+
+
+(defn- lookup-item-domain
+  [analysis scopes [[owner _] _] expected [scope {:keys [root-entry argument-paths base-fn-id]}]]
+  (when (and (= owner (first scope)) (= :get (:name root-entry)) (= #{} (:effects root-entry))
+             (= base-fn-id (:fn-id root-entry))
+             (= {:argument :coll :path (:coll argument-paths)} (lookup/collection-argument root-entry 'a)))
+    (let [schema (get-in root-entry [:args :coll])
+          actual (variables/type-in-scope scope schema)
+          item (get-in expected [2 1])]
+      (when (and (= [:union :null [:list item]] expected)
+                 (= (disj (set (types/union-members actual)) :null) (set (types/union-members item)))
+                 (= actual (types/resolve (:substitution analysis) actual))
+                 (independent-argument-domain root-entry :coll))
+        (read-type analysis scopes [scope (:coll argument-paths)] expected)))))
+
+
+(defn filtered-lookup-domain
+  "A public list shared by filters can acquire the private key binder of
+   get on an individual result. Only instantiate that exact fresh binder.
+   Preserve the list, nullability and all collection arms of each item."
+  [analysis scopes [[_ via] _ :as address] expected]
+  (when (and (= [] via) (vector? expected) (= :union (first expected))
+             (= :list (get-in expected [2 0]))
+             (seq (value-variables expected)) (supplied-field? analysis address expected))
+    (let [aliases (keep #(when (= address (:source %)) (:from %)) (:projections analysis))]
+      (when (and (seq aliases) (every? #(filter-input? analysis scopes address %) aliases))
+        (some (partial lookup-item-domain analysis scopes address expected) scopes)))))
 
 
 (defn projected-domain

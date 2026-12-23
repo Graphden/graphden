@@ -14,6 +14,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-equality-captures :as equality]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-filtered-collections :as filtered]
     [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-captures :as form-captures]
@@ -5511,6 +5512,27 @@
       evidence))
 
 
+(defn- replay-filtered-collections
+  [{:keys [target source list-paths] :as ctx} plan trusted]
+  (let [analyze #(checked-analysis (add-frame target %) trusted (:owner %))
+        candidates (keep (fn [{:keys [id code] :as issue}]
+                           (when (and (= :cross-reference-input code) (get-in target [:by-id id :ref-fn-id]))
+                             (when-let [frame (filtered/candidate ctx id (partial isolated-form-closure ctx)
+                                                                  analyze (partial label-step ctx))]
+                               [issue frame])))
+                         (:exceptions plan))]
+    (or (when (seq candidates)
+          (let [frames (map second candidates)
+                trial (install-support target plan frames (map first candidates))]
+            (when-let [updated (installed-context ctx source trial)]
+              (when (every? (fn [{:keys [owner uses]}]
+                              (when-let [analysis (checked-analysis (:target updated) trusted owner)]
+                                (public/collection-readers? analysis @list-paths owner uses)))
+                            frames)
+                trial))))
+        plan)))
+
+
 (defn- replay-equality-captures
   [{:keys [target graph source] :as ctx} plan trusted]
   (let [matches (keep (fn [{:keys [code id] :as issue}]
@@ -5957,7 +5979,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

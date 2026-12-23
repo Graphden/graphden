@@ -2,7 +2,8 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.generic-runtime :as generic]
-    [graphden.input.variables :as variables]))
+    [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest projected-map-key-remains-independent-only-through-the-original-argument
@@ -63,3 +64,37 @@
                      (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] :any)]]
       (is (nil? (check changed expressions))))
     (is (nil? (check analysis (assoc-in expressions [alias-address :op] :invoke))))))
+
+
+(deftest a-filtered-list-retains-the-collection-domain-of-a-lookup
+  (let [[owner input call edge] (repeatedly 4 random-uuid)
+        root [[owner []] [input]]
+        receiver [owner [call]]
+        producer [owner [edge]]
+        reader [receiver [input]]
+        get-id (ids/fn-id "core.collections" :get)
+        filter-id (ids/fn-id "core.hof" :filter)
+        port [(ids/slot-id filter-id :coll)]
+        lookup {:base-fn-id get-id :argument-paths {:coll [(ids/slot-id get-id :coll)]}
+                :root-entry {:fn-id get-id :namespace "core.collections" :name :get :effects #{} :return :any
+                             :args {:coll '[:union :null [:list :any] [:map a :any] [:set :any]]
+                                    :key :any :default :any}}}
+        filter-abi {:base-fn-id filter-id :argument-paths {:coll port} :root-entry {:fn-id filter-id}}
+        scopes {producer lookup receiver filter-abi}
+        key-type (variables/type-in-scope producer 'a)
+        expected [:union :null [:list [:union [:list :any] [:map key-type :any] [:set :any]]]]
+        graph {:substitution {} :projections [{:source root :from reader}]
+               :public-input {:routes {[:items] {:address root :kind :input-field :completion-type expected}}}
+               :scopes {[edge] {:signature-source lookup}
+                        [call] {:signature-source filter-abi
+                                :bindings {reader {:reference {:mode :projection :source root}}
+                                           [receiver port] {:reference {:mode :projection :source reader}}}}}}
+        domain #(generic/filtered-lookup-domain %1 %2 root expected)]
+    (is (= [:union :null [:list [:union [:list :any] [:map :any :any] [:set :any]]]]
+           (domain graph scopes)))
+    (is (nil? (domain (assoc-in graph [:substitution key-type] :text) scopes)))
+    (is (nil? (domain (assoc graph :projections []) scopes)))
+    (is (nil? (domain (assoc-in graph [:scopes [call] :bindings reader :reference :source] nil) scopes)))
+    (is (nil? (domain graph (assoc-in scopes [producer :root-entry :effects] #{:db}))))
+    (is (nil? (domain graph (assoc-in scopes [producer :root-entry :args :key] 'a))))
+    (is (nil? (domain graph (dissoc scopes producer))))))

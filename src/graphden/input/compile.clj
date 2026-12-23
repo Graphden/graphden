@@ -64,7 +64,8 @@
                                                (callback-input/effect-set-domain analysis scopes address %)
                                                (mcp-guard/definition-map-type analysis scopes address %)
                                                (generic/read-type analysis scopes address %)
-                                               (generic/projected-domain analysis scopes address %) %))) (distinct types))]
+                                               (generic/projected-domain analysis scopes address %)
+                                               (generic/filtered-lookup-domain analysis scopes address %) %))) (distinct types))]
     (fn [value]
       (reduce (fn [checked check] (check checked)) value checks))))
 

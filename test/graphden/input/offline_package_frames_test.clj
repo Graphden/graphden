@@ -2748,3 +2748,21 @@
                      (assoc-in frame [:routes 0 :target-path] [payload])]]
       (is (nil? (reorder changed))))
     (is (nil? (#'frames/wrapper-members trial frame [:request :limit])))))
+
+
+(deftest shared-reader-follows-only-a-verified-immediate-projection
+  (let [[owner outer inner slot field] (repeatedly 5 random-uuid)
+        source [[owner [outer]] [slot]]
+        address [[owner [outer inner]] [field]]
+        route {:from address :source source :required? true :actual-type :uuid}
+        binding {:expression {:kind :projection} :expected-type :uuid}
+        infer (fn [edge read-row stamped?]
+                (with-redefs [frames/label-step (fn [_ id] (and stamped? (= inner id)))]
+                  (#'frames/reader-relays {} owner {:scopes {[outer inner] {:bindings {address read-row}}}
+                                                    :projections [edge]})))]
+    (is (= {[[outer inner] [field]] [[outer] [slot]]} (infer route binding true)))
+    (is (empty? (infer route binding false)))
+    (is (empty? (infer (assoc route :required? false) binding true)))
+    (is (empty? (infer (assoc route :source [[owner []] [slot]]) binding true)))
+    (is (empty? (infer route (assoc binding :expected-type :text) true)))
+    (is (empty? (infer route (assoc binding :expression {:kind :value}) true)))))

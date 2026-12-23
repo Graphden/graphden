@@ -575,18 +575,21 @@
 (defn- matching-ports?
   "One lexical value can feed different physical fields. Require the exact
    original reader set after expanding immutable list occurrences."
-  [{:keys [graph list-paths] :as ctx} {:keys [fn-id binding-id slot-id]} nested]
+  [{:keys [graph list-paths reader-relays] :as ctx} {:keys [fn-id binding-id slot-id]} nested]
   (let [writer (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
     (when (and writer (= binding-id (:id writer)))
       (let [trace (if (:value-present writer)
                     (routes/literal-reader-index graph fn-id writer)
                     (routes/reference-reader-index graph fn-id writer {}))
             readers (mapcat val (filter #(= binding-id (:binding-id (key %))) (:readers-by-origin trace)))
-            expected (set (map (juxt :scope-path :target-path) nested))]
+            expected (set (map (juxt :scope-path :target-path) nested))
+            address (fn [reader]
+                      (let [at (scoped/replay-address @list-paths [(:uses reader) [(:slot-id reader)]])]
+                        (get reader-relays at at)))]
         (and (:complete? trace) (seq readers)
              (every? #(and (empty? (:callbacks %)) (or (nil? (:item-id %)) (original-item? ctx %))) readers)
              (= (count nested) (count expected))
-             (= expected (into #{} (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])) readers)))))))
+             (= expected (into #{} (map address) readers)))))))
 
 
 (defn- traced-ports?
@@ -1903,6 +1906,22 @@
     (if (seq items) (assoc ctx :list-paths (delay (into @list-paths items))) ctx)))
 
 
+(defn- reader-relays
+  "A native child may now receive its input from a declared field on its
+   immediate caller. Trace only exact, required, single-step projections."
+  [ctx owner analysis]
+  (into {}
+        (keep (fn [{[[root via] path :as from] :from [[parent prefix] target] :source :keys [required? actual-type]}]
+                (let [binding (get-in analysis [:scopes via :bindings from])]
+                  (when (and required? (= owner root parent) (seq via) (= prefix (pop via))
+                             (= 1 (count path) (count target))
+                             (= :projection (get-in binding [:expression :kind]))
+                             (= actual-type (:expected-type binding))
+                             (label-step ctx (peek via)))
+                    [[via path] [prefix target]]))))
+        (:projections analysis)))
+
+
 (defn- shared-reference-readers
   "A root reference can already feed one dependency while another still
    exposes a differently identified field. Require the exact union of
@@ -1928,8 +1947,12 @@
       (when (and writer (empty? more) (= "ref" (:expression-kind writer)) (uuid? (:ref-fn-id writer))
                  (string? field) (seq reads) (seq missing)
                  (= (:ref-fn-id writer) (get-in ctx [:graph :binding-by-fn-slot [owner slot] :ref-fn-id]))
-                 (matching-ports? (current-reader-paths ctx missing)
-                                  {:fn-id owner :binding-id (:id writer) :slot-id slot} (concat reads missing)))
+                 (let [current (current-reader-paths ctx missing)
+                       origin {:fn-id owner :binding-id (:id writer) :slot-id slot}
+                       paths (concat reads missing)]
+                   (or (matching-ports? current origin paths)
+                       (when-let [relays (not-empty (reader-relays ctx owner analysis))]
+                         (matching-ports? (assoc current :reader-relays relays) origin paths)))))
         missing))))
 
 
@@ -3442,6 +3465,36 @@
      :optional optional :shared-members shared-members :reordered reordered}))
 
 
+(defn- with-nested-readers
+  "Retry the caller with the verified non-public projections its helpers
+   will install. Public names belong only to each helper's own invocation."
+  [ctx trial trusted frames tested owner deps]
+  (let [additions (for [id (sort (disj deps owner))
+                        :let [frame (frames id)]
+                        :when (and frame (empty? (:routes frame)))
+                        :let [verified (:frame (tested id))
+                              readers (remove :public-root (:routes verified))]
+                        :when (and (seq readers) (every? route? readers)
+                                   (= (dissoc frame :steps :routes :adapter-stamps)
+                                      (dissoc verified :steps :routes :adapter-stamps)))]
+                    {:owner id :input (:input frame) :routes readers})]
+    (when (seq additions)
+      (let [amended (reduce add-frame trial additions)
+            result (restore-input-names ctx (:graph ctx) amended trusted owner (frames owner))]
+        (when (= :ordered (:match result)) result)))))
+
+
+(defn- check-frame
+  [ctx graph trial trusted id frame optional?]
+  (if-let [match (checked-inputs ctx graph trial trusted id)]
+    {:match match :frame frame}
+    (or (restore-input-names (cond-> ctx optional? (assoc :check-outputs? true))
+                             graph trial trusted id frame)
+        (when-not optional?
+          (or (restore-alias-default ctx graph trial trusted id frame)
+              (nested-callback ctx graph trial trusted id frame))))))
+
+
 (defn- apply-frames
   [{:keys [stock] :as ctx} plan graph trusted candidates issues]
   (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members reordered]}
@@ -3476,21 +3529,11 @@
                                    (when-let [result (public-only ctx graph trial trusted id)]
                                      [id result])))) issues)
         frames (into frames (map (fn [[id result]] [id (:frame result)])) exposed)
-        tested (memoize (fn [id]
-                          (cond
-                            (exposed id) (exposed id)
-                            (shared-members id) (restore-input-names ctx graph trial trusted id (frames id))
-                            :else
-                            (if-let [match (checked-inputs ctx graph trial trusted id)]
-                              {:match match :frame (frames id)}
-                              (or (restore-input-names (cond-> ctx (optional id) (assoc :check-outputs? true))
-                                                       graph trial trusted id (frames id))
-                                  (when-not (optional id)
-                                    (or (restore-alias-default ctx graph trial trusted id (frames id))
-                                        (nested-callback ctx graph trial trusted id (frames id)))))))))
-        inputs (fn [id]
-                 (let [match (:match (tested id))]
-                   (when (or (not (or (optional id) (shared-members id))) (= :ordered match)) match)))
+        initial (memoize (fn [id]
+                           (cond
+                             (exposed id) (exposed id)
+                             (shared-members id) (restore-input-names ctx graph trial trusted id (frames id))
+                             :else (check-frame ctx graph trial trusted id (frames id) (optional id)))))
         nested? (memoize (fn [id]
                            (or (compatible? id)
                                (and (not (frames id))
@@ -3498,6 +3541,15 @@
                                         (reordered-aliases? ctx trial trusted id))))))
         closure (fn [id]
                   (matched-closure trial #(if (= id %) (or (children id) (compatible? id)) (nested? %)) id))
+        tested (memoize (fn [id]
+                          (or (initial id)
+                              (when (and (roots id) (next (:members (frames id)))
+                                         (empty? (:routes (frames id))) (not (optional id)) (not (shared-members id)))
+                                (when-let [deps (closure id)]
+                                  (with-nested-readers ctx trial trusted frames initial id deps))))))
+        inputs (fn [id]
+                 (let [match (:match (tested id))]
+                   (when (or (not (or (optional id) (shared-members id))) (= :ordered match)) match)))
         checked (into {} (keep (fn [id]
                                  (when-let [deps (and (or (frames id) (inherited id)) (closure id))]
                                    ;; Nested helpers may use a different display order.

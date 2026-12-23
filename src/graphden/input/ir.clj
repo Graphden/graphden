@@ -2387,6 +2387,28 @@
                             (stored-record-literal-read-type analysis expressions scopes source expected-type)))))))))))
 
 
+(defn- forwarded-record-argument?
+  "A caller may check the same record immediately before its native child.
+   Require both reads to have their own obligation and the same materialized
+   producer. Keep the validator at both addresses."
+  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (validatable-record? expected-type)
+             (= :read (get-in expressions [address :op]))
+             (= expected-type (get-in expressions [address :type])))
+    (when-let [source (materialized-record-source analysis expressions address expected-type)]
+      (some (fn [{child :address :as entry}]
+              (when (and (= :container-type (:kind entry))
+                         (= expected-type (:expected-type entry))
+                         (= :read (get-in expressions [child :op]))
+                         (= address (get-in expressions [child :source]))
+                         (ancestor-scope? (first address) (first child))
+                         (= (inc (count (second (first address)))) (count (second (first child))))
+                         (= source (materialized-record-source analysis expressions child expected-type)))
+                (projected-closed-record-argument? analysis expressions scopes entry)))
+            (:obligations analysis)))))
+
+
 (defn- inherited-value-checks
   [analysis expressions scopes closures obligations]
   (let [checks (into {} (keep (fn [{:keys [address kind trigger additional-types] :as o}]
@@ -2735,6 +2757,7 @@
                      (or (computed-native-record? analysis expressions scopes entry)
                          (lookup-native-record? analysis expressions scopes entry)
                          (projected-closed-record-argument? analysis expressions scopes entry)
+                         (forwarded-record-argument? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (validatable-record? expected-type)
                               (when-let [source (materialized-record-source analysis expressions address expected-type)]

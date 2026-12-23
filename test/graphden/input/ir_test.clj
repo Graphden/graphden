@@ -3345,3 +3345,25 @@
     (is (nil? (check (assoc analysis ::ir/callback-scopes #{(first address)}) expressions)))
     (is (nil? (check analysis (update expressions source dissoc :default))))
     (is (nil? (check analysis (assoc-in expressions [source :default] {}))))))
+
+
+(deftest forwarded-record-needs-the-same-producer-and-a-checked-native-child
+  (let [[owner outer inner slot field] (repeatedly 5 random-uuid)
+        source [[owner []] [field]]
+        at [[owner [outer]] [slot]]
+        child [[owner [outer inner]] [field]]
+        record {:body :jsonb}
+        entry {:kind :container-type :trigger :container-materialization :address at :expected-type record}
+        consumer (assoc entry :address child)
+        reads {at {:op :read :type record :source source}
+               child {:op :read :type record :source at}}
+        accepts (fn [expressions obligation producer checked?]
+                  (with-redefs [ir/materialized-record-source (fn [_ _ address _] (if (= at address) source producer))
+                                ir/projected-closed-record-argument? (fn [_ _ _ row] (and checked? (= consumer row)))]
+                    (#'ir/forwarded-record-argument? {:obligations [obligation]} expressions {} entry)))]
+    (is (accepts reads consumer source true))
+    (is (not (accepts reads consumer at true)))
+    (is (not (accepts reads consumer source false)))
+    (is (not (accepts reads (assoc consumer :expected-type :any) source true)))
+    (is (not (accepts (assoc-in reads [child :source] source) consumer source true)))
+    (is (not (accepts (assoc-in reads [at :type] :any) consumer source true)))))

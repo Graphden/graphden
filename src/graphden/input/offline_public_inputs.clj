@@ -80,6 +80,14 @@
          (matches? reader :some? 'a :bool))))
 
 
+(defn- supplies-all?
+  "Prefer a concrete record over a generic map reader only when its
+   entire domain is accepted at every other occurrence."
+  [routes {:keys [type]}]
+  (and (types/record-type? type)
+       (every? #(or (= type (:type %)) (types/subtype? type (:type %))) routes)))
+
+
 (defn- supplied-group
   [owner original uses links analysis routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
@@ -87,7 +95,8 @@
         [leader & others] (sort-by (fn [{:keys [address type path required] :as route}]
                                      [(= type :any)
                                       (and (types/type-var? type) (boolean (some #(presence-test? analysis links % route) routes)))
-                                      (not required) (not= [slot-id] (second address)) path]) routes)
+                                      (not required) (not (supplies-all? routes route))
+                                      (not= [slot-id] (second address)) path]) routes)
         [[_ source] path] (:address leader)]
     (paths/prove!
       (and (seq sites) (every? #(empty? (:callbacks %)) sites)

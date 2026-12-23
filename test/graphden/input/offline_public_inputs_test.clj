@@ -231,6 +231,9 @@
                     (assoc-in [[:left :key] :type] [:union :null domain])
                     (assoc-in [[:right :key] :type] domain))]
       (is (= [marker reader] (recover typed sites)))
+      (let [records (assoc typed [:right :key] (field right b {:uri :text} false))]
+        (is (= [marker reader] (recover records sites)))
+        (is (nil? (recover (assoc-in records [[:left :key] :type] [:map :keyword :int]) sites))))
       (is (nil? (recover (assoc-in typed [[:right :key] :type] :any) sites)))
       (is (nil? (recover (assoc-in typed [[:right :key] :type] [:map :text :int]) sites)))
       (is (nil? (recover (assoc-in typed [[:left :key] :required-now?] true) sites))))

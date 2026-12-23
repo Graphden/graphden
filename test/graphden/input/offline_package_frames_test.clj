@@ -5,6 +5,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-revisions :as revisions]
@@ -2923,3 +2924,21 @@
     (is (nil? (check (assoc-in frame [:routes 1 :public-root] true))))
     (is (nil? (check (assoc-in frame [:routes 1 :scope-path] [via (random-uuid)]))))
     (is (nil? (check (update frame :routes conj child))))))
+
+
+(deftest historical-request-paths-require-an-unchanged-visible-reference
+  (let [[root id target] (repeatedly 3 random-uuid)
+        source {:change-id (random-uuid) :change-revision 5 :created-at #inst "2025-01-02"}
+        row {:id id :expression-kind "ref" :ref-fn-id target}
+        step {:id (random-uuid) :branch-id root :input-binding-id id :created-at #inst "2025-01-01"
+              :expression-kind "ref" :ref-fn-id target :change-id (random-uuid) :change-revision 4}
+        visible (fn [& events]
+                  (#'history-requests/reference-at
+                   {:root root :target {:by-id {id row}} :projected {id events}} source id))]
+    (is (= step (visible step)))
+    (is (visible (merge step source {:created-at #inst "2025-01-03"})))
+    (is (nil? (visible step step)))
+    (doseq [changed [{:change-revision 6} {:created-at #inst "2025-01-03"} {:change-revision 5}
+                     {:ref-fn-id (random-uuid)} {:input-binding-id (random-uuid)} {:id nil}
+                     {:branch-id (random-uuid)} {:deleted-at #inst "2025-01-02"}]]
+      (is (nil? (visible (merge step changed)))))))

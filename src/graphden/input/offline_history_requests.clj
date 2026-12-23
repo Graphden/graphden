@@ -7,6 +7,8 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-aliases :as aliases]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -198,14 +200,9 @@
       true)))
 
 
-(defn- close-native-defaults
-  [index graph with-original trusted stamp route handler]
-  (with-original #(let [writer (get-in graph [:binding-by-fn-slot [route method/method-port]])]
-                    (prove! (and (= [route handler] ((juxt :fn-id :ref-fn-id) writer))
-                                 (= ["request"] (get-in graph [:fn-map handler :lambda-params]))
-                                 (empty? (:accepted (surface/surface-names route graph)))))))
-  (let [{:keys [scopes public-input projections]} (analysis index route trusted)
-        readers (reduce (fn [paths {:keys [source from]}] (update paths source (fnil conj []) from)) {} projections)]
+(defn- native-default-rows
+  [{:keys [scopes public-input projections]} stamp route]
+  (let [readers (reduce (fn [paths {:keys [source from]}] (update paths source (fnil conj []) from)) {} projections)]
     (into []
           (keep (fn [{:keys [origin-field-id required-now? whole-bindable? kind address]}]
                   (when-let [[native parameter] (and (= :input-field kind) (native-defaults origin-field-id))]
@@ -216,6 +213,71 @@
                               :fn-id route :scope-path scope :target-path path
                               :expression-kind "value" :value-present true :value nil}]))))
           (vals (:routes public-input)))))
+
+
+(defn- close-native-defaults
+  [index graph with-original trusted stamp route handler]
+  (with-original #(let [writer (get-in graph [:binding-by-fn-slot [route method/method-port]])]
+                    (prove! (and (= [route handler] ((juxt :fn-id :ref-fn-id) writer))
+                                 (= ["request"] (get-in graph [:fn-map handler :lambda-params]))
+                                 (empty? (:accepted (surface/surface-names route graph)))))))
+  (native-default-rows (analysis index route trusted) stamp route))
+
+
+(defn- reference-at
+  [{:keys [root projected target]} source id]
+  (let [step (revisions/single-root-event root (projected id))
+        row (get-in target [:by-id id])
+        stamp (juxt :change-id :change-revision)]
+    (when (and step (= id (:input-binding-id step)) (= "ref" (:expression-kind step) (:expression-kind row))
+               (uuid? (:ref-fn-id step)) (= (:ref-fn-id step) (:ref-fn-id row))
+               (= (class (:created-at source)) (class (:created-at step)))
+               (or (= (stamp source) (stamp step))
+                   (and (neg? (compare (:created-at step) (:created-at source)))
+                        (or (nil? (:change-revision step)) (< (:change-revision step) (:change-revision source))))))
+      step)))
+
+
+(defn pinned-defaults
+  "Close only the optional native reads of a unary route that already
+   received nil in the original handler. The caller checks the complete
+   result against the pinned contract before installing these rows."
+  [{:keys [graph list-paths projected timeline histories root] :as ctx}
+   trial trusted {:keys [fn-id ref-fn-id binding-id change-revision] :as source} via rows]
+  (when (and (pos-int? change-revision) (seq rows) list-paths timeline
+             (= method/method-port (:slot-id source))
+             (= ["request"] (get-in graph [:fn-map ref-fn-id :lambda-params]))
+             (every? #(and (= "value" (:expression-kind %)) (true? (:value-present %)) (nil? (:value %))
+                           (nil? (projected (:id %))) (empty? (get-in histories [:binding (:id %)]))) rows))
+    (try
+      (let [birth (revisions/single-root-event root (get-in histories [:fn ref-fn-id]))
+            prefix (conj via binding-id)
+            fields (set (map (comp first :target-path) rows))
+            sites (filter (comp fields :slot-id) (:readers (routes/absent-reader-ownership graph ref-fn-id)))
+            steps (into {} (map #(vector % (reference-at ctx source %)))
+                        (concat (mapcat :scope-path rows) (mapcat :uses sites)))]
+        (prove! (and birth (= (:change-id source) (:change-id birth)) (= change-revision (:change-revision birth))
+                     (empty? (:accepted (surface/surface-names fn-id graph)))
+                     (every? some? (vals steps)) (seq sites)
+                     (every? #(and (nil? (:item-id %)) ((:reader-isolated? @timeline) (:fn-id %))) sites)))
+        (let [a (analysis trial fn-id trusted)
+              generated (map second (native-default-rows a source fn-id))
+              links (into {} (map (juxt :from :source)) (:projections a))
+              resolve-site (fn [{:keys [uses slot-id] :as site}]
+                             (let [[scope] (scoped/replay-address @list-paths [uses [slot-id]])]
+                               (aliases/terminal links {} fn-id (assoc site :uses (into prefix scope)))))
+              absent (set (map resolve-site sites))
+              address (juxt :scope-path :target-path)]
+          (when (and (= (count links) (count (:projections a)))
+                     (= (count rows) (count generated) (count (set (map address rows))))
+                     (= (set (map address rows)) (set (map address generated)))
+                     (every? #(absent [[fn-id (:scope-path %)] (:target-path %)]) rows))
+            {:routes rows :steps steps :events [source]})))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (or (#{::unproved ::paths/unsupported} (:type (ex-data error)))
+                      (#{"input" "types" "compile" "graphden.input.source-env-routes"}
+                       (some-> error ex-data :type namespace)))
+          (throw error))))))
 
 
 (defn- install

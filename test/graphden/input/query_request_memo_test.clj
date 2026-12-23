@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.entities :as entities]
     [graphden.executor.compile-runtime :as executor]
+    [graphden.input.ambient-method :as method]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.history-method-memo :as history-method]
@@ -391,3 +392,46 @@
       (is (= :configure-input-request-override
              (try (keys-for changed)
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest history-copies-share-only-their-own-request-frame
+  (let [owner (random-uuid)
+        scope [owner []]
+        records (mapv (fn [id] [[owner [id]] [(random-uuid)]]) (repeatedly 2 random-uuid))
+        fields (mapv (fn [[local path :as address]]
+                       {:name :request :address address
+                        :fields (mapv #(hash-map :name % :address [local (conj path %)]) method/request-keys)})
+                     records)
+        leaves (mapcat :fields fields)
+        parameters (set (map :address leaves))
+        closure {:scope scope :raw-ring-method? true :record-addresses (set records)
+                 :parameter-surface {:root {:fields fields}} :call-sites (vec leaves)}
+        layout {:record-inputs (set records) :parameters parameters :presence-program fields}
+        expressions (into (zipmap parameters (repeat {:op :supplied}))
+                          (map (fn [{:keys [address fields]}]
+                                 [address {:op :record :type (zipmap method/request-keys (repeat :any))
+                                           :fields (mapv (juxt :name :address) fields)}])) fields)
+        plan {:frame-layouts {scope layout} :expressions expressions}
+        check (fn [plan closure] (#'history-method/local-requests plan closure))
+        [frame anchor inputs comparison] (check plan closure)
+        scopes (mapv first records)
+        ir {::memo/branch-operations (zipmap scopes (repeat [anchor (Object.)]))}
+        keys-for (fn [cell] (mapv #(memo/invocation-input-key {:ir ir :cells {anchor cell}} %) scopes))
+        calls (keys-for (delay :request))]
+    (is (= [scope (first records) #{}] [frame anchor inputs]))
+    (is (every? (fn [{:keys [name address]}]
+                  (= name (get-in comparison [:expressions address ::history-method/parameter]))) leaves))
+    (is (and (every? some? calls) (apply = calls)))
+    (is (not= calls (keys-for (delay :request))))
+    (is (nil? (check (assoc-in plan [:frame-layouts scope :presence-program] []) closure)))
+    (is (nil? (check plan (assoc-in closure [:call-sites 0 :name] :other))))
+    (is (nil? (check plan (assoc closure :raw-ring-method? false))))
+    (let [method-address [[owner []] [method/method-port]]
+          invalid (-> plan
+                      (assoc-in [:closures method-address] (assoc closure :scope scope :parameters [:request]))
+                      (assoc-in [:expressions method-address] {:op :closure :scope scope :target-id owner})
+                      (assoc-in [:frame-layouts scope :parameters] #{}))]
+      (is (= :history-operation-sharing-required
+             (try (#'history-method/request-closure invalid owner)
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
+    (is (nil? (check (assoc-in plan [:expressions (first parameters) :op] :literal) closure)))))

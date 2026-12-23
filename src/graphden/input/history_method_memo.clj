@@ -3,8 +3,8 @@
   (:require
     [graphden.input.ambient-method :as method]
     [graphden.input.list-read-domain :as domain]
+    [graphden.input.package-identity :as package]
     [graphden.input.scoped-program-memo :as scoped]
-    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -73,8 +73,41 @@
          (domain/native? analysis scopes effect native args :jsonb #{:db}))))
 
 
+(defn- local-requests
+  "Each copy belongs to the same callback frame. Include the supplied field
+   names in program comparison, even when two fields have the same type."
+  [{:keys [frame-layouts expressions] :as plan}
+   {:keys [scope raw-ring-method? record-addresses parameter-surface call-sites]}]
+  (let [fields (get-in parameter-surface [:root :fields])
+        {:keys [record-inputs presence-program parameters]} (frame-layouts scope)
+        records (filter :fields fields)
+        leaves (mapcat #(or (:fields %) [%]) fields)]
+    (when (and raw-ring-method? (seq records) (every? #(= :request (:name %)) fields)
+               (= record-addresses record-inputs (set (map :address records)))
+               (every? (set (map :address presence-program)) record-addresses)
+               (every? (fn [{:keys [address fields]}]
+                         (let [{:keys [op type] :as expr} (expressions address)]
+                           (and (inside? scope (first address)) (= :record op) (map? type)
+                                (= method/request-keys (set (keys type)) (set (map :name fields)))
+                                (= (:fields expr) (mapv (juxt :name :address) fields)))))
+                       records)
+               (= (count leaves) (count parameters) (count call-sites))
+               (= parameters (set (map :address leaves)))
+               (= (set (map (juxt :address :name) leaves)) (set (map (juxt :address :name) call-sites)))
+               (every? #(= :supplied (:op (expressions %))) parameters))
+      [scope (:address (first records)) #{}
+       (reduce (fn [p {:keys [address name]}] (assoc-in p [:expressions address ::parameter] name))
+               plan leaves)])))
+
+
+(defn- reject-sharing!
+  [fn-id]
+  (throw (ex-info "The history operation must share its result within the request"
+                  {:type :input/compile-rejected :code :history-operation-sharing-required :fn-id fn-id})))
+
+
 (defn- request-closure
-  [{:keys [expressions closures]} handler]
+  [{:keys [expressions closures] :as plan} handler]
   (let [[closure & others] (keep (fn [[address {:keys [scope] :as entry}]]
                                    (when (and (= [method/method-port] (second address))
                                               (= [:closure handler scope]
@@ -84,28 +117,30 @@
         {:keys [scope record-addresses parameters external-captures]} closure
         [request & extra] record-addresses
         {:keys [op type]} (expressions request)]
-    (when (and (empty? others) (= [:request] parameters) (empty? external-captures)
-               request (empty? extra) (= scope (first request)) (= :record op)
+    (when (and (empty? others) (= [:request] parameters) (empty? external-captures))
+      (if (and request (empty? extra) (= scope (first request)) (= :record op)
                (map? type) (= method/request-keys (set (keys type))))
-      [scope request])))
+        [scope request #{request} plan]
+        (or (local-requests plan closure)
+            (when (and request (:raw-ring-method? closure))
+              (reject-sharing! (first scope))))))))
 
 
 (defn operations-for-request
   "Use the same checked history result in the guard, response and post-write branches."
   [{:keys [expressions scopes] :as plan} {:keys [fn-id] :as analysis}]
   (when-let [[handler wrapped native args] (routes fn-id)]
-    (when (and (every? owned/owned-fn-id? [fn-id handler wrapped native])
+    (when (and (every? package/known? [fn-id handler wrapped native])
                (not-any? #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes]))))
-      (when-let [[frame request] (request-closure plan handler)]
+      (when-let [[frame request inputs comparison] (request-closure plan handler)]
         (let [calls (filter #(contains? #{:invoke :closure} (:op (val %))) expressions)
               invocations (filter #(= [:invoke wrapped] ((juxt :op :target-id) (val %))) calls)
               roots (mapv #(domain/value-scope analysis expressions (key %)) invocations)
               creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
               checked (when (and (< 1 (count roots)) (every? #(and % (inside? frame %)) roots))
-                        (mapv #(scoped/program analysis (comparable-program plan %) % #{request}
+                        (mapv #(scoped/program analysis (comparable-program comparison %) % inputs
                                                creators (partial authorized-program? analysis scopes native args))
                               roots))]
           (when-not (and (seq checked) (every? some? checked) (apply = checked))
-            (throw (ex-info "The history operation must share its result within the request"
-                            {:type :input/compile-rejected :code :history-operation-sharing-required :fn-id fn-id})))
+            (reject-sharing! fn-id))
           (zipmap roots (repeat [request (Object.)])))))))

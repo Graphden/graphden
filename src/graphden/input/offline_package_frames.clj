@@ -10,6 +10,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-forwarded-defaults :as forwarded]
+    [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-marketplace-cards :as cards]
     [graphden.input.offline-native-returns :as native-returns]
@@ -3213,7 +3214,11 @@
           edit {:scope-path via}
           dest (merge row edit)
           frame {:owner owner :input input :edits {id edit}}
-          trial (add-frame target frame)]
+          moved (add-frame target frame)
+          missing (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
+          defaults (when-not later (history-requests/pinned-defaults ctx moved trusted source via missing))
+          frame (merge frame defaults)
+          trial (if defaults (add-frame target frame) moved)]
       (when (and input (installed owner) (migration/same-edn? (installed owner) (original owner))
                  (original-events ctx (installed owner) nil)
                  (migration/same-edn? (contract stock owner) (contract trial owner))

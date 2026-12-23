@@ -2724,3 +2724,27 @@
                      (assoc-in ctx [:member-events member 0 :branch-id] (random-uuid))
                      (assoc-in ctx [:stock :bindings owner 0 :projection-path] [slot])]]
       (is (nil? (check changed false))))))
+
+
+(deftest generated-wrapper-can-expose-a-call-before-its-own-request
+  (let [[owner input slot payload edge nested] (repeatedly 6 random-uuid)
+        request {:id (migration/derived-id :json-wrapper-member owner slot)
+                 :fn-id input :slot-id slot :position 2}
+        call {:id (ids/fn-slot-id input payload) :fn-id input :slot-id payload :position 3}
+        read-port (fn [id via]
+                    {:fn-id owner :scope-path via :target-path [id] :expression-kind "projection"
+                     :projection-scope-path [] :projection-path [id]})
+        trial {:fields {slot {:name "request"}}
+               :by-id {edge {:fn-id owner :scope-path [] :expression-kind "ref" :target-path [payload]}}}
+        frame {:owner owner :input input :members [call request]
+               :routes [(read-port slot [edge]) (read-port payload [nested])]}
+        reorder #(#'frames/wrapper-members trial % [:limit :request])]
+    (is (= [(assoc call :position 2) (assoc request :position 3)] (reorder frame)))
+    (doseq [changed [(assoc-in frame [:members 1 :id] (random-uuid))
+                     (assoc-in frame [:members 0 :position] 2)
+                     (assoc-in frame [:members 0 :input-default] {:value nil})
+                     (assoc-in frame [:routes 0 :scope-path] [edge nested])
+                     (assoc-in frame [:routes 1 :projection-path] [slot])
+                     (assoc-in frame [:routes 0 :target-path] [payload])]]
+      (is (nil? (reorder changed))))
+    (is (nil? (#'frames/wrapper-members trial frame [:request :limit])))))

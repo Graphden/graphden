@@ -3347,22 +3347,53 @@
       (mapv #(assoc %1 :position %2) rows positions))))
 
 
+(defn- wrapper-members
+  "A generated request can feed a call that exposes an earlier argument.
+   Only exchange the two new positions when both projections still read
+   the original fields and the call owns the exported argument."
+  [trial {:keys [owner input routes members]} names]
+  (let [[request call] (sort-by :position members)
+        field (:slot-id request)
+        [reader] (filter #(= [field] (:projection-path %)) routes)
+        [edge & deeper] (:scope-path reader)
+        writer (get-in trial [:by-id edge])]
+    (when (and (= 2 (count names) (count routes) (count members))
+               (= (second names) (some-> (get-in trial [:fields field :name]) keyword))
+               (every? #(and (member? %) (= input (:fn-id %))) members)
+               (= (:id request) (migration/derived-id :json-wrapper-member owner field))
+               (= (:id call) (ids/fn-slot-id input (:slot-id call)))
+               (not= field (:slot-id call)) (< (:position request) (:position call))
+               (= #{[field] [(:slot-id call)]} (set (map :projection-path routes)))
+               (every? #(and (= owner (:fn-id %)) (= "projection" (:expression-kind %))
+                             (= [] (:projection-scope-path %)) (= (:target-path %) (:projection-path %))) routes)
+               edge (empty? deeper) (= owner (:fn-id writer))
+               (= [] (:scope-path writer)) (= "ref" (:expression-kind writer))
+               (= [(:slot-id call)] (:target-path writer)))
+      [(assoc call :position (:position request)) (assoc request :position (:position call))])))
+
+
 (defn- order-exports
   [{:keys [stock target graph] :as ctx} trial trusted {:keys [owner input routes members] :as frame}]
-  (when (and (next members) (= (count members) (count routes)) (every? :public-root routes)
+  (when (and (next members) (= (count members) (count routes))
              (= input (migration/derived-id :input-type owner))
              (nil? (get-in trial [:fns input :constraint]))
              (not-any? (set (map :position members)) (map :position (get-in target [:members input])))
              (migration/same-edn? (contract stock owner) (contract trial owner)))
-    (when-let [rows (exported-members trial frame (:names (surface/surface-names owner graph)))]
-      (let [revised (assoc frame :members rows)
-            amended (assoc-in trial [:members input] (get-in (add-frame target revised) [:members input]))]
-        (when (and (= :named (checked-inputs ctx graph trial trusted owner))
-                   (= :ordered (checked-inputs ctx graph amended trusted owner)))
-          [owner revised])))))
+    (let [names (:names (surface/surface-names owner graph))
+          explicit? (every? :public-root routes)
+          check (fn [g]
+                  (if explicit?
+                    (checked-inputs ctx graph g trusted owner)
+                    (:match (restore-input-names ctx graph g trusted owner frame))))]
+      (when-let [rows ((if explicit? exported-members wrapper-members) trial frame names)]
+        (let [revised (assoc frame :members rows)
+              amended (assoc-in trial [:members input] (get-in (add-frame target revised) [:members input]))]
+          (when (and (= :named (check trial)) (= :ordered (check amended)))
+            [owner revised]))))))
 
 
-(defn- apply-frames
+(defn- propose-frames
+  "Build a trial graph without installing changes. Only verified owners may commit their dependencies."
   [{:keys [target stock] :as ctx} plan graph trusted frames issues]
   (let [bindings (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
         roots (into #{} (keep (fn [{:keys [id code]}]
@@ -3405,7 +3436,16 @@
         frames (merge frames reordered)
         trial (reduce (fn [g {:keys [input] :as frame}]
                         (assoc-in g [:members input] (get-in (add-frame target frame) [:members input])))
-                      proposed (vals reordered))
+                      proposed (vals reordered))]
+    {:bindings bindings :roots roots :frames frames :trial trial :target target
+     :grouping grouping :response response :callback callback
+     :optional optional :shared-members shared-members :reordered reordered}))
+
+
+(defn- apply-frames
+  [{:keys [stock] :as ctx} plan graph trusted candidates issues]
+  (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members reordered]}
+        (propose-frames ctx plan graph trusted candidates issues)
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))

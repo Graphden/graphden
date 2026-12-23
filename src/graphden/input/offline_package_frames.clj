@@ -9,6 +9,8 @@
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-form-captures :as form-captures]
+    [graphden.input.offline-form-records :as form-records]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-inline-secret :as inline-secret]
@@ -4030,6 +4032,69 @@
     plan))
 
 
+(defn- supplied-sites
+  [graph owner]
+  (mapv (fn [{:keys [ext-name slot-id]}]
+          [ext-name slot-id
+           (into #{} (map #(select-keys % [:fn-id :uses :slot-id :item-id :callbacks]))
+                 (:readers (routes/supplied-reader-ownership graph owner ext-name)))])
+        (surface/public-free-entries owner graph)))
+
+
+(defn- installed-record-labels
+  "The retained record check inserts one scope in front of the old writer.
+   Recover direct calls as well as calls through the recursive descriptor."
+  [{:keys [root graph projected histories list-paths target]} {:keys [cuts] :as history} writer owner analysis]
+  (let [stamp (revisions/single-root-event root (get-in histories [:fn owner]))
+        revision (:change-revision stamp)
+        guard (migration/derived-id :archived-checked-record-type writer)
+        uses (assoc @list-paths writer {:path [guard writer]})
+        labels (public/supplied-labels owner (surface/public-free-entries owner graph) analysis graph uses)
+        edges (set (mapcat #(concat (:scope-path %) (:projection-scope-path %)) labels))
+        steps (into {} (map #(vector % (revisions/single-root-event root (projected %)))) edges)
+        expected (supplied-sites graph owner)
+        change (juxt :change-id :change-revision)]
+    (when (and revision (seq labels) (edges guard) (edges writer)
+               (= revision (get-in history [:births owner]))
+               (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                              (get-in histories [:binding (:id %)])) labels)
+               (every? (fn [[id event]]
+                         (and (= id (:input-binding-id event)) (= (change stamp) (change event))
+                              (= "ref" (:expression-kind event))
+                              (= (:ref-fn-id event) (get-in target [:by-id id :ref-fn-id])))) steps)
+               (every? #(= expected (supplied-sites ((:graph history) %) owner)) (subseq cuts >= revision)))
+      {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+       :routes labels :steps steps :events [stamp]})))
+
+
+(defn- installed-record-inputs
+  [{:keys [graph stock installed original timeline] :as ctx} trusted plan history writer owners]
+  (when-let [{:keys [target] :as updated} (installed-context ctx (:source ctx) plan)]
+    (let [isolated? (fn [id]
+                      (if (get-in graph [:fn-map id])
+                        ((:reader-isolated? @timeline) id)
+                        (and (get-in stock [:fns id])
+                             (migration/same-edn? (contract stock id) (contract target id)))))
+          closure (matched-closure target isolated? (last owners))
+          recover (fn [id]
+                    (when (and closure (closure id) (installed id)
+                               (migration/same-edn? (installed id) (original id))
+                               (migration/same-edn? (contract stock id) (contract target id)))
+                      (when-let [analysis (checked-analysis target trusted id)]
+                        (installed-record-labels updated history writer id analysis))))
+          frames (mapv recover owners)]
+      (when (every? some? frames)
+        (let [trial (reduce add-frame target frames)]
+          (when (every? #(= :ordered (checked-inputs updated graph trial trusted %)) owners)
+            (reduce install plan frames)))))))
+
+
+(defn- replay-form-records
+  [ctx live plan trusted]
+  (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
+                                 (partial installed-record-inputs ctx trusted)))
+
+
 (defn replay
   "Reconcile routes, memberships and generated input type receipts. Never import a package value, executable
    reference, version stamp, ownership record or replacement definition."
@@ -4085,7 +4150,9 @@
                                  :member-events (group-by :fn-slot-id (get-in patched [:additions :fn-slot-version]))
                                  :input-events (group-by :fn-id (get-in patched [:additions :fn-version])))
                   inherited (restore-inherited-defaults current patched)]
-              (replay-receivers (assoc aligned :target (:target current)) source inherited trusted))
+              (replay-form-records aligned live
+                                   (replay-receivers (assoc aligned :target (:target current)) source inherited trusted)
+                                   trusted))
             patched))
         plan))
     plan))

@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-positional-callbacks :as positional]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -133,9 +134,8 @@
           (throw error))))))
 
 
-(defn replay
-  "Restore the descriptor captures together with the retained record check."
-  [source plan history trusted writers approved? destination]
+(defn- replay-group
+  [source plan history trusted writers prove]
   (let [target (ordinary/index-target source plan)
         graph ((:graph history) (:latest history))
         stamps {:branch (get-in source [:branch 0 :id])
@@ -151,16 +151,9 @@
             literal-id (migration/derived-id :archived-checked-record-type-literal id)
             guarded (guarded-reads graph fn-id (get-in graph [:binding-by-fn-slot [fn-id slot-id]]))
             peers (filterv #(= fn-id (:fn-id %)) writers)
-            trace (fn [graph owner writer]
-                    (when-let [reads (guarded-reads graph owner writer)]
-                      (when (every? (partial approved? graph) reads)
-                        (into #{} (map (partial destination target graph)) reads))))
-            checked-claim (when guarded
-                            (first (ordinary/inherited-capture-claims source target history trace [writer])))
-            captures (filterv some? (ordinary/inherited-unary-capture-claims
-                                      source target history (filterv #(not= id (:id %)) peers)
-                                      approved? (partial destination target)))
-            ready (and row-stamp original checked-claim (empty? (:heirs checked-claim))
+            [checked-claim & captures] (when guarded
+                                         (prove target writer guarded (filterv #(not= id (:id %)) peers)))
+            ready (and row-stamp original checked-claim (every? some? captures) (empty? (:heirs checked-claim))
                        (= [original] (filterv #(= id (:id %)) (get-in plan [:additions :input-binding])))
                        (= 1 (count (filter #(= id (:input-binding-id %)) (get-in plan [:additions :input-binding-version]))))
                        (= 1 (count (filter #(= fn-id (:ref-fn-id %)) (:binding source))))
@@ -169,7 +162,7 @@
                        (= 1 (count (filter #(= descriptor-record (:ref-fn-id %)) (:binding-list-item source))))
                        (not-any? (:by-id target) [checked-id literal-id])
                        (= (count peers) (inc (count captures))))
-            claims (when ready (conj captures checked-claim))
+            claims (when ready (conj (vec captures) checked-claim))
             installed (when claims (ordinary/install-group source plan claims (constantly true)))]
         (if installed
           (let [candidate (checked-record installed original row-stamp)]
@@ -179,3 +172,39 @@
               plan))
           plan))
       plan)))
+
+
+(defn replay
+  "Restore the descriptor captures together with the retained record check."
+  [source plan history trusted writers approved? destination]
+  (replay-group
+    source plan history trusted writers
+    (fn [target writer _ peers]
+      (let [trace (fn [graph owner writer]
+                    (when-let [reads (guarded-reads graph owner writer)]
+                      (when (every? (partial approved? graph) reads)
+                        (into #{} (map (partial destination target graph)) reads))))]
+        (cons (first (ordinary/inherited-capture-claims source target history trace [writer]))
+              (ordinary/inherited-unary-capture-claims source target history peers
+                                                       approved? (partial destination target)))))))
+
+
+(defn replay-installed
+  "Check the guard and each physical reader from the writer's first numbered
+   revision. Accept the group only after checking the resolved branch."
+  [{:keys [source root graph histories timeline]} live plan trusted claims verify]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filterv #(and (pending (:id %)) (:ref-fn-id %)) (:binding live))
+        candidates (filterv #(= descriptor-type (:ref-fn-id %)) writers)]
+    (or (when (and (= 1 (count candidates)) (= root (get-in source [:branch 0 :id])))
+          (when-let [history (revisions/numbered-root-readers @timeline histories root)]
+            (let [selected (merge source live)
+                  prove (fn [target {:keys [fn-id slot-id] :as writer} guarded peers]
+                          (let [original (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
+                            (when (and (every? (:root-only? @timeline) [fn-id descriptor-record descriptor-step])
+                                       (revisions/same-readers? history fn-id original guarded guarded-reads))
+                              (claims selected target history (into [writer] peers)))))
+                  result (replay-group selected plan history trusted writers prove)]
+              (when-not (identical? plan result)
+                (verify result history (:id (first candidates)) [(:fn-id (first candidates)) descriptor-record])))))
+        plan)))

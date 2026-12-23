@@ -372,6 +372,32 @@
          :graph (fn [cut] (assoc (@index cut) :namespace-paths paths))}))))
 
 
+(defn numbered-root-readers
+  "Read each numbered change at its last physical batch in the validated
+   root timeline. Earlier definitions remain visible, but only functions
+   born in the numbered suffix qualify for revision-based reader proofs."
+  [{:keys [graph cuts root-only?]} histories root]
+  (when graph
+    (let [events (filter #(= root (:branch-id %)) (mapcat identity (mapcat vals (vals histories))))
+          numbered (group-by :change-revision (filter :change-revision events))
+          revisions (into (sorted-set) (keys numbered))
+          change-ids (set (map :change-id (mapcat identity (vals numbered))))
+          ends (update-vals numbered #(last (sort (map :created-at %))))
+          births (keep (fn [[id versions]]
+                         (let [first-event (first (sort-by :created-at versions))]
+                           (when (and (:change-revision first-event) (= root (:branch-id first-event))
+                                      (not (:deleted-at first-event)) (root-only? id))
+                             [id (:change-revision first-event)])))
+                       (:fn histories))]
+      (when (and (seq revisions) (= (last cuts) (ends (last revisions)))
+                 (not-any? (comp change-ids :change-id) (remove :change-revision events))
+                 (every? #(and (uuid? (:change-id (first %))) (apply = (map :change-id %))) (vals numbered))
+                 (= (count revisions) (count change-ids))
+                 (every? (fn [[a b]] (neg? (compare (ends a) (first (sort (map :created-at (numbered b)))))))
+                         (partition 2 1 revisions)))
+        {:graph (comp graph ends) :cuts revisions :latest (last revisions) :births (into {} births)}))))
+
+
 (defn- structured-history
   [source plan]
   (let [entities [:fn :fn-slot :input-binding]

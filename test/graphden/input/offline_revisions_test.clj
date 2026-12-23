@@ -347,3 +347,28 @@
                      (assoc installed :input-default {:value nil})
                      (assoc installed :created-at (:created-at first-event))]]
       (is (nil? (revisions/installed-position root [first-event changed]))))))
+
+
+(deftest numbered-readers-keep-the-unnumbered-prefix-out-of-births
+  (let [[root branch old new sibling change] (repeatedly 6 random-uuid)
+        [a b c d] [#inst "2025-01-01" #inst "2025-01-02" #inst "2025-01-03" #inst "2025-01-04"]
+        timeline {:graph identity :cuts (sorted-set a b c d) :root-only? #{old new}}
+        birth {:branch-id root :change-id change :change-revision 7 :created-at b}
+        later (assoc birth :change-id (random-uuid) :change-revision 10 :created-at d)
+        history {:fn {old [{:branch-id root :created-at a} later] new [birth]
+                      sibling [(assoc birth :branch-id branch)]}
+                 :binding {(random-uuid) [(assoc birth :created-at c)]}}
+        read-history #(revisions/numbered-root-readers timeline % root)
+        {:keys [graph cuts births latest]} (read-history history)]
+    (is (= {new 7} births))
+    (is (= births (:births (read-history (assoc-in history [:fn old 0 :change-id] (random-uuid))))))
+    (is (= #{7 10} cuts))
+    (is (= 10 latest))
+    (is (= c (graph 7)))
+    (is (= d (graph 10)))
+    (doseq [changed [(assoc-in history [:fn new 0 :change-id] (random-uuid))
+                     (assoc-in history [:fn old 1 :change-id] change)
+                     (assoc-in history [:fn new 0 :change-id] nil)
+                     (assoc-in history [:fn old 0 :change-id] change)
+                     (assoc-in history [:fn new 0 :created-at] d)]]
+      (is (nil? (read-history changed))))))

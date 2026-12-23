@@ -2005,6 +2005,32 @@
                         target))) targets)))
 
 
+(defn- install-positional
+  [plan targets nullaries]
+  (let [address (fn [id]
+                  (when-let [{:keys [scope shared]} (targets id)]
+                    (or (:address shared) [scope [handler]])))
+        extra (keep (comp :additions :shared val) targets)
+        move (fn [id-key row]
+               (if-let [[scope path] (address (id-key row))]
+                 (assoc row :scope-path scope :target-path path)
+                 row))
+        declaration-row (fn [id-key items]
+                          (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
+    (-> plan
+        (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                        (not (and (= :cross-reference-input code) (targets id)))) %))
+        (cond-> (seq nullaries) (update-in [:changes :fn] (partial declaration-row :id))
+                (seq nullaries) (update-in [:changes :fn-version] (partial declaration-row :fn-id))
+                (seq nullaries) (update-in [:mapping :inferred-nullary-handlers] (fnil into #{}) nullaries))
+        (update-in [:additions :input-binding] #(mapv (partial move :id) %))
+        (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
+        (cond-> (seq extra) (update :additions #(apply merge-with into % extra)))
+        (update-in [:mapping :binding-origins]
+                   #(into {} (map (fn [[[[owner _] _ :as prior] id]]
+                                    [(if-let [[scope path] (address id)] [[owner scope] path] prior) id])) %)))))
+
+
 (defn replay-positional
   "Replay a proven unary or nullary handler at its original route map
    insertion. Persist the original nullary ABI for handlers used only there."
@@ -2036,29 +2062,8 @@
             targets (if live
                       (into {} (remove (fn [[_ {:keys [target inferred-nullary?]}]]
                                          (and inferred-nullary? (not (nullaries target))))) proved)
-                      proved)
-            address (fn [id]
-                      (when-let [{:keys [scope shared]} (targets id)]
-                        (or (:address shared) [scope [handler]])))
-            extra (keep (comp :additions :shared val) targets)
-            move (fn [id-key row]
-                   (if-let [[scope path] (address (id-key row))]
-                     (assoc row :scope-path scope :target-path path)
-                     row))
-            declaration-row (fn [id-key items]
-                              (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
-        (-> plan
-            (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                            (not (and (= :cross-reference-input code) (targets id)))) %))
-            (cond-> (seq nullaries) (update-in [:changes :fn] (partial declaration-row :id))
-                    (seq nullaries) (update-in [:changes :fn-version] (partial declaration-row :fn-id))
-                    (seq nullaries) (update-in [:mapping :inferred-nullary-handlers] (fnil into #{}) nullaries))
-            (update-in [:additions :input-binding] #(mapv (partial move :id) %))
-            (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
-            (cond-> (seq extra) (update :additions #(apply merge-with into % extra)))
-            (update-in [:mapping :binding-origins]
-                       #(into {} (map (fn [[[[owner _] _ :as prior] id]]
-                                        [(if-let [[scope path] (address id)] [[owner scope] path] prior) id])) %))))
+                      proved)]
+        (install-positional plan targets nullaries))
       plan)))
 
 
@@ -2443,4 +2448,66 @@
                       prior)))
                 [plan context]
                 (sort-by (juxt #(get-in % [:prefix :activation :created-at] (get-in % [:activation :created-at])) (comp :id :source)) proposals))))
+    plan))
+
+
+(defn- request-history?
+  "Allow a missing declared request only before the first valid use.
+   Every subsequent snapshot must prove the same callable route."
+  [cuts inspect]
+  (loop [[cut & more] cuts active? false]
+    (if cut
+      (case (inspect cut)
+        :waiting (when-not active? (recur more false))
+        :ready (recur more true)
+        nil)
+      active?)))
+
+
+(defn- installed-request
+  [{:keys [graph functions installed-history function-versions branch callers] :as context}
+   {caller :fn-id target :ref-fn-id :as source}]
+  (let [type-id (get-in graph [:slot-map handler :type-fn-id])
+        versions (function-versions type-id)
+        start (first (sort (map :created-at versions)))
+        {:keys [cuts reader-isolated?]} installed-history
+        stamp (installed-use context (:id source))]
+    (when (and stamp (= [:request] (published-parameters (functions target)))
+               (= #{caller} (callers target)) (every? reader-isolated? [caller target])
+               (contains? cuts start) (not (pos? (compare (:created-at stamp) start)))
+               (every? #(and (= branch (:branch-id %)) (nil? (:deleted-at %))
+                             (= (:constraint %) (:constraint (first versions)))) versions))
+      (when-let [final (checked-route-scope context source)]
+        (when (and (:shared final)
+                   (request-history?
+                     (subseq cuts >= start)
+                     (fn [cut]
+                       (let [snapshot (with-callable-bodies ((:graph installed-history) cut) [(functions type-id)])]
+                         (try
+                           (when-let [prior (positional-route-scope (assoc context :graph snapshot) source)]
+                             (when (same-route? context caller prior final) :ready))
+                           (catch clojure.lang.ExceptionInfo error
+                             (let [{:keys [type fn-id declared unknown]} (ex-data error)]
+                               (when (= [:compile/invalid-lambda-params target [:request] [:request]]
+                                        [type fn-id declared unknown])
+                                 :waiting))))))))
+          final)))))
+
+
+(defn replay-installed-requests
+  "Recheck delayed unary methods against the installed package timeline.
+   Keep the shared writer and list-item timestamps from positional replay."
+  [{:keys [source projected] :as ctx} plan trusted accept?]
+  (if-let [context (installed-context ctx trusted)]
+    (let [index (assoc context :historical? true :list-versions projected
+                       :caller-index (delay (index-callers source (:graph context) (:graph context))))
+          pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+      (reduce (fn [current {:keys [id fn-id ref-fn-id] :as row}]
+                (if-let [proof (installed-request index row)]
+                  (let [trial (install-positional current {id proof} #{})]
+                    (if (accept? trial [fn-id ref-fn-id]) trial current))
+                  current))
+              plan
+              (sort-by :id (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
+                                   (vals (:source-rows context))))))
     plan))

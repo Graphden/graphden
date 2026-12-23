@@ -368,3 +368,14 @@
     (is (not (callback-map/lexical-reader? ctx (assoc row :id (random-uuid)))))
     (is (not (callback-map/lexical-reader? ctx (assoc row :target-path [(random-uuid)]))))
     (is (not (callback-map/lexical-reader? (assoc-in ctx [:bindings edge :fn-id] (random-uuid)) row)))))
+
+
+(deftest declared-request-may-only-be-missing-before-activation
+  (let [valid? (fn [states] (#'callbacks/request-history? (range (count states)) states))]
+    (is (valid? [:waiting :waiting :ready :ready]))
+    (is (valid? [:ready]))
+    (is (not (valid? [])))
+    (is (not (valid? [:waiting])))
+    (is (not (valid? [:ready :waiting :ready])))
+    (is (not (valid? [:waiting nil :ready])))
+    (is (not (valid? [:ready nil])))))

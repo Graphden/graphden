@@ -3409,7 +3409,7 @@
         vec-id (ids/fn-id "core.collections" :vec)
         map-id (ids/fn-id "core.hof" :map)
         input [root [(ids/slot-id vec-id :coll)]]
-        run (fn [root-scope op callback-type]
+        run (fn [root-scope op callback-type root-type]
               (let [open? (volatile! true)
                     seen (atom [])
                     node (fn [k] (lazy-seq (swap! seen conj [k @open?]) (list k)))
@@ -3421,15 +3421,18 @@
                           :expressions {input {:op op :scope mapper}}
                           :closures {[mapper [(ids/slot-id map-id :func)]] {:scope callback}}}
                     signature (fn [t] {:signature {:return t}})
-                    analysis {:scopes {[] (signature [:list hiccup])
+                    analysis {:scopes {[] (signature root-type)
                                        (second mapper) (signature [:list hiccup])
                                        (second callback) (signature callback-type)}}
                     invocation {:ir (frame/with-ui-boundaries plan analysis) :lifetime {:open? open?}}]
                 (is (identical? result (frame/invoke-root invocation {})))
                 (is (false? @open?))
                 @seen))]
-    (is (= [[:child true]] (run root :invoke hiccup)))
-    (is (= [[:child true]] (run mapper :invoke hiccup)))
-    (is (empty? (run root :read hiccup)))
-    (is (empty? (run root :invoke :any)))
-    (is (empty? (run mapper :invoke :any)))))
+    (is (= [[:child true]] (run root :invoke hiccup [:list hiccup])))
+    (is (= [[:child true]] (run mapper :invoke hiccup [:list hiccup])))
+    (is (= [[:child true]] (run root :read hiccup hiccup)))
+    (is (empty? (run root :read hiccup :any)))
+    (is (empty? (run root :read :any hiccup)))
+    (is (empty? (run root :read hiccup [:list hiccup])))
+    (is (empty? (run root :invoke :any [:list hiccup])))
+    (is (empty? (run mapper :invoke :any [:list hiccup])))))

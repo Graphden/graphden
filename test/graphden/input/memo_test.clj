@@ -637,3 +637,37 @@
     (doseq [invalid [fixture (assoc-in checked [:supplied address] (Object.))]]
       (is (= :opaque-input-key-required
              (try (key-for invalid) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
+
+
+(deftest mapped-form-registry-read-stays-inside-its-checked-callback
+  (let [[owner callback reader link caller port] (repeatedly 6 random-uuid)
+        root [owner []]
+        child [owner [callback]]
+        path [callback reader]
+        leaf [owner (conj path link)]
+        address [[owner path] [port]]
+        form #(ids/fn-id "app.forms" %)
+        registry (form :_form-registry)
+        signature {:base-fn-id registry :argument-paths {}
+                   :root-entry {:fn-id registry :namespace "app.forms" :name :_form-registry
+                                :args {} :return [:list :any] :effects #{:db}}}
+        plan {:root-scope root
+              :closures {[root [port]] {:scope child}}
+              :scopes {root {:base-fn-id (ids/fn-id "core.hof" :map)}
+                       child {:target-id (form :_render-branch)} leaf signature}
+              :expressions {address {:op :invoke :target-id registry :scope leaf :binding-id link}}}
+        analysis {:scopes {[callback] {:fn-id (form :_control-leaf-target)}
+                           path {:fn-id caller :bindings {address {:origin-fn-id caller :binding-id link
+                                                                   :expression {:kind :ref :fn-id registry}
+                                                                   :reference {:mode :value}}}}
+                           (second leaf) {:fn-id registry :signature-source signature}}}
+        reads #(package-identity/verify-with-packages {:native-ids %1}
+                                                      (fn [] (#'memo/form-registry-read-scopes %2 analysis)))]
+    (is (= #{leaf} (reads [registry] plan)))
+    (is (empty? (reads [] plan)))
+    (doseq [changed [(assoc plan :closures {})
+                     (assoc-in plan [:scopes root :base-fn-id] (random-uuid))
+                     (assoc-in plan [:scopes child :target-id] (random-uuid))
+                     (assoc-in plan [:expressions address :binding-id] (random-uuid))
+                     (assoc-in plan [:scopes leaf :root-entry :effects] #{:io})]]
+      (is (empty? (reads [registry] changed))))))

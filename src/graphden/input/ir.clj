@@ -3993,10 +3993,13 @@
                                 worker (assoc :worker-inputs worker)
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-arguments (assoc :opaque-arguments opaque-arguments)
-                                (or (local-cohort-selector? analysis scopes address callable-type)
-                                    (local-collection-callback? analysis scopes address callable-type)
-                                    (and (empty? external) (empty? captures)
-                                         (local-map-projection? analysis scopes address callable-type)))
+                                ;; The positional ABI can be pure while a captured reader
+                                ;; contributes effects to this particular invocation.
+                                (and (= #{} (get-in scopes [scope :effects]))
+                                     (or (local-cohort-selector? analysis scopes address callable-type)
+                                         (local-collection-callback? analysis scopes address callable-type)
+                                         (and (empty? external) (empty? captures)
+                                              (local-map-projection? analysis scopes address callable-type))))
                                 (assoc :invocation-local-memo? true)
                                 raw-method? (assoc :raw-ring-method? true)
                                 returned-method? (assoc :returned-route-method? true)

@@ -350,7 +350,9 @@
                               (= [:list hiccup] (result scope)))
                        (assoc-in ir [:scopes scope ::form-vector] true)
                        ir)))
-                 (cond-> plan (mapped (:root-scope plan)) (assoc ::form-result true))
+                 (cond-> plan
+                   (or (mapped (:root-scope plan)) (= hiccup (result (:root-scope plan))))
+                   (assoc ::form-result true))
                  (:scopes plan))
       plan)))
 

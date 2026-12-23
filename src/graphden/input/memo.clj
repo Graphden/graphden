@@ -300,18 +300,25 @@
 
 
 (defn- form-registry-read-scopes
-  [{:keys [root-scope expressions scopes]} analysis]
+  [{:keys [root-scope expressions scopes closures]} analysis]
   (let [form (partial ids/fn-id "app.forms")
         registry (form :_form-registry)
         roots #{(ids/fn-id "app.routes" :api-value-form) (form :value-form-handler)}
-        readers #{(form :_control-leaf-target) (form :_render-exact-target)}]
-    (when (and (roots (first root-scope)) (owned/owned-fn-id? registry))
+        readers #{(form :_control-leaf-target) (form :_render-exact-target)}
+        branch (form :_render-branch)
+        mapped (into #{} (keep (fn [[[parent _] {:keys [scope]}]]
+                                 (when (and (= branch (get-in scopes [scope :target-id]))
+                                            (= (ids/fn-id "core.hof" :map) (get-in scopes [parent :base-fn-id])))
+                                   (second scope)))) closures)]
+    (when (and (or (roots (first root-scope)) (seq mapped)) (package-identity/known? registry))
       (into #{}
             (keep (fn [[[scope :as address] {:keys [target-id]}]]
                     (when (= registry target-id)
                       (let [[_ path] scope
                             child (list-domain/value-scope analysis expressions address)]
                         (when (and child
+                                   (or (roots (first root-scope))
+                                       (some #(mapped (subvec path 0 %)) (range 1 (inc (count path)))))
                                    (= (get-in analysis [:scopes path :fn-id])
                                       (get-in analysis [:scopes path :bindings address :origin-fn-id]))
                                    (some (fn [length]

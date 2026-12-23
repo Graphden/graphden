@@ -440,3 +440,22 @@
       (is (= [child required] (#'surface/exported-call-order graph [required child]))))
     (is (nil? (order [consume])))
     (is (nil? (order [pass (assoc consume :source sibling)])))))
+
+
+(deftest shared-operands-use-the-unique-complete-declaration
+  (let [[owner left right nested x y z] (repeatedly 7 random-uuid)
+        field (fn [edge slot] {:kind :input-field :address [[owner [edge]] [slot]]})
+        a (field left x)
+        b (field left y)
+        c (field right z)
+        forward {:from [[owner [right nested]] [y]] :source (:address b)}
+        back {:from [[owner [left]] [z]] :source (:address c)}
+        graph {:fn-id owner :projections [forward back]
+               :scopes {[left] {:remaining-contract {:fields (mapv #(hash-map :id %) [x y z])}}}}
+        order #(#'surface/shared-call-order % [b c a])]
+    (is (= [a b c] (order graph)))
+    (doseq [links [[forward] [back] [forward (assoc-in back [:from 1] [x])]
+                   [forward (assoc-in back [:from 0 0] (random-uuid))]
+                   [back (assoc-in forward [:from 0 1] [right]) {:from [[owner [right]] [x]] :source (:address a)}]]]
+      (is (nil? (order (assoc graph :projections links)))))
+    (is (nil? (order (assoc-in graph [:scopes [left] :remaining-contract :fields] [{:id x} {:id y}]))))))

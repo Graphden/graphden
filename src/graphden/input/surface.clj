@@ -304,6 +304,32 @@
         (vec (sort-by rank exports))))))
 
 
+(defn- shared-call-order
+  "When two operands supply each other, traversal can visit a shared
+   argument before its declaration. Use the one call that reads every
+   exported slot at its original identity, if there is exactly one."
+  [{:keys [fn-id scopes projections]} exports]
+  (when (and (>= (count exports) 3) (every? #(= :input-field (:kind %)) exports))
+    (let [addresses (set (map :address exports))
+          branches (set (map #(get-in % [0 1 0]) addresses))
+          slots (into {} (map (juxt #(get-in % [:address 1 0]) identity)) exports)
+          links (filter (fn [{:keys [from source]}]
+                          (and (addresses source) (= fn-id (ffirst from))
+                               (= (second from) (second source))
+                               (not= (get-in from [0 1 0]) (get-in source [0 1 0])))) projections)]
+      (when (and (= 2 (count branches)) (not (contains? branches nil))
+                 (= (count exports) (count slots))
+                 (every? (fn [[[root _] path]] (and (= root fn-id) (= 1 (count path)))) addresses)
+                 (= branches (set (map #(get-in % [:from 0 1 0]) links))
+                    (set (map #(get-in % [:source 0 1 0]) links))))
+        (let [reads (into addresses (map :from) links)
+              [scope & more] (filter (fn [scope] (every? #(reads [scope [%]]) (keys slots)))
+                                     (set (map first addresses)))
+              fields (into [] (keep (comp slots :id)) (get-in scopes [(second scope) :remaining-contract :fields]))]
+          (when (and scope (empty? more) (= (count exports) (count fields) (count (set fields))))
+            fields))))))
+
+
 (defn- public-field-order
   "Prefer complete operand or alias order. Otherwise interleave exports.
    A projection can read an alias before its declaration. Keep the order
@@ -329,6 +355,7 @@
         fields (into declared exports)]
     (or (when (seq exports) (list-input-order graph fields))
         (when (empty? declared) (exported-call-order graph exports))
+        (when (empty? declared) (shared-call-order graph exports))
         (declared-input-order graph fields)
         (when (and (ordered? local) (ordered? nested) (not-any? (comp types/callable-signature :type) fields))
           (mapv second (sort-by first (map vector (concat local nested) fields))))

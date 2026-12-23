@@ -3577,3 +3577,21 @@
       (is (not (check analysis (assoc-in expressions [address :nil-when-absent?] true)))))
     (with-redefs [zipmap/closed-record-result? (constantly false)]
       (is (not (check analysis expressions))))))
+
+
+(deftest direct-ring-method-uses-the-mounts-optional-fields
+  (let [address [(random-uuid) [(random-uuid)]]
+        plan {:raw-ring-method? true :parameters [:request]
+              :type [:fn {:arg @#'frame/ring-request} :any]
+              :call-sites [{:name :request :address address}]}
+        supply (fn [p r] (get (first (#'frame/callback-supplies p {:request r})) address))
+        channel (Object.)
+        request {:uri "/example" :request-method :get :headers {} :async-channel channel}
+        complete (assoc request :query-string nil :body nil)]
+    (is (= complete (supply plan request)))
+    (is (identical? complete (supply plan complete)))
+    (is (= (dissoc complete :uri) (supply plan (dissoc request :uri))))
+    (is (= (assoc complete :query-string 1) (supply plan (assoc request :query-string 1))))
+    (is (nil? (supply plan nil)))
+    (is (identical? request (supply (dissoc plan :raw-ring-method?) request)))
+    (is (identical? request (supply (assoc-in plan [:type 1 :arg] :any) request)))))

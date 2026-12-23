@@ -69,17 +69,33 @@
 (declare ^:private instantiate-frame ^:private invoke-frame)
 
 
+(def ^:private ring-request
+  [:union :null {:request-method :keyword :uri :text :query-string [:union :null :text]
+                 :headers [:map :text :text] :body [:union :input-stream :jsonb] :async-channel :any}])
+
+
+(defn- ring-arguments
+  "Apply the application mount's defaults to a directly invoked Ring method.
+   Preserve supplied values, including opaque channel and routing objects."
+  [{:keys [raw-ring-method? parameters type]} {:keys [request] :as args}]
+  (if (and raw-ring-method? (= [:request] parameters) (= ring-request (get-in type [1 :arg]))
+           (map? request) (not (every? #(contains? request %) [:query-string :body :async-channel])))
+    (assoc args :request (merge {:query-string nil :body nil :async-channel nil} request))
+    args))
+
+
 (defn- callback-supplies
-  [{:keys [parameters call-sites parameter-surface]} args]
+  [{:keys [parameters call-sites parameter-surface] :as plan} args]
   (when-not (if (seq parameters) (map? args) (nil? args))
     (ir/reject! :callback-arguments-required {}))
   (let [known (set parameters)]
     (when-not (every? known (keys args))
       (ir/reject! :unknown-callback-parameter {})))
-  (if parameter-surface
-    (arguments/route-sources parameter-surface args)
-    [(into {} (keep (fn [{:keys [name address]}]
-                      (when (contains? args name) [address (get args name)]))) call-sites) nil]))
+  (let [args (ring-arguments plan args)]
+    (if parameter-surface
+      (arguments/route-sources parameter-surface args)
+      [(into {} (keep (fn [{:keys [name address]}]
+                        (when (contains? args name) [address (get args name)]))) call-sites) nil])))
 
 
 (defn- active-callback?

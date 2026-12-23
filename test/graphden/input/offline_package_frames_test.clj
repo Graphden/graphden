@@ -3474,3 +3474,27 @@
     (doseq [[key value] [[:fn-id (random-uuid)] [:projection-path [source]] [:target-path [port]]
                          [:scope-path [(random-uuid)]] [:type-override-fn-id narrow]]]
       (is (not (matches (assoc-in target [:by-id id key] value) [field] writer))))))
+
+
+(deftest switched-callback-operand-requires-an-intact-projection
+  (let [[root owner edge builder slot item callee] (repeatedly 7 random-uuid)
+        birth {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"
+               :binding-id edge :fn-id owner :list-append true}
+        row {:id item :binding-id edge :position 0 :ref-fn-id callee}
+        latest (assoc row :id (random-uuid) :branch-id root :item-id item :created-at #inst "2026-03-01")
+        prior (assoc latest :id (random-uuid) :ref-fn-id (random-uuid) :created-at #inst "2026-02-01")
+        frame {owner [nil nil nil nil [row]]}
+        ctx {:root root :original frame :installed frame :histories {:binding {edge [birth]}}
+             :target {:by-id {edge {:ref-fn-id builder}
+                              item {:fn-id builder :target-path [slot] :scope-path [] :ref-fn-id callee}}}
+             :projected {item (mapv (partial #'frames/projected-item-version builder [slot]) [prior latest])}}
+        proof #(#'frames/switched-operand % [item [latest prior]])]
+    (is (= [item {:path [edge item] :reader-event latest}] (proof ctx)))
+    (doseq [changed [(update-in ctx [:projected item] rest)
+                     (assoc-in ctx [:projected item 0 :ref-fn-id] callee)
+                     (assoc-in ctx [:installed owner 4 0 :position] 1)
+                     (assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid))]]
+      (is (nil? (proof changed))))
+    (doseq [changed [(assoc prior :position 1) (assoc prior :branch-id (random-uuid))
+                     (assoc prior :created-at (:created-at latest))]]
+      (is (nil? (#'frames/switched-operand ctx [item [latest changed]]))))))

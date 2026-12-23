@@ -50,3 +50,18 @@
     (is (not (valid? analysis [])))
     (is (not (valid? (assoc-in analysis [:public-input :root :fields] [:request]) [:request])))
     (is (not (valid? (assoc-in analysis (conj ref-path :capture-resolved?) false) [:request])))))
+
+
+(deftest method-literal-must-have-one-unambiguous-reader
+  (let [[owner slot edge step] (repeatedly 4 random-uuid)
+        graph {:binding-by-fn-slot {[owner slot] {:id edge}}}
+        site {:uses [step] :slot-id slot :callbacks []}
+        proof (fn [complete? sites]
+                (with-redefs [routes/literal-reader-index
+                              (constantly {:complete? complete? :readers-by-origin {{:binding-id edge} sites}})]
+                  (#'readers/literal-reader? graph owner edge slot [step])))]
+    (is (proof true [site]))
+    (is (not (proof false [site])))
+    (is (not (proof true [site site])))
+    (is (not (proof true [(assoc site :uses [])])))
+    (is (not (proof true [(assoc site :callbacks [step])])))))

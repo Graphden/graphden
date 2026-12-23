@@ -5320,15 +5320,50 @@
                  :expression-kind "value" :value-present true :value nil}]})))
 
 
+(defn- switched-operand
+  "Recover the path through a list whose operand changed callees.
+   Keep the final reader stamp separate from single-event list proofs."
+  [{:keys [histories root target installed original projected]} [id events]]
+  (when (next events)
+    (let [{edge :binding-id :keys [position]} (first events)
+          binding (revisions/single-root-event root (get-in histories [:binding edge]))
+          owner (:fn-id binding)
+          frame (installed owner)
+          item (some #(when (= id (:id %)) %) (nth frame 4 nil))
+          builder (get-in target [:by-id edge :ref-fn-id])
+          {:keys [fn-id target-path ref-fn-id scope-path]} (get-in target [:by-id id])]
+      (when (and (:list-append binding) (nat-int? position) item (uuid? builder) (= fn-id builder)
+                 (= [] scope-path) (= 1 (count target-path)) (uuid? (first target-path))
+                 (= [edge position ref-fn-id] (mapv item [:binding-id :position :ref-fn-id]))
+                 (migration/same-edn? frame (original owner))
+                 (every? #(and (revisions/historical-event root [%])
+                               (= [edge id position] (mapv % [:binding-id :item-id :position]))
+                               (uuid? (:ref-fn-id %)) (not-any? % [:value :literal :org-id])) events)
+                 (apply = (map (comp class :created-at) events))
+                 (= (count events) (count (set (map :created-at events))) (count (set (map :id events))))
+                 (migration/same-edn? (sort-by :id (map (partial projected-item-version builder target-path) events))
+                                      (sort-by :id (projected id))))
+        (let [latest (last (sort-by :created-at events))]
+          (when (= ref-fn-id (:ref-fn-id latest))
+            [id {:path [edge id] :reader-event latest}]))))))
+
+
 (defn- replay-mounted-callbacks
   [{:keys [graph source] :as ctx} plan trusted]
   (callback-maps/replay-installed
-    ctx plan trusted (partial mounted-labels ctx trusted)
+    (assoc ctx :list-paths (delay (merge (into {} (keep (partial switched-operand ctx)) (get-in ctx [:histories :item]))
+                                         @(:list-paths ctx))))
+    plan trusted (partial mounted-labels ctx trusted)
     (fn [trial {{caller :fn-id owner :ref-fn-id} :source :keys [direct-relay] :as proposal}]
       (when-let [{:keys [target] :as current} (installed-context ctx source trial)]
         (let [frame (when direct-relay (mounted-request-default current trusted proposal))
-              result (if frame (install-support target trial [frame] []) trial)
-              actual (if frame (installed-context ctx source result) current)]
+              pending (filter #(and (= :cross-reference-input (:code %))
+                                    (= caller (get-in target [:by-id (:id %) :fn-id]))) (:exceptions trial))
+              literal (when (= 1 (count pending))
+                        (method-readers/literal-frame current caller (:id (first pending)) proposal))
+              support (keep identity [frame literal])
+              result (install-support target trial support (when literal pending))
+              actual (if (seq support) (installed-context ctx source result) current)]
           (when (and (or (not direct-relay) frame) actual
                      (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) [owner caller]))
             result))))))

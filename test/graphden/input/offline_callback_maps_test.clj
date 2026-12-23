@@ -203,6 +203,7 @@
         reads [{:reader {:fn-id owner :uses [edge]} :fallback {:uses [item]}}]
         proof #(#'callbacks/installed-read-stamp % reads)]
     (is (= later (proof ctx)))
+    (is (= later (proof (assoc-in ctx [:list-uses item] {:reader-event later}))))
     (doseq [changed [(assoc-in ctx [:installed-history :reader-isolated?] #{})
                      (assoc-in ctx [:versions edge] [early early])
                      (assoc-in ctx [:projected edge 0 :created-at] (:created-at later))

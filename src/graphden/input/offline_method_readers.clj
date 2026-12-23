@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as method]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -93,3 +94,44 @@
                                           (or (not uses) (= uses (request-uses original ref-fn-id))))))
                                  (subseq cuts >= cutoff)))
                 proposal))))))))
+
+
+(defn- literal-reader?
+  [graph owner id slot path]
+  (when-let [writer (get-in graph [:binding-by-fn-slot [owner slot]])]
+    (when (= id (:id writer))
+      (try
+        (let [index (routes/literal-reader-index graph owner writer)
+              readers (for [[origin readers] (:readers-by-origin index)
+                            :when (= id (:binding-id origin)) reader readers]
+                        (mapv reader [:uses :slot-id :callbacks]))]
+          (and (:complete? index) (= [[path slot []]] readers)))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= ::routes/unsupported (:type (ex-data error))) (throw error)))))))
+
+
+(defn literal-frame
+  "Move a method literal together with its handler at the first callable
+   revision. Older versions retain the original unscoped writer."
+  [{:keys [root graph target stock projected installed original histories origins timeline]}
+   owner id {:keys [scope activation]}]
+  (let [{:keys [target-path] :as row} (get-in target [:by-id id])
+        slot (first target-path)
+        path (when (next scope) (pop scope))
+        pinned (dissoc (get-in stock [:by-id id]) :org-id :author-id :author-label)
+        birth (revisions/single-root-event root (get-in histories [:binding id]))
+        cutoff (:created-at activation)
+        {:keys [cuts] at :graph} @timeline]
+    (when (and path birth cutoff (contains? cuts cutoff)
+               (= "method" (get-in graph [:slot-map slot :name]))
+               (= [owner [] [slot] "value" true] (mapv row [:fn-id :scope-path :target-path :expression-kind :value-present]))
+               (string? (:value row)) (nil? (:org-id row))
+               (installed owner) (migration/same-edn? (installed owner) (original owner))
+               (migration/same-edn? (migration/path-binding {} birth true) (revisions/single-root-event root (projected id)))
+               (migration/same-edn? pinned (assoc (dissoc row :author-id :author-label :org-id) :scope-path path))
+               (= id (origins [[owner []] target-path])) (not (origins [[owner path] target-path]))
+               (= (class cutoff) (class (:created-at birth))) (neg? (compare (:created-at birth) cutoff))
+               (literal-reader? graph owner id slot path)
+               (every? #(literal-reader? (at %) owner id slot path) (subseq cuts >= cutoff)))
+      {:owner owner :edits {id {:scope-path path}}
+       :transition (ordinary/projection-version activation pinned)})))

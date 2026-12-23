@@ -911,7 +911,8 @@
   [{:keys [installed-history] :as context} reads]
   (let [sites (mapcat (juxt :reader :fallback) reads)
         paths (set (mapcat :uses sites))
-        events (mapv #(or (installed-use context %) (retargeted-use context %)) paths)]
+        events (mapv #(or (installed-use context %) (retargeted-use context %)
+                          (get-in context [:list-uses % :reader-event])) paths)]
     (when (and (seq events) (every? some? events)
                (every? (:reader-isolated? installed-history) (keep :fn-id sites))
                (apply = (map (comp class :created-at) events)))

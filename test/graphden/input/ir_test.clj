@@ -3553,3 +3553,27 @@
     (is (not (prove expressions (assoc target 0 [id []]) #{})))
     (is (not (prove expressions [scope [field (random-uuid)]] #{})))
     (is (not (prove (assoc-in expressions [record :fields] [[:other target]]) target #{})))))
+
+
+(deftest projected-zipmap-requires-identical-producer-and-consumer-records
+  (let [[root edge field target] (repeatedly 4 random-uuid)
+        shape {:id :uuid :body :jsonb}
+        source [[root []] [field]]
+        scope [root [edge]]
+        address [scope [field]]
+        binding {:binding-id edge :expression {:kind :ref :fn-id target}
+                 :reference {:mode :value :actual-type shape}}
+        consumer {:expected-type shape :reference {:mode :projection :source source}
+                  :expression {:kind :projection :scope [root []] :path [field]}}
+        analysis {:scopes {[] {:bindings {source binding}}
+                           [edge] {:fn-id target :signature {:return shape} :bindings {address consumer}}}}
+        expressions {address {:op :read :source source :type shape}
+                     source {:op :invoke :type :any :scope scope :binding-id edge :target-id target}}
+        check (fn [a e] (#'ir/projected-zipmap-record? a e {} address shape))]
+    (with-redefs [zipmap/closed-record-result? (constantly true)]
+      (is (check analysis expressions))
+      (is (not (check (assoc-in analysis [:scopes [edge] :signature :return] {:id :uuid}) expressions)))
+      (is (not (check (assoc-in analysis [:scopes [] :bindings source :reference :actual-type] :any) expressions)))
+      (is (not (check analysis (assoc-in expressions [address :nil-when-absent?] true)))))
+    (with-redefs [zipmap/closed-record-result? (constantly false)]
+      (is (not (check analysis expressions))))))

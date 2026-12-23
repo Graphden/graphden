@@ -2441,6 +2441,33 @@
           source))))
 
 
+(defn- verified-zipmap-record?
+  [analysis expressions scopes [scope :as source] expected]
+  (let [{producer-scope :scope :keys [op binding-id target-id]} (get expressions source)
+        bound (get-in analysis [:scopes (second scope) :bindings source])
+        target (get-in analysis [:scopes (second producer-scope)])
+        actual (get-in bound [:reference :actual-type])]
+    (and (= :invoke op) (= :value (get-in bound [:reference :mode]))
+         (uuid? binding-id) (= binding-id (:binding-id bound))
+         (= producer-scope [(first scope) (conj (second scope) binding-id)])
+         (= target-id (:fn-id target)) (= {:kind :ref :fn-id target-id} (:expression bound))
+         (= expected actual (get-in target [:signature :return]))
+         (zipmap/closed-record-result? analysis expressions scopes producer-scope expected))))
+
+
+(defn- projected-zipmap-record?
+  "Check a record forwarded through a stored argument even when its
+   intermediate field is untyped. Require the exact producer signature."
+  [analysis expressions scopes address expected]
+  (let [{:keys [op type nil-when-absent?]} (expressions address)]
+    (when (and (= :read op) (not nil-when-absent?)
+               (= expected type (get-in analysis [:scopes (second (first address)) :bindings address :expected-type]))
+               (validatable-record? expected)
+               (every? #(or (= :jsonb %) (validator/shallow-type? %)) (vals expected)))
+      (when-let [source (materialized-record-source analysis expressions address expected)]
+        (verified-zipmap-record? analysis expressions scopes source expected)))))
+
+
 (defn- projected-closed-record-argument?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
@@ -2838,7 +2865,8 @@
                     (update :stored-record-literals (fnil conj #{}) address))
 
                 (and (= [:container-type :container-materialization] [kind trigger]) (empty? additional-types)
-                     (stored-record-literal-read-type analysis expressions scopes address expected-type))
+                     (or (stored-record-literal-read-type analysis expressions scopes address expected-type)
+                         (projected-zipmap-record? analysis expressions scopes address expected-type)))
                 (assoc-in plan [:value-obligations address] [expected-type])
 
                 (and (= :container-type kind) (seq (:decoded-fields (native-records address))))
@@ -3146,20 +3174,6 @@
 (defn- record-default?
   [{:keys [op default-source]}]
   (and (= :record op) default-source))
-
-
-(defn- verified-zipmap-record?
-  [analysis expressions scopes [scope :as source] expected]
-  (let [{producer-scope :scope :keys [op binding-id target-id]} (get expressions source)
-        bound (get-in analysis [:scopes (second scope) :bindings source])
-        target (get-in analysis [:scopes (second producer-scope)])
-        actual (get-in bound [:reference :actual-type])]
-    (and (= :invoke op) (= :value (get-in bound [:reference :mode]))
-         (uuid? binding-id) (= binding-id (:binding-id bound))
-         (= producer-scope [(first scope) (conj (second scope) binding-id)])
-         (= target-id (:fn-id target)) (= {:kind :ref :fn-id target-id} (:expression bound))
-         (= expected actual (get-in target [:signature :return]))
-         (zipmap/closed-record-result? analysis expressions scopes producer-scope expected))))
 
 
 (defn- dynamic-record-source?

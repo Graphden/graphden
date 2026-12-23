@@ -211,3 +211,37 @@
   [graph analysis]
   (when (= :checked (:status analysis))
     (required-defaults graph analysis)))
+
+
+(defn early-operands
+  "Before the first list items exist the recursive call already has two
+   optional ports. The branch reader is dormant and the getter has no
+   default writer. Only reconstruct this immediately preceding generation."
+  [{:keys [timeline target root]} {:keys [steps routes]} last-step]
+  (let [initial (branch-fn :_branch-chain-initial-state)
+        field (ids/slot-id initial :branch-id)
+        initializer (some #(when (= [writer-id] (:scope-path %)) %) routes)
+        fallback (some #(when (and (= 2 (count (:scope-path %))) (= default-path (:target-path %))) %) routes)
+        stamp (get steps writer-id)
+        start (:created-at stamp)
+        finish (:created-at last-step)]
+    (when (and initializer fallback start finish timeline
+               (= [field] (:target-path initializer)) (= [branch-port] (:projection-path initializer))
+               (= "value" (:expression-kind fallback)) (:value-present fallback) (nil? (:value fallback))
+               (= [(branch-fn :_branch-chain-step) (branch-fn :_branch-chain-result)]
+                  (mapv #(get-in target [:by-id % :ref-fn-id]) (:scope-path fallback)))
+               (every? #(and (= start (:created-at %)) (revisions/historical-event root [%]))
+                       (map steps (cons writer-id (:scope-path fallback))))
+               (= start (first (rsubseq (:cuts @timeline) < finish))))
+      (let [g ((:graph @timeline) start)
+            slot (get-in g [:slot-map field])]
+        (when (and (unchanged-native-uses? g)
+                   (= initial (get-in g [:binding-by-fn-slot [owner input-port] :ref-fn-id]))
+                   (some #(= field (:slot-id %)) (get-in g [:fn-slots-by-fn initial]))
+                   (= (ids/primitive-fn-id :any) (:type-fn-id slot)) (false? (:required slot))
+                   (not (get-in g [:binding-by-fn-slot [initial field]]))
+                   (every? #(empty? (:accepted (surface/surface-names % g))) [owner initial]))
+          {:stamp stamp :fallback (:id fallback)
+           :dormant (-> initializer
+                        (dissoc :projection-path :projection-scope-path)
+                        (assoc :expression-kind "value" :value-present true :value nil))})))))

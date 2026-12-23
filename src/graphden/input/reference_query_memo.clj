@@ -19,9 +19,10 @@
 
 (def ^:private targets
   (into {}
-        (for [[predicate owners] [[:_resolver-owner-eq? [:resolver-owner-bindings :_resolver-owner-bind-owner-index]]
+        (for [[predicate owners] [[:_resolver-owner-eq? [:resolver-owner-bindings :_resolver-owner-bind-owner-index :_delete-fn-resolver-bindings]]
                                   [:_ref-owner-eq? [:ref-owner-bindings :ref-owner-list-items :_ref-owner-item-owner-live
-                                                    :_ref-owner-item-owner-fn-index :_ref-owner-bind-owner-index]]]
+                                                    :_ref-owner-item-owner-fn-index :_ref-owner-bind-owner-index
+                                                    :_delete-fn-ref-items :_delete-fn-ref-bindings]]]
               owner owners]
           [(crud owner) (ids/slot-id (crud predicate) :target-fn-id)])))
 
@@ -103,11 +104,17 @@
       (let [anchor [root-scope [field]]
             input (expressions anchor)]
         (when (and (= root (:fn-id analysis)) input (package-identity/known? root)
-                   (= [:supplied :any nil] (mapv input [:op :type :default]))
+                   (or (= [:supplied :any nil] (mapv input [:op :type :default]))
+                       (and (= [:invoke :any (crud :_delete-target-id)] (mapv input [:op :type :target-id]))
+                            (package-identity/known? (:target-id input))))
                    (read-only? analysis scopes))
           (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
                 creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
                 groups (group-by (comp :target-id val) calls)
                 lookups (mapv (comp :scope val) (groups identities))
+                ;; The getter cell is shared by the candidate query even when
+                ;; its two consumers resolve the returned versions separately.
+                eligible (cond-> reads-by-id
+                           (= :invoke (:op input)) (conj (crud :_ref-owner-item-cand-ids) (crud :_ref-owner-item-cand-identities)))
                 match (partial matching-scopes analysis (comparable plan anchor) creators anchor lookups)]
-            (zipmap (mapcat match (select-keys groups reads-by-id)) (repeat anchor))))))))
+            (zipmap (mapcat match (select-keys groups eligible)) (repeat anchor))))))))

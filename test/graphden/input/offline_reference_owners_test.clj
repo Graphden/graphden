@@ -1,8 +1,11 @@
 (ns graphden.input.offline-reference-owners-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.offline-branch-chain :as chain]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reference-owners :as owners]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -71,3 +74,51 @@
     (is (= [[:a] [:field]] (address target {} :field [[:a] [:field]])))
     (is (thrown? clojure.lang.ExceptionInfo
           (address (assoc-in target [:members :input 0 :input-default] {:value 1}) {} :field route)))))
+
+
+(deftest parsed-target-needs-the-same-single-reader-on-omission
+  (let [reader {:uses [:writer] :slot-id :field}
+        matches? (fn [supplied absent]
+                   (with-redefs [surface/surface-names (fn [_ _] {:names [:parsed]})
+                                 routes/supplied-reader-ownership (fn [_ _ _] {:readers supplied})
+                                 routes/absent-reader-ownership (fn [_ _] {:readers absent})]
+                     (#'owners/parsed-target? {} {} :owner :writer :field)))]
+    (is (matches? [reader] [reader]))
+    (is (not (matches? [reader] [])))
+    (is (not (matches? [reader reader] [reader])))
+    (is (not (matches? [(assoc reader :uses [:nested :writer])] [reader])))))
+
+
+(deftest early-branch-operands-require-adjacent-archived-events
+  (let [branch (random-uuid)
+        before #inst "2020-01-01"
+        after #inst "2020-01-03"
+        stamp {:id (random-uuid) :branch-id branch :created-at before}
+        owner @#'chain/owner
+        writer @#'chain/writer-id
+        initial (ids/fn-id "storage.branches" :_branch-chain-initial-state)
+        field (ids/slot-id initial :branch-id)
+        initializer {:id :first :scope-path [writer] :target-path [field] :expression-kind "projection"
+                     :projection-scope-path [] :projection-path [@#'chain/branch-port]}
+        fallback {:id :second :scope-path [:step :result] :target-path @#'chain/default-path
+                  :expression-kind "value" :value-present true :value nil}
+        graph {:binding-by-fn-slot {[owner @#'chain/input-port] {:ref-fn-id initial}}
+               :fn-slots-by-fn {initial [{:slot-id field}]}
+               :slot-map {field {:type-fn-id (ids/primitive-fn-id :any) :required false}}}
+        ctx {:root branch :target {:by-id {:step {:ref-fn-id (ids/fn-id "storage.branches" :_branch-chain-step)}
+                                           :result {:ref-fn-id (ids/fn-id "storage.branches" :_branch-chain-result)}}}}
+        frame {:steps (zipmap [writer :step :result] (repeat stamp)) :routes [initializer fallback]}
+        cuts (sorted-set before after)
+        check (fn [events g f]
+                (let [timeline (delay {:cuts events :graph {before g}})]
+                  (with-redefs-fn {#'chain/unchanged-native-uses? (constantly true)
+                                   #'surface/surface-names (fn [_ _] {:accepted #{}})}
+                    #(chain/early-operands (assoc ctx :timeline timeline) f {:created-at after}))))
+        result (check cuts graph frame)]
+    (is (= stamp (:stamp result)))
+    (is (= :second (:fallback result)))
+    (is (= {:id :first :scope-path [writer] :target-path [field] :expression-kind "value" :value-present true :value nil}
+           (:dormant result)))
+    (is (nil? (check (conj cuts #inst "2020-01-02") graph frame)))
+    (is (nil? (check cuts (assoc-in graph [:slot-map field :required] true) frame)))
+    (is (nil? (check cuts graph (assoc-in frame [:steps :result :change-revision] 4))))))

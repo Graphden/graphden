@@ -597,3 +597,52 @@
       (mapv (partial installed-filter ctx filters frames) claims))
     (catch clojure.lang.ExceptionInfo error
       (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))
+
+
+(defn- parsed-target?
+  [list-paths g owner writer field]
+  (let [supplied (:readers (routes/supplied-reader-ownership g owner :parsed))
+        absent (set (:readers (routes/absent-reader-ownership g owner)))]
+    (and (= [:parsed] (:names (surface/surface-names owner g)))
+         (= [[[writer] [field]]] (mapv (partial read-address list-paths) supplied))
+         (every? absent supplied))))
+
+
+(defn- getter-frame
+  [{:keys [target stock list-paths timeline] :as ctx} cuts owner]
+  (let [getter (crud :_delete-target-id)
+        field (ids/slot-id getter :parsed)
+        writer (paths/one (get-in target [:bindings owner]))
+        stamp (installed-step ctx (:id writer))
+        start (:created-at stamp)
+        parent (paths/one (get-in target [:fns owner :parent-ids]))
+        port (paths/one (:target-path writer))
+        member (declared-target target owner port)
+        input (assoc (declared-target target owner field) :position (inc (:position member)) :input-default nil)
+        approved (get-in stock [:members (:fn-id member)])
+        route (query-projection :reference-getter owner field [[(:id writer)] [field]])
+        {:keys [graph]} @timeline]
+    (paths/prove!
+      (and (index-owners parent) (= getter (:ref-fn-id writer)) (= "ref" (:expression-kind writer))
+           (= [] (:scope-path writer)) (= "target-fn-id" (get-in target [:fields port :name]))
+           (= (ids/primitive-fn-id :any) (get-in target [:fields field :type-fn-id]))
+           (some #(= member (select-keys % (keys member))) approved)
+           (not (get-in target [:by-id (:id route)]))
+           (cuts start)
+           (every? #(parsed-target? @list-paths (graph %) owner (:id writer) field) (subseq cuts >= start))))
+    {:owner owner :members [member input] :routes [route]
+     :births {port stamp field stamp} :adapter-stamps {(:id route) stamp}}))
+
+
+(defn getter-frames
+  "Keep the local target declaration from its own writer generation.
+   The inherited list readers can arrive in a later generation."
+  [{:keys [timeline installed original] :as ctx} owners closure]
+  (try
+    (let [cuts (query-cuts ctx closure)
+          known (conj owners (crud :_delete-target-id))]
+      (paths/prove! (every? #(and ((:root-only? @timeline) %) (installed %)
+                                  (migration/same-edn? (installed %) (original %))) known))
+      (mapv (partial getter-frame ctx cuts) (sort owners)))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))

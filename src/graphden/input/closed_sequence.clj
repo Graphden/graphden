@@ -18,6 +18,21 @@
           at)))))
 
 
+(defn- expanded-handler?
+  [raw actual plan closure]
+  (let [args (types/fn-args actual)
+        sites (:call-sites plan)]
+    (and (types/fn-type? raw) (= (subvec raw 2) (subvec actual 2))
+         (= [:request :next-handler] (:parameters plan) (:parameters closure))
+         (map? (:request args)) (= :any (:next-handler args))
+         (empty? (:captures plan)) (empty? (:external-captures plan))
+         (= (conj (set (map #(vector :request [%]) (keys (:request args)))) [:next-handler []])
+            (set (map (juxt :parameter :value-path) sites)))
+         (= (mapv :target sites) (mapv :address (:call-sites closure)))
+         (= (mapv #(or (first (:value-path %)) (:parameter %)) sites)
+            (mapv :name (:call-sites closure))))))
+
+
 (defn- closed-callable
   [analysis closures at {:keys [scope target-id binding-id type]}]
   (let [[parent] at
@@ -27,15 +42,35 @@
         closure (get closures at)
         child (get-in analysis [:scopes (second scope)])]
     (when (and (uuid? binding-id) (uuid? target-id) (= :graph-callable (:mode ref)) (:capture-resolved? ref)
-               (= actual (:actual-type ref) (get-in analysis [:closures at :callable-type]))
-               (types/fn-type? actual) (= 1 (count (types/fn-args actual)))
+               (types/fn-type? actual) (= actual (get-in analysis [:closures at :callable-type]))
+               (or (= actual (:actual-type ref))
+                   (expanded-handler? (:actual-type ref) actual (get-in analysis [:closures at]) closure))
                (types/fn-type? type) (= type (:type closure) (:expected-type entry))
                (= scope (:scope closure) [(first parent) (conj (second parent) binding-id)])
                (= binding-id (:binding-id entry)) (= target-id (:fn-id child))
                (= {:kind :ref :fn-id target-id} (:expression entry))
                (= (:parameters closure) (vec (keys (types/fn-args actual))))
                (= :checked (:status child)))
-      (assoc actual 1 {:arg (first (vals (types/fn-args actual)))}))))
+      actual)))
+
+
+(defn- closed-middleware
+  [analysis scopes expressions closures child]
+  (let [{:keys [argument-paths root-entry]} (get scopes child)
+        body [child (:body argument-paths)]
+        expr (get expressions body)
+        label (get expressions [child (:name argument-paths)])
+        contract (:type expr)]
+    (when (and (= :literal (:op label)) (or (string? (:value label)) (keyword? (:value label)))
+               (= :closure (:op expr)) (types/fn-type? contract)
+               (= #{:request :next-handler} (set (keys (types/fn-args contract))))
+               (= :any (:next-handler (types/fn-args contract)))
+               (domain/native? analysis scopes child (ids/fn-id "web.reitit" :middleware)
+                               {:name [:union :keyword :text] :body contract} [:map :keyword :any] #{})
+               (= :middleware (:name root-entry)))
+      (when-let [actual (closed-callable analysis closures body expr)]
+        (when (types/subtype? actual contract)
+          [:map :keyword :any])))))
 
 
 (defn- closed-items
@@ -89,7 +124,9 @@
                           down #(infer % (conj seen at))]
                       (case op
                         :literal (cond (string? value) :text (= {} value) {})
-                        :closure (closed-callable analysis closures at expression)
+                        :closure (when-let [actual (closed-callable analysis closures at expression)]
+                                   (when (= 1 (count (types/fn-args actual)))
+                                     (assoc actual 1 {:arg (first (vals (types/fn-args actual)))})))
                         :invoke
                         (when child
                           (cond
@@ -101,6 +138,9 @@
 
                             (selector-abi child :rest '[:list a])
                             (down (arg :coll))
+
+                            (= :middleware (get-in node [:root-entry :name]))
+                            (closed-middleware analysis scopes expressions closures child)
 
                             (native child :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
                             (let [m (down (arg :map))

@@ -323,3 +323,27 @@
     (is (not (safe? (assoc source :binding [{:fn-id id :id edge}]
                            :binding-version [{:id (random-uuid) :fn-id id :binding-id edge
                                               :branch-id branch :created-at #inst "2026-01-02"}]))))))
+
+
+(deftest repositioned-membership-is-visible-only-at-its-installation
+  (let [[root owner slot member change] (repeatedly 5 random-uuid)
+        row {:id member :fn-id owner :slot-id slot :position 0}
+        first-event {:id (random-uuid) :branch-id root :fn-slot-id member :fn-id owner
+                     :slot-id slot :position 0 :created-at #inst "2026-01-01"}
+        installed (assoc first-event :id (random-uuid) :change-id change :change-revision 7
+                         :created-at #inst "2026-01-03" :position 1)
+        visible? (fn [identity-row versions cutoff]
+                   ((revisions/fixed-frames {:fn-slot [identity-row] :fn-slot-version versions} root) owner cutoff))]
+    (is (= installed (revisions/installed-position root [installed first-event])))
+    (is (visible? row [installed first-event] (assoc installed :created-at #inst "2026-01-02")))
+    (is (not (visible? row [installed first-event] first-event)))
+    (is (not (visible? (assoc row :position 3) [installed first-event] installed)))
+    (is (not (visible? row [installed first-event] (assoc installed :change-id (random-uuid)))))
+    (doseq [changed [(assoc installed :slot-id (random-uuid))
+                     (assoc installed :branch-id (random-uuid))
+                     (assoc installed :fn-slot-id (random-uuid))
+                     (assoc installed :position 0)
+                     (assoc installed :deleted-at #inst "2026-01-04")
+                     (assoc installed :input-default {:value nil})
+                     (assoc installed :created-at (:created-at first-event))]]
+      (is (nil? (revisions/installed-position root [first-event changed]))))))

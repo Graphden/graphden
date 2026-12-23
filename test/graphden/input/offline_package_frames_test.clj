@@ -2785,3 +2785,22 @@
     (is (empty? (infer route (assoc field :type :text))))
     (let [other [[owner [outer]] [(random-uuid)]]]
       (is (empty? (infer (assoc route :source other) (assoc field :address other)))))))
+
+
+(deftest new-writers-can-use-only-their-own-installations-member-order
+  (let [[root owner slot member change writer] (repeatedly 6 random-uuid)
+        before {:id (random-uuid) :branch-id root :fn-slot-id member :fn-id owner :slot-id slot
+                :position 0 :created-at #inst "2026-01-01"}
+        after (assoc before :id (random-uuid) :change-id change :change-revision 12
+                     :created-at #inst "2026-01-02" :position 2)
+        current {:id member :fn-id owner :slot-id slot :position 2}
+        event (assoc (select-keys after [:branch-id :change-id :change-revision :created-at])
+                     :id (random-uuid) :binding-id writer :fn-id owner)
+        check (fn [row versions]
+                (#'frames/moved-input {:root root :histories {:binding {writer versions}}}
+                                      row [before after] [{:id writer}]))]
+    (is (= after (check current [event])))
+    (is (nil? (check (assoc current :position 0) [event])))
+    (is (nil? (check current [(assoc event :change-id (random-uuid))])))
+    (is (nil? (check current [(assoc event :change-revision 11)])))
+    (is (nil? (check current [event (assoc event :id (random-uuid))])))))

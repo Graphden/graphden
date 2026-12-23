@@ -397,11 +397,28 @@
         latest))))
 
 
+(defn- moved-input
+  "A newly introduced writer can use the order established by its own
+   installation. Earlier calls and their memberships remain untouched."
+  [{:keys [root histories]} member versions bindings]
+  (when-let [event (revisions/installed-position root versions)]
+    (let [stamp (juxt :change-id :change-revision :author-id :author-label)]
+      (when (and (= (:id member) (:fn-slot-id event))
+                 (= (mapv member [:fn-id :slot-id :position]) (mapv event [:fn-id :slot-id :position]))
+                 (seq bindings)
+                 (every? (fn [row]
+                           (when-let [writer (revisions/single-root-event root (get-in histories [:binding (:id row)]))]
+                             (and (= (:id row) (:binding-id writer)) (= (:fn-id member) (:fn-id writer))
+                                  (= (stamp event) (stamp writer))))) bindings))
+        event))))
+
+
 (defn- original-events
   [{:keys [root histories] :as ctx} [owner members _ bindings items :as frame] routes]
   (let [events (into [] (mapcat (fn [[kind rows]]
                                   (map #(let [events (get-in histories [kind (:id %)])]
                                           (or (revisions/single-root-event root events)
+                                              (when (= :fn-slot kind) (moved-input ctx % events bindings))
                                               (latest-label-reference ctx kind % events routes)
                                               (when (= :item kind) (literal-item-event ctx % events routes))
                                               (when (= :binding kind) (sealed-reference ctx % events items))

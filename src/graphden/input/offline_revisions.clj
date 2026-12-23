@@ -216,10 +216,36 @@
     event))
 
 
-(defn- installed-event
-  [kind branch versions]
-  (or (single-root-event branch versions)
-      (when (= :fn kind) (historical-function branch versions))))
+(defn installed-position
+  "The identity retains its original position. A later installation can
+   move the same membership without changing its field or default. Return
+   that installation, never the older event, as the visibility cutoff."
+  [root versions]
+  (when (and (= 2 (count versions)) (every? #(single-root-event root [%]) versions)
+             (apply = (map (comp class :created-at) versions)))
+    (let [[before after] (sort-by :created-at versions)
+          payload #(dissoc % :position :id :change-id :change-revision :author-id :author-label :created-at)]
+      (when (and (historical-event root [before]) (:change-id after)
+                 (every? uuid? (mapv before [:fn-id :slot-id :fn-slot-id]))
+                 (not= (:id before) (:id after))
+                 (neg? (compare (:created-at before) (:created-at after)))
+                 (every? (comp nat-int? :position) versions)
+                 (not= (:position before) (:position after))
+                 (migration/same-edn? (payload before) (payload after)))
+        after))))
+
+
+(defn- frame-event
+  [kind root row fields versions]
+  (when (and row (nil? (:org-id row)))
+    (if-let [event (or (single-root-event root versions)
+                       (when (= :fn kind) (historical-function root versions)))]
+      (when (migration/same-edn? (mapv row fields) (mapv event fields)) event)
+      (when (= :fn-slot kind)
+        (when-let [event (installed-position root versions)]
+          (when (and (= (:id row) (:fn-slot-id event))
+                     (some #(migration/same-edn? (mapv row fields) (mapv % fields)) versions))
+            event))))))
 
 
 (defn- at-installation
@@ -241,11 +267,7 @@
    rule out reads through other references, list items and callbacks."
   [source root]
   (let [events (frame-index source
-                            (fn [kind row fields versions]
-                              (when-let [event (installed-event kind root versions)]
-                                (when (and row (nil? (:org-id row))
-                                           (migration/same-edn? (mapv row fields) (mapv event fields)))
-                                  event)))
+                            (fn [kind row fields versions] (frame-event kind root row fields versions))
                             (fnil conj []))]
     (fn [id stamp]
       (let [cut (:created-at stamp)

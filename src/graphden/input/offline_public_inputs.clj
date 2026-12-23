@@ -202,14 +202,28 @@
           (throw error))))))
 
 
+(defn- same-supplied-field?
+  "One named argument may feed several physical slots. Its original
+   slot must still be read and all reads must resolve to one address."
+  [original {:keys [slot-id ext-name captured?]} reader]
+  (or (= slot-id reader)
+      (when-not captured?
+        (let [field (get-in original [:slot-map slot-id])
+              other (get-in original [:slot-map reader])]
+          (and (uuid? reader) (uuid? (:type-fn-id field)) (boolean? (:required field))
+               (= (name ext-name) (:name field) (:name other))
+               (= (:type-fn-id field) (:type-fn-id other))
+               (= (:required field) (:required other)))))))
+
+
 (defn- checked-site?
-  [analysis owner uses entry {:keys [fn-id callbacks slot-id item-id] :as site}]
+  [original analysis owner uses entry {:keys [fn-id callbacks slot-id item-id] :as site}]
   (let [[via] (scoped/replay-address uses [(:uses site) [slot-id]])
         [[caller port target edge] & others] callbacks
         prefix (vec (take-while #(not= edge %) via))
         call [[owner prefix] [port]]
         binding (get-in analysis [:scopes prefix :bindings call])]
-    (and (nil? item-id) (= slot-id (:slot-id entry)) (= fn-id (get-in analysis [:scopes via :fn-id]))
+    (and (nil? item-id) (same-supplied-field? original entry slot-id) (= fn-id (get-in analysis [:scopes via :fn-id]))
          (if (:captured? entry)
            (and (empty? others) (every? uuid? [caller port target edge])
                 (= target (:via entry)) (< (count prefix) (count via))
@@ -256,7 +270,8 @@
                                        (env/captured-readers original owner ext-name)
                                        (:readers (env/supplied-reader-ownership original owner ext-name)))
                                address (:address (by-name ext-name))]
-                           (and (seq sites) (every? (partial checked-site? analysis owner uses entry) sites)
+                           (and (some #(= (:slot-id entry) (:slot-id %)) sites)
+                                (every? (partial checked-site? original analysis owner uses entry) sites)
                                 (every? #(= address (aliases/terminal links uses owner %)) sites))))]
           (when (every? matches? entries)
             (if (every? #(and (:whole-bindable? %) (= 1 (count (:path %)))) routes)

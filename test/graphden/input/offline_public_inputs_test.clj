@@ -343,6 +343,19 @@
     (is (empty? (recover analysis entry (assoc-in sites [1 :callbacks] [[owner slot parent child]]))))))
 
 
+(deftest supplied-reader-aliases-keep-the-original-domain
+  (let [[slot reader type-id] (repeatedly 3 random-uuid)
+        field {:name "request" :type-fn-id type-id :required false}
+        entry {:ext-name :request :slot-id slot}
+        check (fn [e other]
+                (#'inputs/same-supplied-field? {:slot-map {slot field reader other}} e reader))]
+    (is (check entry field))
+    (is (not (check (assoc entry :captured? true) field)))
+    (is (not (check entry (assoc field :type-fn-id (random-uuid)))))
+    (is (not (check entry (assoc field :required true))))
+    (is (not (check entry (assoc field :name "body"))))))
+
+
 (deftest nested-callback-checks-every-reader-and-reference
   (let [[owner target edge port x y] (repeatedly 6 random-uuid)
         call [[owner []] [port]]

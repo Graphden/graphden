@@ -2200,14 +2200,15 @@
 
 
 (defn- nested-callback
-  "A helper can export captured arguments in another order. Certify only
-   its named use as a dependency, never resolve the root's own issue here."
+  "Certify named dependency calls. A root also needs the original order
+   and capture evidence across every stored declaration."
   [{:keys [list-paths installed projected] :as ctx} graph trial trusted owner frame]
   (when (and list-paths frame (seq (:routes frame)))
     (let [entries (surface/public-free-entries owner graph)]
       (when (and (some :captured? entries) (or (= 1 (count entries)) (some (complement :captured?) entries)))
         (let [check #(public/nested-callback-labels owner entries (checked-analysis % trusted owner) graph @list-paths)
               labels (check trial)
+              named (delay (add-frame trial {:owner owner :routes labels :input (:input frame)}))
               steps (into {} (map (fn [id] [id (label-step ctx id)])) (mapcat :scope-path labels))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings owner])))]
           (when (and labels (original-events ctx (installed owner) nil)
@@ -2218,8 +2219,11 @@
                      (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
                      (apply = (map (comp class :created-at) (concat (:events frame) (vals steps))))
                      (or (empty? labels)
-                         (= [] (check (add-frame trial {:owner owner :routes labels :input (:input frame)})))))
-            {:match :named :frame (-> frame (update :routes into labels) (update :steps merge steps))}))))))
+                         (= [] (check @named))))
+            {:match (if (and (seq labels) (= :captured (checked-inputs ctx graph @named trusted owner)))
+                      :captured
+                      :named)
+             :frame (-> frame (update :routes into labels) (update :steps merge steps))}))))))
 
 
 (defn- member-version

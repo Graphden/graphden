@@ -1,0 +1,101 @@
+(ns graphden.input.offline-inherited-writers
+  "Replay an inherited optional input and the original writer that occupies it."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-forwarded-defaults :as forwarded]
+    [graphden.input.offline-native-links :as links]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
+
+
+(defn- only
+  [[one & more]]
+  (when (empty? more) one))
+
+
+(defn- inherited-edit
+  [{:keys [target memberships member-events origins histories root projected]} owner parent members row]
+  (let [[field] (:target-path row)
+        port (when field (forwarded/optional-field-id field))
+        member (only (filter #(= field (:slot-id %)) members))
+        origin (memberships (:id member))
+        copy (when origin (migration/derived-id :membership parent (:id origin)))
+        inherited (revisions/single-root-event root (member-events copy))
+        edge (:id row)
+        writer (revisions/historical-event root (get-in histories [:binding edge]))
+        event (revisions/historical-event root (projected edge))]
+    (when (and member (= parent (:fn-id origin)) (= port (:slot-id inherited))
+               (= {:value nil} (:input-default inherited))
+               (false? (get-in target [:fields port :required]))
+               (= [] (:scope-path row)) (= [field] (:target-path row))
+               (#{"value" "ref"} (:expression-kind row))
+               writer event (migration/same-edn? (migration/path-binding {} writer true) event)
+               (= edge (origins [[owner []] [field]])) (not (origins [[owner []] [port]])))
+      {:defaults {(:id member) {:slot-id port :input-default {:value nil}}}
+       :edits {edge {:target-path [port]}}})))
+
+
+(defn- shadowed-copy?
+  "The native membership is younger than the alias. Only the unused
+   generated copy is redundant. Keep the physical membership on its owner."
+  [{:keys [target memberships]} index owner parent members row]
+  (let [physical (:slot-id row)
+        local (only (filter #(= physical (get-in target [:fields (:slot-id %) :source-slot-id])) members))
+        base (only (get-in target [:fns parent :parent-ids]))]
+    (and base local (= base (:fn-id (memberships (:id row))))
+         (= parent (:fn-id (memberships (:id local))))
+         (links/inherited-writer? @index owner parent (:slot-id local) physical))))
+
+
+(defn- reader?
+  [graph owner members readers {:keys [ext-name captured?]}]
+  (let [slot (ids/slot-id owner ext-name)
+        member (only (filter #(= slot (:slot-id %)) members))
+        reader (only (filter #(= [slot] (:projection-path %)) readers))
+        site (only (:readers (routes/supplied-reader-ownership graph owner ext-name)))]
+    (and (not captured?) member reader site
+         (= (:id member) (ids/fn-slot-id (:fn-id member) slot))
+         (empty? (:callbacks site)) (nil? (:item-id site))
+         (= owner (:fn-id reader)) (= "projection" (:expression-kind reader))
+         (= [] (:projection-scope-path reader))
+         (= (:scope-path reader) (:uses site))
+         (= (:target-path reader) [(:slot-id site)]))))
+
+
+(defn proposal
+  "Match newly exposed inputs one-to-one with the original free argument
+   reads. Derive their addresses and require the approved names and domains."
+  [{:keys [target stock graph] :as ctx} index owner]
+  (let [parent (only (get-in target [:fns owner :parent-ids]))
+        input (get-in target [:fns owner :input-type-fn-id])
+        local (get-in target [:members input])
+        writers (get-in target [:bindings owner])
+        edit (when parent (only (keep #(inherited-edit ctx owner parent local %) writers)))]
+    (when edit
+      (let [approved (get-in stock [:members input])
+            missing (remove (comp (set (map :id approved)) :id) local)
+            members (remove (comp (set (map :id local)) :id) approved)
+            readers (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
+            fields (select-keys (:fields stock) (map :slot-id members))
+            entries (surface/public-free-entries owner graph)]
+        (when (and (seq entries) (= (count entries) (count members) (count readers) (count fields))
+                   (every? #(and (simple-keyword? (:ext-name %))
+                                 (= (:ext-name %) (keyword (:name (fields (ids/slot-id owner (:ext-name %))))))
+                                 (reader? graph owner members readers %)) entries)
+                   (every? #(and (= (ids/primitive-fn-id :any) (:type-fn-id %))
+                                 (false? (:required %)) (not (get-in target [:fields (:id %)]))) (vals fields))
+                   (or (empty? missing) (and (only missing) (shadowed-copy? ctx index owner parent local (first missing)))))
+          (assoc edit :owner owner :input input :members members :routes readers :slots fields
+                 :shadow (first missing)))))))
+
+
+(defn remove-copies
+  "Drop generated memberships that never represented an independent input."
+  [plan frames]
+  (let [ids (set (keep (comp :id :shadow) frames))]
+    (-> plan
+        (update-in [:additions :fn-slot] #(filterv (complement (comp ids :id)) %))
+        (update-in [:additions :fn-slot-version] #(filterv (complement (comp ids :fn-slot-id)) %))
+        (update-in [:mapping :memberships] #(apply dissoc % ids)))))

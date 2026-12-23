@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
+    [graphden.input.offline-inherited-writers :as writers]
     [graphden.input.offline-native-links :as links]
     [graphden.input.offline-public-aliases :as aliases]
     [graphden.input.offline-reader-paths :as paths]
@@ -160,3 +161,40 @@
     (is (not (check (assoc-in source [:fn-version 3 :branch-id] foreign) (constantly field))))
     (is (not (check (assoc-in source [:fn-version 3 :deleted-at] middle) (constantly field))))
     (is (not (check (assoc-in source [:fn-version 3 :change-revision] 4) (constantly field))))))
+
+
+(deftest only-an-older-local-writer-can-hide-a-later-native-copy
+  (let [[root owner parent native local field] (repeatedly 6 random-uuid)
+        birth {:branch-id root :id (random-uuid) :created-at #inst "2025-01-01"}
+        writer (assoc birth :id (random-uuid) :created-at #inst "2025-02-01")
+        install (assoc birth :id (random-uuid) :created-at #inst "2025-03-01"
+                       :change-id (random-uuid) :change-revision 7)
+        index {:root root :graph {:fn-map {owner {:parent-ids [parent]} parent {:parent-ids [native]}}
+                                  :slot-map {local {:name "field"}}}
+               :functions {owner [birth] native [install]}
+               :versions {[owner local] [{} writer]}}
+        claim (fn [ctx]
+                (with-redefs-fn {#'links/earlier-local-link (constantly true)
+                                 #'links/bound-native-port? (fn [proof caller slot target label]
+                                                              (= [owner local field :field {owner nil}]
+                                                                 [caller slot target label (:birth proof)]))}
+                  #(links/inherited-writer? ctx owner parent local field)))]
+    (is (claim index))
+    (doseq [changed [(assoc-in index [:versions [owner field]] [writer])
+                     (assoc-in index [:versions [owner local] 1 :created-at] #inst "2025-04-01")
+                     (assoc-in index [:versions [owner local] 1 :branch-id] (random-uuid))
+                     (assoc-in index [:graph :fn-slots-by-fn owner] [{:slot-id local}])
+                     (update-in index [:functions owner] conj install)
+                     (update-in index [:graph :fn-map owner :parent-ids] conj native)]]
+      (is (not (claim changed))))))
+
+
+(deftest removing-a-shadowed-copy-retains-the-source-and-other-children
+  (let [[source child sibling] (repeatedly 3 random-uuid)
+        rows (fn [k] (mapv #(hash-map k %) [source child sibling]))
+        plan {:additions {:fn-slot (rows :id) :fn-slot-version (rows :fn-slot-id)}
+              :mapping {:memberships {child source sibling source}}}
+        result (writers/remove-copies plan [{:shadow {:id child}} {}])]
+    (is (= [source sibling] (mapv :id (get-in result [:additions :fn-slot]))))
+    (is (= [source sibling] (mapv :fn-slot-id (get-in result [:additions :fn-slot-version]))))
+    (is (= {sibling source} (get-in result [:mapping :memberships])))))

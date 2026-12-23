@@ -217,16 +217,42 @@
         (when (seq accepted) [owner accepted])))))
 
 
+(defn child-index
+  "Index original rows, including unmodified binding versions, once for all children."
+  [source root]
+  {:graph (source-graph source) :root root :branch root
+   :functions (group-by :fn-id (:fn-version source))
+   :members (group-by :fn-id (:fn-slot-version source))
+   :versions (group-by (juxt :fn-id :slot-id) (concat (:binding source) (:binding-version source)))})
+
+
+(defn inherited-writer?
+  "The child's one local writer already reached the native input when
+   the native parent was installed. No independent physical writer exists."
+  [{:keys [graph functions versions root] :as index} child parent local physical]
+  (let [birth (revisions/historical-event root (functions child))
+        [_ event] (versions [child local])
+        [base] (get-in graph [:fn-map parent :parent-ids])
+        native (revisions/single-root-event root (functions base))
+        label (keyword (get-in graph [:slot-map local :name]))]
+    (and birth native (revisions/historical-event root [event])
+         (= [parent] (get-in graph [:fn-map child :parent-ids]))
+         (empty? (get-in graph [:fn-slots-by-fn child]))
+         (not (versions [child physical]))
+         (apply = (map (comp class :created-at) [birth event native]))
+         (not (pos? (compare (:created-at birth) (:created-at event))))
+         (neg? (compare (:created-at event) (:created-at native)))
+         (earlier-local-link index parent {local physical})
+         (bound-native-port? (assoc index :birth {child nil}) child local physical label))))
+
+
 (defn installed-claims
   [raw domains with-schema]
   (let [[root & more] (remove :base-branch-id (:branch raw))]
     (when (and (uuid? (:id root)) (empty? more) (empty? (:branch-merge raw)))
-      (let [graph (source-graph raw)
-            links (declared-links graph domains)
-            index {:graph graph :root (:id root) :functions (group-by :fn-id (:fn-version raw))
-                   :members (group-by :fn-id (:fn-slot-version raw))
-                   :versions (group-by (juxt :fn-id :slot-id) (concat (:binding raw) (:binding-version raw)))
-                   :occupied (set (map :fn-id (concat (:binding raw) (:binding-version raw))))}]
+      (let [indexed (child-index raw (:id root))
+            links (declared-links (:graph indexed) domains)
+            index (assoc indexed :occupied (set (map :fn-id (concat (:binding raw) (:binding-version raw)))))]
         (with-schema #(into {} (keep (fn [[owner ports]] (or (installed-link index owner ports) (earlier-local-link index owner ports)))) links))))))
 
 

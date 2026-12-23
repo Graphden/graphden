@@ -16,9 +16,11 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-history-requests :as history-requests]
+    [graphden.input.offline-inherited-writers :as inherited-writers]
     [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-marketplace-cards :as cards]
+    [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-nullable-types :as nullable-types]
     [graphden.input.offline-optional-routes :as optional-routes]
@@ -4350,6 +4352,43 @@
         plan)))
 
 
+(defn- installed-writer-frame
+  [{:keys [installed original target stock origins projected] :as ctx} index owner]
+  (when (and (installed owner) (migration/same-edn? (installed owner) (original owner)))
+    (when-let [{:keys [input shadow members routes] :as frame} (inherited-writers/proposal ctx index owner)]
+      (let [events (original-events ctx (installed owner) nil)
+            steps (into {} (map (fn [edge] [edge (label-step ctx edge)])) (mapcat :scope-path routes))
+            trial (add-frame (update-in target [:members input] #(remove #{shadow} %)) frame)]
+        (when (and events (isolated-form-closure ctx owner)
+                   (every? #(copied-port-version ctx owner % revisions/single-root-event) (get-in target [:members input]))
+                   (every? member? members)
+                   (every? #(and (route? %) (not (projected (:id %)))
+                                 (not (origins [[owner (:scope-path %)] (:target-path %)]))) routes)
+                   (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                   (apply = (map (comp class :created-at) (concat events (vals steps))))
+                   (migration/same-edn? (contract stock owner) (contract trial owner))
+                   (matched-closure trial (partial same-nested-call? stock trial) owner))
+          (assoc frame :events events :steps steps
+                 :births (into {} (map (fn [r] [(first (:projection-path r)) (route-stamp events steps {} r)])) routes)))))))
+
+
+(defn- replay-inherited-writers
+  [{:keys [source root graph target] :as ctx} plan trusted]
+  (let [index (delay (native-links/child-index source root))
+        pending (filter #(= :rename-projection-required (:code %)) (:exceptions plan))
+        frames (into {} (keep (fn [{:keys [id]}]
+                                (when-let [frame (installed-writer-frame ctx index id)]
+                                  [id frame]))) pending)]
+    (or (when (seq frames)
+          (let [support (map frames (sort (keys frames)))
+                clean (inherited-writers/remove-copies plan support)
+                result (install-support target clean support (filter (comp frames :id) pending))]
+            (when-let [actual (installed-context ctx source result)]
+              (when (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) (keys frames))
+                result))))
+        plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4357,7 +4396,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

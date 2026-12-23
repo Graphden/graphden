@@ -15,6 +15,7 @@
     [graphden.input.generic-runtime :as generic]
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
+    [graphden.input.keyword-lookup :as keyword-lookup]
     [graphden.input.layout-reads :as layout-reads]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.legacy-lookup-reads :as legacy-lookups]
@@ -4433,6 +4434,7 @@
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
               :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
+              ::keyword-lookup/operands (keyword-lookup/operands analysis expressions scopes)
               :guarded-host-inputs (guarded-host-inputs analysis expressions checks)
               :opaque-walk-arguments (into #{} (mapcat :opaque-arguments) (vals closures))
               ::callback-input/primary-reads (::callback-input/primary-reads analysis)

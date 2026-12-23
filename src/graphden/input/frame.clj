@@ -7,6 +7,7 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.callback-input :as callback-input]
     [graphden.input.ir :as ir]
+    [graphden.input.keyword-lookup :as keyword-lookup]
     [graphden.input.memo :as memo]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
@@ -200,7 +201,10 @@
                       @(get-in frame [:cells default-source])
                       default)))
       :read (when (or (not nil-when-absent?) (get-in frame [:present source]))
-              @(get-in frame [:cells source]))
+              (let [v @(get-in frame [:cells source])]
+                (if (contains? (get-in frame [:ir ::keyword-lookup/operands]) address)
+                  (keyword-lookup/collection-value v)
+                  v)))
       :record (if (and default-source
                        (not (ir/record-override-supplied? (:supplied frame) address fields)))
                 (fallback-record frame address default-source fields)

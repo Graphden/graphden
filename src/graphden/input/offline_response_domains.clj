@@ -87,7 +87,7 @@
    isolated response descriptor and the exact installed header history."
   [{:keys [installed target stock projected] :as ctx} plan {:keys [contract events add-frame route?]}]
   (when (and (get installed response) (some #(and (= response (:id %)) (= :rename-projection-required (:code %)))
-                                        (:exceptions plan)))
+                                            (:exceptions plan)))
     (let [routes (vec (remove #(get-in target [:by-id (:id %)]) (get-in stock [:bindings response])))
           source (fn [r] (first (:projection-path r)))
           step #(first (:scope-path %))

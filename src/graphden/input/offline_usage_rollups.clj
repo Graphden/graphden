@@ -8,6 +8,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-usage-optionality :as optionality]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -183,6 +184,27 @@
           #(filterv (fn [{:keys [code id]}] (not (and (= code :cross-reference-input) (contains? ids id)))) %)))
 
 
+(defn- row-input
+  [index declared legacy predicate selected-sites]
+  (let [selected-id (ids/binding-id owner present-port)
+        aliases [(assoc legacy :id rows-port :type-fn-id nullable-list-id :required false)
+                 {:id present-port :name "present-rows" :type-fn-id qualified-list-id :required true}]
+        types [{:id nullable-list-id :parent-ids [] :constraint [:union :null list-type]}
+               {:id qualified-list-id :parent-ids [] :constraint list-type}]
+        position (inc (reduce max -1 (keep :position (get-in index [:members declared]))))
+        new-members (mapv (fn [slot offset]
+                            (cond-> {:id (ids/fn-slot-id declared (:id slot)) :fn-id declared
+                                     :slot-id (:id slot) :position (+ position offset)}
+                              (= rows-port (:id slot)) (assoc :input-default {:value nil})))
+                          aliases (range))
+        rows (into [(projection owner rows-port predicate)
+                    {:id selected-id :fn-id owner :scope-path [] :target-path [present-port] :expression-kind "ref"
+                     :ref-fn-id assertion :value-present false}
+                    (projection owner rows-port [[selected-id] [(ids/slot-id assertion :value)]])]
+                   (map (partial projection owner present-port)) (sort selected-sites))]
+    {:aliases aliases :types types :new-members new-members :rows rows}))
+
+
 (defn- usage-plan
   [source plan {:keys [graph latest cuts births]} with-original trusted]
   (let [original (graph latest)
@@ -234,22 +256,7 @@
                                   (when (and (= original-port (:slot-id m))
                                              (some #(= (:fn-id m) (get-in fns [% :input-type-fn-id])) heirs))
                                     (:id m)))) (get-in plan [:additions :fn-slot]))
-        selected-id (ids/binding-id owner present-port)
-        aliases [(assoc legacy :id rows-port :type-fn-id nullable-list-id :required false)
-                 {:id present-port :name "present-rows" :type-fn-id qualified-list-id :required true}]
-        types [{:id nullable-list-id :parent-ids [] :constraint [:union :null list-type]}
-               {:id qualified-list-id :parent-ids [] :constraint list-type}]
-        position (inc (reduce max -1 (keep :position (get-in index [:members declared]))))
-        new-members (mapv (fn [slot offset]
-                            (cond-> {:id (ids/fn-slot-id declared (:id slot)) :fn-id declared
-                                     :slot-id (:id slot) :position (+ position offset)}
-                              (= rows-port (:id slot)) (assoc :input-default {:value nil})))
-                          aliases (range))
-        rows (into [(projection owner rows-port predicate)
-                    {:id selected-id :fn-id owner :scope-path [] :target-path [present-port] :expression-kind "ref"
-                     :ref-fn-id assertion :value-present false}
-                    (projection owner rows-port [[selected-id] [(ids/slot-id assertion :value)]])]
-                   (map (partial projection owner present-port)) (sort selected-sites))
+        {:keys [aliases types new-members rows]} (row-input index declared legacy predicate selected-sites)
         pass-days (mapv #(scoped-name index original with-original uses % :days) (sort expected-owners))
         rows (into rows pass-days)]
     (prove! (and (pos-int? birth) (contains? cuts latest)
@@ -466,3 +473,117 @@
   (let [run (fn [local-replay plan] (checked-replay local-replay source plan history with-original trusted))
         usage (if (get-in history [:births owner]) (run usage-plan plan) plan)]
     (if (get-in history [:births failure-selector]) (run failure-plan usage) usage)))
+
+
+(defn- activate-edits
+  "Keep older memberships and callers until all row reads exist."
+  [plan before entity foreign stamp]
+  (let [originals (into {} (map (juxt :id identity)) (get-in before [:additions entity]))
+        rows (get-in plan [:additions entity])
+        edits (keep (fn [event]
+                      (let [old (originals (:id event))]
+                        (when (and old (not (identical? old event)) (not (migration/same-edn? old event)))
+                          (prove! (and (revisions/single-root-event (:branch-id stamp) [old])
+                                       (neg? (compare (:created-at old) (:created-at stamp)))))
+                          (let [id (foreign event)]
+                            (version foreign stamp (assoc (apply dissoc event foreign stamps) :id id)))))) rows)
+        changed (set (map foreign edits))]
+    (prove! (= (count changed) (count edits)
+               (count (filter #(changed (foreign %)) rows))))
+    (assoc-in plan [:additions entity]
+              (into (mapv #(if (changed (foreign %)) (originals (:id %)) %) rows) edits))))
+
+
+(defn- installed-returns
+  [ctx plan stamp]
+  (let [sequence-id (ids/primitive-fn-id :sequence)
+        same-batch? #(= (mapv stamp (take 3 stamps)) (mapv % (take 3 stamps)))
+        origins (into {} (for [id (keys producers)
+                               :let [events (get-in ctx [:histories :fn id])
+                                     current (only (filter same-batch? events))]]
+                           (do
+                             (prove! (and (= current (last (sort-by :created-at events)))
+                                          (revisions/single-root-event (:root ctx) [current])
+                                          (= sequence-id (:return-type-fn-id current)
+                                             (get-in ctx [:target :fns id :return-type-fn-id]))
+                                          (not (get-in plan [:mapping :return-type-origins id]))))
+                             [id {:source-type-fn-id sequence-id :target-type-fn-id nullable-list-id
+                                  :source-versions {(:id current) sequence-id}}])))
+        update-type #(assoc % :return-type-fn-id nullable-list-id)]
+    (-> plan
+        (update-in [:mapping :return-type-origins] merge origins)
+        (update-in [:changes :fn] #(mapv (fn [f] (if (producers (:id f)) (update-type f) f)) %))
+        (update-in [:changes :fn-version]
+                   #(mapv (fn [f] (if (get-in origins [(:fn-id f) :source-versions (:id f)]) (update-type f) f)) %)))))
+
+
+(defn- installed-rollup
+  [{:keys [source root graph target list-paths timeline projected original installed] :as ctx} plan trusted]
+  (let [{:keys [cuts reader-isolated?] at :graph} @timeline
+        heirs (into #{} (keep (fn [[id f]] (when (some #{owner} (:parent-ids f)) id))) (:fns target))
+        originals (set (map (partial archive-writer source target) heirs))
+        sites (archived-sites graph owner :rows @list-paths)
+        predicate (only (filter #(= [original-port] (second %)) sites))
+        events (mapv #(revisions/single-root-event root (projected %)) (into originals (mapcat first) sites))
+        stamp (last (sort-by (juxt :created-at :id) events))
+        return-stamp (first (sort-by (juxt :created-at :id)
+                                     (for [id (keys producers)]
+                                       (last (sort-by :created-at (get-in ctx [:histories :fn id]))))))
+        input (get-in target [:fns owner :input-type-fn-id])
+        legacy (get-in target [:fields original-port])
+        {:keys [aliases types new-members rows]} (row-input target input legacy predicate (disj sites predicate))
+        arguments (for [id (sort (keys producers)) k (if (= id daily) [:days] [:days :limit])]
+                    (scoped-name target graph (fn [read-sites] (read-sites)) @list-paths id k))
+        bindings (into rows arguments)
+        users (into (conj heirs owner) (keep (fn [[id f]] (when (some producers (:parent-ids f)) id))) (:fns target))]
+    (prove! (and (= 6 (count sites) (count heirs) (count originals))
+                 (= sites (public-rows target owner trusted))
+                 (every? heirs (keys producers)) (:change-revision stamp) (contains? cuts (:created-at stamp))
+                 return-stamp (every? some? events)
+                 (not (pos? (compare (:created-at return-stamp) (:created-at stamp))))
+                 (every? #(= (mapv stamp (take 3 stamps)) (mapv % (take 3 stamps))) events)
+                 (every? #(and (reader-isolated? %) (installed %)
+                               (migration/same-edn? (installed %) (original %))) users)
+                 (not-any? (:fns target) (map :id types)) (not-any? (:fields target) (map :id aliases))
+                 (not-any? (:by-id target) (map :id bindings))))
+    (doseq [cut (subseq cuts >= (:created-at stamp))]
+      (prove! (= sites (archived-sites (at cut) owner :rows @list-paths))))
+    (let [added {:fn types :slot aliases :fn-slot new-members :input-binding bindings
+                 :fn-version (mapv #(version :fn-id (if (= nullable-list-id (:id %)) return-stamp stamp)
+                                             (dissoc % :parent-ids)) types)
+                 :fn-slot-version (mapv (partial version :fn-slot-id stamp) new-members)
+                 :input-binding-version (mapv (partial ordinary/projection-version stamp) bindings)}
+          base (-> (retarget-readers plan originals #{} #{} #{})
+                   (update :additions #(merge-with into % added))
+                   (update-in [:mapping :binding-origins] into
+                              (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) bindings))
+          candidate (-> (optionality/installed-defaults ctx (installed-returns ctx base stamp) stamp)
+                        (activate-edits plan :fn-slot-version :fn-slot-id stamp)
+                        (activate-edits plan :input-binding-version :input-binding-id stamp))
+          after (ordinary/index-target (revisions/structured-root source candidate root) {})]
+      (verify-retargeted! target after originals rows-port)
+      (doseq [id (conj heirs owner)]
+        (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id after) id trusted))]
+          (prove! (and (= :checked (:status analysis))
+                       (= (:names (surface/surface-names id graph))
+                          (mapv :name (get-in analysis [:public-input :root :fields])))))))
+      (update (close-writers candidate originals) :exceptions
+              #(filterv (fn [{:keys [id code]}] (not (and (= :rename-projection-required code) (producers id)))) %)))))
+
+
+(defn installed-usage
+  "Activate the installed usage family at its final list operand."
+  [ctx plan trusted]
+  (if (and (:timeline ctx) @(:timeline ctx)
+           (every? (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))
+                   (keys producers)))
+    (try
+      (installed-rollup ctx plan trusted)
+      (catch clojure.lang.ExceptionInfo error
+        (if (or (= ::unproved (:type (ex-data error)))
+                (= ::optionality/unproved (:type (ex-data error)))
+                (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                           (some-> error ex-data :type namespace)))
+          plan
+          (throw error))))
+    plan))

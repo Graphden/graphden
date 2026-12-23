@@ -100,8 +100,6 @@
   "one unit: each original option field moves with its historical routes and all expanded concat readers"
   "graphden.input.offline-scoped/value-addresses"
   "linear let: reconciles original writers and forwarded readers against one branch history before returning physical addresses"
-  "graphden.input.offline-usage-rollups/usage-plan"
-  "one unit: rollup readers and their writers must agree at the same revision cuts before accepting the plan"
   "graphden.input.offline/graphden.input.offline"
   "data table: the offline planner declares its replay modules and their aliases in one namespace form"
   "graphden.input.offline/package-plan"

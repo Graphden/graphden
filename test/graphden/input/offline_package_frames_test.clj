@@ -15,6 +15,7 @@
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-usage-rollups :as rollups]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
@@ -3513,3 +3514,25 @@
           version (fn [key row] (assoc activation key (:id row) :position (:position row)))
           actual (#'paired/transition-versions [before current untouched] foreign changes activation version)]
       (is (= [before (assoc current :position 3) untouched (assoc activation foreign early :position 2)] actual)))))
+
+
+(deftest usage-adapters-activate-without-overwriting-existing-calls
+  (let [[root owner binding author] (repeatedly 4 random-uuid)
+        prior {:id (random-uuid) :branch-id root :input-binding-id binding :fn-id owner
+               :created-at #inst "2026-01-01" :target-path [(random-uuid)]}
+        current (assoc prior :target-path [(random-uuid)])
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7
+               :author-id author :created-at #inst "2026-03-01"}
+        path [:additions :input-binding-version]
+        replay (fn [events at]
+                 (get-in (#'rollups/activate-edits (assoc-in {} path events) (assoc-in {} path [prior])
+                                                   :input-binding-version :input-binding-id at) path))
+        [before after] (replay [current] stamp)]
+    (is (= prior before))
+    (is (= [binding owner (:target-path current) author 7 (:created-at stamp)]
+           (mapv after [:input-binding-id :fn-id :target-path :author-id :change-revision :created-at])))
+    (is (not= (:id prior) (:id after)))
+    (is (= [prior] (replay [prior] stamp)))
+    (is (thrown? clojure.lang.ExceptionInfo (replay [current] (assoc stamp :branch-id (random-uuid)))))
+    (is (thrown? clojure.lang.ExceptionInfo (replay [current] (assoc stamp :created-at (:created-at prior)))))
+    (is (thrown? clojure.lang.ExceptionInfo (replay [current (assoc current :id (random-uuid))] stamp)))))

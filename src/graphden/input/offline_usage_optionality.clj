@@ -177,3 +177,20 @@
           plan
           (throw error))))
     plan))
+
+
+(defn installed-defaults
+  "Derive the nullable window and limit arguments from the same five
+   original native reads used by the single-branch migration."
+  [{:keys [source root graph timeline list-paths]} plan activation]
+  (let [index (ordinary/index-target (revisions/structured-root source plan root) {})
+        {:keys [cuts] at :graph} @timeline
+        claims (for [[owner [native args]] (sort argument-defaults) arg (sort args)]
+                 (argument source plan index {:graph (constantly graph)} #(%)
+                           @list-paths owner native arg))]
+    (prove! (= 5 (count claims)))
+    (doseq [cut (subseq cuts >= (:created-at activation))
+            :let [snapshot (at cut)]
+            {:keys [owner name site]} claims]
+      (prove! (= site (reader-site snapshot owner name @list-paths))))
+    (attach-defaults plan claims)))

@@ -39,6 +39,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-reader-history :as reader-history]
+    [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
@@ -5418,6 +5419,26 @@
         plan)))
 
 
+(defn- replay-reference-queries
+  [{:keys [graph target source origins] :as ctx} plan trusted]
+  (let [parent (ids/fn-id "web.crud" :owner-live-fn-index)
+        owners (set (get-in graph [:children-by-fn parent]))
+        issues (filterv #(and (= :cross-reference-input (:code %))
+                              (owners (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (and (seq issues) (= (set (map :id issues)) (set (mapcat #(map :id (get-in target [:bindings %])) owners))))
+          (let [frames (into {} (map (juxt identity (partial candidate ctx))) owners)
+                closures (mapv (partial isolated-form-closure ctx) owners)]
+            (when (and (every? some? (vals frames)) (every? seq closures))
+              (when-let [{:keys [support affected]} (reference-owners/installed-queries ctx frames (set (mapcat seq closures)))]
+                (let [result (install-support target plan support issues)
+                      actual (installed-context ctx source result)
+                      routes (mapcat :routes support)]
+                  (when (and actual (= (+ (count origins) (count routes)) (count (:origins actual)))
+                             (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) affected))
+                    result))))))
+        plan)))
+
+
 (defn- replay-provenance
   [{:keys [target graph] :as ctx} plan trusted]
   (if-let [frames (request-readers/provenance-frames ctx (partial isolated-form-closure ctx))]
@@ -5454,7 +5475,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-reference-queries replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

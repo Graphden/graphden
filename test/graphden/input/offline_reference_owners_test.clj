@@ -32,3 +32,29 @@
         (is (nil? (claim (assoc-in index [:bindings parent 0 :scope-path] [(random-uuid)]))))
         (is (nil? (claim (assoc-in index [:by-id writer :type-override-fn-id] (random-uuid)))))
         (is (nil? (claim (assoc-in index [:by-id writer :expression-kind] "value"))))))))
+
+
+(deftest query-reader-moves-both-ends-of-a-sibling-projection
+  (let [sites {:a {:slot :where :field :target}
+               :b {:slot :where :field :other-target}}
+        row {:scope-path [:left :a] :target-path [:where]
+             :projection-scope-path [:right :b] :projection-path [:where]}]
+    (is (= {:scope-path [:left] :target-path [:target]
+            :projection-scope-path [:right] :projection-path [:other-target]}
+           (#'owners/query-edit sites row)))
+    (is (= {:scope-path [:left] :target-path [:target]}
+           (#'owners/query-edit (dissoc sites :b) row)))
+    (is (= {} (#'owners/query-edit {} row)))
+    (is (thrown? clojure.lang.ExceptionInfo (#'owners/query-edit sites (assoc row :target-path [:unrelated]))))))
+
+
+(deftest query-cuts-include-list-items-on-the-actual-branch
+  (let [ctx {:root :root
+             :source {:binding-version [{:fn-id :query :binding-id :writer :branch-id :root :created-at 1}]
+                      :binding-list-item-version [{:binding-id :writer :branch-id :root :created-at 2}
+                                                  {:binding-id :other :branch-id :root :created-at 3}
+                                                  {:binding-id :writer :branch-id :other :created-at 4}]
+                      :fn-slot-version [{:fn-id :query :branch-id :root :created-at 5}]
+                      :fn-version [{:fn-id :nested :branch-id :root :created-at 6}]}}]
+    (is (= [1 2 5 6] (vec (#'owners/query-cuts ctx #{:query :nested}))))
+    (is (= [6] (vec (#'owners/query-cuts ctx #{:nested}))))))

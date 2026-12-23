@@ -374,3 +374,164 @@
                           (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
               (throw error)))))
       plan)))
+
+
+(defn- installed-step
+  [{:keys [root projected target origins]} id]
+  (let [row (get-in target [:by-id id])
+        stamp (revisions/historical-event root (projected id))
+        fields [:fn-id :scope-path :target-path :expression-kind :value :ref-fn-id :projection-path :projection-scope-path]]
+    (paths/prove! (and row stamp (= id (origins [[(:fn-id row) (:scope-path row)] (:target-path row)]))
+                       (migration/same-edn? (mapv row fields) (mapv stamp fields))))
+    stamp))
+
+
+(defn- declared-target
+  [target owner field]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        members (get-in target [:members input])]
+    (paths/prove! (and input (not-any? #(= field (:slot-id %)) members)))
+    {:fn-id input :slot-id field :id (ids/fn-slot-id input field)
+     :position (inc (reduce max -1 (keep :position members))) :input-default {:value nil}}))
+
+
+(defn- query-site
+  "The original where constructor used assoc-empty with a fixed key. Its
+   native value port accepted the same argument as the equality predicate.
+   Keep the standalone typed helper intact and bind this use at the query."
+  [{:keys [target] :as ctx} field [edge slot]]
+  (let [row (get-in target [:by-id edge])
+        query (:fn-id row)
+        builder (:ref-fn-id row)
+        parent (ids/fn-id "core.collections" :assoc-empty)
+        base (ids/fn-id "core.collections" :assoc)
+        storage (ids/fn-id "storage.pg" :storage-query-identities)
+        value (ids/slot-id base :value)
+        parts (get-in target [:bindings builder])
+        key-row (paths/one (filter :value-present parts))
+        projection (paths/one (filter :projection-path parts))
+        label (paths/one (filter #(= [edge] (:scope-path %)) (get-in target [:bindings query])))
+        stamp (installed-step ctx edge)
+        key-stamp (installed-step ctx (:id key-row))
+        alias-stamp (installed-step ctx (:id projection))
+        member (declared-target target query field)
+        constant (assoc key-row :id (migration/derived-id :query-where-key edge (:id key-row))
+                        :fn-id query :scope-path [edge])]
+    (paths/prove!
+      (and (= [storage] (get-in target [:fns query :parent-ids]))
+           (= [(ids/slot-id storage :where)] (:target-path row)) (= [] (:scope-path row))
+           (= [parent] (get-in target [:fns builder :parent-ids]))
+           (= [base] (get-in target [:fns parent :parent-ids]))
+           (= 2 (count parts))
+           (= [(ids/slot-id base :key)] (:target-path key-row))
+           (= "value" (:expression-kind key-row)) (keyword? (:value key-row))
+           (= [value] (:target-path projection)) (= "projection" (:expression-kind projection))
+           (= [] (:scope-path projection) (:scope-path key-row) (:projection-scope-path projection))
+           (= [slot] (:projection-path projection) (:target-path label))
+           (= "target-fn-id" (:public-name label) (get-in target [:fields slot :name]))
+           (:public-root label) (nil? (:expression-kind label))
+           (= (ids/fn-id "core.refinements" :nullable-uuid)
+              (:type-override-fn-id projection) (get-in target [:fields slot :type-fn-id]))
+           (= (ids/primitive-fn-id :any) (get-in target [:fields value :type-fn-id]))
+           (= (:created-at stamp) (:created-at alias-stamp) (:created-at key-stamp))
+           (not (get-in target [:by-id (:id constant)]))))
+    {:edge edge :slot slot :field field :label (:id label) :builder builder
+     :frame {:owner query :input (:fn-id member) :members [member] :events [stamp]
+             :steps {edge stamp} :routes [constant]
+             :edits {edge {:ref-fn-id parent}
+                     (:id label) {:expression-kind "projection" :public-name nil :public-root nil
+                                  :target-path [value] :projection-scope-path [] :projection-path [field]}}}}))
+
+
+(defn- query-address
+  [sites [via path :as address]]
+  (if-let [{:keys [slot field]} (sites (peek via))]
+    (do (paths/prove! (= [slot] path))
+        [(pop via) [field]])
+    address))
+
+
+(defn- query-edit
+  [sites {:keys [scope-path target-path projection-scope-path projection-path]}]
+  (let [[scope target] (query-address sites [scope-path target-path])
+        [prefix source] (query-address sites [projection-scope-path projection-path])]
+    (cond-> {}
+      (not= scope scope-path) (assoc :scope-path scope :target-path target)
+      (not= prefix projection-scope-path) (assoc :projection-scope-path prefix :projection-path source))))
+
+
+(defn- query-cuts
+  "An unrelated edit cannot change the path to a reader. Visit every change
+   to functions, members, writers and list items in this installed closure."
+  [{:keys [source root]} closure]
+  (let [writers (filter #(closure (:fn-id %)) (:binding-version source))
+        ids (set (map :binding-id writers))]
+    (into (sorted-set) (comp (filter #(= root (:branch-id %))) (map :created-at))
+          (concat writers (filter #(ids (:binding-id %)) (:binding-list-item-version source))
+                  (filter #(closure (:fn-id %)) (:fn-version source))
+                  (filter #(closure (:fn-id %)) (:fn-slot-version source))))))
+
+
+(defn- installed-query-reads
+  [{:keys [graph list-paths target timeline] :as ctx} changes owner]
+  (let [read-at (fn [g] (set (map (partial read-address @list-paths) (target-readers g owner))))
+        reads (read-at graph)
+        physical #(get-in target [:fields (first (second %)) :type-fn-id])
+        untyped? #(= (ids/primitive-fn-id :any) (physical %))
+        field (paths/one (set (map (comp first second) (filter untyped? reads))))
+        pairs (set (map (fn [[via [slot]]] [(peek via) slot]) (remove untyped? reads)))
+        steps (into {} (map (fn [id] [id (installed-step ctx id)])) (set (mapcat first reads)))
+        stamp (last (sort-by (juxt :created-at :id) (vals steps)))
+        {:keys [cuts graph]} @timeline
+        start (:created-at stamp)
+        prior (first (rsubseq cuts < start))]
+    (paths/prove! (and (seq pairs) (= "target-fn-id" (get-in target [:fields field :name]))
+                       (false? (get-in target [:fields field :required]))
+                       (cuts start) prior (empty? (read-at (graph prior)))
+                       (every? #(= reads (read-at (graph %))) (conj (subseq changes >= start) start))))
+    {:owner owner :reads reads :pairs pairs :stamp stamp :field field}))
+
+
+(defn- index-frame
+  [{:keys [target]} sites frames {:keys [owner field reads stamp]}]
+  (let [frame (frames owner)
+        member (declared-target target owner field)
+        position (inc (reduce max (:position member) (keep :position (:members frame))))
+        routes (mapv (partial query-projection :installed-reference-target owner field)
+                     (sort (map (partial query-address sites) reads)))]
+    (paths/prove! (and frame (seq (:routes frame)) (empty? (:edits frame))
+                       (= (count routes) (count (set (map :scope-path routes))))
+                       (not-any? #(get-in target [:by-id (:id %)]) routes)))
+    (-> frame
+        (update :members conj (assoc member :position position))
+        (update :routes into routes)
+        (assoc-in [:births field] stamp)
+        (update :adapter-stamps merge (zipmap (map :id routes) (repeat stamp))))))
+
+
+(defn installed-queries
+  "Recover the complete family of reverse indexes. Redirect both ends of
+   existing sibling projections, including archived list operands."
+  [{:keys [target graph original installed timeline] :as ctx} frames closure]
+  (try
+    (let [owners (get-in graph [:children-by-fn (crud :owner-live-fn-index)])
+          claims (mapv (partial installed-query-reads ctx (query-cuts ctx closure)) (sort owners))
+          pairs (set (for [{:keys [field pairs]} claims pair pairs] [field pair]))
+          sites (into {} (map (fn [[field pair]] [(first pair) (query-site ctx field pair)])) pairs)
+          labels (set (map :label (vals sites)))
+          updates (for [{:keys [id fn-id] :as row} (vals (:by-id target))
+                        :when (and (not (labels id))
+                                   (or (sites (peek (:scope-path row))) (sites (peek (:projection-scope-path row)))))]
+                    (do (installed-step ctx id) [fn-id id (query-edit sites row)]))
+          edits (for [[owner rows] (sort-by key (group-by first updates))]
+                  {:owner owner :edits (into {} (map (fn [[_ id edit]] [id edit])) rows)})
+          affected (into (set owners) (concat (map first updates) (map :builder (vals sites))
+                                              (map #(get-in % [:frame :owner]) (vals sites))))
+          indexes (mapv (partial index-frame ctx sites frames) claims)]
+      (paths/prove! (and (seq indexes) (= (count sites) (count pairs))
+                         (every? #(and ((:root-only? @timeline) %) (installed %)
+                                       (migration/same-edn? (installed %) (original %))) affected)))
+      {:owners (set owners) :affected affected
+       :support (into (into indexes edits) (map (comp :frame sites)) (sort (keys sites)))})
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))

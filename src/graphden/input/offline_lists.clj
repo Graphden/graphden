@@ -231,11 +231,11 @@
          (every? #(apply = (map stamp %)) (partition-by :created-at events)))))
 
 
-(defn- unstamped-batches
-  "Older installations inserted the append before its operands. Prove
+(defn- append-batches
+  "Installations can insert the append before its operands. Prove
    increasing prefixes on a single branch. Separate content edits keep
    their own version IDs and must pass replay-item-versions."
-  [branch [local & more] binding-versions item-versions]
+  [root branch [local & more] binding-versions item-versions]
   (let [edges (binding-versions (:binding-id local))
         items (mapv #(item-versions (:id %)) (:items local))
         created (:created-at (first edges))
@@ -254,10 +254,13 @@
       (let [births (mapv earliest items)
             start (earliest edges)
             times (map :created-at births)
-            events (cons start births)]
+            events (cons start births)
+            batch (juxt :change-id :change-revision :author-id :author-label)
+            delayed? (and (= root branch) (= 1 (count edges)) (pos-int? (:change-revision start))
+                          (seq births) (apply = times) (apply = (map batch events)))]
         ;; Content edits keep their own stamps. Only births introduce
         ;; constructor fields, and each batch has its own author.
-        (when (and (= times (sort times)) (ordered-imports? events))
+        (when (and (= times (sort times)) (or delayed? (ordered-imports? events)))
           (cond
             (every? #{(:created-at start)} times) []
             (neg? (compare (:created-at start) (first times))) (partition-by :created-at births)))))))
@@ -383,7 +386,7 @@
           identity-only? (and (= 1 (count chain)) (contains? identity-owners (:owner-id (first chain)))
                               (every? #(= :value (:kind %)) (:items (first chain)))
                               (empty? old-edges) (empty? old-items))
-          batches (unstamped-batches branch chain binding-versions item-versions)
+          batches (append-batches root-branch branch chain binding-versions item-versions)
           _ (when-not (or identity-only? batches)
               (chain-history root-branch chain binding-versions item-versions))
           swap (when (and (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))

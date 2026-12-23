@@ -401,3 +401,22 @@
                      (assoc-in source [:binding-versions parent 0 :branch-id] (random-uuid))
                      (assoc-in source [:binding-versions child 0 :created-at] (:created-at birth))]]
       (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))
+
+
+(deftest a-numbered-append-stays-empty-until-its-operands-exist
+  (let [{:keys [fragments] :as ctx} (fixture)
+        [[edge {:keys [builder-id tail-id items]}]] (seq fragments)
+        stamp {:change-id (random-uuid) :change-revision 7 :author-label "install"}
+        stamp-all #(update-vals % (fn [versions] (mapv (fn [row] (merge row stamp)) versions)))
+        source (-> ctx (update :binding-versions stamp-all) (update :item-versions stamp-all))
+        rows (#'lists/lower-chain source [edge])
+        start (get-in source [:binding-versions edge 0])
+        batch (mapv #(get-in source [:item-versions (:id %) 0]) items)
+        states (sort-by :created-at (filter #(and (= builder-id (:fn-id %)) (= :fn-version (:kind %))) rows))
+        tail (sort-by :created-at (filter #(= tail-id (:slot-id %)) rows))]
+    (is (= (mapv :created-at [start (first batch)]) (mapv :created-at states)))
+    (is (= [0 2] (mapv :position (filter :fn-slot-id tail))))
+    (is (= 2 (count (set (map :id states)))))
+    (is (every? #(= stamp (select-keys % (keys stamp))) states))
+    (is (= (set (map :id batch)) (set (map :id (filter (comp (set (map :id items)) :input-binding-id) rows)))))
+    (is (= rows (#'lists/lower-chain source [edge])))))

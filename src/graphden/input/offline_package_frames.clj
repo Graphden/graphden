@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-delegates :as delegates]
+    [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-marketplace-cards :as cards]
@@ -3266,6 +3267,10 @@
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
                                   nil))) issues)
+        grouping (execution-items/installed-key ctx candidate add-frame
+                                                #(migration/same-edn? (contract stock %2) (contract %1 %2)))
+        target (:target grouping target)
+        frames (cond-> frames grouping (assoc (:owner grouping) (:frame grouping)))
         response (response-domains/propose ctx plan {:contract contract :events original-events
                                                      :add-frame add-frame :route? route?})
         target (cond-> target response (assoc-in [:fns (get-in response [:row :id])] (:row response)))
@@ -3365,6 +3370,7 @@
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))
         plan (if (and callback (selected (:owner callback))) (:plan callback) plan)
+        plan (if (and grouping (selected (:owner grouping))) (execution-items/install-key plan grouping) plan)
         plan (if (and response (selected (:owner response)))
                (-> plan
                    (update-in [:changes :fn] conj (:row response))

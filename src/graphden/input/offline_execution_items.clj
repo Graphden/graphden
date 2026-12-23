@@ -41,9 +41,9 @@
 
 
 (defn- grouping-stamp
-  [source {:keys [fns bindings by-id]} writer]
+  [source {:keys [fns bindings by-id]} writer branch]
   (let [rows (filter #(or (= (:id writer) (:id %)) (#{getter group-id} (:fn-id %))) (:binding source))
-        stamps {:branch (:id (only (:branch source))) :writers (group-by :binding-id (:binding-version source))
+        stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                 :functions (group-by :fn-id (:fn-version source))}
         stamp (ordinary/archived-writer-stamp stamps (only (filter #(= key-id (:id %)) rows)))
         at (fn [id root name] (by-id (ids/binding-id id (ids/slot-id root name))))
@@ -60,7 +60,8 @@
                                             (at getter get-id :coll)))
                (literal? :key :execution-arg-id) (literal? :default nil)
                (every? (fn [{:keys [id fn-id slot-id ref-fn-id] :as row}]
-                         (and (= (:change-id stamp) (:change-id (ordinary/archived-writer-stamp stamps row)))
+                         (and (= (select-keys stamp [:change-id :change-revision])
+                                 (select-keys (ordinary/archived-writer-stamp stamps row) [:change-id :change-revision]))
                               (= [fn-id [] [slot-id] ref-fn-id] ((juxt :fn-id :scope-path :target-path :ref-fn-id) (by-id id)))))
                        rows))
       stamp)))
@@ -137,6 +138,60 @@
      :input-binding-version (mapv (partial ordinary/projection-version stamp) [fetch literal relay])}))
 
 
+(defn- with-key
+  [target extra]
+  (-> target
+      (update :fns into (map (juxt :id identity)) (:fn extra))
+      (update :members merge (group-by :fn-id (:fn-slot extra)))
+      (update :bindings merge (group-by :fn-id (:input-binding extra)))
+      (update :by-id into (map (juxt :id identity)) (:input-binding extra))))
+
+
+(defn- vacant-key?
+  [{:keys [source origins target projected member-events]} extra]
+  (let [ids (map :id (mapcat val extra))
+        reserved (set ids)]
+    (and (= (count ids) (count reserved))
+         (not-any? #(or (get-in target [:fns %]) (get-in target [:by-id %])
+                        (projected %) (member-events %)) ids)
+         (not-any? #(reserved (:id %))
+                   (mapcat source [:fn :fn-version :fn-slot :fn-slot-version :binding :binding-version]))
+         (not-any? #(origins (address %)) (:input-binding extra)))))
+
+
+(defn installed-key
+  "A package frame can restore the capture directly at its map callback.
+   In that case the handler has no projection to move. Prove the original
+   grouping revision separately and reuse the same checked key adapter."
+  [{:keys [target root source histories origins projected] :as ctx} candidate add-frame matches?]
+  (let [key-row (get-in target [:by-id key-id])
+        writer (only (filter #(= group-id (:ref-fn-id %)) (:binding source)))]
+    (when (and writer (= getter (:ref-fn-id key-row)) (= key-id (get origins (address key-row)))
+               (not (get-in target [:fns callback])))
+      (when-let [stamp (grouping-stamp source target writer root)]
+        (when (and (= [stamp] (get-in histories [:binding key-id]))
+                   (migration/same-edn? [(migration/path-binding {} stamp true)] (projected key-id)))
+          (let [extra (checked-key target stamp)
+                index (with-key target extra)
+                edit {:ref-fn-id callback}
+                adjusted (add-frame index {:owner group-id :input (get-in target [:fns group-id :input-type-fn-id])
+                                           :edits {key-id edit}})]
+            (when (vacant-key? ctx extra)
+              (when-let [frame (candidate (assoc ctx :target adjusted) group-id)]
+                (let [updated (assoc-in frame [:edits key-id] edit)
+                      trial (add-frame index updated)]
+                  (when (and (empty? (:edits frame)) (every? #(matches? trial %) [group-id getter callback]))
+                    {:owner group-id :frame updated :extra extra :target index}))))))))))
+
+
+(defn install-key
+  [plan {:keys [extra]}]
+  (-> plan
+      (update :additions #(merge-with into % extra))
+      (assoc-in [:mapping :input-types (:id (first (:fn extra)))] callback)
+      (update-in [:mapping :binding-origins] (fnil into {}) (map (juxt address :id) (:input-binding extra)))))
+
+
 (defn- install
   [plan index stamp {:keys [old moved field record]}]
   (let [extra (checked-key index stamp)
@@ -164,9 +219,8 @@
                                                      {:fields-only? true :field-member? #(= record (:fn-id %))})
                        (update-in [:additions :input-binding] #(mapv (partial change :id) %))
                        (update-in [:additions :input-binding-version] #(mapv (partial change :input-binding-id) %))
-                       (update :additions #(merge-with into % extra))
-                       (assoc-in [:mapping :input-types (:id (first (:fn extra)))] callback)
-                       (assoc-in [:mapping :binding-origins] (into (dissoc origins (address old)) (map (juxt address :id)) rows)))
+                       (assoc-in [:mapping :binding-origins] (assoc (dissoc origins (address old)) (address moved) (:id moved)))
+                       (install-key {:extra extra}))
             changed-rows (conj rows (change :id (get-in index [:by-id key-id])))
             checked (assoc index :bindings (into (:by-id index) (map (juxt :id identity)) changed-rows)
                            :members (merge (:members index) (group-by :fn-id (:fn-slot extra)))
@@ -182,7 +236,7 @@
     (or (when (and (get-in index [:by-id key-id]) (not (get-in index [:fns callback])))
           (when-let [claim (captures source index history {:container :_execution-args :producer :_execution-items-by-arg
                                                            :callback :_execution-arg :argument :items-by-arg :type groups :readers 1})]
-            (when-let [stamp (grouping-stamp source index (:writer claim))]
+            (when-let [stamp (grouping-stamp source index (:writer claim) (:id (only (:branch source))))]
               (install plan index stamp (merge claim (first (:rows claim)))))))
         plan)))
 

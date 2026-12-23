@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-delegates :as delegates]
+    [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-revisions :as revisions]
@@ -2595,3 +2596,28 @@
     (is (nil? (inherited writers paths)))
     (is (nil? (inherited (pop writers) [])))
     (is (nil? (inherited (assoc-in writers [1 :expression-kind] "literal") [])))))
+
+
+(deftest checked-grouping-adapter-preserves-the-writer-revision-and-reserves-all-addresses
+  (let [stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid)
+               :change-revision 7 :created-at #inst "2026-01-01"}
+        getter (ids/fn-id "app.execution" :_execution-item-arg-id)
+        target {:fns {getter {:namespace-id (random-uuid)}}}
+        ctx {:target target :source {} :origins {} :projected {} :member-events {}}
+        extra (#'execution-items/checked-key target stamp)
+        [input callback] (:fn extra)
+        reader (first (:input-binding extra))
+        address [[(:fn-id reader) []] (:target-path reader)]
+        plan (execution-items/install-key {:additions {} :mapping {}} {:extra extra})]
+    (is (#'execution-items/vacant-key? ctx extra))
+    (is (= (:id callback) (get-in plan [:mapping :input-types (:id input)])))
+    (is (= (:id reader) (get-in plan [:mapping :binding-origins address])))
+    (doseq [kind [:fn-version :fn-slot-version :input-binding-version]
+            event (get-in plan [:additions kind])]
+      (is (= (dissoc stamp :id) (select-keys event (keys (dissoc stamp :id))))))
+    (doseq [changed [(assoc-in ctx [:target :fns (:id callback)] {})
+                     (assoc-in ctx [:source :fn-version] [{:id (:id (first (:fn-version extra)))}])
+                     (assoc-in ctx [:origins address] (random-uuid))
+                     (assoc-in ctx [:projected (:id reader)] [stamp])
+                     (assoc-in ctx [:member-events (:id (first (:fn-slot extra)))] [stamp])]]
+      (is (not (#'execution-items/vacant-key? changed extra))))))

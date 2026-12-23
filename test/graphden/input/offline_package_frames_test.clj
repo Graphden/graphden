@@ -3706,3 +3706,45 @@
         (is (nil? (check (assoc-in ctx [:stock :bindings owner 0 :value-present] true))))
         (is (nil? (check (assoc-in ctx [:stock :bindings owner 0 :projection-path] [(random-uuid)]))))
         (is (nil? (check (assoc-in ctx [:stock :bindings owner] [reader reader]))))))))
+
+
+(deftest a-stock-literal-can-precede-its-numbered-list-operand
+  (let [[owner edge item field id root change builder callee port] (repeatedly 10 random-uuid)
+        input (:id (migration/input-type-record {:id owner}))
+        path [edge item]
+        stamp {:branch-id root :change-id change :change-revision 7 :created-at java.time.Instant/EPOCH}
+        source {:fn-id owner :id id :slot-id field :value-present true :value 0}
+        event (merge source stamp {:binding-id id :id (random-uuid)})
+        birth (assoc stamp :id (random-uuid) :binding-id edge :item-id item :position 0
+                     :ref-fn-id callee :created-at (java.time.Instant/ofEpochSecond 2))
+        type-id (ids/primitive-fn-id :int)
+        approved {:id id :fn-id owner :scope-path path :target-path [field]
+                  :expression-kind "value" :value-present true :value 0}
+        stock {:fns {owner {:input-type-fn-id input}} :fields {field {:type-fn-id type-id}}
+               :members {input []} :bindings {owner [approved]} :by-id {id approved}}
+        extra (:additions (scoped/shared-writer {} (constantly nil) source
+                                                {:paths [[path [field]]] :projection-births {path birth}}
+                                                type-id 0 [event]))
+        reader (first (:input-binding extra))
+        slot (first (:slot extra))
+        local (assoc approved :scope-path [] :target-path [(:id slot)])
+        target {:fields {(:id slot) slot} :members {input (:fn-slot extra)}
+                :by-id {id local (:id reader) reader edge {:ref-fn-id builder}
+                        item {:fn-id builder :target-path [port]}}}
+        ctx {:root root :target target :stock stock :installed {owner [source]} :original {owner [source]}
+             :graph {:binding-by-fn-slot {[owner field] source}}
+             :histories {:binding {id [event]} :item {item [birth]}}
+             :projected {id [(assoc (migration/path-binding {} event true) :target-path [(:id slot)])]
+                         item [(#'frames/projected-item-version builder [port] birth)]
+                         (:id reader) (:input-binding-version extra)}
+             :member-events (group-by :fn-slot-id (:fn-slot-version extra))}
+        align #'frames/align-delayed-literals
+        actual (align ctx)]
+    (is (= [local reader] (get-in actual [:bindings owner])))
+    (is (= (:fn-slot extra) (get-in actual [:members input])))
+    (doseq [changed [(assoc-in ctx [:target :by-id id :value] 1)
+                     (assoc-in ctx [:histories :item item 0 :change-revision] 8)
+                     (assoc-in ctx [:projected item 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:projected (:id reader) 0 :created-at] (:created-at event))
+                     (assoc ctx :member-events {})]]
+      (is (= stock (align changed))))))

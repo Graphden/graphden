@@ -869,12 +869,81 @@
               (update-in [:stock :bindings fn-id] #(mapv align %))))))))
 
 
+(defn- same-generated-row?
+  [expected actual]
+  (and expected actual (= (:author-id expected) (:author-id actual))
+       (= (:author-label expected) (:author-label actual))
+       (= (:description expected) (:description actual))
+       (migration/same-edn? (payload expected) (payload actual))))
+
+
+(defn- delayed-literal
+  "Rebuild a stock literal as a local lexical field only when the original
+   value predates its numbered list item in the very same change."
+  [{:keys [target root histories graph installed original projected member-events]} stock
+   {:keys [id fn-id target-path scope-path] :as row}]
+  (let [[edge item] scope-path
+        source (get-in graph [:binding-by-fn-slot [fn-id (first target-path)]])
+        event (revisions/single-root-event root (get-in histories [:binding id]))
+        birth (revisions/single-root-event root (get-in histories [:item item]))
+        batch (juxt :author-id :author-label :change-id :change-revision)
+        input (get-in stock [:fns fn-id :input-type-fn-id])
+        ports (get-in stock [:members input])
+        position (inc (reduce max -1 (keep :position ports)))
+        type-id (get-in stock [:fields (first target-path) :type-fn-id])]
+    (when (and input type-id (= [id target-path] [(:id source) [(:slot-id source)]])
+               (installed fn-id) (migration/same-edn? (installed fn-id) (original fn-id))
+               event birth (:change-revision event) (= (batch event) (batch birth))
+               (= [edge item] ((juxt :binding-id :item-id) birth))
+               (neg? (compare (:created-at event) (:created-at birth))))
+      (let [shared (scoped/shared-writer {} (constantly nil) source
+                                         {:paths [[scope-path target-path]] :projection-births {scope-path birth}}
+                                         type-id position [event])
+            additions (:additions shared)
+            field (first (:slot additions))
+            member (first (:fn-slot additions))
+            reader (first (:input-binding additions))
+            retained (assoc row :scope-path [] :target-path [(:id field)])
+            operand (get-in target [:by-id item])
+            stored (first (filter #(= (:id member) (:id %)) (get-in target [:members input])))]
+        (when (and (not (get-in stock [:fields (:id field)])) (not (get-in stock [:by-id (:id reader)]))
+                   (= (:fn-id operand) (get-in target [:by-id edge :ref-fn-id]))
+                   (same-generated-row? (projected-item-version (:fn-id operand) (:target-path operand) birth)
+                                        (revisions/single-root-event root (projected item)))
+                   (same-generated-row? (assoc (migration/path-binding {} event true) :target-path [(:id field)])
+                                        (revisions/single-root-event root (projected id)))
+                   (same-generated-row? field (get-in target [:fields (:id field)]))
+                   (same-generated-row? (merge member (select-keys event [:author-id :author-label])) stored)
+                   (same-generated-row? (merge reader (select-keys birth [:author-id :author-label])) (get-in target [:by-id (:id reader)]))
+                   (migration/same-edn? (payload retained) (payload (get-in target [:by-id id])))
+                   (same-generated-row? (first (:fn-slot-version additions))
+                                        (revisions/single-root-event root (member-events (:id member))))
+                   (same-generated-row? (first (:input-binding-version additions))
+                                        (revisions/single-root-event root (projected (:id reader)))))
+          (-> stock
+              (assoc-in [:fields (:id field)] field)
+              (update-in [:members input] conj member)
+              (assoc-in [:by-id id] retained)
+              (assoc-in [:by-id (:id reader)] reader)
+              (update-in [:bindings fn-id] #(conj (mapv (fn [r] (if (= id (:id r)) retained r)) %) reader))))))))
+
+
+(defn- align-delayed-literals
+  [{:keys [stock target] :as ctx}]
+  (reduce (fn [index {:keys [id scope-path value-present] :as row}]
+            (if (and value-present (next scope-path)
+                     (= [(migration/derived-id :lexical-field id)] (get-in target [:by-id id :target-path])))
+              (or (delayed-literal ctx index row) index)
+              index))
+          stock (vals (:by-id stock))))
+
+
 (defn- comparison-context
   "Keep local map keys when matching generated projections."
   [ctx source]
   (let [items (reduce-kv (fn [c id events] (or (local-map-item c id events) c)) ctx (get-in ctx [:histories :item]))
         local (align-references (local-map-writers items source))]
-    (assoc local :stock (aligned-stock local))))
+    (assoc local :stock (align-delayed-literals (assoc local :stock (aligned-stock local))))))
 
 
 (defn- installed-reader?

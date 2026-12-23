@@ -2683,3 +2683,44 @@
                      (assoc-in ctx [:projected edge 0 :ref-fn-id] (random-uuid))
                      (assoc-in ctx [:stock :by-id edge :ref-fn-id] (random-uuid))]]
       (is (nil? (check changed deps))))))
+
+
+(deftest late-alias-keeps-the-original-open-writer-until-the-field-exists
+  (let [[owner root writer slot port original] (repeatedly 6 random-uuid)
+        input (migration/derived-id :input-type owner)
+        member (migration/derived-id :membership owner original)
+        field {:id port :name "arg" :source-slot-id slot}
+        declared {:id original :fn-id owner :slot-id port :position 0}
+        binding-row {:id writer :fn-id owner :slot-id slot :value-present false}
+        local {owner [{:id owner} [declared] [field] [binding-row] []]}
+        birth {:id (random-uuid) :branch-id root :fn-id owner :created-at #inst "2026-01-01"}
+        source (merge (dissoc binding-row :id) birth {:id (random-uuid) :binding-id writer :created-at #inst "2026-01-02"})
+        added (assoc birth :id (random-uuid) :fn-slot-id original :slot-id port :position 0 :created-at #inst "2026-01-03")
+        copy (assoc added :id (migration/derived-id :membership-version owner (:id added)) :fn-id input :fn-slot-id member)
+        row (migration/path-binding {} binding-row false)
+        target {:fns {owner {:id owner :input-type-fn-id input} input {:id input}}
+                :fields {port field} :members {input [(assoc declared :id member :fn-id input)]}
+                :by-id {writer row} :bindings {owner [row]}}
+        pin (migration/path-binding {writer {:alias-id port}} binding-row false)
+        ctx {:root root :target target :stock (assoc-in target [:bindings owner] [pin])
+             :original local :installed local :origins {[[owner []] [slot]] writer}
+             :histories {:fn {owner [birth]} :fn-slot {original [added]} :binding {writer [source]}}
+             :projected {writer [(migration/path-binding {} source true)]}
+             :memberships {member declared} :member-events {member [copy]}}
+        check (fn [c optional?]
+                (with-redefs [surface/public-free-entries (fn [_ _] [{:slot-id port :optional? optional?}])]
+                  (#'frames/late-alias c writer)))
+        frame (check ctx false)
+        plan {:additions {:input-binding [row] :input-binding-version (get-in ctx [:projected writer])}}
+        result (#'frames/apply-writer-edits plan (:edits frame) [(:transition frame)])
+        [before after :as events] (get-in result [:additions :input-binding-version])]
+    (is (= 2 (count events)))
+    (is (= (first (get-in ctx [:projected writer])) before))
+    (is (= [writer (:created-at added) [port] nil]
+           ((juxt :input-binding-id :created-at :projection-path :change-revision) after)))
+    (is (nil? (check ctx true)))
+    (doseq [changed [(assoc ctx :origins {})
+                     (assoc-in ctx [:projected writer 0 :value-present] true)
+                     (assoc-in ctx [:member-events member 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:stock :bindings owner 0 :projection-path] [slot])]]
+      (is (nil? (check changed false))))))

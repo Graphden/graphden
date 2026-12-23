@@ -2439,9 +2439,42 @@
                         (reader-history/stable-nested? ctx source analysis leaves)))))))))
 
 
+(defn- late-alias
+  "An empty writer can predate its only alias. Keep its original version
+   open until the membership exists, then project at that exact event."
+  [{:keys [installed original target stock root histories projected origins] :as ctx} id]
+  (let [{:keys [fn-id target-path] :as row} (get-in target [:by-id id])
+        input (get-in target [:fns fn-id :input-type-fn-id])
+        [owner [member :as members] [field :as fields] [writer :as writers] items :as local] (installed fn-id)
+        copy (migration/derived-id :membership fn-id (:id member))
+        port (some #(when (= copy (:id %)) %) (get-in target [:members input]))
+        source (revisions/historical-event root (get-in histories [:binding id]))
+        birth (when port (copied-port-event ctx fn-id port))
+        edit {:expression-kind "projection" :projection-scope-path [] :projection-path [(:id field)]}
+        frame {:owner fn-id :input input :edits {id edit}}]
+    (when (and owner input source birth (not (:org-id owner)) (not (get-in target [:fns fn-id :branch-local?]))
+               (= 1 (count members) (count fields) (count writers)) (empty? items)
+               (= fn-id (:id owner) (:fn-id member) (:fn-id source)) (= id (:id writer) (:binding-id source))
+               (= (:id field) (:slot-id member) (:slot-id port)) (uuid? (:source-slot-id field))
+               (= target-path [(:source-slot-id field)] [(:slot-id source)])
+               (= id (get origins [[fn-id []] target-path]))
+               (= {:id id :fn-id fn-id :scope-path [] :target-path target-path :value-present false} (payload row))
+               (= (class (:created-at source)) (class (:created-at birth)))
+               (neg? (compare (:created-at source) (:created-at birth)))
+               (migration/same-edn? local (original fn-id)) (original-events ctx local nil)
+               (migration/same-edn? (payload row) (payload (migration/path-binding {} writer false)))
+               (migration/same-edn? [(migration/path-binding {} source true)] (projected id))
+               (= [[(:id field) false]] (mapv (juxt :slot-id :optional?) (surface/public-free-entries fn-id (:graph ctx))))
+               (migration/same-edn? (contract stock fn-id) (contract (add-frame target frame) fn-id)))
+      (assoc frame :late-alias id :transition (ordinary/projection-version birth (merge (payload row) edit))))))
+
+
 (defn- covered?
   [frames checked inherited reads? bindings {:keys [id code]}]
   (case code
+    :rename-atomic-origin-required
+    (let [owner (:fn-id (bindings id))]
+      (and (checked owner) (= id (:late-alias (frames owner)))))
     :rename-projection-required (and (checked id)
                                      (or (inherited id) (get-in frames [id :retirement :replacement]) (seq (:routes (frames id)))
                                          (some :projection-path (vals (:edits (frames id))))))
@@ -3337,6 +3370,11 @@
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
                                   nil))) issues)
+        frames (reduce (fn [all {:keys [id code]}]
+                         (if-let [frame (and (= :rename-atomic-origin-required code) (late-alias ctx id))]
+                           (if (roots (:owner frame)) (assoc all (:owner frame) frame) all)
+                           all))
+                       frames issues)
         grouping (execution-items/installed-key ctx candidate add-frame
                                                 #(migration/same-edn? (contract stock %2) (contract %1 %2)))
         target (:target grouping target)

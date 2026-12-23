@@ -2249,7 +2249,7 @@
              :stock {:bindings {builder [route]} :by-id {id route}}
              :histories {:item {id [late birth]}} :projected {id [(emit birth) (emit late)]}}
         check #(#'frames/local-map-item % id (get-in % [:histories :item id]))]
-    (is (= (assoc ctx :stock {:bindings {builder [row]} :by-id {id row}}) (check ctx)))
+    (is (= (assoc ctx :verified-map-items #{id} :stock {:bindings {builder [row]} :by-id {id row}}) (check ctx)))
     (doseq [changed [(assoc late :value [:div {}]) (assoc late :branch-id (random-uuid))
                      (assoc late :created-at (:created-at birth)) (assoc late :position 1)
                      (assoc late :id (:id birth)) (assoc late :literal true) (assoc late :deleted-at #inst "2026-01-05")]]

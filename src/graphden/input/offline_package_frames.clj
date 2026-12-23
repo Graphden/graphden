@@ -18,6 +18,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-history :as reader-history]
     [graphden.input.offline-registry-semver :as semver]
+    [graphden.input.offline-response-domains :as response-domains]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-router-inputs :as router]
     [graphden.input.offline-scoped :as scoped]
@@ -714,6 +715,7 @@
                    (migration/same-edn? (sort-by :id (map (partial projected-item-version fn-id target-path) events))
                                         (sort-by :id (projected id))))
           (-> ctx
+              (update :verified-map-items (fnil conj #{}) id)
               (update-in [:stock :by-id id] align)
               (update-in [:stock :bindings fn-id] #(mapv align %))))))))
 
@@ -3130,8 +3132,11 @@
                                   :rename-projection-required id
                                   :cross-reference-input (:fn-id (bindings id))
                                   nil))) issues)
+        response (response-domains/propose ctx plan {:contract contract :events original-events
+                                                     :add-frame add-frame :route? route?})
+        target (cond-> target response (assoc-in [:fns (get-in response [:row :id])] (:row response)))
         optional (merge (optional-proposals ctx frames roots) (optional-support ctx frames roots))
-        frames (merge frames optional)
+        frames (merge frames optional (:frames response))
         proposed (reduce add-frame target (vals frames))
         callback (cards/installed-callback ctx plan proposed trusted
                                            #(migration/same-edn? (contract stock %2) (contract %1 %2)))
@@ -3217,6 +3222,11 @@
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))
         plan (if (and callback (selected (:owner callback))) (:plan callback) plan)
+        plan (if (and response (selected (:owner response)))
+               (-> plan
+                   (update-in [:changes :fn] conj (:row response))
+                   (update-in [:changes :fn-version] conj (:version response)))
+               plan)
         group (router/installed ctx issues trusted
                                 #(router-support ctx trusted frames (into {} (map (juxt :owner identity)) support) %1 %2 %3))]
     (cond-> (install-support target plan (concat support (:support group)) (concat lifted (:lifted group)))

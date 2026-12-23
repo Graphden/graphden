@@ -469,4 +469,12 @@
       (is (nil? (run (update plan :expressions dissoc anchor) programs)))
       (is (nil? (run (assoc-in plan [:scopes [data [b]] :target-id] (random-uuid)) programs))))
     (with-redefs [owned/owned-fn-id? (constantly false)]
-      (is (nil? (run plan programs))))))
+      (is (nil? (run plan programs)))
+      (let [declared [data query (secret :_create-secret-parsed) (secret :_secret-leaf-rows-resolved)
+                      (secret :_create-secret-name-taken-resolved)]
+            verify (fn [ids]
+                     (package-identity/verify-with-packages {:declarations (map #(hash-map :fn-id %) ids)}
+                                                            #(run plan programs)))]
+        (is (= {first-call anchor second-call anchor} (verify declared)))
+        (is (nil? (verify (rest declared))))
+        (is (nil? (verify (remove #{query} declared))))))))

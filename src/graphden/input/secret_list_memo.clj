@@ -2,6 +2,7 @@
   "Request-local reads in the archived secret handlers."
   (:require
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.scoped-program-memo :as scoped]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
@@ -103,7 +104,7 @@
         branch (ids/fn-id "storage.branches" :current-branch-chain)
         parents #{(secret :_create-secret-name-taken-resolved) (secret :_secret-leaf-rows-resolved)}]
     (when (and (#{data (secret :create-secret-handler)} (first root-scope))
-               (every? owned/owned-fn-id? (conj parents data branch)))
+               (every? package-identity/known? (conj parents (first root-scope) data branch (secret :_create-secret-parsed))))
       (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             by-target (group-by (comp :target-id val) calls)
             [[anchor] & more] (by-target (secret :_create-secret-parsed))

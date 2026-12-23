@@ -1,0 +1,42 @@
+(ns graphden.input.offline-installed-exports-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.offline-installed-exports :as exports]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest wait-for-the-list-items-in-the-installation
+  (let [[root change edge a b] (repeatedly 5 random-uuid)
+        entry (ids/fn-id "app.registry" :_export-stripped-entry)
+        stamp {:id (random-uuid) :branch-id root :change-id change :change-revision 8 :created-at #inst "2026-03-01"}
+        event (assoc stamp :id (random-uuid) :created-at #inst "2026-03-02")
+        ctx {:graph {:bindings-by-fn {entry [{:id edge}]} :items-by-binding {edge [{:id a} {:id b}]}}
+             :root root :histories {:item {a [event] b [(assoc event :id (random-uuid))]}}}]
+    (is (= (:created-at event) (:created-at (#'exports/installation ctx [stamp stamp]))))
+    (is (nil? (#'exports/installation ctx [stamp nil])))
+    (doseq [[k v] [[:branch-id (random-uuid)] [:change-id (random-uuid)] [:created-at #inst "2026-03-03"]
+                   [:deleted-at #inst "2026-03-04"]]]
+      (is (nil? (#'exports/installation (assoc-in ctx [:histories :item a 0 k] v) [stamp stamp]))))))
+
+
+(deftest replace-the-port-without-overwriting-the-old-writer
+  (let [[root owner input slot field writer] (repeatedly 6 random-uuid)
+        old {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        stamp (assoc old :id (random-uuid) :created-at #inst "2026-02-01")
+        member {:id slot :fn-id input :slot-id field :position 2}
+        row {:id writer :fn-id owner :scope-path [] :target-path [field] :expression-kind "value"
+             :value-present true :value []}
+        ctx {:root root :target {:fns {owner {:input-type-fn-id input}} :by-id {writer row}}
+             :member-events {slot [old]} :projected {writer [old]} :origins {[[owner []] [field]] writer}}
+        move (#'exports/move-member ctx stamp owner member)
+        version (:transition (#'exports/move-writer ctx stamp nil member row))
+        new-field (get-in move [:members 0 :slot-id])]
+    (is (= {:member member :stamp stamp} (:retirement move)))
+    (is (= {:value nil} (get-in move [:members 0 :input-default])))
+    (is (not= field new-field))
+    (is (= [writer [new-field] [] (:created-at stamp)]
+           ((juxt :input-binding-id :target-path :value :created-at) version)))
+    (is (thrown? clojure.lang.ExceptionInfo (#'exports/move-member ctx old owner member)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'exports/move-writer (assoc-in ctx [:origins [[owner []] [new-field]]] (random-uuid))
+                                 stamp nil member row)))))

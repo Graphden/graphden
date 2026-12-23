@@ -32,7 +32,8 @@
   (when (empty? more) one))
 
 
-(defn- archive-shape
+(defn archive-shape
+  "Identify the list exporters, their readers and their inherited callers."
   [graph]
   (let [readers (into {}
                       (keep (fn [id]
@@ -66,7 +67,8 @@
             original)))
 
 
-(defn- type-rows
+(defn type-rows
+  "Declare the nullable public list and the narrowed list at their activation."
   [stamp]
   (let [at-birth (select-keys stamp stamp-keys)
         type-row (fn [name body] {:id (migration/derived-id name) :parent-ids [] :constraint body})

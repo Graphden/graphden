@@ -252,6 +252,20 @@
          (every? #(= sites (request-sites (graph %) owner)) (subseq cuts >= cutoff)))))
 
 
+(defn installed-relay
+  "Restore a supplied request at a later batch within the same installation."
+  [{:keys [target graph timeline] :as ctx} owner stamp]
+  (when (empty? (ports target owner))
+    (when-let [paths (trace ctx (partial request-only? graph) owner)]
+      (when-let [[start sites] (observed-activation ctx owner paths)]
+        (when (and (uuid? (:change-id stamp)) (= (:change-id stamp) (:change-id start))
+                   (= (:change-revision stamp) (:change-revision start))
+                   (not (neg? (compare (:created-at stamp) (:created-at start))))
+                   (stable-sites? @timeline owner stamp sites))
+          (when-let [frame (proposal ctx owner paths stamp)]
+            (relay-domain ctx target paths stamp frame)))))))
+
+
 (defn single-effect?
   "Multiple effectful scopes or an effectful operation receiving a callback
    need a separate proof of invocation count and argument ownership."

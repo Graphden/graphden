@@ -26,6 +26,7 @@
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-native-returns :as native-returns]
     [graphden.input.offline-nullable-types :as nullable-types]
+    [graphden.input.offline-operand-readers :as operand-readers]
     [graphden.input.offline-optional-routes :as optional-routes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
@@ -1393,6 +1394,15 @@
                      (= [] (:projection-scope-path %))) routes)))
 
 
+(defn- operand-frame
+  [ctx {:keys [events routes steps births] :as frame}]
+  (let [proof (assoc ctx :current-projections? true)
+        resolved (into {} (map (fn [[id event]]
+                                 [id (or event (current-operand proof routes id))])) steps)]
+    (when (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals resolved))
+      (operand-readers/history ctx (assoc frame :steps resolved) (partial route-stamp events resolved births)))))
+
+
 (defn- candidate
   [{:keys [target stock original installed projected] :as ctx} id]
   (let [owner (get-in target [:fns id])
@@ -1449,7 +1459,7 @@
                                    (and desired (not= (:target-path row) (:target-path desired)))
                                    (native-port ctx input row desired)
                                    (:type-override-fn-id desired)
-                                   (reference-type ctx row desired))))) rows)
+                                   (or (reference-type ctx row desired) (operand-readers/type-literal ctx row desired)))))) rows)
         routes-only? (and (seq routes) (empty? edits) (empty? defaults) (empty? slots)
                           (not (or constraint retirement request)))
         additive? (and routes-only? (root-projections? routes))
@@ -1476,15 +1486,20 @@
                                                         (every? #(= "projection" (:expression-kind %)) routes)))
                                            routes))]
         (let [steps (route-steps proof routes events additive? (and routes-only? (empty? added) (not additive?)))
-              stamps (concat events (vals steps))]
-          (when (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
-                     (apply = (map (comp class :created-at) stamps)))
-            {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
-             :events events :steps steps :edits edits :slots slots :request request :retirement retirement
-             :births (cond-> (into borrowed (map (juxt (comp :id :field) :event)) ports)
-                       (:parameter request) (assoc (:parameter request) (:event request))
-                       (and additive? (some #(next (projected (:input-binding-id %))) stamps))
-                       (merge (current-births added routes stamps)))}))))))
+              stamps (concat events (vals steps))
+              frame {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
+                     :events events :steps steps :edits edits :slots slots :request request :retirement retirement
+                     :births (cond-> (into borrowed (map (juxt (comp :id :field) :event)) ports)
+                               (:parameter request) (assoc (:parameter request) (:event request))
+                               (and additive? (some #(next (projected (:input-binding-id %))) stamps))
+                               (merge (current-births added routes stamps)))}]
+          (cond
+            (and (every? #(and % (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                 (apply = (map (comp class :created-at) stamps))) frame
+
+            (and (some nil? (vals steps)) (= 1 (count edits) (count shared)) (empty? defaults)
+                 (not (or constraint retirement request)) (root-projections? routes))
+            (operand-frame ctx frame)))))))
 
 
 (defn- nested-alias-frame
@@ -2557,7 +2572,7 @@
 
 
 (defn- install
-  [plan {:keys [members routes events steps slots births retirement adapter-stamps labels]}]
+  [plan {:keys [members routes events steps slots births retirement adapter-stamps labels prior-readers]}]
   (let [rows (concat routes labels)
         member-stamp (fn [row] (or (get births (:slot-id row)) (some #(when (= (:slot-id row) (:slot-id %)) %) events) (first events)))]
     (-> plan
@@ -2569,6 +2584,7 @@
                      (assoc (member-version (:stamp retirement) (:member retirement))
                             :deleted-at (get-in retirement [:stamp :created-at]))))
         (update-in [:additions :input-binding] into rows)
+        (cond-> (seq prior-readers) (update-in [:additions :input-binding-version] into prior-readers))
         (update-in [:additions :input-binding-version] into
                    (map (fn [route]
                           (let [stamp (or (get adapter-stamps (:id route)) (route-stamp events steps births route))]

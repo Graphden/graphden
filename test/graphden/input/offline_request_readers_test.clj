@@ -2,7 +2,9 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-request-readers :as readers]
-    [graphden.input.source-env-routes :as routes]))
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (deftest request-uses-the-first-complete-physical-port
@@ -92,3 +94,66 @@
                      (assoc-in ctx [:projected edge 1 :branch-id] (random-uuid))
                      (assoc-in ctx [:target :by-id edge :ref-fn-id] (:ref-fn-id before))]]
       (is (nil? (#'readers/latest-reference changed edge))))))
+
+
+(deftest request-activation-includes-the-read-beyond-the-relay
+  (let [[root owner input source relay field member] (repeatedly 7 random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-03-01"}
+        later (assoc event :id (random-uuid) :created-at #inst "2026-04-02")
+        site {:uses [relay source] :slot-id field}
+        ctx {:root root :target {:fns {owner {:input-type-fn-id input}}}
+             :input-events {input [event]} :member-events {member [event]}
+             :fixed (delay (fn [_ stamp] (= stamp later)))
+             :projected {relay [(assoc event :expression-kind "ref")]}
+             :histories {:binding {relay [event]} :item {source [later event]}}}
+        check (fn [ctx]
+                (with-redefs [routes/supplied-reader-ownership (constantly {:readers [site]})]
+                  (#'readers/activation ctx owner [[[relay] {:id member :slot-id field}]])))]
+    (is (= later (check ctx)))
+    (is (nil? (check (assoc-in ctx [:histories :item source] [event]))))
+    (is (nil? (check (assoc-in ctx [:histories :item source 1 :branch-id] (random-uuid)))))
+    (is (nil? (check (assoc-in ctx [:histories :item source 0 :deleted-at] #inst "2026-04-03"))))))
+
+
+(deftest nullable-query-argument-needs-the-downstream-declaration
+  (let [[root owner input child nested edge old new] (repeatedly 8 random-uuid)
+        field (ids/slot-id (ids/fn-id "web.crud" :query-param) :request)
+        original (ids/slot-id (ids/fn-id "web.crud" :_query-param-string-key) :request)
+        shape (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        birth {:id (random-uuid) :branch-id root :created-at #inst "2026-02-01" :fn-id input}
+        stamp (assoc birth :id (random-uuid) :created-at #inst "2026-03-01")
+        member {:id old :slot-id field :position 0 :input-default {:value nil}}
+        token [:graphden.input/field-abi-revision-v1 (str field)]
+        target {:by-id {edge {:ref-fn-id child}}
+                :fields {field {:id field :type-fn-id shape :source-slot-id original :name "request" :required true}}
+                :fns {child {:input-type-fn-id nested}
+                      nested {:constraint [receipt/tag [[(str field) (str shape) (str old) 0 token]]]}}}
+        frame {:owner owner :input input :members [{:id new :position 3 :slot-id field}]}
+        run (fn [t m at] (#'readers/relay-domain {:root root :input-events {input [birth]}} t [[[edge] m]] at frame))
+        result (run target member stamp)]
+    (is (= {:value nil} (get-in result [:members 0 :input-default])))
+    (is (= [receipt/tag [[(str field) (str shape) (str new) 3 token]]] (:constraint result)))
+    (is (= (:constraint result) (get-in result [:input-revision :constraint])))
+    (is (= (:created-at stamp) (get-in result [:input-revision :created-at])))
+    (is (nil? (run target member birth)))
+    (is (nil? (run target (dissoc member :input-default) stamp)))
+    (is (nil? (run (assoc-in target [:fns nested :constraint] nil) member stamp)))))
+
+
+(deftest nullable-query-checks-preserve-native-failures
+  (let [[owner edge field] (repeatedly 3 random-uuid)
+        root [owner []]
+        address [root [field]]
+        check (fn [native actual expected scope]
+                (readers/compatible-query?
+                  {:fn-id owner :scopes {[] {:signature-source {:base-fn-id native}
+                                             :bindings {address {:reference {:actual-type actual}}}}}
+                   :obligations [{:address address :scope scope :kind :value-type :expected-type expected}]}))
+        parser (ids/fn-id "core.system" :parse-int)
+        lookup (random-uuid)]
+    (is (not (check lookup [:union :null :uuid] :uuid root)))
+    (is (not (check parser :any :text root)))
+    (is (check lookup [:union :null :uuid] [:union :uuid :null] root))
+    (is (check lookup [:union :null :uuid] :any root))
+    (is (check parser :text :text root))
+    (is (check parser :any :text [owner [edge]]))))

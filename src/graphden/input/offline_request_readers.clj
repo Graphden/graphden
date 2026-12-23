@@ -6,7 +6,9 @@
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.field-history :as history]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (defn- request-only?
@@ -58,13 +60,24 @@
       (when-not (= ::routes/unsupported (:type (ex-data error))) (throw error)))))
 
 
+(defn- source-event
+  "The original supplied argument can travel beyond a restored relay.
+   Include those actual downstream events in the visibility cutoff."
+  [{:keys [histories root]} id]
+  (let [events (or (get-in histories [:binding id]) (get-in histories [:item id]))]
+    (when (every? #(revisions/single-root-event root [%]) events)
+      (last (sort-by :created-at events)))))
+
+
 (defn- activation
-  [{:keys [root target projected input-events member-events fixed]} owner paths]
+  [{:keys [root graph target projected input-events member-events fixed] :as ctx} owner paths]
   (let [input (get-in target [:fns owner :input-type-fn-id])
         edges (set (mapcat first paths))
         events (map #(revisions/single-root-event root (projected %)) edges)
         members (map #(revisions/single-root-event root (member-events (:id (second %)))) paths)
-        stamps (concat events members [(revisions/single-root-event root (input-events input))])]
+        supplied (:readers (routes/supplied-reader-ownership graph owner :request))
+        source (map (partial source-event ctx) (set (mapcat :uses supplied)))
+        stamps (concat events members source [(revisions/single-root-event root (input-events input))])]
     (when (and (every? some? stamps)
                (every? #(= "ref" (:expression-kind %)) events)
                (apply = (map (comp class :created-at) stamps)))
@@ -117,6 +130,46 @@
           done)))))
 
 
+(defn- nullable-relay?
+  [target token [scope member]]
+  (let [child (get-in target [:by-id (peek scope) :ref-fn-id])
+        input (get-in target [:fns child :input-type-fn-id])
+        [tag entries] (get-in target [:fns input :constraint])
+        {:keys [id slot-id position input-default]} member]
+    (and (= receipt/tag tag) (= {:value nil} input-default)
+         (some #{[(str slot-id) (str (get-in target [:fields slot-id :type-fn-id]))
+                  (str id) position token]} entries))))
+
+
+(defn- relay-domain
+  "A historical request slot can be required physically and nullable in
+   the actual input. Preserve the local receipt and its omitted default."
+  [{:keys [root input-events]} target paths stamp {:keys [input members] :as frame}]
+  (let [[{:keys [slot-id id position]}] members
+        field (get-in target [:fields slot-id])
+        revision (history/revision field)]
+    (if (= [:union :null :ring-request-shape] (:after revision))
+      (let [token (history/token (with-meta field {::history/logical-type (:after revision)}))
+            birth (revisions/single-root-event root (input-events input))
+            prior (get-in target [:fns input :constraint])
+            entry [(str slot-id) (str (:type-fn-id field)) (str id) position token]
+            constraint [receipt/tag (conj (vec (second prior)) entry)]]
+        (when (and birth token (:default-nil? revision) (:declared-input? revision)
+                   (= (:before-id revision) (:type-fn-id field)) (= :ring-request-shape (:before revision))
+                   (true? (:before-required revision)) (false? (:after-required revision))
+                   (= prior (:constraint birth))
+                   (or (nil? prior) (and (= receipt/tag (first prior)) (= 2 (count prior))
+                                         (not-any? #(= (str slot-id) (first %)) (second prior))))
+                   (neg? (compare (:created-at birth) (:created-at stamp)))
+                   (every? (partial nullable-relay? target token) paths))
+          (assoc (assoc-in frame [:members 0 :input-default] {:value nil})
+                 :constraint constraint
+                 :input-revision (merge birth (select-keys stamp [:created-at :branch-id :change-id :change-revision :author-id :author-label])
+                                        {:id (migration/derived-id :request-input-version input (:id stamp))
+                                         :constraint constraint}))))
+      frame)))
+
+
 (defn frames
   "Follow the original supplied request through the first physical
    request port. Resolve inner calls first so no reader is bound twice."
@@ -139,7 +192,8 @@
               active (last (sort-by (juxt :created-at :id) (cons stamp (keep #(nth % 2 nil) direct))))
               frame (when (and (every? #(= field (:slot-id (second %))) direct)
                                (or (= stamp active) (@(:fixed ctx) id active)))
-                      (proposal ctx id direct active))
+                      (when-let [relay (proposal ctx id direct active)]
+                        (relay-domain ctx trial direct active relay)))
               next-target (when frame (add-frame trial frame))]
           (if (and frame (ordered? next-target id))
             (recur next-target (assoc accepted id frame) (conj result frame) more)
@@ -186,7 +240,7 @@
 
 
 (defn- shared-stamp
-  [{:keys [target root member-events input-events histories] :as ctx} owner writers rows supplied]
+  [{:keys [target root member-events input-events] :as ctx} owner writers rows supplied]
   (let [input (get-in target [:fns owner :input-type-fn-id])
         port (fn [{:keys [scope-path target-path]}]
                (let [child (get-in target [:by-id (peek scope-path) :ref-fn-id])
@@ -195,13 +249,7 @@
                  (when (and member (empty? more))
                    (revisions/single-root-event root (member-events (:id member))))))
         edges (into (set (map :id writers)) (mapcat :scope-path) rows)
-        ;; A relay can terminate above an original reader that was replaced
-        ;; in a later batch. Wait for the complete supplied path.
-        source-event (fn [id]
-                       (let [events (or (get-in histories [:binding id]) (get-in histories [:item id]))]
-                         (when (every? #(revisions/single-root-event root [%]) events)
-                           (last (sort-by :created-at events)))))
-        events (concat (map source-event (set (mapcat first supplied)))
+        events (concat (map (partial source-event ctx) (set (mapcat first supplied)))
                        (map (partial latest-reference ctx) edges) (map port rows)
                        [(revisions/single-root-event root (input-events input))])]
     (when (and (every? some? events) (apply = (map (comp class :created-at) events)))
@@ -252,3 +300,22 @@
                        (every? #(= paths (shared-paths (assoc ctx :graph (at %)) owner writers))
                                (subseq cuts >= cutoff)))
               frame)))))))
+
+
+(defn compatible-query?
+  "Reject a relay when a new required native check would intercept a
+   nullable query argument. Parsing an absent string also has its own
+   observable failure in the original implementation."
+  [{:keys [scopes obligations fn-id]}]
+  (let [root (get scopes [])
+        native (get-in root [:signature-source :base-fn-id])]
+    (not-any? (fn [{:keys [address scope expected-type kind]}]
+                (let [actual (get-in root [:bindings address :reference :actual-type])]
+                  (and (= :value-type kind) (= [fn-id []] scope)
+                       (or (and (vector? actual) (= :union (first actual)) (some #{:null} (rest actual))
+                                (not (or (= :any expected-type)
+                                         (and (vector? expected-type) (= :union (first expected-type))
+                                              (some #{:null} (rest expected-type))))))
+                           (and (= native (ids/fn-id "core.system" :parse-int))
+                                (= :any actual) (= :text expected-type))))))
+              obligations)))

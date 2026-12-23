@@ -1981,13 +1981,13 @@
   (stored-analysis compile/compile-stored target trusted id))
 
 
-(defn- input-match
-  [graph target trusted id list-paths]
+(defn- input-match-with
+  [accept? graph target trusted id list-paths]
   (when-let [analysis (checked-analysis target trusted id)]
     (let [fields (get-in analysis [:public-input :root :fields])
           names (mapv :name fields)
           before (surface/surface-names id graph)]
-      (when (= :checked (:status analysis))
+      (when (and (= :checked (:status analysis)) (accept? analysis))
         (cond
           (and (= (count names) (count (:names before))) (= (:accepted before) (set names)))
           (if (= names (:names before)) :ordered :named)
@@ -2006,17 +2006,23 @@
           :captured)))))
 
 
+(defn- input-match
+  [graph target trusted id list-paths]
+  (input-match-with (constantly true) graph target trusted id list-paths))
+
+
 (defn- checked-inputs
-  [{:keys [histories list-paths]} graph trial trusted id]
-  (when-let [match (input-match graph trial trusted id list-paths)]
-    (let [declaration (juxt :return-type-fn-id :expects-effects)
-          current (declaration (get-in trial [:fns id]))
-          earlier (disj (set (map declaration (get-in histories [:fn id]))) current)]
-      (when (every? (fn [[result effects]]
-                      (let [version (update-in trial [:fns id] assoc :return-type-fn-id result :expects-effects effects)]
-                        (= match (input-match graph version trusted id list-paths))))
-                    earlier)
-        match))))
+  [{:keys [histories list-paths accept-analysis?]} graph trial trusted id]
+  (let [match-input (if accept-analysis? (partial input-match-with accept-analysis?) input-match)]
+    (when-let [match (match-input graph trial trusted id list-paths)]
+      (let [declaration (juxt :return-type-fn-id :expects-effects)
+            current (declaration (get-in trial [:fns id]))
+            earlier (disj (set (map declaration (get-in histories [:fn id]))) current)]
+        (when (every? (fn [[result effects]]
+                        (let [version (update-in trial [:fns id] assoc :return-type-fn-id result :expects-effects effects)]
+                          (= match (match-input graph version trusted id list-paths))))
+                      earlier)
+          match)))))
 
 
 (defn- rejects-nil-branch?
@@ -4998,8 +5004,9 @@
 (defn- replay-request-readers
   [{:keys [target graph] :as ctx} plan trusted]
   (let [pending (into #{} (map #(or (get-in target [:by-id (:id %) :fn-id]) (:id %))) (:exceptions plan))
+        checks (assoc ctx :accept-analysis? request-readers/compatible-query?)
         support (request-readers/frames ctx pending add-frame
-                                        (fn [trial owner] (= :ordered (checked-inputs ctx graph trial trusted owner))))]
+                                        (fn [trial owner] (= :ordered (checked-inputs checks graph trial trusted owner))))]
     (install-support target plan support [])))
 
 

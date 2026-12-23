@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.list-builder :as lists]
+    [graphden.input.signatures :as signatures]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -312,3 +313,41 @@
     (is (nil? (proof :different false nil)))
     (is (nil? (proof :field true nil)))
     (is (nil? (proof :field false true)))))
+
+
+(deftest projected-type-expression-can-be-inferred-before-its-guarded-writer
+  (let [[root test-edge then-edge tested read-edge producer consumer] (repeatedly 7 random-uuid)
+        choice (ids/fn-id "core.logic" :if)
+        some-id (ids/fn-id "core.logic" :some?)
+        domain [:union :keyword :text [:list :any] [:map :keyword :any]]
+        actual (conj domain :null)
+        native (fn [id op args result]
+                 {:base-fn-id id :root-entry {:fn-id id :namespace "core.logic" :name op :args args :return result :effects #{}}
+                  :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))})
+        read-ref (fn [path port edge target]
+                   {:address [[root path] [port]] :binding-id edge :expression {:kind :ref :fn-id target}
+                    :reference {:mode :value :actual-type :any}})
+        test-ref (read-ref [] (ids/slot-id choice :test) test-edge some-id)
+        then-ref (read-ref [] (ids/slot-id choice :then) then-edge consumer)
+        guard (read-ref [test-edge] (ids/slot-id some-id :value) tested producer)
+        selected (assoc (read-ref [then-edge] (random-uuid) read-edge producer) :expected-type domain)
+        dependency (fn [{:keys [address binding-id expression]}]
+                     {:from address :to [root (conj (get-in address [0 1]) binding-id)] :binding-id binding-id
+                      :target-fn-id (:fn-id expression) :mode :value})
+        call {:fn-id producer :signature {:return actual :effects #{}} :bindings {}}
+        graph {:fn-id root
+               ::conditional/implementations {choice (native choice :if '{:test :any :then a :else b} '[:union a b])
+                                              some-id (native some-id :some? '{:value a} :bool)
+                                              producer {:base-fn-id producer :argument-paths {}
+                                                        :root-entry {:fn-id producer :effects #{}}}}
+               :dependencies (mapv dependency [test-ref then-ref guard selected])
+               :scopes {[] {:fn-id choice :declaration-order [choice]
+                            :bindings {(:address test-ref) test-ref (:address then-ref) then-ref}}
+                        [test-edge] {:fn-id some-id :declaration-order [some-id] :bindings {(:address guard) guard}}
+                        [then-edge] {:fn-id consumer :bindings {(:address selected) selected}}
+                        [test-edge tested] call [then-edge read-edge] call}}
+        inferred #(:type (#'signatures/reference-fact % selected))]
+    (is (= domain (inferred graph)))
+    (is (= actual (inferred (update-in graph [:scopes [] :bindings] dissoc (:address test-ref)))))
+    (is (= actual (inferred (assoc-in graph [::conditional/implementations producer :root-entry :effects] #{:db}))))
+    (is (= actual (inferred (assoc-in graph [:dependencies 2 :target-fn-id] (random-uuid)))))))

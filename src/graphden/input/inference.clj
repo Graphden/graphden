@@ -155,9 +155,10 @@
         initial (-> graph
                     resolvers/mark-boundaries
                     captures/initialize
-                    (assoc ::surface/dependency-indices (:by-address references)))]
+                    (assoc ::surface/dependency-indices (:by-address references)
+                           ::conditional-reads/implementations implementations))]
     (-> (reduce (partial infer-scope ctx implementations infer-signature references)
                 (signatures/with-inference-view ctx initial)
                 (dependency-order graph))
-        (dissoc ::signatures/inference-view ::surface/dependency-indices)
+        (dissoc ::signatures/inference-view ::surface/dependency-indices ::conditional-reads/implementations)
         (assoc-in [:coverage :signatures] true))))

@@ -554,7 +554,9 @@
             dictionary))))))
 
 
-(defn- guarded-type-expression
+(defn guarded-type-expression
+  "Prove the same type expression was tested for presence in an
+   enclosing conditional, using the implementation of each reader."
   [graph implementations path {:keys [expected-type reference] :as binding}]
   (when (and (= :value (:mode reference))
              (type-expression/nullable-type-expression? expected-type (:actual-type reference))

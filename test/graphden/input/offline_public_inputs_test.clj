@@ -472,6 +472,22 @@
                   (with-redefs [env/supplied-reader-ownership (fn [& _] {:readers readers})]
                     (inputs/supplied-labels owner [{:slot-id field :ext-name :key}] a {} {})))]
     (is (= 2 (count (recover analysis sites))))
+    (let [[builder item caller] (repeatedly 3 random-uuid)
+          prefix [builder item]
+          nested-call [[owner prefix] [port]]
+          inner (assoc reader :uses [item edge] :callbacks [[caller port target edge]])
+          expanded (-> analysis
+                       (assoc :scopes {prefix {:fn-id caller :bindings {nested-call binding}}
+                                       [builder item edge] {:fn-id target}})
+                       (update-in [:public-input :routes] dissoc [:callback :key])
+                       (assoc-in [:public-input :routes [:list :item :callback :key]]
+                                 (assoc (route edge nested) :address [[owner [builder item edge]] [nested]])))
+          expand (fn [paths]
+                   (with-redefs [env/supplied-reader-ownership (fn [& _] {:readers [(first sites) inner]})]
+                     (inputs/supplied-labels owner [{:slot-id field :ext-name :key}] expanded {} paths)))]
+      (is (= 2 (count (expand {item {:path prefix}}))))
+      (is (nil? (expand {})))
+      (is (nil? (expand {item {:path [(random-uuid) item]}}))))
     (is (nil? (recover (assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false) sites)))
     (is (nil? (recover (assoc-in analysis [:scopes [edge] :fn-id] (random-uuid)) sites)))
     (is (nil? (recover analysis (assoc-in sites [1 :callbacks 0 1] (random-uuid)))))

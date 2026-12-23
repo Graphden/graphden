@@ -105,11 +105,12 @@
 (defn- supplied-sites?
   "A callback can share an outer argument only through a resolved capture.
    Require a direct reader and verify every callback on its original path."
-  [analysis owner sites]
+  [analysis owner sites list-paths]
   (and (some #(empty? (:callbacks %)) sites)
        (every? (fn [{:keys [uses callbacks]}]
                  (or (empty? callbacks)
-                     (and (seq uses) (every? (partial captured-edge? analysis owner uses) callbacks))))
+                     (let [[path] (scoped/replay-address list-paths [uses []])]
+                       (and (seq path) (every? (partial captured-edge? analysis owner path) callbacks)))))
                sites)))
 
 
@@ -192,7 +193,7 @@
                                       (not= [slot-id] (second address)) path]) routes)
         [[_ source] path] (:address leader)]
     (paths/prove!
-      (and (supplied-sites? analysis owner sites)
+      (and (supplied-sites? analysis owner sites uses)
            (= targets exposed) (= (count routes) (count targets))
            (or (empty? hidden) (and (= :any (:type leader)) (false? (:required leader))))
            (every? (fn [{[[root via] _] :address :as route}]

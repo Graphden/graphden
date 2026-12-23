@@ -434,5 +434,9 @@
         consume {:from (:address outer) :source source}
         order #(#'surface/exported-call-order (assoc graph :projections %) [outer child])]
     (is (= [child outer] (order [pass consume])))
+    (let [required (assoc outer :required-now? true :type [:fn {:arg :text} :text])
+          coupled (assoc graph :projections [pass consume])]
+      (is (nil? (#'surface/exported-call-order coupled [required child])))
+      (is (= [child required] (#'surface/exported-call-order graph [required child]))))
     (is (nil? (order [consume])))
     (is (nil? (order [pass (assoc consume :source sibling)])))))

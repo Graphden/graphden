@@ -272,7 +272,8 @@
   "When a child supplies an inherited argument through its own call,
    expose that call's inputs before independent parent calls. If the
    parent reads a computed result, keep declaration order unless the
-   child supplies a single forwarded input at the same field address."
+   child supplies a single forwarded input at the same field address.
+   A required callable of the consuming parent retains its position."
   [{:keys [fn-id scopes projections]} exports]
   (when (and fn-id (next exports) (every? #(= :input-field (:kind %)) exports))
     (let [{:keys [bindings declaration-order]} (get scopes [])
@@ -291,7 +292,9 @@
           coupled? (some (fn [{:keys [from source]}]
                            (and (exported (get-in from [0 1 0])) (exported (get-in bindings [source :binding-id]))))
                          inherited)
-          forwarded? (and coupled? (apply = (map :source inherited))
+          callable? (some #(and (:required-now? %) (types/callable-signature (:type %))
+                                (some-> (rank %) pos?)) exports)
+          forwarded? (and coupled? (not callable?) (apply = (map :source inherited))
                           (some (fn [{:keys [from source]}]
                                   (and (exported (get-in from [0 1 0]))
                                        (= (second from) (second source))))

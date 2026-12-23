@@ -3339,6 +3339,27 @@
         check #(#'ir/projected-checked-read-type %1 %2 {} address domain)
         receiver [:scopes [right] :declared-contract :fields 0]]
     (is (= domain (check analysis expressions)))
+    (let [published (ids/fn-id "web.ring-adapter" :ring-request-shape)
+          derived (migration/derived-id :query-request-type published)
+          site [[owner []] [(random-uuid)]]
+          call {:binding-id right :reference {:mode :graph-callable :capture-resolved? true}}
+          shared (-> analysis
+                     (assoc-in [:scopes [left] :declared-contract :fields 0 :type-id] published)
+                     (assoc-in (conj receiver :type-id) derived)
+                     (assoc-in (conj receiver :description) nil))
+          captured (-> shared
+                       (assoc ::ir/callback-scopes #{(first address)})
+                       (assoc-in [:scopes [] :bindings site] call)
+                       (assoc-in [:closures site :parameters] []))]
+      (is (= domain (check shared expressions)))
+      (is (= domain (check captured expressions)))
+      (doseq [changed [(assoc-in captured [:closures site :parameters] [:request])
+                       (assoc-in captured [:scopes [] :bindings site :reference :capture-resolved?] false)
+                       (assoc-in captured (conj receiver :type-id) (random-uuid))
+                       (assoc-in captured (conj receiver :default) {})
+                       (assoc-in captured (conj receiver :type) [:union :null {:name :int}])
+                       (update captured ::ir/callback-scopes conj (first source))]]
+        (is (nil? (check changed expressions)))))
     (doseq [[k v] [[:type-id (random-uuid)] [:name :other] [:default {}] [:required true] [:type :any] [:id a]]]
       (is (nil? (check (assoc-in analysis (conj receiver k) v) expressions))))
     (is (nil? (check (assoc-in analysis [::ir/input-bindings writer :target-path] [a]) expressions)))

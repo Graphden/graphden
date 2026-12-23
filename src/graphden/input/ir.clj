@@ -616,16 +616,47 @@
 (declare ^:private enclosing-callback)
 
 
+(def ^:private query-request-type-ids
+  (let [published (ids/fn-id "web.ring-adapter" :ring-request-shape)]
+    #{published (migration/derived-id :query-request-type published)}))
+
+
+(defn- query-record?
+  [field]
+  (and (= :request (:name field)) (contains? query-request-type-ids (:type-id field))))
+
+
+(defn- nullary-query-reader?
+  "A resolved nullary callback can read an outer public request.
+   Do not cross a second callback or accept a parameter as the request."
+  [analysis callbacks [owner path] receiver-path field]
+  (when (seq path)
+    (let [parent (pop path)
+          node (get-in analysis [:scopes parent])
+          receiver (descriptor/find-node (get-in analysis [:scopes receiver-path :declared-contract]) field)]
+      (and (not (enclosing-callback callbacks [owner parent]))
+           (query-record? receiver)
+           (some (fn [[address binding]]
+                   (and (= (peek path) (:binding-id binding))
+                        (= :graph-callable (get-in binding [:reference :mode]))
+                        (true? (get-in binding [:reference :capture-resolved?]))
+                        (= [] (get-in analysis [:closures address :parameters]))))
+                 (:bindings node))))))
+
+
 (defn- matching-optional-records?
   "Independent declarations can share a projected public record only
-   when their nominal type, shape and omission behavior coincide."
+   when their nominal type, shape and omission behavior coincide.
+   The query adapter has a derived ID for the same Ring request."
   [analysis via field path target domain source]
   (let [lookup #(descriptor/find-node (get-in analysis [:scopes %1 :declared-contract]) %2)
         receiver (lookup via field)
         supplied (lookup path target)]
     (and (uuid? (:type-id receiver)) (simple-keyword? (:name receiver))
          (= field [(:id receiver)]) (= target [(:id supplied)])
-         (= (dissoc receiver :id) (dissoc supplied :id))
+         (or (= (dissoc receiver :id) (dissoc supplied :id))
+             (and (query-record? receiver) (query-record? supplied)
+                  (= (dissoc receiver :id :type-id :description) (dissoc supplied :id :type-id :description))))
          (false? (:required receiver)) (= domain (:type receiver)) (nullable-record-member domain)
          (contains? receiver :default) (nil? (:default receiver))
          (contains? source :default) (nil? (:default source)))))
@@ -652,6 +683,7 @@
   (let [{:keys [binding-id origin-fn-id]} (get-in analysis [:scopes via :bindings address])
         row (get (::input-bindings analysis) binding-id)
         callbacks (::callback-scopes analysis)
+        callback (enclosing-callback callbacks scope)
         required-record? (and (not= domain actual) (= actual (nullable-record-member domain))
                               (types/record-type? actual))]
     (and (true? (:public-root row)) (= "projection" (:expression-kind row)) (false? (:value-present row))
@@ -663,7 +695,10 @@
          (= field (rows/uuid-path (:target-path row))) (= target (rows/uuid-path (:projection-path row)))
          (= 1 (count field) (count target)) (every? uuid? [(first field) (first target)])
          (every? uuid? (map #(get-in analysis [:scopes % :fn-id]) [via path]))
-         (not (or (enclosing-callback callbacks scope) (enclosing-callback callbacks source-scope)))
+         (not (enclosing-callback callbacks source-scope))
+         (or (not callback)
+             (and (= actual domain)
+                  (nullary-query-reader? analysis callbacks callback via field)))
          (if required-record?
            (and (required-public-record? analysis via field path target domain actual)
                 (supplied-record? expressions source actual))
@@ -3685,11 +3720,6 @@
                                  (= 1 (count owners)) (= (set (map second fields)) (set (map key children))))
                         (conj (vec children) [address outer])))))
           records)))
-
-
-(def ^:private query-request-type-ids
-  (let [published (ids/fn-id "web.ring-adapter" :ring-request-shape)]
-    #{published (migration/derived-id :query-request-type published)}))
 
 
 (defn- enclosing-query-request

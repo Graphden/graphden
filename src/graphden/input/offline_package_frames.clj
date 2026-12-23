@@ -358,7 +358,7 @@
 (defn- latest-label-reference
   "Labels and nested readers belong to the current reference. Require
    an exact copy of every event and date each read from the latest target."
-  [{:keys [root projected target current-projections?]} kind {:keys [id ref-fn-id]} events routes]
+  [{:keys [root projected target current-projections? empty-tag-children?]} kind {:keys [id ref-fn-id]} events routes]
   (when (and (#{:binding :item} kind) (next events) (seq routes)
              (or (every? #(and (:public-root %) (nil? (:expression-kind %))) routes)
                  (and (= kind :binding) current-projections?
@@ -366,6 +366,10 @@
                                     (= [] (:projection-scope-path %)) (route? %)) routes)
                       (migration/same-edn? (sort-by :id (map #(migration/path-binding {} % true) events))
                                            (sort-by :id (projected id))))
+                 (and (= kind :item) empty-tag-children?
+                      (every? #(and (= id (peek (:scope-path %))) (= "value" (:expression-kind %))
+                                    (:value-present %) (= [] (:value %))
+                                    (= [(ids/slot-id (ids/fn-id "web.html" :hiccup) :children)] (:target-path %))) routes))
                  (and (= kind :item) (some #{id} (mapcat :scope-path routes))
                       (every? #(and (= "projection" (:expression-kind %))
                                     (= [] (:projection-scope-path %)) (route? %)) routes))))
@@ -5155,6 +5159,29 @@
       plan)))
 
 
+(defn- replay-tag-inputs
+  "An unbound optional argument of a child tag can surface as an input of
+   a static page. Install only groups reachable from a checked public root."
+  [{:keys [graph target] :as ctx} plan trusted]
+  (let [hiccup (ids/fn-id "web.html" :hiccup)
+        options (assoc ctx :current-projections? true :empty-tag-children? true)
+        stamp (fn [rows id] (or (label-step ctx id) (current-operand options rows id)))
+        owners (sort (get-in graph [:children-by-fn hiccup]))
+        frames (into [] (comp (mapcat #(vector (child-attributes ctx %) (execution-items/empty-children ctx % trusted stamp)))
+                              (remove nil?)) owners)
+        trial (reduce add-frame target frames)
+        roots (distinct (map :owner frames))
+        ordered? (fn [t id] (= :ordered (checked-inputs ctx graph t trusted id)))
+        checked (filterv (partial ordered? trial) roots)
+        supported (into #{} (mapcat (partial isolated-form-closure ctx)) checked)
+        support (filterv (comp supported :owner) frames)]
+    (or (when (seq support)
+          (let [updated (install-support target plan support [])
+                actual (installed-context ctx (:source ctx) updated)]
+            (when (and actual (every? (partial ordered? (:target actual)) checked)) updated)))
+        plan)))
+
+
 (defn- replay-method-readers
   [{:keys [target] :as ctx} plan trusted]
   (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
@@ -5520,7 +5547,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-rendered-literals replay-version-inputs replay-provenance replay-normalizer replay-html-page (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

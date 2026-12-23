@@ -3149,33 +3149,34 @@
     (is (not (#'frames/form-step? context (assoc stamp :created-at (java.util.Date. 0)) [id version])))))
 
 
-(deftest child-attributes-must-be-absent-at-every-original-occurrence
-  (let [[owner writer child a b] (repeatedly 5 random-uuid)
-        hiccup (ids/fn-id "web.html" :hiccup)
-        attrs (ids/slot-id hiccup :attrs)
-        graph {:items-by-binding {writer [{:id a :ref-fn-id child} {:id b :ref-fn-id child}]}
-               :fn-map {child {:parent-ids [hiccup]}}}
-        children {a child b child}
-        occurrence (fn [id]
-                     {:reader {:fn-id child :slot-id attrs :uses [id] :callbacks []}
-                      :origin {:kind :absent}})
-        trace {:complete? true :reads [(occurrence a) (occurrence b)]}
-        accepted? (fn [model observe]
-                    (with-redefs [surface/surface-entries (constantly [])
-                                  surface/surface-names (constantly {:names [:item]})
-                                  surface/translate-arguments (fn [_ args] args)
-                                  routes/forwarding-origin-index (fn [_ _ args] (observe args))
-                                  routes/native-reader-slots (fn [_ _] #{attrs})]
-                      (execution-items/omitted-child-attrs? model owner writer children)))]
-    (is (accepted? graph (constantly trace)))
-    (is (not (accepted? (assoc-in graph [:binding-by-fn-slot [child attrs]] {:value-present true}) (constantly trace))))
-    (is (not (accepted? graph #(if (false? (:item %)) (assoc-in trace [:reads 1 :origin :kind] :supplied) trace))))
-    (doseq [changed [(assoc trace :complete? false)
-                     (assoc-in trace [:reads 0 :reader :fn-id] owner)
-                     (assoc-in trace [:reads 0 :reader :callbacks] [a])
-                     (update trace :reads pop)
-                     (update trace :reads conj (occurrence a))]]
-      (is (not (accepted? graph (constantly changed)))))))
+(deftest child-ports-must-be-absent-at-every-original-occurrence
+  (doseq [port [:attrs :children]]
+    (let [[owner writer child a b] (repeatedly 5 random-uuid)
+          hiccup (ids/fn-id "web.html" :hiccup)
+          field (ids/slot-id hiccup port)
+          graph {:items-by-binding {writer [{:id a :ref-fn-id child} {:id b :ref-fn-id child}]}
+                 :fn-map {child {:parent-ids [hiccup]}}}
+          children {a child b child}
+          occurrence (fn [id]
+                       {:reader {:fn-id child :slot-id field :uses [id] :callbacks []}
+                        :origin {:kind :absent}})
+          trace {:complete? true :reads [(occurrence a) (occurrence b)]}
+          accepted? (fn [model observe]
+                      (with-redefs [surface/surface-entries (constantly [])
+                                    surface/surface-names (constantly {:names [:item]})
+                                    surface/translate-arguments (fn [_ args] args)
+                                    routes/forwarding-origin-index (fn [_ _ args] (observe args))
+                                    routes/native-reader-slots (fn [_ _] #{field})]
+                        (#'execution-items/omitted-port? model owner writer children port)))]
+      (is (accepted? graph (constantly trace)))
+      (is (not (accepted? (assoc-in graph [:binding-by-fn-slot [child field]] {:value-present true}) (constantly trace))))
+      (is (not (accepted? graph #(if (false? (:item %)) (assoc-in trace [:reads 1 :origin :kind] :supplied) trace))))
+      (doseq [changed [(assoc trace :complete? false)
+                       (assoc-in trace [:reads 0 :reader :fn-id] owner)
+                       (assoc-in trace [:reads 0 :reader :callbacks] [a])
+                       (update trace :reads pop)
+                       (update trace :reads conj (occurrence a))]]
+        (is (not (accepted? graph (constantly changed))))))))
 
 
 (deftest naming-an-occupied-service-port-preserves-the-writer-origin

@@ -305,33 +305,108 @@
           (throw error))))))
 
 
-(defn omitted-child-attrs?
-  "Check attribute omission at each physical list occurrence. A parent
-   with its own attributes must never pass them to these children."
-  [graph owner writer children]
+(defn- omitted-port?
+  [graph owner writer children port]
   (let [hiccup (ids/fn-id "web.html" :hiccup)
-        attrs (ids/slot-id hiccup :attrs)
+        field (ids/slot-id hiccup port)
         items (group-by :id (get-in graph [:items-by-binding writer]))
         entries (surface/surface-entries owner graph)
         names (:names (surface/surface-names owner graph))
         child? (fn [[edge child]]
                  (and (uuid? child) (= child (:ref-fn-id (only (items edge))))
                       (= [hiccup] (get-in graph [:fn-map child :parent-ids]))
-                      (nil? (get-in graph [:binding-by-fn-slot [child attrs]]))))
+                      (nil? (get-in graph [:binding-by-fn-slot [child field]]))))
         absent? (fn [sample]
                   (let [args (surface/translate-arguments entries sample)
                         trace (routes/forwarding-origin-index graph owner args)
-                        reads (group-by (comp :uses :reader) (filter #(= attrs (get-in % [:reader :slot-id])) (:reads trace)))]
+                        reads (group-by (comp :uses :reader) (filter #(= field (get-in % [:reader :slot-id])) (:reads trace)))]
                     (and (:complete? trace)
                          (every? (fn [[edge child]]
                                    (let [{:keys [reader origin]} (only (reads [edge]))]
                                      (and (= child (:fn-id reader)) (empty? (:callbacks reader))
                                           (= :absent (:kind origin))
-                                          (= #{attrs} (routes/native-reader-slots graph reader)))))
+                                          (= #{field} (routes/native-reader-slots graph reader)))))
                                  children))))]
-    (and (seq children) (not-any? #{:attrs} names)
+    (and (seq children) (not-any? #{port} names)
          (every? child? children)
          (every? absent? (cons {} (map #(zipmap names (repeat %)) [nil false (Object.)]))))))
+
+
+(defn omitted-child-attrs?
+  "Check attribute omission at each physical list occurrence. A parent
+   with its own attributes must never pass them to these children."
+  [graph owner writer children]
+  (omitted-port? graph owner writer children :attrs))
+
+
+(defn- direct-children
+  [graph owner edge hiccup field]
+  (into {}
+        (keep (fn [{:keys [id ref-fn-id]}]
+                (when (and (= [hiccup] (get-in graph [:fn-map ref-fn-id :parent-ids]))
+                           (nil? (get-in graph [:binding-by-fn-slot [ref-fn-id field]])))
+                  [id ref-fn-id])))
+        (when (= edge (get-in graph [:binding-by-fn-slot [owner field] :id]))
+          (get-in graph [:items-by-binding edge]))))
+
+
+(defn- empty-child
+  [owner edge field operand]
+  {:id (migration/derived-id :empty-hiccup-children owner edge operand)
+   :fn-id owner :scope-path [edge operand] :target-path [field]
+   :expression-kind "value" :value-present true :value []})
+
+
+(defn- stable-child?
+  [{:keys [timeline] :as ctx} owner edge field hiccup [operand child] start]
+  (let [cuts (revisions/closure-cuts ctx #{owner child})
+        at (:graph @timeline)]
+    (and start (cuts start)
+         (every? (fn [cut]
+                   (let [g (at cut)]
+                     (and (= [hiccup] (get-in g [:fn-map owner :parent-ids]))
+                          (= child (get (direct-children g owner edge hiccup field) operand))
+                          (not (contains? (:accepted (surface/surface-names owner g)) :children)))))
+                 (subseq cuts >= start)))))
+
+
+(defn empty-children
+  "Close only the optional children of a direct tag in an installed list.
+   Keep the tag's own public input unchanged when it is called separately."
+  [{:keys [graph target projected installed original origins timeline histories root] :as ctx}
+   owner trusted item-stamp]
+  (let [hiccup (ids/fn-id "web.html" :hiccup)
+        field (ids/slot-id hiccup :children)
+        signature (get-in trusted [hiccup :signature])
+        writer (get-in graph [:binding-by-fn-slot [owner field]])
+        edge (:id writer)]
+    (when (and (= [hiccup] (get-in graph [:fn-map owner :parent-ids])) (:list-append writer)
+               (= [hiccup :hiccup #{}] ((juxt :fn-id :name :effects) signature))
+               (= [:list (:return signature)] (get-in signature [:args :children]))
+               (= [field false] ((juxt :field-id :required) (get-in signature [:physical-abi :arguments :children])))
+               (revisions/historical-event root (projected edge))
+               (= edge (origins [[owner []] [field]])))
+      (let [children (direct-children graph owner edge hiccup field)
+            known (conj (set (vals children)) owner)
+            rows (mapv (partial empty-child owner edge field) (sort (keys children)))
+            stamps (into {} (map (fn [r] [(:id r) (item-stamp rows (peek (:scope-path r)))])) rows)
+            builder (get-in target [:by-id edge :ref-fn-id])]
+        (when (and (seq rows) (uuid? builder)
+                   (every? #(and ((:reader-isolated? @timeline) %) (installed %)
+                                 (migration/same-edn? (installed %) (original %))) known)
+                   (every? (fn [{:keys [id scope-path]}]
+                             (let [operand (peek scope-path)
+                                   stamp (stamps id)
+                                   event (some #(when (= (:id stamp) (:id %)) %) (get-in histories [:item operand]))]
+                               (and event (revisions/historical-event root [event])
+                                    (= edge (:binding-id event))
+                                    (= builder (:fn-id stamp))
+                                    (= (children operand) (:ref-fn-id event) (:ref-fn-id stamp))
+                                    (stable-child? ctx owner edge field hiccup [operand (children operand)] (:created-at stamp))
+                                    (not (projected id)) (not (origins [[owner scope-path] [field]]))))) rows)
+                   (omitted-port? graph owner edge children :children))
+          {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+           :routes rows :adapter-stamps stamps})))))
 
 
 (defn- omitted-code-attrs

@@ -2527,9 +2527,11 @@
              (= #{} (get-in native [:root-entry :effects])))
         (host/independent-unary-domain expected)
 
-        (and (native-argument? analysis address "core.system" :call-noargs-traced :func)
-             (empty? args) (types/type-var? ret)
-             (list-domain/native-source? native (:base-fn-id native) '{:func [:fn {} a :any :unknown]} 'a #{:db}))
+        (and (empty? args) (types/type-var? ret)
+             (or (and (native-argument? analysis address "core.system" :call-noargs-traced :func)
+                      (list-domain/native-source? native (:base-fn-id native) '{:func [:fn {} a :any :unknown]} 'a #{:db}))
+                 (and (native-argument? analysis address "core.system" :call-noargs :func)
+                      (list-domain/native-source? native (:base-fn-id native) '{:func [:fn {} a :any :unknown]} 'a #{}))))
         [:fn {} :any :any :unknown]
 
         (and (native-argument? analysis address "core.hof" :map :func)

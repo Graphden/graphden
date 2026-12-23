@@ -246,16 +246,18 @@
     (is (nil? (domain (assoc-in node [:signature-source :root-entry :effects] #{:io}) expressions expected)))))
 
 
-(deftest a-projected-traced-call-requires-the-nullary-host-abi
-  (let [id (ids/fn-id "core.system" :call-noargs-traced)
-        path [(ids/slot-id id :func)]
-        native {:base-fn-id id :argument-paths {:func path}
-                :root-entry {:fn-id id :namespace "core.system" :name :call-noargs-traced :effects #{:db}
-                             :args '{:func [:fn {} a :any :unknown]} :return 'a}}
-        address [[(random-uuid) []] path]
-        domain #(@#'ir/projected-host-domain {:scopes {[] {:signature-source %1}}} {} {} address %2)
-        expected '[:fn {} a :any :unknown]]
+(deftest projected-nullary-calls-require-their-own-host-abi
+  (doseq [[operation effects] [[:call-noargs-traced #{:db}] [:call-noargs #{}]]
+          :let [id (ids/fn-id "core.system" operation)
+                path [(ids/slot-id id :func)]
+                native {:base-fn-id id :argument-paths {:func path}
+                        :root-entry {:fn-id id :namespace "core.system" :name operation :effects effects
+                                     :args '{:func [:fn {} a :any :unknown]} :return 'a}}
+                address [[(random-uuid) []] path]
+                domain #(@#'ir/projected-host-domain {:scopes {[] {:signature-source %1}}} {} {} address %2)
+                expected '[:fn {} a :any :unknown]]]
     (is (= [:fn {} :any :any :unknown] (domain native expected)))
+    (is (nil? (domain (assoc-in native [:root-entry :effects] (if (seq effects) #{} #{:db})) expected)))
     (is (nil? (domain native (assoc expected 1 {:request :text}))))
     (is (nil? (domain native (assoc expected 3 #{}))))
     (is (nil? (domain (assoc-in native [:root-entry :return] :any) expected)))))

@@ -4337,6 +4337,38 @@
     records))
 
 
+(defn- host-map-source
+  "Follow a checked invocation's literal keyword lookup back to its map.
+   Only identity projections can move a supplied cell across scopes."
+  [analysis expressions scope]
+  (let [argument (fn [k] [scope [(ids/slot-id (ids/fn-id "core.collections" :get) k)]])
+        key-expression (expressions (argument :key))
+        fallback (expressions (argument :default))]
+    (when (and (every? #(native-argument? analysis (argument %) "core.collections" :get %) [:coll :key :default])
+               (= :literal (:op key-expression)) (keyword? (:value key-expression))
+               (= :literal (:op fallback)) (nil? (:value fallback)))
+      (loop [at (argument :coll) seen #{}]
+        (let [{:keys [op source type nil-when-absent?]} (expressions at)]
+          (when (and (= [:map :keyword :any] type) (not (seen at)) (not nil-when-absent?))
+            (case op
+              :read (recur source (conj seen at))
+              :supplied [at (:value key-expression)]
+              nil)))))))
+
+
+(defn- guarded-host-maps
+  [analysis expressions checks]
+  (reduce-kv
+    (fn [result address [expected & more]]
+      (let [{:keys [op scope type]} (expressions address)]
+        (if-let [[at k] (when (and (= :invoke op) (= type expected) (empty? more) (host/read-type expected)
+                                   (native-argument? analysis address "core.system" :invoke :func))
+                          (host-map-source analysis expressions scope))]
+          (update result at (fnil conj #{}) k)
+          result)))
+    {} (:value-obligations checks)))
+
+
 (defn- guarded-host-inputs
   "An opaque parameter may carry a host function into a checked invoke.
    Its memo key stays local to the supplying cell, even across projections."
@@ -4467,6 +4499,7 @@
               :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
               ::keyword-lookup/operands (keyword-lookup/operands analysis expressions scopes)
               :guarded-host-inputs (guarded-host-inputs analysis expressions checks)
+              :guarded-host-maps (guarded-host-maps analysis expressions checks)
               :opaque-walk-arguments (into #{} (mapcat :opaque-arguments) (vals closures))
               ::callback-input/primary-reads (::callback-input/primary-reads analysis)
               :required-addresses (get-in layouts [root :required-addresses])

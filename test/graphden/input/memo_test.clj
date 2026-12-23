@@ -748,3 +748,22 @@
                      (assoc-in plan [:expressions right :op] :literal)
                      (assoc-in plan [:expressions left :type] :any)]]
       (is (empty? (proof declarations changed))))))
+
+
+(deftest projected-host-map-uses-only-the-current-call-cell
+  (let [scope [:root []]
+        address [scope [:state]]
+        domain [:map :keyword :any]
+        checked (fn []
+                  (assoc-in (frame {address {:op :supplied :type domain}} {scope {:state [:state]}})
+                            [:ir :guarded-host-maps address] #{:handler}))
+        model (checked)
+        read-key (fn [m state] ((memo/scope-key-reader (assoc-in m [:supplied address] state)) scope))
+        state {:handler identity :path "name"}
+        delayed (lazy-seq (throw (Exception. "forced")))]
+    (is (= {:state [:cell domain (get-in model [:cells address])]} (read-key model state)))
+    (is (not= (read-key model state) (read-key (checked) state)))
+    (is (thrown? clojure.lang.ExceptionInfo (read-key model {:other identity})))
+    (is (thrown? clojure.lang.ExceptionInfo (read-key model (assoc state :other identity))))
+    (is (thrown? clojure.lang.ExceptionInfo (read-key model (assoc state :other delayed))))
+    (is (not (realized? delayed)))))

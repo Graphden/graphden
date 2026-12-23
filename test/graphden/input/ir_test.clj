@@ -3595,3 +3595,33 @@
     (is (nil? (supply plan nil)))
     (is (identical? request (supply (dissoc plan :raw-ring-method?) request)))
     (is (identical? request (supply (assoc-in plan [:type 1 :arg] :any) request)))))
+
+
+(deftest host-map-proof-requires-a-checked-call-and-a-fixed-key
+  (let [owner (random-uuid)
+        root [owner []]
+        scope [owner [(random-uuid)]]
+        native (fn [module f args]
+                 (let [id (ids/fn-id module f)]
+                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name f}
+                    :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) args)}))
+        invoke (native "core.system" :invoke [:func :arg])
+        lookup (native "core.collections" :get [:coll :key :default])
+        graph {:scopes {[] {:signature-source invoke} (second scope) {:signature-source lookup}}}
+        address [root (get-in invoke [:argument-paths :func])]
+        host [:fn {:arg :any} :any :any :unknown]
+        supplied [root [(random-uuid)]]
+        arg #(vector scope (get-in lookup [:argument-paths %]))
+        domain [:map :keyword :any]
+        expressions {address {:op :invoke :scope scope :type host}
+                     (arg :key) {:op :literal :value :handler}
+                     (arg :default) {:op :literal :value nil}
+                     (arg :coll) {:op :read :source supplied :type domain}
+                     supplied {:op :supplied :type domain}}
+        proof (fn [g es ts] (#'ir/guarded-host-maps g es {:value-obligations {address ts}}))]
+    (is (= {supplied #{:handler}} (proof graph expressions [host])))
+    (is (empty? (proof graph expressions [])))
+    (is (empty? (proof graph (assoc-in expressions [(arg :key) :op] :supplied) [host])))
+    (is (empty? (proof graph (assoc-in expressions [(arg :coll) :source] (arg :coll)) [host])))
+    (is (empty? (proof graph (assoc-in expressions [(arg :default) :value] :other) [host])))
+    (is (empty? (proof (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)) expressions [host])))))

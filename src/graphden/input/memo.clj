@@ -716,6 +716,14 @@
                                          (capture/bounded-value? known fn?))
                                     (and (= :supplied op) (= :any type) (fn? known) (get cells address)
                                          (contains? (:guarded-host-inputs ir) address))
+                                    ;; A checked keyword lookup may carry a host function.
+                                    ;; Avoid hashing it or sharing the cell across invocations.
+                                    (and (= :supplied op) (= [:map :keyword :any] type)
+                                         (get cells address) (map? known)
+                                         (when-let [ks (get-in ir [:guarded-host-maps address])]
+                                           (and (capture/bounded-value? known fn?)
+                                                (some #(fn? (get known %)) ks)
+                                                (capture/safe-value? (apply dissoc known ks)))))
                                     ;; Pure native walks can visit route values
                                     ;; containing callables or lazy collections.
                                     (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)

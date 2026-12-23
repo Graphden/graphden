@@ -2455,3 +2455,28 @@
                      (assoc-in frame [:members 0 :position] 4)
                      (assoc-in frame [:members 0 :input-default] {:value nil})]]
       (is (nil? (reorder changed))))))
+
+
+(deftest nested-constant-keeps-local-text-vectors-and-their-entire-history
+  (let [[owner writer root change] (repeatedly 4 random-uuid)
+        base (ids/fn-id "core.logic" :const)
+        row {:id owner :parent-ids [base]}
+        local {:id writer :fn-id owner :slot-id (ids/slot-id base :value) :value-present true :value ["local"]}
+        event (assoc (dissoc local :id) :binding-id writer :branch-id root)
+        versions [(assoc event :id (random-uuid) :created-at 1 :value ["previous"])
+                  (assoc event :id (random-uuid) :created-at 2 :change-id change :change-revision 7)]
+        target {:fns {owner row} :members {} :fields {} :bindings {owner [(migration/path-binding {} local false)]}}
+        context {:root root :installed {owner [row [] [] [local] []]}
+                 :stock (assoc-in target [:bindings owner 0 :value] ["release" "extra"])
+                 :histories {:binding {writer versions}}
+                 :projected {writer (mapv #(migration/path-binding {} % true) versions)}}
+        matches? #(#'frames/local-text-vector? %1 %2 owner)]
+    (is (matches? context target))
+    (doseq [changed [(update-in context [:projected writer] subvec 1)
+                     (assoc-in context [:projected writer 1 :change-revision] 8)
+                     (assoc-in context [:histories :binding writer 0 :value] ["changed"])
+                     (assoc-in context [:stock :bindings owner 0 :value] [:keyword])
+                     (assoc-in context [:stock :bindings owner 0 :public-root] true)
+                     (assoc-in context [:installed owner 0 :parent-ids] [(random-uuid)])]]
+      (is (not (matches? changed target))))
+    (is (not (matches? context (assoc-in target [:bindings owner 0 :value] ["release" "extra"]))))))

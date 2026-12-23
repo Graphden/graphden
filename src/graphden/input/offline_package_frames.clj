@@ -115,6 +115,35 @@
          (migration/same-edn? (visible stock) (visible trial)))))
 
 
+(defn- local-text-vector?
+  "A closed constant may carry different local data. Only reuse callers'
+   routes when every local value and version survives unchanged."
+  [{:keys [stock installed histories projected root]} trial id]
+  (let [base (ids/fn-id "core.logic" :const)
+        port (ids/slot-id base :value)
+        [owner members fields [writer :as rows] items] (get installed id)
+        key (:id writer)
+        versions (get projected key)
+        expected {:id key :fn-id id :slot-id port :value-present true}
+        local (migration/path-binding {} writer false)
+        pinned (first (get-in stock [:bindings id]))
+        texts? #(and (vector? %) (every? string? %))]
+    (and (= [base] (:parent-ids owner)) (= id (:id owner)) (uuid? key)
+         (empty? members) (empty? fields) (empty? items) (= 1 (count rows))
+         (= expected (dissoc writer :value))
+         (texts? (:value writer)) (texts? (:value pinned))
+         (migration/same-edn? [local] (ordered (get-in trial [:bindings id])))
+         (migration/same-edn? (contract stock id)
+                              (contract (assoc-in trial [:bindings id] [(assoc local :value (:value pinned))]) id))
+         (seq versions)
+         (every? #(and (= root (:branch-id %)) (:created-at %) (texts? (:value %))
+                       (= (dissoc local :id :value)
+                          (dissoc (payload %) :input-binding-id :id :created-at :branch-id :change-id :change-revision :value))) versions)
+         (migration/same-edn? (:value writer) (:value (last (sort-by :created-at versions))))
+         (migration/same-edn? (sort-by :id (map #(migration/path-binding {} % true) (get-in histories [:binding key])))
+                              (sort-by :id versions)))))
+
+
 (defn- retained-reference
   "Prove the two legacy slot IDs name the same converted call. Both
    packages must already agree on the complete structured destination."
@@ -3095,7 +3124,8 @@
         compatible? (memoize (fn [id]
                                (and (get-in stock [:fns id]) (get-in trial [:fns id])
                                     (or (contains? reordered id) (:local-delegate? (frames id)) (:local-revision? (optional id))
-                                        (migration/same-edn? (contract stock id) (contract trial id))))))
+                                        (migration/same-edn? (contract stock id) (contract trial id))
+                                        (and (not (frames id)) (not (roots id)) (local-text-vector? ctx trial id))))))
         verified-ancestor? (memoize (fn [id]
                                       (and (compatible? id)
                                            (= :ordered (checked-inputs ctx graph trial trusted id)))))

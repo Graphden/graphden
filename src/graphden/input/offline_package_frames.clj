@@ -36,6 +36,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-reader-history :as reader-history]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-hub :as hub]
@@ -5003,6 +5004,13 @@
     (install-support target plan (concat support (sort-by :owner existing)) [])))
 
 
+(defn- replay-query-parser
+  [{:keys [graph] :as ctx} plan trusted]
+  (query-parser/replay-direct ctx plan install-support (partial installed-context ctx (:source ctx))
+                              (fn [current owner]
+                                (= :ordered (checked-inputs current graph (:target current) trusted owner)))))
+
+
 (defn- replay-exports
   [{:keys [graph] :as ctx} plan trusted]
   (let [ordered? (fn [current owner]
@@ -5188,7 +5196,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

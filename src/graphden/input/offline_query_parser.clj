@@ -182,8 +182,8 @@
       row)))
 
 
-(defn- query-lookup
-  [graph request]
+(defn- query-lookup-with-return
+  [graph request declared]
   (let [key-slot (ids/slot-id getter :key)
         coll-slot (ids/slot-id getter :coll)
         value-slot (ids/slot-id constant :value)
@@ -194,11 +194,16 @@
     (when (and entry key read-coll holder
                (= [[parser] [ring-field] [getter] [constant]]
                   (mapv #(get-in graph [:fn-map % :parent-ids]) [query-params ring-query ring-field ring-holder]))
-               (= defaults/nullable-text-id (get-in graph [:fn-map ring-query :return-type-fn-id]))
+               (= declared (get-in graph [:fn-map ring-query :return-type-fn-id]))
                (= [(:id entry) (:id read-coll)] (:scope-path request))
                (= [ring-shape value-slot false]
                   ((juxt :type-fn-id :source-slot-id :required) (get-in graph [:slot-map (first (:target-path request))]))))
       {:entry entry :key key :collection read-coll :holder holder})))
+
+
+(defn- query-lookup
+  [graph request]
+  (query-lookup-with-return graph request defaults/nullable-text-id))
 
 
 (defn- caller-selector
@@ -459,4 +464,198 @@
                         (update completed :exceptions
                                 #(filterv (fn [{:keys [code id]}]
                                             (not (and (= code :rename-projection-required) (verified id)))) %))))))))))
+        plan)))
+
+
+(def ^:private optional-string (migration/derived-id :archived-parser-string string-slot))
+(def ^:private request-port (migration/derived-id :archived-parser-request query-params))
+(def ^:private request-domain (migration/derived-id :archived-parser-domain ring-shape))
+
+
+(defn- direct-readers
+  [graph]
+  (let [sites (readers/ownership graph parser)
+        text (physical-reads (:string sites))
+        test (only (filter #(= (ids/slot-id blank :string) (:slot-id %)) text))
+        body (only (filter #(= (ids/slot-id split :string) (:slot-id %)) text))
+        size (only (physical-reads (:limit sites)))
+        branch (ids/fn-id "core.logic" :if)
+        writer (fn [key] (get-in graph [:binding-by-fn-slot [parser (ids/slot-id branch key)]]))
+        native? (fn [site] (= #{(:slot-id site)} (routes/native-reader-slots graph site)))]
+    (when (and (= [branch] (get-in graph [:fn-map parser :parent-ids]))
+               (= #{:string :limit} (set (keys sites))) (= 2 (count text)) test body size
+               (= limit (:slot-id size)) (= (:uses body) (:uses size))
+               (= [(:id (writer :test))] (:uses test)) (= (:id (writer :else)) (first (:uses body)))
+               (:value-present (writer :then)) (nil? (:value (writer :then)))
+               (every? native? [test body size]))
+      [test body size])))
+
+
+(defn- direct-routes
+  [[test body size]]
+  ;; The original nil-safe blank check skips the split. Keep that branch
+  ;; and totalize only the private string argument of the split.
+  (let [row (projection parser optional-string body)
+        coalesce (ids/fn-id "core.logic" :coalesce)
+        path (conj (:uses body) (:id row))
+        field (ids/slot-id coalesce :default)]
+    [(projection parser optional-string test)
+     (projection parser limit size)
+     (assoc (dissoc row :projection-path :projection-scope-path) :expression-kind "ref" :ref-fn-id coalesce)
+     (projection parser optional-string {:uses path :slot-id coalesce-value})
+     {:id (migration/derived-id :archived-query-parser-input parser path field)
+      :fn-id parser :scope-path path :target-path [field] :expression-kind "value" :value-present true :value ""}]))
+
+
+(defn- member-at
+  [input field position]
+  {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position position})
+
+
+(defn- request-lookup
+  [graph input stamp id]
+  (let [sites (readers/ownership graph query-params)
+        request (only (physical-reads (:request sites)))
+        fallback (only (physical-reads (:default sites)))
+        proof (query-lookup-with-return graph {:scope-path (:uses request) :target-path [(:slot-id request)]}
+                                        (ids/primitive-fn-id :text))
+        key (ids/slot-id getter :key)
+        coll (ids/slot-id getter :coll)
+        default (ids/slot-id getter :default)]
+    (when (and proof (= id (get-in proof [:entry :id]))
+               (= default (:slot-id fallback)) (= [id] (:uses fallback)))
+      {:request {:type {:id request-domain :constraint [:union :null [nominal/tag (str ring-shape)]]} :event stamp}
+       :slots {request-port {:id request-port :name "request" :type-fn-id request-domain :required false}}
+       :members [(assoc (member-at input request-port 4) :input-default {:value nil}) (member-at input default 5)]
+       :routes [(projection query-params request-port {:uses [id] :slot-id coll})
+                (projection query-params default fallback)
+                {:id (migration/derived-id :archived-query-key id) :fn-id query-params :scope-path [id]
+                 :target-path [key] :expression-kind "value" :value-present true :value (get-in proof [:key :value])}]})))
+
+
+(defn- pair-stamp
+  [{:keys [graph root histories]}]
+  (let [owner (ids/fn-id "core.strings" :_qs-decode-pair)
+        writer (only (get-in graph [:bindings-by-fn owner]))
+        items (get-in graph [:items-by-binding (:id writer)])
+        events (map #(revisions/single-root-event root (get-in histories [:item (:id %)])) items)]
+    (when (and (= 2 (count items)) (every? some? events)
+               (apply = (map :created-at events)) (not-any? :change-id events))
+      (first (sort-by :id events)))))
+
+
+(defn- direct-frame
+  [{:keys [target root fixed projected member-events graph origins]} activation rows owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        ports (get-in target [:members input])
+        member (only (filter #(= string-slot (:slot-id %)) ports))
+        birth (revisions/single-root-event root (member-events (:id member)))
+        base? (= parser owner)
+        query? (= query-params owner)
+        writer (when-not base? (only (get-in target [:bindings owner])))
+        id (:id writer)
+        event (when writer (revisions/single-root-event root (projected id)))
+        stamp (last (sort-by :created-at (remove nil? [activation event])))
+        usage (when query? (request-lookup graph input stamp id))
+        routes (if base? rows (:routes usage))
+        members (into [(member-at input limit 3)
+                       (assoc (member-at input optional-string (:position member)) :input-default {:value nil})]
+                      (:members usage))
+        edit (cond-> {:target-path [optional-string]} query? (assoc :ref-fn-id getter))]
+    (when (and birth (< (compare (:created-at birth) (:created-at stamp)) 0)
+               (@fixed owner stamp) (nil? (:input-default member))
+               (not-any? (comp member-events :id) members)
+               (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                              (origins [[owner (:scope-path %)] (:target-path %)])) routes)
+               (or base? (and event (= [] (:scope-path writer)) (= [string-slot] (:target-path writer))
+                              (= id (origins [[owner []] [string-slot]])) (not (origins [[owner []] [optional-string]]))
+                              (if query? usage (and (:value-present writer) (= "value" (:expression-kind writer)))))))
+      (cond-> {:owner owner :input input :events [stamp] :members members
+               :retirement {:member member :stamp stamp} :routes routes
+               :adapter-stamps (zipmap (map :id routes) (repeat stamp))}
+        base? (assoc :slots {optional-string (assoc (get-in target [:fields string-slot])
+                                                    :id optional-string :required false :type-fn-id defaults/nullable-text-id)})
+        query? (merge (select-keys usage [:slots :request]))
+        writer (assoc :edits {id edit})
+        (and event (neg? (compare (:created-at event) (:created-at stamp))))
+        (assoc :transition (ordinary/projection-version stamp (dissoc (merge writer edit) :author-id :author-label :org-id)))))))
+
+
+(defn- isolated-input?
+  [target family]
+  (let [writers (into #{} (mapcat #(map :id (get-in target [:bindings %]))) family)]
+    (and (not (get-in target [:fns request-domain]))
+         (not-any? (:fields target) [optional-string request-port])
+         (every? (fn [{:keys [fn-id scope-path target-path projection-path projection-scope-path]}]
+                   (and (not-any? writers (concat scope-path projection-scope-path))
+                        (not-any? #{string-slot} projection-path)
+                        (or (not-any? #{string-slot} target-path)
+                            (and (family fn-id) (empty? scope-path) (= [string-slot] target-path)))))
+                 (vals (:by-id target))))))
+
+
+(defn- getter-frame
+  [{:keys [target root fixed graph installed original projected member-events origins]} family owner]
+  (let [rows (get-in target [:bindings owner])
+        edge (only (filter :ref-fn-id rows))
+        child (:ref-fn-id edge)]
+    (when (and (family child) (not= child parser) (= 3 (count rows))
+               (= [getter] (get-in graph [:fn-map owner :parent-ids]))
+               (empty? (get-in graph [:children-by-fn owner]))
+               (installed owner) (migration/same-edn? (installed owner) (original owner)))
+      (let [usage [(:id edge)]
+            input (get-in target [:fns owner :input-type-fn-id])
+            query? (= child query-params)
+            fields (cond-> [limit] query? (conj request-port))
+            names (cond-> [:limit] query? (conj :request))
+            members (mapv (fn [n field]
+                            (cond-> (member-at input field (+ 3 n))
+                              (= request-port field) (assoc :input-default {:value nil}))) (range) fields)
+            routes (mapv #(projection owner % {:uses usage :slot-id %}) fields)
+            events (map #(revisions/single-root-event root (projected (:id %))) rows)
+            active (get-in family [child :events 0])
+            stamp (last (sort-by (juxt :created-at :id) (cons active (remove nil? events))))
+            literal (fn [k]
+                      (only (filter #(and (= [(ids/slot-id getter k)] (:target-path %))
+                                          (:value-present %) (= [] (:scope-path %))) rows)))]
+        (when (and input (= [] (:scope-path edge)) (= [(ids/slot-id getter :coll)] (:target-path edge))
+                   (string? (:value (literal :key))) (literal :default) (nil? (:value (literal :default)))
+                   (every? some? events) (@fixed owner stamp)
+                   (= {:names names :accepted (set names)} (surface/surface-names owner graph))
+                   (not-any? (comp member-events :id) members)
+                   (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                  (origins [[owner usage] (:target-path %)])) routes))
+          {:owner owner :input input :members members :routes routes :events [stamp]
+           :adapter-stamps (zipmap (map :id routes) (repeat stamp))})))))
+
+
+(defn replay-direct
+  "Restore unnumbered parsers that split directly in the nonblank arm.
+   Publish the inherited ports only after both decoded pair items exist."
+  [{:keys [target graph installed original] :as ctx} plan install resolve-plan ordered?]
+  (let [pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))
+        family (conj (set (get-in graph [:children-by-fn parser])) parser)
+        field (get-in target [:fields string-slot])]
+    (or (when (and (family query-params) (every? pending family)
+                   (= ["string" (ids/primitive-fn-id :text) true (ids/slot-id blank :string) nil]
+                      ((juxt :name :type-fn-id :required :source-slot-id :org-id) field))
+                   (= [:union :null :text] (get-in target [:fns defaults/nullable-text-id :constraint]))
+                   (every? #(and (empty? (get-in graph [:children-by-fn %]))
+                                 (installed %) (migration/same-edn? (installed %) (original %))) (disj family parser))
+                   (isolated-input? target family))
+          (when-let [stamp (pair-stamp ctx)]
+            (when-let [sites (direct-readers graph)]
+              (let [frames (mapv (partial direct-frame ctx stamp (direct-routes sites)) (sort family))]
+                (when (every? some? frames)
+                  (let [index (into {} (map (juxt :owner identity)) frames)
+                        callers (keep (partial getter-frame ctx index) (sort (keys installed)))
+                        candidate (install target plan (into frames callers) [])
+                        current (resolve-plan candidate)]
+                    (when (and current (every? #(ordered? current %) (into family (map :owner) callers)))
+                      ;; Partial Ring records need an independent compatibility
+                      ;; check before the request wrapper can be cleared.
+                      (update candidate :exceptions
+                              #(filterv (fn [{:keys [id code]}]
+                                          (not (and (= code :rename-projection-required)
+                                                    (not= id query-params) (family id)))) %)))))))))
         plan)))

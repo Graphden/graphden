@@ -5795,6 +5795,74 @@
                                (original-events ctx (installed %) nil) (isolated-form-closure ctx %))}))
 
 
+(defn- installed-reference-port
+  [{:keys [histories root target stock projected] :as ctx} owner input issue]
+  (let [id (:id issue)
+        event (revisions/single-root-event root (get-in histories [:binding id]))
+        slot (:slot-id event)
+        [member & more] (filter #(= slot (:slot-id %)) (get-in stock [:members input]))
+        readers (filterv #(and (= [slot] (:projection-path %)) (= [] (:projection-scope-path %))
+                               (not (get-in target [:by-id (:id %)]))) (get-in stock [:bindings owner]))]
+    (when (and event (= owner (:fn-id event)) (uuid? (:ref-fn-id event))
+               (= [owner [] [slot] "ref" (:ref-fn-id event)]
+                  (mapv (get-in target [:by-id id]) [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               member (empty? more) (member? member)
+               (not-any? #(= slot (:slot-id %)) (get-in target [:members input]))
+               (migration/same-edn? (get-in target [:fields slot]) (get-in stock [:fields slot]))
+               (migration/same-edn? (migration/path-binding {} event true)
+                                    (revisions/single-root-event root (projected id)))
+               (seq readers)
+               (every? #(and (= "projection" (:expression-kind %)) (= owner (:fn-id %))
+                             (= [slot] (callback-map/forwarding-source %)) (seq (:scope-path %))
+                             (not (:public-root %)) (not (projected (:id %)))) readers)
+               (matching-ports? ctx event readers))
+      {:member member :event event :readers readers})))
+
+
+(defn- reference-ports
+  "Keep any existing lexical fields in place. Add missing reference ports
+   after them and date each projection by its last participating reference."
+  [{:keys [target stock installed original graph] :as ctx} trusted owner issues]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        existing (get-in target [:members input])
+        next-position (inc (reduce max -1 (keep :position existing)))
+        ports (mapv (partial installed-reference-port ctx owner input) issues)]
+    (when (and input (every? some? ports) (= input (get-in stock [:fns owner :input-type-fn-id]))
+               (empty? (get-in graph [:children-by-fn owner]))
+               (installed owner) (migration/same-edn? (installed owner) (original owner))
+               (isolated-form-closure ctx owner)
+               (nil? (get-in target [:fns input :constraint])) (nil? (get-in stock [:fns input :constraint])))
+      (let [events (mapv :event ports)
+            routes (ordered (mapcat :readers ports))
+            steps (into {} (map #(vector % (label-step ctx %))) (mapcat :scope-path routes))
+            members (sort-by :id (map :member ports))
+            frame {:owner owner :input input :events events :steps steps :routes routes
+                   :births (into {} (map (juxt :slot-id identity)) events)
+                   :members (mapv #(assoc %1 :position %2) members (iterate inc next-position))}]
+        (when (and (= (count events) (count (:births frame)))
+                   (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                   (apply = (map (comp class :created-at) (concat events (vals steps)))))
+          (let [trial (add-frame target frame)
+                match (checked-inputs ctx graph trial trusted owner)]
+            (if (= :ordered match)
+              frame
+              (when-let [named (restore-input-names ctx graph trial trusted owner frame)]
+                (when (= :ordered (:match named)) (:frame named))))))))))
+
+
+(defn- replay-reference-ports
+  [{:keys [target graph] :as ctx} plan trusted]
+  (let [pending (group-by #(get-in target [:by-id (:id %) :fn-id])
+                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        frames (keep #(reference-ports ctx trusted % (sort-by :id (pending %))) (sort (keep identity (keys pending))))]
+    (if (seq frames)
+      (let [trial (reduce add-frame target frames)]
+        (if (every? #(= :ordered (checked-inputs ctx graph trial trusted (:owner %))) frames)
+          (install-support target plan frames (mapcat (comp pending :owner) frames))
+          plan))
+      plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -5802,7 +5870,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

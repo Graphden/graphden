@@ -3682,3 +3682,27 @@
     (is (nil? (verify [old current] [(assoc old :ref-fn-id (:ref-fn-id current)) current])))
     (is (nil? (verify [old current] [old (assoc current :created-at (:created-at old))])))
     (is (nil? (verify [old] [old])))))
+
+
+(deftest missing-reference-ports-require-the-original-writer-and-every-projection
+  (let [[owner input slot target writer root edge-id] (repeatedly 7 random-uuid)
+        event {:id (random-uuid) :branch-id root :binding-id writer :fn-id owner :ref-fn-id target
+               :created-at #inst "2026-03-01" :slot-id slot :value-present false}
+        edge (migration/path-binding {} event true)
+        member {:id (random-uuid) :fn-id input :slot-id slot :position 1}
+        reader {:id (random-uuid) :fn-id owner :scope-path [edge-id] :target-path [slot]
+                :expression-kind "projection" :projection-scope-path [] :projection-path [slot] :value-present false}
+        fields {slot {:id slot :name "source"}}
+        ctx {:root root :histories {:binding {writer [event]}} :projected {writer [edge]}
+             :target {:fields fields :by-id {writer (assoc edge :id writer)}}
+             :stock {:fields fields :members {input [member]} :bindings {owner [reader]}}}
+        check #(#'frames/installed-reference-port % owner input {:id writer})]
+    (with-redefs-fn {#'frames/matching-ports? (fn [_ stamp rows] (and (= event stamp) (= [reader] rows)))}
+      (fn []
+        (is (= {:member member :event event :readers [reader]} (check ctx)))
+        (is (nil? (check (assoc-in ctx [:projected writer] [edge edge]))))
+        (is (nil? (check (assoc-in ctx [:target :by-id writer :scope-path] [edge-id]))))
+        (is (nil? (check (assoc-in ctx [:target :members input] [member]))))
+        (is (nil? (check (assoc-in ctx [:stock :bindings owner 0 :value-present] true))))
+        (is (nil? (check (assoc-in ctx [:stock :bindings owner 0 :projection-path] [(random-uuid)]))))
+        (is (nil? (check (assoc-in ctx [:stock :bindings owner] [reader reader]))))))))

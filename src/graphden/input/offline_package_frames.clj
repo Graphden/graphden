@@ -11,6 +11,7 @@
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-form-records :as form-records]
+    [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-forwarded-defaults :as forwarded]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-inline-secret :as inline-secret]
@@ -4089,10 +4090,24 @@
             (reduce install plan frames)))))))
 
 
+(defn- resolver-contracts?
+  [stock owners replacements target]
+  (let [normalize (fn [m] (update m :id #(get replacements % %)))
+        input-ids (keep #(get-in target [:fns % :input-type-fn-id]) owners)
+        comparable (reduce #(update-in %1 [:members %2] (partial mapv normalize)) target input-ids)]
+    (every? #(migration/same-edn? (contract stock %) (contract comparable %)) owners)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
-  (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
-                                 (partial installed-record-inputs ctx trusted)))
+  (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
+                                               (partial installed-record-inputs ctx trusted))]
+    (if (identical? plan records)
+      plan
+      (if-let [updated (installed-context ctx (:source ctx) records)]
+        (form-resolver/replay-installed updated records trusted apply-writer-edits
+                                        (partial resolver-contracts? (:stock ctx)))
+        records))))
 
 
 (defn replay

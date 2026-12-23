@@ -485,3 +485,183 @@
               (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                 (throw error)))))
         plan)))
+
+
+(defn- installed-members
+  "Retire only the generated input memberships. A replacement has its own
+   identity, so historical restoration never moves a membership between slots."
+  [{:keys [root target member-events memberships]} stamp {:keys [reader heirs]}]
+  (let [input #(get-in target [:fns % :input-type-fn-id])
+        port (fn [id field] (only (filter #(= field (:slot-id %)) (get-in target [:members (input id)]))))
+        old (mapv #(port % expression) (sort heirs))
+        local (port descriptor effective)
+        nested (port (:fn-id reader) (:slot-id reader))
+        prior (conj old local)
+        version #(revisions/single-root-event root (member-events (:id %)))
+        new (mapv (fn [{:keys [id] :as row}]
+                    (assoc row :id (migration/derived-id :installed-resolver-member id)
+                           :slot-id (replacement expression) :input-default {:value nil})) old)
+        retire (fn [{:keys [id] :as row}]
+                 (assoc (merge row (select-keys stamp stamp-keys))
+                        :fn-slot-id id :deleted-at (:created-at stamp)
+                        :id (migration/derived-id :installed-resolver-retirement id (:id stamp))))]
+    (when (and (every? some? (conj prior nested))
+               (= (count prior) (count (set (map :id prior))))
+               (every? #(and (memberships (:id %)) (nil? (:org-id %)) (nil? (:input-default %))) (conj prior nested))
+               (every? (fn [row]
+                         (when-let [event (version row)]
+                           (and (= (:id row) (:fn-slot-id event)) (nil? (:change-revision event))
+                                (neg? (compare (:created-at event) (:created-at stamp)))))) prior)
+               (= (:change-id stamp) (:change-id (version nested)))
+               (= (:change-revision stamp) (:change-revision (version nested))))
+      {:new new :prior old :retired (mapv retire prior) :nested nested})))
+
+
+(defn- installed-edits
+  [{:keys [root target projected origins]} stamp {:keys [callback literals reader]}]
+  (let [port (ids/binding-id descriptor expression)
+        item (:item-id reader)
+        delayed (into #{port} (map :id) (vals literals))
+        ids (conj delayed (:id callback) item)
+        fields #{expression (:slot-id reader)}
+        used (filter #(some fields (concat (:projection-path %) (:target-path %))) (vals (:by-id target)))
+        event #(revisions/single-root-event root (projected %))
+        edit (fn [id]
+               (cond
+                 (= id item) {:projection-path [(replacement (:slot-id reader))]}
+                 (= id (:id callback)) {:ref-fn-id guarded}
+                 :else (cond-> {:target-path [(replacement expression)]}
+                         (= id port) (assoc :type-override-fn-id nullable))))]
+    (when (and (= (conj delayed item) (set (map :id used)))
+               (= step (get-in target [:by-id (:id callback) :ref-fn-id]))
+               (= type-id (get-in target [:by-id port :type-override-fn-id]))
+               (every? (fn [id]
+                         (let [v (event id)
+                               row (get-in target [:by-id id])]
+                           (and (= id (:input-binding-id v))
+                                (= (when-not (= item id) id) (origins (address row)))
+                                (if (delayed id)
+                                  (and (nil? (:change-revision v))
+                                       (neg? (compare (:created-at v) (:created-at stamp))))
+                                  (= (:change-id stamp) (:change-id v)))))) ids))
+      {:edits (into {} (map #(vector % (edit %))) ids)
+       :transitions (mapv (fn [id]
+                            (ordinary/projection-version
+                              stamp (merge (dissoc (get-in target [:by-id id]) :author-id :author-label) (edit id))))
+                          (sort delayed))})))
+
+
+(defn- installed-rows
+  [target stamp proof {:keys [new retired]}]
+  (let [list-id (migration/derived-id :archived-list-return keyword-id)
+        list-type {:id list-id :parent-ids [] :element-fn-id keyword-id}]
+    (when-not (get-in target [:fns list-id])
+      (when-let [rows (resolver-rows (assoc-in target [:fns list-id] list-type) proof)]
+        (-> rows
+            (update :fn conj list-type)
+            (update :fn-slot into new)
+            (with-versions stamp)
+            (update :fn-slot-version into retired))))))
+
+
+(defn- install-numbered
+  [{:keys [source target origins] :as ctx} plan stamp proof apply-edits]
+  (when-let [{:keys [new prior nested] :as members} (installed-members ctx stamp proof)]
+    (when-let [{:keys [edits transitions]} (installed-edits ctx stamp proof)]
+      (when-let [delta (installed-rows target stamp proof members)]
+        (let [changed (mapv #(get-in target [:by-id %]) (keys edits))
+              moved (mapv #(merge % (edits (:id %))) changed)
+              inserted (concat moved (:input-binding delta))
+              paths (map address inserted)
+              free (apply dissoc origins (map address changed))
+              occupied (into #{} (comp (remove (comp edits :id)) (map address)) (vals (:by-id target)))
+              rename (fn [_ row] (update row :slot-id replacement))]
+          (when (and (unique-rows? source (:additions plan) delta)
+                     (= (count paths) (count (set paths))) (not-any? occupied paths) (not-any? free paths)
+                     (not-any? (comp edits :id) (:input-binding source))
+                     (not-any? (comp edits :input-binding-id) (:input-binding-version source)))
+            [(-> plan
+                 (update :additions revise :fn-slot :fn-slot-version :fn-slot-id #{(:id nested)} rename)
+                 (apply-edits edits transitions)
+                 (update :additions #(merge-with into % delta))
+                 (assoc-in [:mapping :binding-origins] (into free (map (juxt address :id)) inserted)))
+             (zipmap (map :id new) (map :id prior))]))))))
+
+
+(defn- unchanged-since?
+  "A later package install may repeat a declaration with a new stamp.
+   Require the actual version payload, including deletion, to be identical."
+  [root stamp events]
+  (let [ordered (sort-by :created-at (filter #(= root (:branch-id %)) events))
+        later? #(pos? (compare (:created-at %) (:created-at stamp)))
+        [before after] (split-with (complement later?) ordered)
+        payload #(apply dissoc % :id stamp-keys)]
+    (or (empty? after)
+        (and (seq before) (every? #(migration/same-edn? (payload (last before)) (payload %)) after)))))
+
+
+(defn- stable-family?
+  [{:keys [timeline graph root source]} plan stamp closure]
+  (let [checks [[:fn-version :fn-id] [:fn-slot-version :fn-slot-id] [:input-binding-version :input-binding-id]]
+        snapshot (migration/target-snapshot source plan)]
+    (and (every? (:reader-isolated? @timeline) (filter (:fn-map graph) closure))
+         (every? (fn [[entity foreign]]
+                   (let [rows (entity snapshot)
+                         selected (into #{} (comp (filter #(closure (:fn-id %))) (map foreign)) rows)]
+                     (every? (partial unchanged-since? root stamp)
+                             (vals (group-by foreign (filter #(selected (foreign %)) rows))))))
+                 checks))))
+
+
+(defn- checked-numbered?
+  [{:keys [root source] :as ctx} plan stamp proof trusted matches?]
+  (when-let [snapshot (revisions/structured-root source plan root)]
+    (let [index (ordinary/index-target snapshot {})
+          owners (:heirs proof)
+          frozen (into {} (map #(vector % (view/collect-frozen % index))) owners)
+          closure (into #{} (mapcat (comp keys :fns)) (vals frozen))
+          storage (assoc index :bindings (:by-id index))]
+      (when (and (matches? index) (stable-family? ctx plan stamp closure))
+        (doseq [owner (conj owners guarded (get-in proof [:reader :fn-id]))
+                row (get-in index [:bindings owner])]
+          (inputs/validate-row! storage row))
+        (every? #(checked-owner? trusted proof % (frozen %)) owners)))))
+
+
+(defn- installation
+  [{:keys [graph target histories timeline root installed original projected]} pending]
+  (when (and (pending resolver) (pending descriptor))
+    (when-let [history (revisions/numbered-root-readers @timeline histories root)]
+      (when-let [{:keys [heirs reader callback initializer] :as proof} (original-shape target graph)]
+        (let [owners (conj heirs (:fn-id reader))
+              event #(revisions/single-root-event root (projected %))
+              calls (mapv event [(:id callback) (:id initializer) (:item-id reader)])
+              stamp (last (sort-by :created-at calls))
+              birth (:change-revision stamp)]
+          (when (and birth (every? some? calls) (apply = (map :change-id calls))
+                     (= birth (get-in history [:births step]) (get-in history [:births (:fn-id reader)]))
+                     (every? pending heirs)
+                     (every? #(and ((:root-only? @timeline) %) (installed %)
+                                   (migration/same-edn? (installed %) (original %))) owners)
+                     (every? #(= proof (original-shape target ((:graph history) %)))
+                             (subseq (:cuts history) >= birth)))
+            [stamp proof owners]))))))
+
+
+(defn replay-installed
+  "Preserve the old resolver inputs until the numbered installation of
+   its recursive step. Recover all literal descendants together."
+  [ctx plan trusted apply-edits matches?]
+  (let [pending (into #{} (keep #(when (= :rename-projection-required (:code %)) (:id %))) (:exceptions plan))]
+    (or (try
+          (when-let [[stamp proof owners] (installation ctx pending)]
+            (when-let [[candidate replacements] (install-numbered ctx plan stamp proof apply-edits)]
+              (when (checked-numbered? ctx candidate stamp proof trusted
+                                       (partial matches? (conj owners guarded nullable) replacements))
+                (update candidate :exceptions
+                        #(filterv (fn [{:keys [code id]}]
+                                    (not (and (= :rename-projection-required code) ((:heirs proof) id)))) %)))))
+          (catch clojure.lang.ExceptionInfo error
+            (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+              (throw error))))
+        plan)))

@@ -5,6 +5,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-query :as query]
@@ -2942,3 +2943,48 @@
                      {:ref-fn-id (random-uuid)} {:input-binding-id (random-uuid)} {:id nil}
                      {:branch-id (random-uuid)} {:deleted-at #inst "2025-01-02"}]]
       (is (nil? (visible (merge step changed)))))))
+
+
+(deftest resolver-version-proof-checks-intermediate-events
+  (let [[root branch id] (repeatedly 3 random-uuid)
+        event {:id (random-uuid) :branch-id root :fn-id id :created-at #inst "2025-01-01" :position 0}
+        stamp {:created-at #inst "2025-01-02"}
+        middle (assoc event :id (random-uuid) :created-at #inst "2025-01-03" :change-revision 3)
+        latest (assoc event :id (random-uuid) :created-at #inst "2025-01-04" :change-revision 4)
+        stable? #(#'form-resolver/unchanged-since? root stamp %)]
+    (is (stable? [latest event middle]))
+    (is (stable? [event (assoc middle :branch-id branch :position 2) latest]))
+    (is (not (stable? [middle latest])))
+    (is (not (stable? [event (assoc middle :position 1) latest])))
+    (is (not (stable? [event (assoc middle :deleted-at (:created-at middle)) latest])))))
+
+
+(deftest installed-resolver-keeps-the-identity-of-the-retired-fields
+  (let [[root reader nested shape leaf change] (repeatedly 6 random-uuid)
+        descriptor (ids/fn-id "app.forms" :_build-value-form-descriptor)
+        active (ids/slot-id descriptor :eff-type)
+        old (ids/slot-id (ids/fn-id "app.forms" :resolve-form) :type-expr)
+        member (fn [owner field] {:id (random-uuid) :fn-id owner :slot-id field :position 0})
+        base (member shape old)
+        local-member (member shape active)
+        input (member leaf nested)
+        early {:branch-id root :created-at #inst "2025-01-01"}
+        stamp (assoc early :id (random-uuid) :change-id change :change-revision 5 :created-at #inst "2025-01-02")
+        version (fn [m e] [(assoc e :id (random-uuid) :fn-slot-id (:id m))])
+        ctx {:root root :target {:fns {descriptor {:input-type-fn-id shape} reader {:input-type-fn-id leaf}}
+                                 :members {shape [base local-member] leaf [input]}}
+             :memberships (zipmap (map :id [base local-member input]) (repeat {:fn-id descriptor}))
+             :member-events {(:id base) (version base early) (:id local-member) (version local-member early)
+                             (:id input) (version input stamp)}}
+        proof {:heirs #{descriptor} :reader {:fn-id reader :slot-id nested}}
+        recover #(#'form-resolver/installed-members % stamp proof)
+        {:keys [new retired]} (recover ctx)]
+    (is (= #{(:id base) (:id local-member)} (set (map :fn-slot-id retired))))
+    (is (= #{old active} (set (map :slot-id retired))))
+    (is (every? #(= (:created-at stamp) (:deleted-at %)) retired))
+    (is (= 1 (count new)))
+    (is (not= (:id base) (:id (first new))))
+    (is (= {:value nil} (:input-default (first new))))
+    (is (nil? (recover (assoc-in ctx [:member-events (:id input) 0 :change-id] (random-uuid)))))
+    (is (nil? (recover (assoc-in ctx [:member-events (:id base) 0 :created-at] (:created-at stamp)))))
+    (is (nil? (recover (assoc-in ctx [:target :members shape 0 :input-default] {:value 3}))))))

@@ -10,6 +10,7 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
+    [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-revisions :as revisions]
@@ -3498,3 +3499,17 @@
     (doseq [changed [(assoc prior :position 1) (assoc prior :branch-id (random-uuid))
                      (assoc prior :created-at (:created-at latest))]]
       (is (nil? (#'frames/switched-operand ctx [item [latest changed]]))))))
+
+
+(deftest installed-csv-transitions-keep-earlier-bindings-and-memberships
+  (doseq [foreign [:fn-slot-id :input-binding-id]]
+    (let [[early simultaneous other author] (repeatedly 4 random-uuid)
+          activation {:id (random-uuid) :created-at #inst "2026-03-01" :author-id author}
+          before {:id (random-uuid) foreign early :created-at #inst "2026-01-01" :position 0}
+          current (assoc activation foreign simultaneous :position 1)
+          untouched (assoc before foreign other :id (random-uuid))
+          changes {early {:id early :position 2 :author-id nil}
+                   simultaneous {:id simultaneous :position 3 :author-id nil}}
+          version (fn [key row] (assoc activation key (:id row) :position (:position row)))
+          actual (#'paired/transition-versions [before current untouched] foreign changes activation version)]
+      (is (= [before (assoc current :position 3) untouched (assoc activation foreign early :position 2)] actual)))))

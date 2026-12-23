@@ -3141,6 +3141,41 @@
           (assoc frame :members (ordered added) :births (current-births added routes stamps)))))))
 
 
+(defn- child-attributes
+  "Replay explicit nil attributes from an approved conversion only for
+   original child items with no attribute source of their own."
+  [{:keys [target stock installed original graph root histories projected timeline] :as ctx} id]
+  (let [hiccup (ids/fn-id "web.html" :hiccup)
+        attrs (ids/slot-id hiccup :attrs)
+        additions (remove (comp (:by-id target) :id) (get-in stock [:bindings id]))]
+    (when (and (seq additions) (= [hiccup] (get-in graph [:fn-map id :parent-ids]))
+               (every? #(and (= [attrs] (:target-path %)) (= 2 (count (:scope-path %)))) additions))
+      (let [writer (get-in graph [:binding-by-fn-slot [id (ids/slot-id hiccup :children)]])
+            edge (:id writer)
+            children (into {} (map (fn [r]
+                                     (let [item (peek (:scope-path r))]
+                                       [item (get-in target [:by-id item :ref-fn-id])]))) additions)
+            events (original-events ctx (installed id) nil)
+            steps (into {} (map (fn [e] [e (revisions/historical-event root (projected e))])) (cons edge (keys children)))
+            frame {:owner id :input (get-in target [:fns id :input-type-fn-id])
+                   :events events :steps steps :routes (ordered additions)}]
+        (when (and writer (:list-append writer) events (= (count additions) (count children))
+                   (migration/same-edn? (installed id) (original id))
+                   (every? (:reader-isolated? @timeline) (cons id (vals children)))
+                   (every? (fn [r]
+                             (let [item (peek (:scope-path r))
+                                   birth (revisions/historical-event root (get-in histories [:item item]))]
+                               (and birth (= edge (:binding-id birth)) (= (children item) (:ref-fn-id birth))
+                                    (not (projected (:id r)))
+                                    (= {:id (:id r) :fn-id id :scope-path [edge item] :target-path [attrs]
+                                        :value-present true :expression-kind "value"} (payload r))))) additions)
+                   (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                   (apply = (map (comp class :created-at) (concat events (vals steps))))
+                   (migration/same-edn? (contract stock id) (contract (add-frame target frame) id))
+                   (execution-items/omitted-child-attrs? graph id edge children))
+          frame)))))
+
+
 (defn- candidate-frames
   "Resolve direct frames first. A dependent candidate can use only those
    independent proofs, regardless of iteration order."
@@ -3148,6 +3183,7 @@
   (let [owners (keys installed)
         direct (into {} (keep (fn [id]
                                 (when-let [frame (or (candidate ctx id)
+                                                     (child-attributes ctx id)
                                                      (nested-alias-frame ctx id)
                                                      (replaced-native-port ctx trusted id)
                                                      (when (contains? trusted id)

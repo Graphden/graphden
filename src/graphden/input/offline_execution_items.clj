@@ -305,6 +305,35 @@
           (throw error))))))
 
 
+(defn omitted-child-attrs?
+  "Check attribute omission at each physical list occurrence. A parent
+   with its own attributes must never pass them to these children."
+  [graph owner writer children]
+  (let [hiccup (ids/fn-id "web.html" :hiccup)
+        attrs (ids/slot-id hiccup :attrs)
+        items (group-by :id (get-in graph [:items-by-binding writer]))
+        entries (surface/surface-entries owner graph)
+        names (:names (surface/surface-names owner graph))
+        child? (fn [[edge child]]
+                 (and (uuid? child) (= child (:ref-fn-id (only (items edge))))
+                      (= [hiccup] (get-in graph [:fn-map child :parent-ids]))
+                      (nil? (get-in graph [:binding-by-fn-slot [child attrs]]))))
+        absent? (fn [sample]
+                  (let [args (surface/translate-arguments entries sample)
+                        trace (routes/forwarding-origin-index graph owner args)
+                        reads (group-by (comp :uses :reader) (filter #(= attrs (get-in % [:reader :slot-id])) (:reads trace)))]
+                    (and (:complete? trace)
+                         (every? (fn [[edge child]]
+                                   (let [{:keys [reader origin]} (only (reads [edge]))]
+                                     (and (= child (:fn-id reader)) (empty? (:callbacks reader))
+                                          (= :absent (:kind origin))
+                                          (= #{attrs} (routes/native-reader-slots graph reader)))))
+                                 children))))]
+    (and (seq children) (not-any? #{:attrs} names)
+         (every? child? children)
+         (every? absent? (cons {} (map #(zipmap names (repeat %)) [nil false (Object.)]))))))
+
+
 (defn- omitted-code-attrs
   [graph owner writer]
   (let [hiccup (ids/fn-id "web.html" :hiccup)
@@ -312,23 +341,11 @@
         attrs (ids/slot-id hiccup :attrs)
         local-item (first (sort-by :position (get-in graph [:items-by-binding (:id writer)])))
         child (:ref-fn-id local-item)
-        entries (surface/surface-entries owner graph)
-        marker (Object.)
-        child-tag (get-in graph [:binding-by-fn-slot [child tag]])
-        read? (fn [sample]
-                (let [args (surface/translate-arguments entries sample)
-                      trace (routes/forwarding-origin-index graph owner args)
-                      [input-read & other] (filter #(= [child attrs] ((juxt :fn-id :slot-id) (:reader %))) (:reads trace))]
-                  (and (:complete? trace) (empty? other)
-                       (= [(:id local-item)] (get-in input-read [:reader :uses]))
-                       (= :absent (get-in input-read [:origin :kind]))
-                       (= #{attrs} (routes/native-reader-slots graph (:reader input-read))))))]
-    (when (and (= [hiccup] (get-in graph [:fn-map child :parent-ids]))
-               (= [true "code"] ((juxt :value-present :value) child-tag))
-               (nil? (get-in graph [:binding-by-fn-slot [child attrs]]))
+        child-tag (get-in graph [:binding-by-fn-slot [child tag]])]
+    (when (and (= [true "code"] ((juxt :value-present :value) child-tag))
                (= #{:item} (:accepted (surface/surface-names owner graph)))
                (let [position (:position local-item)] (and (integer? position) (zero? position))) (uuid? (:id local-item))
-               (every? read? [{} {:item nil} {:item false} {:item marker}]))
+               (omitted-child-attrs? graph owner (:id writer) {(:id local-item) child}))
       {:child child :item (:id local-item) :attrs attrs})))
 
 

@@ -704,6 +704,33 @@
                    via)))))
 
 
+(defn- inherited-result
+  "Recover the result type of a direct specialization with no local
+   override. Both declarations must predate the reader and match the pin."
+  [{:keys [root histories target stock original installed]} event domain field]
+  (let [id (:ref-fn-id event)
+        child (get-in target [:fns id])
+        [parent & more] (:parent-ids child)
+        base (get-in target [:fns parent])
+        result (:return-type-fn-id base)
+        stable? (fn [owner]
+                  (let [birth (revisions/single-root-event root (get-in histories [:fn owner]))
+                        row (get-in target [:fns owner])]
+                    (and birth (= owner (:fn-id birth)) (not (:org-id row))
+                         (= (:return-type-fn-id row) (:return-type-fn-id birth))
+                         (= (class (:created-at birth)) (class (:created-at event)))
+                         (not (pos? (compare (:created-at birth) (:created-at event))))
+                         (get installed owner) (migration/same-edn? (get installed owner) (get original owner))
+                         (migration/same-edn? (dissoc (payload row) :namespace-id)
+                                              (dissoc (payload (get-in stock [:fns owner])) :namespace-id)))))]
+    (when (and (= domain (ids/primitive-fn-id :any)) (nil? (:type-override-fn-id event))
+               (= "ref" (:expression-kind event)) parent (empty? more) (empty? (:parent-ids base))
+               (nil? (:return-type-fn-id child)) (uuid? result)
+               (= result (get-in stock [:fields field :type-fn-id]))
+               (stable? id) (stable? parent))
+      result)))
+
+
 (defn- lexical-port
   "Keep the original physical port or prove every distinct reader of
    a non-local writer against the fixed installation."
@@ -714,7 +741,8 @@
         event (revisions/single-root-event root (projected id))
         original (revisions/single-root-event root (get-in histories [:binding id]))
         physical (get-in target [:fields (first target-path)])
-        domain (or type-override-fn-id (:type-fn-id physical))
+        declared (or type-override-fn-id (:type-fn-id physical))
+        domain (or (inherited-result ctx event declared field) declared)
         readers (filter #(and (= [] (:scope-path %)) (= target-path (:target-path %))) routes)
         reader (first readers)
         nested (filter #(= [field] (:projection-path %)) routes)
@@ -834,15 +862,14 @@
       [id edit])))
 
 
-(defn- implicit-default
-  "An implicit reader can borrow an existing nil default when the reader
-   and the declaring field were installed in one numbered change."
-  [{:keys [graph target histories root member-events memberships]} owner approved
-   {:keys [id fn-id slot-id position] :as row} expected]
+(defn- default-source
+  "Verify the declaring membership and its exact installed or independently
+   proved nil default before carrying it to an implicit reader."
+  [{:keys [graph target stock histories root member-events memberships] :as ctx} owner approved
+   {:keys [id fn-id slot-id position] :as row}]
   (when (and (= id (migration/derived-id :implicit-input-member owner slot-id))
              (= fn-id (migration/derived-id :input-type owner))
-             (not (contains? memberships id)) (member? row)
-             (migration/same-edn? (payload (assoc row :input-default {:value nil})) (payload expected)))
+             (not (contains? memberships id)) (member? row))
     (when-let [parent (get-in graph [:fn-by-slot slot-id])]
       (let [field (get-in target [:fields slot-id])
             origin (ids/fn-slot-id parent slot-id)
@@ -851,18 +878,15 @@
             source (revisions/single-root-event root (get-in histories [:fn-slot origin]))
             birth (revisions/single-root-event root (get-in histories [:fn owner]))
             member (revisions/single-root-event root (get member-events copy))
-            event (revisions/single-root-event root (get member-events id))
             original (some #(when (= copy (:id %)) %) (get-in target [:members input]))
-            entry (some #(when (= copy (:membership-id %)) %)
-                        (receipt/entries (get-in target [:fns input :constraint])))
-            revision (history/resolve-token (:type entry))
-            stamp (select-keys birth [:branch-id :created-at :change-id :change-revision :author-id :author-label])]
-        (when (and (not= owner parent) source birth member event
-                   (uuid? (:change-id birth)) (pos-int? (:change-revision birth))
+            installed? (= {:value nil} (:input-default original))
+            declaration (get-in (if installed? target stock) [:fns input])
+            entry (some #(when (= copy (:membership-id %)) %) (receipt/entries (:constraint declaration)))
+            revision (history/resolve-token (:type entry))]
+        (when (and (not= owner parent) source birth member
                    (= owner (:fn-id birth)) (= parent (:fn-id source)) (= origin (:fn-slot-id source))
-                   (= (mapv birth [:change-id :change-revision]) (mapv source [:change-id :change-revision]))
                    (not-any? :org-id [source field original birth]) (nil? (:input-default source))
-                   (= input (:fn-id original)) (= {:value nil} (:input-default original))
+                   (= input (:fn-id original))
                    (= slot-id (:slot-id original) (:slot-id source) (:field-id entry)
                       (:id revision) (history/revision-id field))
                    (= (:position source) (:position original) (:position entry))
@@ -871,11 +895,37 @@
                    (= (:required field) (:before-required revision))
                    (false? (get revision :after-required (:required field)))
                    (some #{(assoc entry :membership-id id :position position)} (receipt/entries (:constraint approved)))
-                   (migration/same-edn? (assoc source :id (migration/derived-id :membership-version parent (:id source))
-                                               :fn-id input :fn-slot-id copy :input-default {:value nil}) member)
-                   (migration/same-edn? (assoc stamp :id (migration/derived-id :lexical-version id (:id birth))
-                                               :fn-slot-id id :fn-id fn-id :slot-id slot-id :position position) event))
-          [id {:input-default {:value nil}}])))))
+                   (if installed?
+                     (migration/same-edn? (assoc source :id (migration/derived-id :membership-version parent (:id source))
+                                                 :fn-id input :fn-slot-id copy :input-default {:value nil}) member)
+                     (omitted-nil ctx parent declaration original
+                                  (some #(when (= copy (:id %)) %) (get-in stock [:members input])))))
+          [birth source installed?])))))
+
+
+(defn- implicit-default
+  "An existing implicit reader can borrow an installed default in the same numbered change."
+  [{:keys [root member-events] :as ctx} owner approved {:keys [id] :as row} expected]
+  (when-let [[birth source installed?] (default-source ctx owner approved row)]
+    (let [stamp (select-keys birth [:branch-id :created-at :change-id :change-revision :author-id :author-label])
+          event (revisions/single-root-event root (get member-events id))]
+      (when (and installed? event (uuid? (:change-id birth)) (pos-int? (:change-revision birth))
+                 (= (mapv birth [:change-id :change-revision]) (mapv source [:change-id :change-revision]))
+                 (migration/same-edn? (payload (assoc row :input-default {:value nil})) (payload expected))
+                 (migration/same-edn? (merge stamp (select-keys row [:fn-id :slot-id :position])
+                                             {:id (migration/derived-id :lexical-version id (:id birth)) :fn-slot-id id}) event))
+        [id {:input-default {:value nil}}]))))
+
+
+(defn- added-default
+  "New implicit members start at the later of two immutable declarations."
+  [ctx owner approved {:keys [id slot-id input-default] :as row}]
+  (when (and (= {:value nil} input-default) (empty? (get-in ctx [:member-events id])))
+    (when-let [[birth source] (default-source ctx owner approved (dissoc row :input-default))]
+      (when (and (= (class (:created-at source)) (class (:created-at birth)))
+                 (or (and (nil? (:change-id birth)) (nil? (:change-id source)))
+                     (= (mapv birth [:change-id :change-revision]) (mapv source [:change-id :change-revision]))))
+        [slot-id (last (sort-by :created-at [birth source]))]))))
 
 
 (defn- project
@@ -1150,6 +1200,7 @@
         prior (set (map :id existing))
         fields (get-in stock [:members input])
         added (remove (comp prior :id) fields)
+        borrowed (into {} (keep #(added-default ctx id approved %)) added)
         by-member (into {} (map (juxt :id identity)) fields)
         defaults (into {} (keep (fn [row]
                                   (let [desired (by-member (:id row))]
@@ -1210,7 +1261,7 @@
                          (when-let [local-field (or (slots slot-id) (get-in target [:fields slot-id]))]
                            (migration/same-edn? (payload (get-in stock [:fields slot-id]))
                                                 (payload local-field)))) fields)
-               (or request (every? member? added))
+               (or request (every? #(or (member? %) (borrowed (:slot-id %))) added))
                (every? #(or (readers (:id %)) (route? %) (parameter-read? ctx owner input %)) routes)
                (not-any? (comp projected :id) routes))
       (when-let [events (original-events proof (installed id)
@@ -1224,7 +1275,7 @@
                      (apply = (map (comp class :created-at) stamps)))
             {:owner id :input input :constraint constraint :defaults defaults :members (ordered added) :routes (ordered routes)
              :events events :steps steps :edits edits :slots slots :request request :retirement retirement
-             :births (cond-> (into {} (map (juxt (comp :id :field) :event)) ports)
+             :births (cond-> (into borrowed (map (juxt (comp :id :field) :event)) ports)
                        (:parameter request) (assoc (:parameter request) (:event request))
                        (and additive? (some #(next (projected (:input-binding-id %))) stamps))
                        (merge (current-births added routes stamps)))}))))))

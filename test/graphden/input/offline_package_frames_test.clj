@@ -1356,6 +1356,19 @@
              :member-events {member [event] copy [copied]}}
         check #(#'frames/implicit-default % owner (descriptor member 4) row (merge row edit))]
     (is (= [member edit] (check ctx)))
+    (let [fresh (update ctx :member-events dissoc member)
+          later #inst "2026-01-03"
+          proposal #(#'frames/added-default % owner (descriptor member 4) (merge row edit))]
+      (is (= [slot source] (proposal fresh)))
+      (is (= [slot (assoc birth :created-at later)]
+             (proposal (assoc-in fresh [:histories :fn owner 0 :created-at] later))))
+      (is (= [slot (assoc source :created-at later)]
+             (proposal (-> fresh
+                           (assoc-in [:histories :fn-slot origin 0 :created-at] later)
+                           (assoc-in [:member-events copy 0 :created-at] later)))))
+      (is (nil? (proposal ctx)))
+      (is (nil? (proposal (assoc-in fresh [:histories :fn owner 0 :change-revision] 8))))
+      (is (nil? (proposal (assoc-in fresh [:member-events copy 0 :position] 3)))))
     (doseq [[path value] [[[:histories :fn owner 0 :change-revision] 8]
                           [[:histories :fn-slot origin 0 :branch-id] (random-uuid)]
                           [[:member-events member 0 :fn-slot-id] copy]
@@ -2390,3 +2403,26 @@
                      (assoc-in ctx [:stock :members input 1 :slot-id] (random-uuid))
                      (update-in ctx [:histories :fn owner] conj start)]]
       (is (nil? (propose changed))))))
+
+
+(deftest lexical-result-follows-only-an-unchanged-direct-specialization
+  (let [[root child base slot] (repeatedly 4 random-uuid)
+        domain (ids/primitive-fn-id :any)
+        result (ids/primitive-fn-id :jsonb)
+        local {child {:id child :parent-ids [base]}
+               base {:id base :parent-ids [] :return-type-fn-id result}}
+        birth (fn [id]
+                {:id (random-uuid) :branch-id root :fn-id id :created-at #inst "2026-01-01"
+                 :return-type-fn-id (:return-type-fn-id (local id))})
+        event {:ref-fn-id child :created-at #inst "2026-01-02" :expression-kind "ref"}
+        ctx {:root root :target {:fns local} :stock {:fns local :fields {slot {:type-fn-id result}}}
+             :original local :installed local :histories {:fn {child [(birth child)] base [(birth base)]}}}
+        infer #(#'frames/inherited-result % event domain slot)]
+    (is (= result (infer ctx)))
+    (doseq [changed [(assoc-in ctx [:installed child :name] "edited")
+                     (assoc-in ctx [:stock :fields slot :type-fn-id] domain)
+                     (assoc-in ctx [:target :fns child :parent-ids] [base (random-uuid)])
+                     (assoc-in ctx [:histories :fn child 0 :created-at] #inst "2026-01-03")
+                     (update-in ctx [:histories :fn base] conj (birth base))]]
+      (is (nil? (infer changed))))
+    (is (nil? (#'frames/inherited-result ctx (assoc event :type-override-fn-id domain) domain slot)))))

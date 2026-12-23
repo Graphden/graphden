@@ -4928,6 +4928,60 @@
             plan (sort-by key groups))))
 
 
+(defn- inherited-lexical-path
+  "When a parent shares a writer, its projection occupies the old path.
+   A child must bind inside the physical reference, before the projection."
+  [{:keys [stock target] :as ctx} parent scope stamp]
+  (let [changed (remove #(migration/same-edn? (payload (get-in stock [:by-id %]))
+                                              (payload (get-in target [:by-id %]))) scope)
+        [id & others] changed
+        {prefix :scope-path path :target-path :as expected} (get-in stock [:by-id id])
+        writer (get-in target [:by-id id])]
+    (when (and writer (seq prefix) (empty? others) (= parent (:fn-id expected))
+               (= "ref" (:expression-kind expected)) (= (conj prefix id) (take (inc (count prefix)) scope))
+               (migration/same-edn? (payload writer)
+                                    (payload (assoc expected :scope-path [] :target-path [(migration/derived-id :lexical-field id)]))))
+      (let [relay-id (migration/derived-id :lexical-read id prefix path)
+            relay (get-in target [:by-id relay-id])
+            stable? (fn [edge]
+                      (when-let [event (label-step ctx edge)]
+                        (and (= (class (:created-at event)) (class (:created-at stamp)))
+                             (not (pos? (compare (:created-at event) (:created-at stamp)))))))]
+        (when (and (root-projections? [relay]) (not (:public-root relay))
+                   (= [parent prefix path (:target-path writer)]
+                      (mapv relay [:fn-id :scope-path :target-path :projection-path]))
+                   (every? stable? (conj scope relay-id)))
+          (subvec scope (count prefix)))))))
+
+
+(defn- inherited-literal
+  [{:keys [target root graph projected original installed origins] :as ctx} trusted id]
+  (let [{owner :fn-id [field] :target-path :as writer} (get-in target [:by-id id])
+        [parent & extra] (get-in target [:fns owner :parent-ids])
+        stamp (revisions/single-root-event root (projected id))]
+    (when (and stamp parent (empty? extra) (= ["value" [] [field]] (mapv writer [:expression-kind :scope-path :target-path]))
+               (installed parent) (migration/same-edn? (installed parent) (original parent)))
+      (when-let [{:keys [members routes edits defaults slots] :as frame} (candidate ctx owner)]
+        (let [[reader] routes]
+          (when (and (= 1 (count members) (count routes)) (= field (:slot-id (first members)))
+                     (not-any? seq [edits defaults slots]) (not-any? frame [:constraint :retirement :request])
+                     (root-projections? routes) (= [field] (:projection-path reader)))
+            (when-let [path (inherited-lexical-path ctx parent (:scope-path reader) stamp)]
+              (let [adjusted (assoc-in frame [:routes 0 :scope-path] path)]
+                (when (and (not (origins [[owner path] (:target-path reader)]))
+                           (= :ordered (checked-inputs ctx graph (add-frame target adjusted) trusted owner)))
+                  adjusted)))))))))
+
+
+(defn- replay-inherited-literals
+  [{:keys [target] :as ctx} plan trusted]
+  (let [proved (keep (fn [{:keys [id code] :as issue}]
+                       (when (= :cross-reference-input code)
+                         (when-let [frame (inherited-literal ctx trusted id)]
+                           [frame issue]))) (:exceptions plan))]
+    (install-support target plan (map first proved) (map second proved))))
+
+
 (defn- mounted-labels
   [{:keys [graph target] :as ctx} trusted {writer :source stamp :activation :as proposal}]
   (let [{caller :fn-id owner :ref-fn-id} writer
@@ -4994,7 +5048,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-mounted-callbacks]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

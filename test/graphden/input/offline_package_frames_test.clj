@@ -3343,3 +3343,26 @@
     (is (nil? (propose (assoc-in ctx [:origins [[owner []] [value]]] (random-uuid)))))
     (is (nil? (propose (assoc-in ctx [:projected (:id literal)] [stamp]))))
     (is (nil? (propose (assoc-in ctx [:target :by-id (:id (first writers)) :value-present] false))))))
+
+
+(deftest child-reader-follows-the-inherited-reference-before-its-projection
+  (let [[parent edge port head tail branch] (repeatedly 6 random-uuid)
+        scope [head edge tail]
+        stored {:id edge :fn-id parent :scope-path [head] :target-path [port]
+                :expression-kind "ref" :ref-fn-id (random-uuid) :value-present false}
+        lexical [(migration/derived-id :lexical-field edge)]
+        key-id (migration/derived-id :lexical-read edge [head] [port])
+        reader {:id key-id :fn-id parent :scope-path [head] :target-path [port]
+                :expression-kind "projection" :projection-scope-path [] :projection-path lexical :value-present false}
+        stamp {:id (random-uuid) :created-at #inst "2026-04-04" :branch-id branch}
+        ctx {:root branch :stock {:by-id {edge stored}}
+             :target {:by-id {edge (assoc stored :scope-path [] :target-path lexical) key-id reader}}
+             :projected (zipmap (conj scope key-id) (repeat [stamp]))}
+        redirect #(#'frames/inherited-lexical-path % parent scope stamp)]
+    (is (= [edge tail] (redirect ctx)))
+    (doseq [changed [(assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:target :by-id key-id :public-root] true)
+                     (assoc-in ctx [:target :by-id key-id :projection-path] [(random-uuid)])
+                     (assoc-in ctx [:projected key-id 0 :created-at] #inst "2026-04-05")
+                     (update ctx :projected dissoc head)]]
+      (is (nil? (redirect changed))))))

@@ -4530,6 +4530,56 @@
             plan (vals groups))))
 
 
+(defn- forwarded-support
+  [{:keys [target stock] :as ctx} inputs]
+  (let [frames (mapv (fn [{:keys [owner slots]}]
+                       (when-let [frame (candidate ctx owner)]
+                         (update frame :slots merge slots))) inputs)]
+    (when (every? some? frames)
+      (let [trial (reduce add-frame target frames)
+            compatible? (memoize (partial same-nested-call? stock trial))
+            owners (map :owner frames)
+            closure (set (mapcat #(matched-closure trial (constantly true) %) owners))
+            missing (sort (remove compatible? closure))
+            helpers (mapv (partial candidate ctx) missing)]
+        (when (and (not-any? (set owners) missing) (every? some? helpers))
+          (let [complete (reduce add-frame trial helpers)
+                matched? (memoize (partial same-nested-call? stock complete))]
+            (when (every? #(matched-closure complete matched? %) owners)
+              (into frames helpers))))))))
+
+
+(defn- forwarded-family
+  [{:keys [source graph target] :as ctx} plan trusted {:keys [owners fields]}]
+  (let [inputs (mapv (partial forwarded/installed-input ctx) (sort owners))]
+    (when (and (every? some? inputs)
+               (every? #(isolated-form-closure ctx %) owners)
+               (every? (fn [{:keys [owner input]}]
+                         (every? #(copied-port-version ctx owner % revisions/single-root-event) (get-in target [:members input])))
+                       inputs))
+      (when-let [published (forwarded/install-defaults source plan target fields)]
+        (let [prepared (inherited-writers/remove-copies published inputs)]
+          (when-let [local (installed-context ctx source prepared)]
+            (let [adjusted (reduce (fn [current {:keys [input pinned slots]}]
+                                     (-> current
+                                         (assoc-in [:stock :members input] pinned)
+                                         (update-in [:target :fields] merge slots)))
+                                   local inputs)]
+              (when-let [support (forwarded-support adjusted inputs)]
+                (let [lifted (filter #(and (= :rename-projection-required (:code %)) (owners (:id %))) (:exceptions plan))
+                      result (install-support (:target local) prepared support lifted)]
+                  (when-let [actual (installed-context ctx source result)]
+                    (when (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted (:owner %))) support)
+                      result)))))))))))
+
+
+(defn- replay-forwarded
+  [ctx plan trusted]
+  (let [pending (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan))]
+    (reduce (fn [current family] (or (forwarded-family ctx current trusted family) current))
+            plan (forwarded/families ctx pending))))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -4537,7 +4587,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

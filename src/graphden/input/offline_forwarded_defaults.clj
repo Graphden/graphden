@@ -163,3 +163,75 @@
       {:owners (into #{} (keep (fn [[owner field]] (when (fields field) owner))) fields-by-owner)
        :plan candidate}
       {:owners #{} :plan plan})))
+
+
+(defn- installed-fields
+  [{:keys [target stock]} owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        desired (into {} (map (juxt :id identity)) (get-in stock [:members input]))]
+    (into {}
+          (keep (fn [{:keys [id slot-id]}]
+                  (let [approved (desired id)
+                        replacement (optional-field-id slot-id)
+                        source (get-in target [:fields slot-id])
+                        field (get-in stock [:fields replacement])]
+                    (when (and (= replacement (:slot-id approved))
+                               (= {:value nil} (:input-default approved))
+                               (nullable-alias? source) (true? (:required source)) (nil? (:org-id source))
+                               (not (get-in target [:fields replacement]))
+                               (= field (assoc source :required false :id replacement)))
+                      [slot-id field]))))
+          (get-in target [:members input]))))
+
+
+(defn families
+  "Only replay a forwarded group when all its original members are present.
+   A caller and its writer may use different IDs for the same public names."
+  [{:keys [target] :as ctx} pending]
+  (let [groups (group-by (fn [[_ fields]] (set (map :name (vals fields))))
+                         (for [owner pending :let [fields (installed-fields ctx owner)] :when (seq fields)]
+                           [owner fields]))]
+    (for [[_ entries] groups
+          :let [owners (set (map first entries))
+                fields (into {} (mapcat second) entries)
+                inputs (set (map #(get-in target [:fns % :input-type-fn-id]) owners))]
+          :when (and (next entries)
+                     (every? (fn [[id ports]] (or (owners id) (inputs id) (not-any? (comp fields :slot-id) ports))) (:members target))
+                     (every? (fn [{:keys [fn-id target-path projection-path]}]
+                               (or (owners fn-id) (not-any? fields (concat target-path projection-path))))
+                             (vals (:by-id target))))]
+      {:owners owners :fields fields})))
+
+
+(defn- same-port?
+  [{:keys [target memberships]} owner local shadow]
+  (let [source (:slot-id shadow)
+        [port & more] (filter #(= source (get-in target [:fields (:slot-id %) :source-slot-id])) local)
+        domain #(select-keys (get-in target [:fields (:slot-id %)]) [:name :required :type-fn-id])]
+    (and port (empty? more) (= owner (:fn-id (memberships (:id port))))
+         (= [(:fn-id (memberships (:id shadow)))] (get-in target [:fns owner :parent-ids]))
+         (= (domain shadow) (domain port))
+         (not-any? #(= [source] (:target-path %)) (get-in target [:bindings owner])))))
+
+
+(defn installed-input
+  "Retain the installed positions when they form a permutation of the
+   approved positions. Newly exposed fields must be fresh local inputs."
+  [{:keys [stock target] :as ctx} owner]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        local (get-in target [:members input])
+        approved (get-in stock [:members input])
+        [shadow & more] (remove (comp (set (map :id approved)) :id) local)
+        positions (into {} (map (juxt :id :position)) local)
+        pinned (mapv #(cond-> % (positions (:id %)) (assoc :position (positions (:id %)))) approved)
+        added (remove (comp positions :id) approved)
+        slots (into {} (keep (fn [{:keys [slot-id]}]
+                               (when-not (get-in target [:fields slot-id])
+                                 [slot-id (get-in stock [:fields slot-id])]))) added)]
+    (when (and (empty? more) (or (nil? shadow) (same-port? ctx owner local shadow))
+               (= (frequencies (map :position approved)) (frequencies (map :position pinned)))
+               (every? (fn [[slot {:keys [name type-fn-id required org-id]}]]
+                         (and (string? name) (nil? org-id) (false? required)
+                              (= slot (ids/slot-id owner (keyword name))) (= type-fn-id (ids/primitive-fn-id :any))))
+                       slots))
+      {:owner owner :input input :shadow shadow :pinned pinned :slots slots})))

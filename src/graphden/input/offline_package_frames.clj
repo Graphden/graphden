@@ -5491,19 +5491,24 @@
                 closures (mapv (partial isolated-form-closure ctx) owners)
                 closure (set (mapcat seq closures))]
             (when (and (every? some? (vals frames)) (every? seq closures))
-              (when-let [{:keys [support affected]}
-                         (case kind
-                           :getters (when-let [rows (reference-owners/getter-frames ctx owners closure)]
-                                      {:support rows :affected owners})
-                           :filters (when-let [rows (reference-owners/installed-filter-frames ctx frames closure)]
-                                      {:support rows :affected owners})
-                           :indexes (reference-owners/installed-queries ctx frames closure))]
-                (let [result (install-support target plan support issues)
-                      actual (installed-context ctx source result)
-                      routes (mapcat :routes support)]
-                  (when (and actual (= (+ (count origins) (count routes)) (count (:origins actual)))
-                             (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) affected))
-                    result))))))
+              ;; List identities are normally indexed after package replay.
+              ;; Use a temporary index for proofs, keeping the plan untouched
+              ;; until the last list rewrite has chosen its destinations.
+              (let [indexed (revisions/list-operand-origins source plan)
+                    ctx (assoc ctx :origins (get-in indexed [:mapping :binding-origins]))]
+                (when-let [{:keys [support affected]}
+                           (case kind
+                             :getters (when-let [rows (reference-owners/getter-frames ctx owners closure)]
+                                        {:support rows :affected owners})
+                             :filters (when-let [rows (reference-owners/installed-filter-frames ctx frames closure)]
+                                        {:support rows :affected owners})
+                             :indexes (reference-owners/installed-queries ctx frames closure))]
+                  (let [result (install-support target plan support issues)
+                        actual (installed-context ctx source result)
+                        routes (mapcat :routes support)]
+                    (when (and actual (= (+ (count origins) (count routes)) (count (:origins actual)))
+                               (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) affected))
+                      result)))))))
         plan)))
 
 

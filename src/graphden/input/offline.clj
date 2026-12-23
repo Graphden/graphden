@@ -115,6 +115,7 @@
     [graphden.input.offline-request-aliases :as request-aliases]
     [graphden.input.offline-request-relays :as request-relays]
     [graphden.input.offline-retry :as retry]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-root-readers :as root-readers]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-routed-writers :as routed-writers]
@@ -409,39 +410,12 @@
         inherited))))
 
 
-(defn- list-operand-origins
-  "Index original list items after rewrites have chosen their final
-   addresses. A generated tail has no original item. An address shared
-   across identities cannot be used to recover one of them by path."
-  [source plan]
-  (if-let [items (seq (:binding-list-item source))]
-    (let [authored (set (map :id items))
-          address (juxt (juxt :fn-id :scope-path) :target-path)
-          rows (get-in plan [:additions :input-binding])
-          operands (into {} (keep #(when (authored (:id %)) [(:id %) (address %)])) rows)
-          destinations (frequencies (map address rows))
-          moved (into #{} (keep (fn [{:keys [input-binding-id] :as event}]
-                                  (when-let [dest (operands input-binding-id)]
-                                    (when (not= dest (address event)) input-binding-id))))
-                      (get-in plan [:additions :input-binding-version]))]
-      (update-in plan [:mapping :binding-origins]
-                 (fn [origins]
-                   (let [known (set (vals origins))]
-                     (reduce-kv (fn [result id dest]
-                                  (if (or (known id) (moved id) (contains? result dest)
-                                          (not= 1 (destinations dest)))
-                                    result
-                                    (assoc result dest id)))
-                                origins operands)))))
-    plan))
-
-
 (defn- guarded-origins
   "Guarded calls need their original address before the first transition.
    Leave other operands to the final pass after list rewrites."
   [source plan]
   (let [calls (filter (comp inline-secret/guarded-attempts :ref-fn-id) (:binding-list-item source))]
-    (list-operand-origins {:binding-list-item calls} plan)))
+    (revisions/list-operand-origins {:binding-list-item calls} plan)))
 
 
 (defn- source-plan
@@ -636,7 +610,7 @@
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]
-      (list-operand-origins source (update plan :exceptions into collisions)))))
+      (revisions/list-operand-origins source (update plan :exceptions into collisions)))))
 
 
 (defn artifact

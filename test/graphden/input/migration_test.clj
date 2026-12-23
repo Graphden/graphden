@@ -4,6 +4,7 @@
     [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.packages.records.ids :as ids])
   (:import
     (java.io
@@ -198,9 +199,11 @@
         plan {:mapping {:binding-origins {}}
               :additions {:input-binding [row] :input-binding-version [version]}}
         source {:binding-list-item [{:id item :binding-id edge}]}
-        replay #(#'offline/list-operand-origins source %)
+        replay #(revisions/list-operand-origins source %)
         origin #(migration/binding-origin (replay %) [owner [edge]] [field])]
     (is (= item (origin plan)))
+    (is (empty? (get-in plan [:mapping :binding-origins])))
+    (is (nil? (origin (assoc-in plan [:mapping :binding-origins [[owner []] [field]]] item))))
     (is (= (replay plan) (replay (replay plan))))
     (is (nil? (origin (assoc-in plan [:additions :input-binding-version 0 :scope-path] []))))
     (is (nil? (origin (update-in plan [:additions :input-binding] conj (assoc row :id other)))))

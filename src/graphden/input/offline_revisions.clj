@@ -621,3 +621,31 @@
           (concat writers (filter #(ids (:binding-id %)) (:binding-list-item-version source))
                   (filter #(closure (:fn-id %)) (:fn-version source))
                   (filter #(closure (:fn-id %)) (:fn-slot-version source))))))
+
+
+(defn list-operand-origins
+  "Index unambiguous original list items at the current stage.
+   Recompute after the last rewrite to persist final addresses.
+   A generated tail has no original item. An address shared
+   across identities cannot be used to recover one of them by path."
+  [source plan]
+  (if-let [items (seq (:binding-list-item source))]
+    (let [authored (set (map :id items))
+          address (juxt (juxt :fn-id :scope-path) :target-path)
+          rows (get-in plan [:additions :input-binding])
+          operands (into {} (keep #(when (authored (:id %)) [(:id %) (address %)])) rows)
+          destinations (frequencies (map address rows))
+          moved (into #{} (keep (fn [{:keys [input-binding-id] :as event}]
+                                  (when-let [dest (operands input-binding-id)]
+                                    (when (not= dest (address event)) input-binding-id))))
+                      (get-in plan [:additions :input-binding-version]))]
+      (update-in plan [:mapping :binding-origins]
+                 (fn [origins]
+                   (let [known (set (vals origins))]
+                     (reduce-kv (fn [result id dest]
+                                  (if (or (known id) (moved id) (contains? result dest)
+                                          (not= 1 (destinations dest)))
+                                    result
+                                    (assoc result dest id)))
+                                origins operands)))))
+    plan))

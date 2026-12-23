@@ -210,3 +210,27 @@
                      (assoc-in ctx [:item-history item] [later later])
                      (assoc-in ctx [:list-uses item :event :branch-id] (random-uuid))]]
       (is (nil? (proof changed))))))
+
+
+(deftest a-later-method-item-must-precede-callback-activation
+  (let [[branch edge item target] (repeatedly 4 random-uuid)
+        birth {:id (random-uuid) :branch-id branch :created-at #inst "2026-01-01"}
+        active {:created-at #inst "2026-01-03"}
+        version (assoc birth :id (random-uuid) :created-at #inst "2026-01-02"
+                       :binding-id edge :item-id item :ref-fn-id target)
+        projected (assoc (dissoc version :item-id :binding-id) :input-binding-id item :expression-kind "ref")
+        append {:id edge :list-append true}
+        context {:branch branch :source-rows {edge append}
+                 :versions {edge [(assoc birth :binding-id edge :list-append true)]}
+                 :projected {edge [(assoc birth :input-binding-id edge)] item [projected]}
+                 :item-history {item [version]} :list-uses {item {:event version :path [edge item]}}}
+        check #(#'callbacks/installed-scope? % [edge item] birth active)]
+    (is (check context))
+    (doseq [[path value] [[[:list-uses item :path] [item]]
+                          [[:source-rows edge :list-append] false]
+                          [[:projected item 0 :id] (random-uuid)]
+                          [[:projected item 0 :ref-fn-id] (random-uuid)]
+                          [[:projected item 0 :created-at] (:created-at birth)]
+                          [[:item-history item] [version version]]]]
+      (is (not (check (assoc-in context path value)))))
+    (is (not (#'callbacks/installed-scope? context [edge item] birth version)))))

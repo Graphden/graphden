@@ -2192,6 +2192,27 @@
         by-id))))
 
 
+(defn- installed-scope?
+  "An appended method can arrive after the route declaration. Require
+   the original list edge, item and projected reference to agree before
+   the callback becomes active. Do not move the item back to the append."
+  [{:keys [branch projected list-uses source-rows] :as context} scope stamp activation]
+  (let [birth (:created-at stamp)
+        active (:created-at activation)]
+    (every? (fn [[previous id]]
+              (when-let [{:keys [created-at item-id binding-id ref-fn-id] :as event} (installed-use context id)]
+                (or (= birth created-at)
+                    (and (= id item-id) (= previous binding-id)
+                         (= [previous id] (get-in list-uses [id :path]))
+                         (:list-append (source-rows previous))
+                         (uuid? ref-fn-id) (= (class birth) (class created-at) (class active))
+                         (neg? (compare birth created-at)) (neg? (compare created-at active))
+                         (= [(:id event) id created-at "ref" ref-fn-id]
+                            ((juxt :id :input-binding-id :created-at :expression-kind :ref-fn-id)
+                             (revisions/single-root-event branch (projected id))))))))
+            (partition 2 1 (cons nil scope)))))
+
+
 (defn- installed-proposal
   [{:keys [branch function-versions installed-history callers] :as context}
    {caller :fn-id target :ref-fn-id :as source}]
@@ -2203,7 +2224,7 @@
       (when (and (empty? relocated) (empty? borrowed) (:change-revision activation)
                  (= (:id source) (:binding-id stamp))
                  (every? #(= target (:fn-id %)) (:rows proposal))
-                 (every? #(= (:created-at stamp) (:created-at (installed-use context %))) scope)
+                 (installed-scope? context scope stamp activation)
                  (same-installed-reads? context proposal))
         proposal))))
 

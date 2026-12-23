@@ -2573,3 +2573,25 @@
     (is (nil? (check (update-in ctx [:projected other] pop) [reader])))
     (is (nil? (check (assoc-in ctx [:projected edge 0 :ref-fn-id] child) [reader])))
     (is (nil? (check (assoc-in ctx [:histories :binding other 1 :branch-id] (random-uuid)) [reader])))))
+
+
+(deftest paired-relay-requires-both-inputs-at-each-call
+  (let [[owner helper left right a b] (repeatedly 6 random-uuid)
+        stock {:fns {owner {:parent-ids [helper]}}
+               :by-id {left {:ref-fn-id helper} right {:ref-fn-id helper}}}
+        paths (vec (for [edge [left right] field [a b]]
+                     {:id (random-uuid) :fn-id owner :scope-path [edge] :target-path [field]
+                      :expression-kind "projection" :projection-scope-path [] :projection-path [field]
+                      :value-present false}))
+        source #(#'frames/relay-source %1 owner #{a b} false %2)
+        inherited #(#'frames/relay-source (assoc-in stock [:bindings owner] %1) owner #{a b} true %2)
+        writers (mapv (fn [id] {:scope-path [] :target-path [id] :expression-kind "ref" :ref-fn-id (random-uuid)}) [a b])]
+    (is (= helper (source stock paths)))
+    (is (nil? (source stock (pop paths))))
+    (is (nil? (source stock (assoc paths 1 (first paths)))))
+    (is (nil? (source stock (assoc-in paths [1 :projection-path] [a]))))
+    (is (nil? (source (assoc-in stock [:by-id left :ref-fn-id] owner) paths)))
+    (is (= helper (inherited writers [])))
+    (is (nil? (inherited writers paths)))
+    (is (nil? (inherited (pop writers) [])))
+    (is (nil? (inherited (assoc-in writers [1 :expression-kind] "literal") [])))))

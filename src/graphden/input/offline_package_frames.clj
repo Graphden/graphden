@@ -2822,6 +2822,60 @@
               (assoc-in frame [:adapter-stamps (:id reader)] (last (sort-by (juxt :created-at :id) [event birth]))))))))))
 
 
+(defn- relay-source
+  "Every path must pass the same pair of fields to the same helper.
+   An inherited call instead supplies both fields through local references."
+  [stock owner fields inherited? routes]
+  (if inherited?
+    (let [[parent & more] (get-in stock [:fns owner :parent-ids])
+          writers (get-in stock [:bindings owner])]
+      (when (and parent (empty? more) (empty? routes) (= (count fields) (count writers))
+                 (= fields (set (mapcat :target-path writers)))
+                 (every? #(and (= [] (:scope-path %)) (= 1 (count (:target-path %)))
+                               (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) writers))
+        parent))
+    (let [paths (group-by :scope-path routes)
+          [helper & more] (distinct (map #(get-in stock [:by-id (peek %) :ref-fn-id]) (keys paths)))]
+      (when (and helper (empty? more)
+                 (every? #(and (route? %) (= [] (:projection-scope-path %))
+                               (= 1 (count (:target-path %))) (= (:projection-path %) (:target-path %))) routes)
+                 (every? #(and (= (count fields) (count %)) (= fields (set (mapcat :target-path %)))) (vals paths)))
+        helper))))
+
+
+(defn- paired-relay
+  "Carry a verified optional member alongside its companion. Stage the
+   pair only after both declarations and all unversioned paths exist."
+  [{:keys [stock target root member-events memberships histories] :as ctx} frames owner inherited?]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        existing (set (map :id (get-in target [:members input])))
+        added (remove (comp existing :id) (get-in stock [:members input]))
+        [optional & more] (filter :input-default added)
+        fields (set (map :slot-id added))]
+    (when (and optional (empty? more) (= 2 (count fields) (count added))
+               (= {:value nil} (:input-default optional))
+               (every? #(and (= input (:fn-id %)) (= (:id %) (ids/fn-slot-id input (:slot-id %)))
+                             (not (memberships (:id %))) (empty? (member-events (:id %)))
+                             (member? (dissoc % :input-default))) added))
+      (let [adjusted (-> ctx (assoc :check-outputs? true) (update-in [:target :members input] conj optional))
+            {:keys [members routes events steps] :as frame} (candidate adjusted owner)
+            helper (relay-source stock owner fields inherited? routes)
+            source (get frames helper)
+            ports (filter #(fields (:slot-id %)) (:members source))
+            stamps (concat events (vals steps) (:events source) (vals (:steps source))
+                           (vals (:births source)) (get-in histories [:fn owner]))]
+        (when (and frame source (= (set added) (conj (set members) optional))
+                   (not-any? frame [:constraint :retirement :request])
+                   (every? empty? (map frame [:edits :defaults :slots]))
+                   (get-in source [:births (:slot-id optional)])
+                   (= 2 (count ports))
+                   (= (set (map (juxt :slot-id :input-default) added)) (set (map (juxt :slot-id :input-default) ports)))
+                   (every? #(and (= root (:branch-id %)) (inst? (:created-at %))
+                                 (nil? (:change-id %)) (nil? (:change-revision %))) stamps)
+                   (apply = (map (comp class :created-at) stamps)))
+          (assoc frame :members (ordered added) :births (current-births added routes stamps)))))))
+
+
 (defn- candidate-frames
   "Resolve direct frames first. A dependent candidate can use only those
    independent proofs, regardless of iteration order."
@@ -2836,9 +2890,13 @@
                                   [id frame]))) owners)
         requests (into {} (keep (fn [id] (when-let [frame (request-reader ctx direct id)] [id frame]))) (remove direct owners))
         shared (into {} (keep (fn [id] (when-let [frame (shared-port ctx id)] [id frame]))) (remove requests (remove direct owners)))
-        resolved (merge direct requests shared)]
+        initial (merge direct requests shared)
+        relays (into {} (keep (fn [id] (when-let [frame (paired-relay ctx direct id false)] [id frame])))
+                     (remove initial owners))
+        resolved (merge initial relays)]
     (into resolved (keep (fn [id]
-                           (when-let [frame (or (query-argument ctx direct id)
+                           (when-let [frame (or (paired-relay ctx relays id true)
+                                                (query-argument ctx direct id)
                                                 (inherited-request ctx direct id)
                                                 (inherited-retirement ctx direct id)
                                                 (shared-parent-reader ctx shared id))]

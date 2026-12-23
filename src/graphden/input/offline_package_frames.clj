@@ -42,6 +42,7 @@
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
+    [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-reordered-inputs :as reordered]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-request-readers :as request-readers]
@@ -5366,6 +5367,57 @@
       plan)))
 
 
+(defn- restored-option?
+  [{:keys [histories root projected graph]} actual fields id]
+  (let [row (get-in actual [:target :by-id id])
+        owner (:fn-id row)
+        versions (get-in histories [:binding id])
+        field (:slot-id (first versions))
+        original (get-in graph [:binding-by-fn-slot [owner field]])
+        current (get-in actual [:projected id])
+        retained (fn [r] (dissoc r :scope-path :target-path :type-override-fn-id))]
+    (and (seq versions) (= id (:id original))
+         (= id (get-in actual [:origins [[owner (:scope-path row)] (:target-path row)]]))
+         (fields field) (= [(migration/derived-id :public-html-field field)] (:target-path row))
+         (= (count versions) (count current) (count (projected id)))
+         (every? #(and (= root (:branch-id %)) (= field (:slot-id %)) (= owner (:fn-id %))
+                       (nil? (:deleted-at %))) versions)
+         (every? #(= (select-keys row [:scope-path :target-path]) (select-keys % [:scope-path :target-path])) current)
+         (migration/same-edn? (mapv retained (sort-by :id (projected id))) (mapv retained (sort-by :id current))))))
+
+
+(defn- replay-html-page
+  [{:keys [target root source graph installed original timeline] :as ctx} plan trusted]
+  (let [page (ids/fn-id "web.html" :html-page)
+        renderer (ids/fn-id "app.page" :html-page-rendered)
+        eligible? (fn [id]
+                    (or (not (get-in graph [:fn-map id]))
+                        (and (installed id) ((:root-only? @timeline) id)
+                             (migration/same-edn? (installed id) (original id)))))]
+    (or (when (and root (some #{{:code :rename-projection-required :entity :fn :id page}} (:exceptions plan))
+                   (matched-closure target eligible? page))
+          (when-let [{:keys [options] :as prepared} (html-page/installed-page ctx plan)]
+            (when-let [updated (rendered-page/installed-renderer ctx prepared)]
+              (when (html-page/fresh-option-records? source plan updated)
+                (when-let [actual (installed-context ctx source updated)]
+                  (let [fields (set (map :field (vals options)))
+                        children (set (get-in graph [:children-by-fn page]))
+                        ordered? (memoize (fn [id] (= :ordered (checked-inputs actual graph (:target actual) trusted id))))
+                        resolved? (fn [{:keys [code id]}]
+                                    (case code
+                                      :rename-projection-required
+                                      (and (children id) ((:root-only? @timeline) id)
+                                           (= fields (set (map :slot-id (get-in graph [:bindings-by-fn id]))))
+                                           (ordered? id))
+                                      :cross-reference-input
+                                      (and (restored-option? ctx actual fields id)
+                                           (ordered? (get-in target [:by-id id :fn-id])))
+                                      false))]
+                    (when (and (ordered? page) (ordered? renderer))
+                      (update updated :exceptions #(filterv (complement resolved?) %)))))))))
+        plan)))
+
+
 (defn- replay-provenance
   [{:keys [target graph] :as ctx} plan trusted]
   (if-let [frames (request-readers/provenance-frames ctx (partial isolated-form-closure ctx))]
@@ -5402,7 +5454,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-closed-aliases]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-method-readers replay-representations replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-closed-aliases]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records
@@ -5419,7 +5471,7 @@
 (defn replay
   "Reconcile routes, memberships and generated input type receipts. Never import a package value, executable
    reference, version stamp, ownership record or replacement definition."
-  [source plan trusted]
+  [source plan trusted & [concat-operand]]
   (if-let [live (when (and *reference* (next (:branch source))) (revisions/live-root source))]
     (let [root (:id (first (remove :base-branch-id (:branch source))))
           {:keys [before image]} *reference*
@@ -5435,7 +5487,7 @@
               lists (delay (let [ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
                              (merge (scoped/list-uses source (:by-id target) ids root)
                                     (scoped/historical-list-uses source (:by-id target) ids root))))
-              ctx {:source source :graph graph :timeline (delay (revisions/root-reader-timeline source root))
+              ctx {:source source :graph graph :concat-operand concat-operand :timeline (delay (revisions/root-reader-timeline source root))
                    :fixed fixed :checked-annotation (:annotation checked) :list-paths lists
                    :versioned (set (map :fn-id (concat (:fn-version source) (:binding-version source) (:fn-slot-version source))))
                    :target target :stock stock

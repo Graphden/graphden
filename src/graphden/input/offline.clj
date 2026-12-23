@@ -626,7 +626,9 @@
           plan (if (and packages (package-frames/enabled?))
                  (package-identity/verify-with-packages
                    field-domains
-                   (fn [] (with-schema #(package-frames/replay source (guarded-origins source plan) (native-links/stored-native-roots packages)))))
+                   (fn []
+                     (with-schema #(package-frames/replay source (guarded-origins source plan) (native-links/stored-native-roots packages)
+                                                          (get-in packages [:base-fn-defs :concat-operand])))))
                  plan)
           plan (if archived-domains
                  (with-schema #(identity-lists/replay source plan archived-domains (native-links/stored-native-roots packages)))

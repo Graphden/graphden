@@ -666,7 +666,7 @@
 
 (defn- add-concat-operand
   "Materialize the packaged native declaration in the archived collections namespace."
-  [source plan definition]
+  [source plan definition root]
   (let [id (ids/fn-id "core.collections" :concat-operand)
         reference (ids/fn-id "core.collections" :concat)
         [branch & more] (:branch source)
@@ -688,8 +688,11 @@
                    :fn-slot-version [(version :fn-slot-id member)]}
         target (migration/target-snapshot source plan)
         occupied (set (mapcat #(map :id (% target)) (keys additions)))]
-    (require-option-evidence! (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))
-                                   (= (:branch-id stamp) (:id branch)) (uuid? (:change-id stamp)) (:created-at stamp)
+    (require-option-evidence! (and branch (nil? (:base-branch-id branch))
+                                   (= (:branch-id stamp) (:id branch)) (:created-at stamp)
+                                   (if root
+                                     (revisions/historical-event root (filter #(= reference (:fn-id %)) (:fn-version source)))
+                                     (and (empty? more) (empty? (:branch-merge source)) (uuid? (:change-id stamp))))
                                    (:namespace-id fn-row) (= id (:id fn-row))
                                    (= (ids/slot-id id :value) (:id slot) (:slot-id member))
                                    (= (ids/primitive-fn-id :any) (:type-fn-id slot))
@@ -812,7 +815,7 @@
 
 (defn- public-operand-rows
   "Move the original option fields and their historical routes together. Expand each concat operand inside its stored reference."
-  [source plan options history base-plan]
+  [source plan options history base-plan {:keys [activation list-paths]}]
   (let [p page
         branch (get-in source [:branch 0 :id])
         adapter (ids/fn-id "core.collections" :concat-operand)
@@ -823,7 +826,7 @@
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
         original-rows (into {} (map (juxt :id identity))
                             (concat (:input-binding source) (get-in base-plan [:changes :input-binding]) (get-in base-plan [:additions :input-binding])))
-        uses (scoped/list-uses source original-rows lists branch)
+        uses (or list-paths (scoped/list-uses source original-rows lists branch))
         input (:input-type-fn-id (some #(when (= p (:id %)) %) (:fn target)))
         names (into {} (mapcat (fn [[n {:keys [field reader]}]] [[field n] [(:slot-id reader) n]])) options)
         transfer (fn [id] (if (contains? names id) (migration/derived-id :public-html-field id) id))
@@ -833,14 +836,14 @@
         original-members (filter #(originals (:slot-id %)) (:fn-slot source))
         original-versions (filter #(originals (:slot-id %)) (:fn-slot-version source))
         unresolved (into #{} (keep (fn [{:keys [id code entity]}]
-                                     (when (= [:cross-reference-input :binding] [code entity]) id))) (:exceptions plan))
+                                     (when (= [:cross-reference-input :binding] [code entity]) id))) (when-not activation (:exceptions plan)))
         excluded (into #{} (keep (fn [{:keys [id fn-id slot-id]}]
                                    (when (and (unresolved id) (originals slot-id)) fn-id))) (:binding source))
         descriptor-owner (get-in plan [:mapping :input-types])
         members-to-change (filter #(originals (:slot-id %)) (get-in plan [:additions :fn-slot]))
         changed-owners (into #{} (map (comp descriptor-owner :fn-id)) members-to-change)
         template-owners (set (map first expected-owners))
-        closed-owners (remove #(or (template-owners %) (excluded %)) changed-owners)
+        closed-owners (when-not activation (remove #(or (template-owners %) (excluded %)) changed-owners))
         writers (into {} (map (fn [owner] [owner (original-option-writers history owner options)])) closed-owners)
         options-fields (mapv (fn [[old name]]
                                (let [f (fields old)]
@@ -853,13 +856,18 @@
                                   (some (set (map str originals)) (map first (second c))))]
                    (:id f))
         stamp-keys [:change-id :change-revision :branch-id :created-at :author-id :author-label]
-        stamp (filter #(= p (:fn-id %)) (:fn-version source))
+        stamp (if activation [activation] (filter #(= p (:fn-id %)) (:fn-version source)))
         versions (fn [foreign r stamps]
                    (for [s stamps]
                      (assoc (merge (dissoc r :org-id :kind) (select-keys s stamp-keys))
                             foreign (:id r) :id (migration/derived-id :public-html-version (:id r) (:id s)))))
         current-members (filter #(= input (:fn-id %)) (:fn-slot target))
         body (get-in options [:body :field])
+        declarations (when activation
+                       (into {} (for [[_ {:keys [field]}] options
+                                      :let [event (revisions/historical-event branch (filter #(= field (:slot-id %)) original-versions))]]
+                                  (do (require-option-evidence! (and event (neg? (compare (:created-at event) (:created-at activation)))))
+                                      [(transfer field) event]))))
         member {:id (ids/fn-slot-id input (transfer body)) :fn-id input :slot-id (transfer body)
                 :position (inc (reduce max -1 (keep :position current-members))) :input-default {:value nil}}
         adapt-member (fn [r] (if (and (originals (:slot-id r)) (not (excluded (descriptor-owner (:fn-id r))))) (assoc r :slot-id (transfer (:slot-id r)) :input-default {:value nil}) r))
@@ -912,17 +920,26 @@
      :plan (-> plan
                (update-in [:additions :slot] into options-fields)
                (update-in [:additions :fn-slot] #(conj (mapv adapt-member %) member))
-               (update-in [:additions :fn-slot-version] #(into (mapv adapt-member %) (versions :fn-slot-id member stamp)))
+               (update-in [:additions :fn-slot-version] #(into (mapv adapt-member %) (versions :fn-slot-id member (if activation [(declarations (transfer body))] stamp))))
                (update-in [:additions :input-binding] #(into (emitted-rows :id %) add-rows))
                (update-in [:additions :input-binding-version]
                           #(into (emitted-rows :input-binding-id %)
-                                 (concat (mapcat (fn [r] (versions :input-binding-id r stamp)) source-rows)
+                                 (concat (when activation
+                                           ;; Until its first list read the option has no caller.
+                                           ;; Keep the declared nil default closed for that interval.
+                                           (mapcat (fn [{:keys [id projection-path]}]
+                                                     (versions :input-binding-id
+                                                               {:id id :fn-id p :scope-path [] :target-path projection-path
+                                                                :expression-kind "value" :value-present true :value nil}
+                                                               [(declarations (first projection-path))])) source-rows))
+                                         (mapcat (fn [r] (versions :input-binding-id r stamp)) source-rows)
                                          (mapcat (fn [r] (versions :input-binding-id (child r) (version-index (:id r)))) old))))
                (assoc-in [:mapping :binding-origins] (into updated (map (juxt address :id)) add-rows))
                (update :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn p] ((juxt :code :entity :id) e))) %)))}))
 
 
-(defn- fresh-option-records?
+(defn fresh-option-records?
+  "Ensure every new HTML declaration and version has an unoccupied identity."
   [source before after]
   (let [tables [:fn :fn-version :slot :fn-slot :fn-slot-version :input-binding :input-binding-version]
         new-rows (fn [table]
@@ -947,9 +964,9 @@
           (try-proof
             (fn []
               (when-let [options (original-options history)]
-                (let [native (add-concat-operand source plan declaration)
+                (let [native (add-concat-operand source plan declaration nil)
                       elements (literal-element-instances source native)
-                      {:keys [closed-owners] candidate :plan} (public-operand-rows source elements options history plan)
+                      {:keys [closed-owners] candidate :plan} (public-operand-rows source elements options history plan nil)
                       target (migration/target-snapshot source candidate)
                       indexed (fn [rows] (into {} (map (juxt :id identity)) rows))
                       snapshot {:fns (indexed (:fn target)) :fields (indexed (:slot target))
@@ -1109,3 +1126,92 @@
                      (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps)))
             {:owner normalize-owner :input (get-in target [:fns normalize-owner :input-type-fn-id])
              :steps steps :events [(first (sort-by (juxt :created-at :id) (vals steps)))] :routes rows}))))))
+
+
+(defn- option-activation
+  [{:keys [timeline root projected histories]} options]
+  (let [{:keys [cuts graph]} @timeline
+        events (mapv #(revisions/historical-event root (projected (get-in % [:reader :item-id]))) (vals options))
+        birth (:created-at (revisions/historical-event root (get-in histories [:fn page])))
+        start (:created-at (first events))]
+    (when (and birth start (= 4 (count events)) (every? #(= start (:created-at %)) events)
+               (cuts birth) (cuts start) (not (pos? (compare birth start)))
+               (every? (fn [cut]
+                         (let [sites (option-sites (graph cut))]
+                           (if (neg? (compare cut start)) (empty? sites) (= options sites))))
+                       (subseq cuts >= birth)))
+      (first (sort-by :id events)))))
+
+
+(defn- lift-option
+  "An existing writer at a nested reader supplies the new public option at
+   the same call site. Only strip the exact suffix of the original read."
+  [paths {:keys [scope-path target-path] :as row}]
+  (if-let [[via field] (paths target-path)]
+    (let [n (- (count scope-path) (count via))]
+      (if (and (<= 0 n) (= via (subvec scope-path n)))
+        (assoc row :scope-path (subvec scope-path 0 n) :target-path [field])
+        row))
+    row))
+
+
+(defn- lift-page-writers
+  [{:keys [list-paths origins projected root target graph]} plan options]
+  (let [paths (into {} (map (fn [{:keys [reader field]}]
+                              (let [path [(:slot-id reader)]
+                                    [via] (scoped/replay-address @list-paths [(:uses reader) path])]
+                                (require-option-evidence! (seq via))
+                                [path [via field]]))) (vals options))
+        lift (partial lift-option paths)
+        rows (get-in plan [:additions :input-binding])
+        moved (filterv #(not= % (lift %)) rows)
+        ids (set (map :id moved))
+        authored (filter #(contains? origins (address %)) moved)
+        new-origins (into (apply dissoc origins (map address authored)) (map (juxt (comp address lift) :id)) authored)]
+    (doseq [{:keys [id fn-id] :as row} moved]
+      (let [prefix (:scope-path (lift row))
+            owner (if (seq prefix) (get-in target [:by-id (peek prefix) :ref-fn-id]) fn-id)]
+        (require-option-evidence!
+          (and (or (= id (origins (address row)))
+                   (and (= "projection" (:expression-kind row)) (= [] (:projection-scope-path row))
+                        (not (contains? origins (address row)))
+                        (some #(and (= [] (:scope-path %)) (= (:projection-path row) (:target-path %))
+                                    (= id (migration/derived-id :lexical-read (:id %) (:scope-path row) (:target-path row))))
+                              (get-in target [:bindings fn-id]))))
+               (some #{page} (lookups/inheritance-chain* owner graph))
+               (seq (projected id))
+               (every? #(and (= root (:branch-id %)) (= (address row) (address %))) (projected id))))))
+    (require-option-evidence! (= (count origins) (count new-origins)))
+    (-> plan
+        (assoc-in [:mapping :binding-origins] new-origins)
+        (update-in [:additions :input-binding] #(mapv lift %))
+        (update-in [:additions :input-binding-version] #(mapv (fn [r] (if (ids (:input-binding-id r)) (lift r) r)) %)))))
+
+
+(defn- isolated-option-writers?
+  [{:keys [timeline root projected]} plan options]
+  (let [fields (into #{} (mapcat (fn [{:keys [field reader]}] [field (:slot-id reader)])) (vals options))
+        touches? (fn [r] (some fields (concat (:target-path r) (:projection-path r))))
+        rows (filter touches? (get-in plan [:additions :input-binding]))
+        ids (set (map :id rows))]
+    (and (every? (fn [{:keys [fn-id id] :as row}]
+                   (and ((:root-only? @timeline) fn-id) (seq (projected id))
+                        (every? #(and (= root (:branch-id %)) (= (address row) (address %))) (projected id))))
+                 rows)
+         (every? #(or (not (touches? %)) (ids (:input-binding-id %))) (get-in plan [:additions :input-binding-version])))))
+
+
+(defn installed-page
+  "Use the archived HTML constructors only when all four option reads first
+   appear together and remain stable on the installed root."
+  [{:keys [source graph root concat-operand] :as ctx} plan]
+  (when (and concat-operand (= root (get-in source [:branch 0 :id])))
+    (try-proof
+      (fn []
+        (let [options (option-sites graph)]
+          (when-let [activation (when (isolated-option-writers? ctx plan options) (option-activation ctx options))]
+            (let [lifted (lift-page-writers ctx plan options)
+                  native (add-concat-operand source lifted concat-operand root)
+                  elements (literal-element-instances source native)
+                  candidate (:plan (public-operand-rows source elements options nil plan {:activation activation :list-paths @(:list-paths ctx)}))]
+              {:plan candidate :options options :activation activation})))))))

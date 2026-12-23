@@ -176,13 +176,9 @@
                        (= (shape %) (shape (current (:fn-slot-id %))))) versions))))
 
 
-(defn- amend
-  [plan target options {:keys [inner direct stamp order] :as family}]
-  (let [input (get-in target [:fns rendered :input-type-fn-id])
-        nested (get-in target [:fns inner :input-type-fn-id])
-        public (into {} (map (fn [[_ {:keys [field]}]] [field (migration/derived-id :public-html-field field)])) options)
-        renamed (into {} (map (fn [[k input-alias]] [(get-in options [k :field]) (ids/slot-id preview input-alias)])) aliases)
-        members (map-indexed (fn [i slot]
+(defn- rendered-options
+  [input options public order stamp]
+  (let [members (map-indexed (fn [i slot]
                                {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot
                                 :position (inc i) :input-default {:value nil}})
                              (map #(public (get-in options [% :field])) order))
@@ -193,7 +189,17 @@
         projections (mapv (fn [{slot :slot-id}]
                             {:fn-id rendered :id (migration/derived-id :rendered-option rendered via slot)
                              :scope-path [via] :target-path [slot] :expression-kind "projection"
-                             :projection-scope-path [] :projection-path [slot] :value-present false}) members)
+                             :projection-scope-path [] :projection-path [slot] :value-present false}) members)]
+    {:members members :versions versions :projections projections}))
+
+
+(defn- amend
+  [plan target options {:keys [inner direct stamp order] :as family}]
+  (let [input (get-in target [:fns rendered :input-type-fn-id])
+        nested (get-in target [:fns inner :input-type-fn-id])
+        public (into {} (map (fn [[_ {:keys [field]}]] [field (migration/derived-id :public-html-field field)])) options)
+        renamed (into {} (map (fn [[k input-alias]] [(get-in options [k :field]) (ids/slot-id preview input-alias)])) aliases)
+        {:keys [members versions projections]} (rendered-options input options public order stamp)
         adapt-member (fn [{:keys [slot-id fn-id] :as row}]
                        (if (and (= nested fn-id) (public slot-id))
                          (assoc row :slot-id (public slot-id) :input-default {:value nil}) row))
@@ -654,3 +660,77 @@
   "Restore the inherited page options and preserve both contact-form methods."
   [source plan history with-original trusted prepared]
   (contact/replay source plan history with-original trusted prepared preview-option-rewrites rewrite-archived-inputs))
+
+
+(defn- installed-option-port?
+  [{:keys [root projected target]} inner activation [_ {:keys [field]}]]
+  (let [id (ids/binding-id inner field)
+        row (get-in target [:by-id id])
+        stamp (revisions/historical-event root (projected id))]
+    (and stamp (not (pos? (compare (:created-at stamp) (:created-at activation))))
+         (= [inner [] [field]] (mapv row [:fn-id :scope-path :target-path]))
+         (= (:type-override-fn-id row) (get-in target [:fields field :type-fn-id]))
+         (not-any? some? (map row [:expression-kind :required :terminal :resolver-fn-id :public-name]))
+         (= (select-keys row [:fn-id :scope-path :target-path :type-override-fn-id])
+            (select-keys stamp [:fn-id :scope-path :target-path :type-override-fn-id])))))
+
+
+(defn- installed-option-routes
+  "Each option now has a public port on the renderer. Stop nested writers
+   at that port, retaining any enclosing caller and its lexical source."
+  [plan inner slots handler-edge]
+  (let [origins (get-in plan [:mapping :binding-origins])
+        data (:additions plan)
+        adapt (fn [{:keys [fn-id target-path scope-path] :as row}]
+                (cond
+                  (not (slots (first target-path))) row
+                  (= inner fn-id) (assoc row :type-override-fn-id (ids/primitive-fn-id :any))
+                  (= via (peek scope-path)) (update row :scope-path pop)
+                  (and (empty? scope-path) (handler-edge fn-id)) (assoc row :scope-path [(handler-edge fn-id)])
+                  :else row))
+        shifted (filter #(not= % (adapt %)) (:input-binding data))
+        authored (filter #(= (:id %) (origins (address %))) shifted)
+        updated (into (apply dissoc origins (map address authored)) (map (juxt (comp address adapt) :id)) authored)]
+    (when (and (= (count origins) (count updated))
+               (= 4 (count (filter #(= inner (:fn-id %)) shifted))))
+      (-> plan
+          (update-in [:additions :input-binding] #(mapv adapt %))
+          (update-in [:additions :input-binding-version] #(mapv adapt %))
+          (assoc-in [:mapping :binding-origins] updated)))))
+
+
+(defn installed-renderer
+  "Reconstruct the archived renderer from its own reference and the four
+   public option reads at their first common event."
+  [{:keys [target root projected graph original installed timeline] :as ctx}
+   {:keys [plan options activation]}]
+  (let [inner (get-in target [:by-id via :ref-fn-id])
+        stamp (revisions/historical-event root (projected via))
+        input (get-in target [:fns rendered :input-type-fn-id])
+        order (:names (surface/surface-names rendered graph))
+        public (into {} (map (fn [[_ {:keys [field]}]] [field (migration/derived-id :public-html-field field)])) options)
+        {:keys [members versions projections]} (rendered-options input options public order activation)
+        handler (ids/fn-id "app.page" :html-page-handler)
+        [edge & more] (filter #(= rendered (:ref-fn-id %)) (get-in target [:bindings handler]))
+        stable? (fn [id]
+                  (and (installed id) ((:root-only? @timeline) id)
+                       (migration/same-edn? (installed id) (original id))))
+        handlers (when (and edge (empty? more) (stable? handler)
+                            (revisions/historical-event root (projected (:id edge))))
+                   (filter stable? (get-in graph [:children-by-fn handler])))
+        routes (zipmap handlers (repeat (:id edge)))]
+    (when (and stamp (= inner (:ref-fn-id stamp)) (every? stable? [inner rendered])
+               (not (pos? (compare (:created-at stamp) (:created-at activation))))
+               (= [page] (get-in target [:fns inner :parent-ids]))
+               (= [render] (get-in target [:fns rendered :parent-ids]))
+               (= [via] (mapv :id (get-in target [:bindings rendered])))
+               (= 1 (count (get-in target [:members input])))
+               (= 4 (count order) (count (get-in target [:bindings inner])))
+               (= (set order) (set (keys options)))
+               (every? (partial installed-option-port? ctx inner activation) options))
+      (when-let [shifted (installed-option-routes plan inner (set (vals public)) routes)]
+        (let [extended (html/install-projections shifted (:additions shifted) projections [activation])]
+          (when-not (identical? extended shifted)
+            (-> extended
+                (update-in [:additions :fn-slot] into members)
+                (update-in [:additions :fn-slot-version] into versions))))))))

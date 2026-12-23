@@ -6,6 +6,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-form-aliases :as form-aliases]
+    [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
@@ -3047,3 +3048,46 @@
     (is (nil? (recover (assoc-in ctx [:projected id 0 :change-revision] 8) {})))
     (is (nil? (recover (assoc-in ctx [:projected id 0 :scope-path] [(random-uuid)]) {})))
     (is (nil? (recover (update-in ctx [:target :bindings owner] conj (assoc row :id (random-uuid))) {})))))
+
+
+(deftest option-capture-requires-the-same-enum-and-an-empty-default
+  (let [[root owner collection field] (repeatedly 4 random-uuid)
+        enum (ids/fn-id "app.forms" :_control-enum)
+        mapper (ids/fn-id "core.hof" :map)
+        getter (ids/fn-id "core.collections" :get)
+        ref-row (fn [id port callee]
+                  {:id (random-uuid) :fn-id id :scope-path [] :target-path [port]
+                   :expression-kind "ref" :ref-fn-id callee :value-present false})
+        literal (fn [key value]
+                  {:id (random-uuid) :fn-id collection :scope-path [] :target-path [(ids/slot-id getter key)]
+                   :expression-kind "value" :value value :value-present true})
+        writer (ref-row owner field enum)
+        callback (ref-row owner (ids/slot-id mapper :func) (random-uuid))
+        input (ref-row owner (ids/slot-id mapper :coll) collection)
+        source (ref-row collection (ids/slot-id getter :coll) enum)
+        key-row (literal :key :members)
+        default (literal :default [])
+        rows [writer callback input source key-row default]
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid) :change-revision 7 :created-at (java.util.Date.)}
+        projected (into {} (map (fn [row] [(:id row) [(assoc stamp :input-binding-id (:id row))]])) rows)
+        ctx {:root root :target {:bindings (group-by :fn-id rows) :by-id (into {} (map (juxt :id identity)) rows)
+                                 :fns {collection {:parent-ids [getter]}}}
+             :list-paths (delay {}) :projected projected}
+        frame {:owner owner :members [{:slot-id field}]
+               :routes [{:scope-path [(:id callback)] :expression-kind "projection"
+                         :projection-scope-path [] :projection-path [field]}]}
+        nested {:routes [{:scope-path [(:id input) (:id writer)]}]}
+        prepare #(form-branch/prepare-render %1 [%2 nested] (constantly true))
+        [updated [guarded caller]] (prepare ctx frame)
+        check (migration/derived-id :archived-guarded-capture (:id writer))]
+    (is (= [check] (get-in guarded [:edits (:id writer) :scope-path])))
+    (is (= [(:id input) check (:id writer)] (get-in caller [:routes 0 :scope-path])))
+    (is (= [check (:id writer)] (get-in @(:list-paths updated) [(:id writer) :path])))
+    (is (= 7 (get-in updated [:projected check 0 :change-revision])))
+    (is (nil? (prepare ctx (assoc-in frame [:routes 0 :scope-path] [(:id input)]))))
+    (doseq [changed [(assoc-in ctx [:target :bindings collection 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:target :bindings collection 2 :value] [nil])
+                     (update-in ctx [:target :bindings collection] pop)
+                     (assoc-in ctx [:projected (:id default) 0 :change-revision] 8)
+                     (assoc-in ctx [:target :by-id check] writer)]]
+      (is (nil? (prepare changed frame))))))

@@ -448,3 +448,26 @@
       (is (not (check graph (assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false))))
       (is (not (check graph (assoc-in analysis [:projections 0 :source] address))))
       (is (not (check graph (assoc-in analysis [:scopes [edge] :fn-id] (random-uuid))))))))
+
+
+(deftest shared-public-input-requires-a-resolved-callback-capture
+  (let [[owner target edge port field direct nested] (repeatedly 7 random-uuid)
+        call [[owner []] [port]]
+        binding {:binding-id edge :expression {:kind :ref :fn-id target}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        route (fn [id slot]
+                {:kind :input-field :address [[owner [id]] [slot]]
+                 :type :text :required true :required-now? true :whole-bindable? true})
+        analysis {:status :checked :scopes {[] {:fn-id owner :bindings {call binding}} [edge] {:fn-id target}}
+                  :public-input {:routes {[:direct :key] (route direct field)
+                                          [:callback :key] (route edge nested)}}}
+        reader {:uses [edge] :slot-id nested :callbacks [[owner port target edge]]}
+        sites [{:uses [direct] :slot-id field} reader]
+        recover (fn [a readers]
+                  (with-redefs [env/supplied-reader-ownership (fn [& _] {:readers readers})]
+                    (inputs/supplied-labels owner [{:slot-id field :ext-name :key}] a {} {})))]
+    (is (= 2 (count (recover analysis sites))))
+    (is (nil? (recover (assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false) sites)))
+    (is (nil? (recover (assoc-in analysis [:scopes [edge] :fn-id] (random-uuid)) sites)))
+    (is (nil? (recover analysis (assoc-in sites [1 :callbacks 0 1] (random-uuid)))))
+    (is (nil? (recover analysis (assoc-in sites [0 :callbacks] (:callbacks reader)))))))

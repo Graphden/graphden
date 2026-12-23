@@ -10,6 +10,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-form-aliases :as form-aliases]
+    [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-form-records :as form-records]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
@@ -4196,25 +4197,48 @@
       (-> frame (update :routes into labels) (update :steps merge steps)))))
 
 
-(defn- verify-branch
-  [{:keys [graph target] :as ctx} plan history trusted [predicate :as owners]]
-  (let [input (get-in target [:fns predicate :input-type-fn-id])
-        adjusted (update-in ctx [:stock :members input] branch-members (get-in target [:members input]))
-        proposals (mapv (partial candidate adjusted) owners)
+(defn- verify-form-group
+  [{:keys [graph stock target] :as ctx} plan history trusted owners prepare]
+  (let [proposals (mapv (partial candidate ctx) owners)
         bindings (into {} (map (juxt :id identity)) (mapcat #(get-in graph [:bindings-by-fn %]) owners))]
     (when (every? #(and % (empty? (:edits %)) (empty? (:defaults %)) (empty? (:slots %))
                         (not-any? % [:request :constraint :retirement])) proposals)
-      (let [trial (reduce add-frame target proposals)
-            named (mapv (partial branch-labels ctx history trial trusted) proposals)]
-        (when (every? some? named)
-          (let [final (reduce add-frame target named)
-                frames (into {} (map (juxt :owner identity)) named)
-                issues (filterv #(or (bindings (:id %)) (frames (:id %))) (:exceptions plan))]
-            (when (and (seq issues)
-                       (every? #(covered? frames (set owners) #{} (constantly false) bindings %) issues)
-                       (every? #(migration/same-edn? (contract (:stock adjusted) %) (contract trial %)) owners)
-                       (every? #(= :ordered (checked-inputs ctx graph final trusted %)) owners))
-              (install-support target plan named issues))))))))
+      (let [reference (reduce add-frame target proposals)]
+        (when (every? #(migration/same-edn? (contract stock %) (contract reference %)) owners)
+          (when-let [[updated completed] (prepare ctx proposals)]
+            (let [trial (reduce add-frame target completed)
+                  named (mapv (partial branch-labels updated history trial trusted) completed)]
+              (when (every? some? named)
+                (let [final (reduce add-frame target named)
+                      frames (into {} (map (juxt :owner identity)) named)
+                      issues (filterv #(or (bindings (:id %)) (frames (:id %))) (:exceptions plan))]
+                  (when (and (seq issues)
+                             (every? #(covered? frames (set owners) #{} (constantly false) bindings %) issues)
+                             (every? #(= :ordered (checked-inputs updated graph final trusted %)) owners))
+                    (install-support target plan named issues)))))))))))
+
+
+(defn- verify-branch
+  [{:keys [target] :as ctx} plan history trusted [predicate :as owners]]
+  (let [input (get-in target [:fns predicate :input-type-fn-id])
+        adjusted (update-in ctx [:stock :members input] branch-members (get-in target [:members input]))]
+    (verify-form-group adjusted plan history trusted owners vector)))
+
+
+(defn- replay-renderers
+  [{:keys [graph target timeline histories root installed original stock] :as ctx} plan trusted]
+  (let [history (delay (revisions/numbered-root-readers @timeline histories root))
+        pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        same? #(and (installed %) (migration/same-edn? (installed %) (original %)) (isolated-form-closure ctx %))
+        approved? #(and (same? %) (migration/same-edn? (contract target %) (contract stock %)))
+        prepare #(form-branch/prepare-render %1 %2 approved?)]
+    (reduce (fn [current owners]
+              (or (when (and (every? uuid? owners) (= (count owners) (count (set owners)))
+                             (every? #(some (comp pending :id) (get-in graph [:bindings-by-fn %])) owners)
+                             (every? same? owners) @history)
+                    (verify-form-group ctx current @history trusted owners prepare))
+                  current))
+            plan (form-branch/render-groups target))))
 
 
 (defn- replay-branch
@@ -4245,7 +4269,11 @@
                                                        (partial resolver-contracts? (:stock ctx))))
             current (if (identical? resolved records) updated (installed-context ctx (:source ctx) resolved))]
         (if current
-          (replay-branch current (replay-selectors current resolved trusted) trusted)
+          (let [selected (replay-selectors current resolved trusted)
+                branch (replay-branch current selected trusted)]
+            (if-let [ready (if (identical? resolved branch) current (installed-context ctx (:source ctx) branch))]
+              (replay-renderers ready branch trusted)
+              branch))
           resolved))
       records)))
 

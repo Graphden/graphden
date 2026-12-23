@@ -88,6 +88,31 @@
        (every? #(or (= type (:type %)) (types/subtype? type (:type %))) routes)))
 
 
+(defn- captured-edge?
+  [analysis owner path [caller port target edge]]
+  (let [prefix (vec (take-while #(not= edge %) path))
+        call [[owner prefix] [port]]
+        binding (get-in analysis [:scopes prefix :bindings call])]
+    (and (every? uuid? [caller port target edge]) (< (count prefix) (count path))
+         (or (= caller (get-in analysis [:scopes prefix :fn-id]))
+             (and (empty? prefix) (= caller (:origin-fn-id binding))))
+         (= target (get-in analysis [:scopes (conj prefix edge) :fn-id]))
+         (= edge (:binding-id binding)) (= {:kind :ref :fn-id target} (:expression binding))
+         (= :graph-callable (get-in binding [:reference :mode]))
+         (true? (get-in binding [:reference :capture-resolved?])))))
+
+
+(defn- supplied-sites?
+  "A callback can share an outer argument only through a resolved capture.
+   Require a direct reader and verify every callback on its original path."
+  [analysis owner sites]
+  (and (some #(empty? (:callbacks %)) sites)
+       (every? (fn [{:keys [uses callbacks]}]
+                 (or (empty? callbacks)
+                     (and (seq uses) (every? (partial captured-edge? analysis owner uses) callbacks))))
+               sites)))
+
+
 (defn- supplied-group
   [owner original uses links analysis routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
@@ -99,7 +124,7 @@
                                       (not= [slot-id] (second address)) path]) routes)
         [[_ source] path] (:address leader)]
     (paths/prove!
-      (and (seq sites) (every? #(empty? (:callbacks %)) sites)
+      (and (supplied-sites? analysis owner sites)
            (= targets (set (map :address routes))) (= (count routes) (count targets))
            (every? (fn [{[[root via] _] :address :as route}]
                      (and (= owner root) (:whole-bindable? route)
@@ -297,20 +322,6 @@
             (recur (nnext remaining) (conj out operand))))
         (recur (next remaining) (conj out edge)))
       out)))
-
-
-(defn- captured-edge?
-  [analysis owner path [caller port target edge]]
-  (let [prefix (vec (take-while #(not= edge %) path))
-        call [[owner prefix] [port]]
-        binding (get-in analysis [:scopes prefix :bindings call])]
-    (and (every? uuid? [caller port target edge]) (< (count prefix) (count path))
-         (or (= caller (get-in analysis [:scopes prefix :fn-id]))
-             (and (empty? prefix) (= caller (:origin-fn-id binding))))
-         (= target (get-in analysis [:scopes (conj prefix edge) :fn-id]))
-         (= edge (:binding-id binding)) (= {:kind :ref :fn-id target} (:expression binding))
-         (= :graph-callable (get-in binding [:reference :mode]))
-         (true? (get-in binding [:reference :capture-resolved?])))))
 
 
 (defn inherited-callable?

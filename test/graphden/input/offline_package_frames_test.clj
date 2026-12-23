@@ -2330,3 +2330,34 @@
                                             (constantly true) owner))]
     (is (nil? (closure (ids/fn-id "core.types" :uuid))))
     (is (= #{owner lookup} (closure (ids/fn-id "core.refinements" :nullable-uuid))))))
+
+
+(deftest captured-read-through-an-inherited-slot-needs-the-same-producer
+  (let [[owner parent child left right slot alias-id callee callback] (repeatedly 9 random-uuid)
+        scope [owner []]
+        address [scope [alias-id]]
+        destination [scope [slot]]
+        call {:origin-fn-id child :binding-id left :expression {:kind :ref :fn-id callee}
+              :reference {:mode :value}}
+        projection {:origin-fn-id parent :binding-id right
+                    :expression {:kind :projection :scope scope :path [alias-id]}
+                    :reference {:mode :projection :source address}}
+        graph {:slot-map {alias-id {:source-slot-id slot}}
+               :binding-by-fn-slot {[child alias-id] {:id left :ref-fn-id callee} [parent slot] {:id right}}}
+        analysis {:scopes {[] {:fn-id child :bindings {address call destination projection}}
+                           [left] {:fn-id callee}}}
+        a {:uses [left callback] :callbacks [[callee slot owner callback]] :slot-id slot}
+        b (assoc a :uses [right callback])
+        sites (fn [g x readers] (#'frames/distinct-captures g owner x readers))]
+    (is (= [a] (sites graph analysis [b a])))
+    (doseq [g [(assoc-in graph [:slot-map alias-id :source-slot-id] alias-id)
+               (assoc-in graph [:binding-by-fn-slot [child alias-id] :ref-fn-id] child)
+               (assoc-in graph [:binding-by-fn-slot [parent slot] :value-present] true)]]
+      (is (= 2 (count (sites g analysis [a b])))))
+    (doseq [x [(assoc-in analysis [:scopes [] :bindings destination :reference :source] destination)
+               (assoc-in analysis [:scopes [] :bindings address :reference :mode] :graph-callable)
+               (assoc-in analysis [:scopes [left] :fn-id] parent)]]
+      (is (= 2 (count (sites graph x [b a])))))
+    (is (= 2 (count (sites graph analysis [a (assoc b :slot-id alias-id)]))))
+    (is (= 2 (count (sites graph analysis [a (assoc b :uses [right owner])]))))
+    (is (= 3 (count (sites graph analysis [a b a]))))))

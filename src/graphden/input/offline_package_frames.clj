@@ -1575,6 +1575,48 @@
          (= (:uses reader) (original-handler-path graph owner analysis path)))))
 
 
+(defn- repeated-capture?
+  "A reference bound to a renamed field can be visited again through
+   the inherited slot. Require both the original call and its exact
+   local projection before accounting for the two visits as one."
+  [graph owner analysis direct other]
+  (let [a (:uses direct)
+        b (:uses other)
+        n (- (count a) 2)]
+    (when (and (= (dissoc direct :uses) (dissoc other :uses))
+               (vector? a) (vector? b) (not (neg? n)) (= (count a) (count b))
+               (= (peek a) (peek b)) (= (subvec a 0 n) (subvec b 0 n)))
+      (let [prefix (subvec a 0 n)
+            scope [owner prefix]
+            node (get-in analysis [:scopes prefix])
+            by-edge (into {} (map (fn [[address binding]] [(:binding-id binding) [address binding]])) (:bindings node))
+            [[_ [source] :as address] call] (by-edge (a n))
+            [[_ [slot] :as dest] projected] (by-edge (b n))
+            writer (get-in graph [:binding-by-fn-slot [(:origin-fn-id call) source]])
+            prior (get-in graph [:binding-by-fn-slot [(:origin-fn-id projected) slot]])
+            callee (:ref-fn-id writer)]
+        (and (every? uuid? [source slot callee])
+             (= address [scope [source]]) (= dest [scope [slot]])
+             (= slot (get-in graph [:slot-map source :source-slot-id]))
+             (= (:fn-id node) (:origin-fn-id call)) (= (a n) (:id writer)) (= (b n) (:id prior))
+             (not-any? prior [:ref-fn-id :value-present :resolver-fn-id :list-append :list-closed])
+             (= :value (get-in call [:reference :mode]))
+             (= {:kind :ref :fn-id callee} (:expression call))
+             (= callee (get-in analysis [:scopes (conj prefix (a n)) :fn-id]))
+             (= :projection (get-in projected [:reference :mode]))
+             (= address (get-in projected [:reference :source]))
+             (= {:kind :projection :scope scope :path [source]} (:expression projected)))))))
+
+
+(defn- distinct-captures
+  [graph owner analysis [a b & more :as sites]]
+  (cond
+    (or (not b) (seq more)) sites
+    (repeated-capture? graph owner analysis a b) [a]
+    (repeated-capture? graph owner analysis b a) [b]
+    :else sites))
+
+
 (defn- captured-port
   "Match a required callback argument by every original call path. The
    compiled capture must read the same physical field from its caller.
@@ -1584,7 +1626,7 @@
     (when (and captured? (empty? more) (false? optional?) (uuid? via) (uuid? slot-id)
                (= :checked (:status analysis))
                (= {:names [] :accepted #{}} (surface/surface-names owner graph)))
-      (let [sites (routes/captured-readers graph owner ext-name)
+      (let [sites (distinct-captures graph owner analysis (routes/captured-readers graph owner ext-name))
             sites (if (= 2 (count sites))
                     (remove (partial projected-handler-read? graph owner analysis entry) sites)
                     sites)
@@ -1823,6 +1865,7 @@
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
               steps (into {} (map (fn [edge]
                                     [edge (or (label-step ctx edge)
+                                              (current-label-step ctx labels edge)
                                               (when (and (some #{edge} (mapcat :scope-path shared))
                                                          (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))
                                                 (current-step (assoc ctx :current-projections? true) shared edge)))]))

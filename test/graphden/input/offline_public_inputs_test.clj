@@ -515,3 +515,50 @@
                      (update trace :reads pop)
                      (update trace :reads conj (first (:reads trace)))]]
       (is (nil? (proposals model changed))))))
+
+
+(deftest inherited-alias-needs-the-same-direct-reader
+  (let [[owner parent field port edge writer leaf slot] (repeatedly 8 random-uuid)
+        site {:uses [edge] :fn-id leaf :slot-id slot :callbacks []}
+        peer (assoc site :uses [writer])
+        scope [owner []]
+        via [scope [field]]
+        local [scope [port]]
+        graph {:slot-map {port {:source-slot-id field}}
+               :binding-by-fn-slot {[parent field] {:id edge}
+                                    [owner port] {:id writer :ref-fn-id leaf}}}
+        analysis {:scopes {[] {:bindings {via {:binding-id edge :origin-fn-id parent
+                                               :expression {:kind :projection :scope scope :path [port]}}
+                                          local {:binding-id writer :origin-fn-id owner
+                                                 :expression {:kind :ref} :reference {:mode :value}}}}
+                           [writer] {:fn-id leaf}}}
+        check #(#'inputs/alias-peer owner %1 {} %2 %3 site)]
+    (is (= peer (check graph analysis #{site peer})))
+    (is (nil? (check graph analysis #{site})))
+    (is (nil? (check (assoc-in graph [:slot-map port :source-slot-id] slot) analysis #{site peer})))
+    (doseq [changed [(assoc-in analysis [:scopes [writer] :fn-id] parent)
+                     (assoc-in analysis [:scopes [] :bindings local :reference :mode] :callable)
+                     (assoc-in analysis [:scopes [] :bindings via :expression :scope] [owner [writer]])]]
+      (is (nil? (check graph changed #{site peer}))))))
+
+
+(deftest forwarded-get-default-requires-the-actual-outer-nil
+  (let [[owner edge leaf] (repeatedly 3 random-uuid)
+        base (ids/fn-id "core.collections" :get)
+        slot (ids/slot-id base :default)
+        addr [[owner [edge]] [slot]]
+        source [[owner []] [slot]]
+        site {:uses [edge] :slot-id slot :name :default :fn-id leaf}
+        route {:role :dependency-input :from addr :source source :via edge :actual-type :null :required? false}
+        analysis {:input-routes [route] :hidden-input-addresses #{addr}
+                  :scopes {[] {:signature-source {:base-fn-id base}
+                               :bindings {source {:expression {:kind :value :value nil}}}}
+                           [edge] {:fn-id leaf :signature-source {:base-fn-id base}}}}
+        check #(#'inputs/inherited-default owner {} % site)]
+    (is (= {:address addr} (check analysis)))
+    (doseq [changed [(assoc analysis :hidden-input-addresses #{})
+                     (update analysis :input-routes conj route)
+                     (assoc-in analysis [:input-routes 0 :required?] true)
+                     (assoc-in analysis [:scopes [] :bindings source :expression :value] false)
+                     (assoc-in analysis [:scopes [edge] :signature-source :base-fn-id] owner)]]
+      (is (thrown? clojure.lang.ExceptionInfo (check changed))))))

@@ -3194,3 +3194,12 @@
     (is (= [route label] (get-in result [:additions :input-binding])))
     (is (= [[(:id route) (:created-at stamp)] [(:id label) (:created-at birth)]]
            (mapv (juxt :input-binding-id :created-at) (get-in result [:additions :input-binding-version]))))))
+
+
+(deftest a-verified-family-does-not-exempt-an-independent-use-of-its-dependency
+  (let [[owner checked shared] (repeatedly 3 random-uuid)
+        trial {:bindings {owner [{:ref-fn-id checked}] checked [{:ref-fn-id shared}]}}
+        walk #(#'frames/matched-closure % #{owner} owner #{checked})]
+    (is (= #{owner checked} (walk trial)))
+    (is (nil? (walk (update-in trial [:bindings owner] conj {:ref-fn-id shared}))))
+    (is (nil? (walk (assoc-in trial [:fns owner :parent-ids] [shared]))))))

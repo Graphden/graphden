@@ -113,10 +113,78 @@
                sites)))
 
 
+(defn- alias-peer
+  "An inherited native alias and its local writer can both reach the same
+   leaf in the original trace. Collapse the alias only when the exact
+   writer occurrence is also present and selected by the stored projection."
+  [owner original uses analysis sites {:keys [fn-id callbacks slot-id] path :uses :as site}]
+  (when (and (vector? path) (seq path) (empty? callbacks))
+    (let [[via] (scoped/replay-address uses [path [slot-id]])
+          prefix (when (seq via) (pop via))
+          scope [owner prefix]
+          bindings (get-in analysis [:scopes prefix :bindings])
+          edge (peek via)
+          [row & more] (filter #(= edge (:binding-id %)) (vals bindings))
+          source (get-in row [:expression :path])
+          local (get bindings [scope source])
+          input (get-in original [:slot-map (first source) :source-slot-id])
+          alias-row (get-in original [:binding-by-fn-slot [(:origin-fn-id row) input]])
+          writer (get-in original [:binding-by-fn-slot [(:origin-fn-id local) (first source)]])
+          peer (assoc site :uses (conj (pop path) (:binding-id local)))]
+      (when (and (uuid? input) (empty? more) (= edge (peek path) (:id alias-row))
+                 (= {:kind :projection :scope scope :path source} (:expression row))
+                 (= 1 (count source)) (= :ref (get-in local [:expression :kind]))
+                 (= :value (get-in local [:reference :mode])) (= (:id writer) (:binding-id local))
+                 (= fn-id (:ref-fn-id writer) (get-in analysis [:scopes (conj prefix (:binding-id local)) :fn-id]))
+                 (not= site peer) (sites peer))
+        peer))))
+
+
+(defn- inherited-default
+  "A nested get can inherit nil from the outer get. If the original
+   caller supplied the inner default, route that value to its actual read."
+  [owner uses analysis site]
+  (let [[via path] (scoped/replay-address uses [(:uses site) [(:slot-id site)]])
+        address [[owner via] path]
+        [route & more] (filter #(= address (:from %)) (:input-routes analysis))
+        base (ids/fn-id "core.collections" :get)
+        parent (when (seq via) (pop via))
+        source [[owner parent] path]]
+    (paths/prove!
+      (and (seq via) (empty? more) (= :default (:name site)) (empty? (:callbacks site))
+           (= path [(ids/slot-id base :default)]) (= source (:source route))
+           (= :dependency-input (:role route)) (false? (:required? route)) (= :null (:actual-type route))
+           (= (:via route) (peek via)) (contains? (:hidden-input-addresses analysis) address)
+           (= (:fn-id site) (get-in analysis [:scopes via :fn-id]))
+           (= base (get-in analysis [:scopes via :signature-source :base-fn-id])
+              (get-in analysis [:scopes parent :signature-source :base-fn-id]))
+           (= {:kind :value :value nil} (get-in analysis [:scopes parent :bindings source :expression]))))
+    {:address address}))
+
+
+(defn- distinct-reads
+  [owner original uses links analysis sites exposed]
+  (let [terminal (partial aliases/terminal links uses owner)
+        all (set sites)
+        peers (into {} (keep (fn [s]
+                               (when-let [peer (and (not (exposed (terminal s)))
+                                                    (alias-peer owner original uses analysis all s))]
+                                 [s peer]))) sites)
+        direct (remove peers sites)
+        omitted (remove (comp exposed terminal) direct)]
+    (paths/prove! (and (seq peers) (every? (set (vals peers)) omitted)))
+    [(set (map terminal (remove (set omitted) direct)))
+     (mapv (partial inherited-default owner uses analysis) omitted)]))
+
+
 (defn- supplied-group
   [owner original uses links analysis routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
-        targets (set (map (partial aliases/terminal links uses owner) sites))
+        exposed (set (map :address routes))
+        found (set (map (partial aliases/terminal links uses owner) sites))
+        [targets hidden] (if (or (= found exposed) (not (::alias-peers analysis)))
+                           [found nil]
+                           (distinct-reads owner original uses links analysis sites exposed))
         [leader & others] (sort-by (fn [{:keys [address type path required] :as route}]
                                      [(= type :any)
                                       (and (types/type-var? type) (boolean (some #(presence-test? analysis links % route) routes)))
@@ -125,7 +193,8 @@
         [[_ source] path] (:address leader)]
     (paths/prove!
       (and (supplied-sites? analysis owner sites)
-           (= targets (set (map :address routes))) (= (count routes) (count targets))
+           (= targets exposed) (= (count routes) (count targets))
+           (or (empty? hidden) (and (= :any (:type leader)) (false? (:required leader))))
            (every? (fn [{[[root via] _] :address :as route}]
                      (and (= owner root) (:whole-bindable? route)
                           (= (inc (count via)) (count (:path route))))) routes)
@@ -139,7 +208,7 @@
                                        (and (not= :any (:type leader))
                                             (types/subtype? (:type leader) (:type route)))))))) others)))
     {:leader leader
-     :readers (for [{[[_ via] target] :address} others]
+     :readers (for [{[[_ via] target] :address} (concat others hidden)]
                 {:id (migration/derived-id :public-reader owner via target)
                  :fn-id owner :scope-path via :target-path target
                  :public-root true :value-present false :expression-kind "projection"

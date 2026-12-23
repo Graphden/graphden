@@ -1607,17 +1607,19 @@
 
 
 (defn- matched-closure
-  [target compatible? owner]
-  (loop [todo [owner] seen #{}]
-    (if-let [id (peek todo)]
-      (cond
-        (seen id) (recur (pop todo) seen)
-        (not (and (compatible? id) (inline-secret/missing-leaf-safe? target id))) nil
-        :else
-        (let [edges (get-in target [:bindings id])
-              deps (concat (get-in target [:fns id :parent-ids]) (keep :ref-fn-id edges) (keep :resolver-fn-id edges))]
-          (recur (into (pop todo) deps) (conj seen id))))
-      seen)))
+  ([target compatible? owner] (matched-closure target compatible? owner #{}))
+  ([target compatible? owner verified]
+   (loop [todo [owner] seen #{}]
+     (if-let [id (peek todo)]
+       (cond
+         (seen id) (recur (pop todo) seen)
+         (verified id) (recur (pop todo) (conj seen id))
+         (not (and (compatible? id) (inline-secret/missing-leaf-safe? target id))) nil
+         :else
+         (let [edges (get-in target [:bindings id])
+               deps (concat (get-in target [:fns id :parent-ids]) (keep :ref-fn-id edges) (keep :resolver-fn-id edges))]
+           (recur (into (pop todo) deps) (conj seen id))))
+       seen))))
 
 
 (defn- alias-read?
@@ -2213,7 +2215,9 @@
                                        (shared-callback-labels graph id entries exposed)
                                        (public/projected-labels id entries exposed)
                                        (when-let [uses (:list-paths ctx)]
-                                         (public/supplied-labels id entries exposed graph @uses))))
+                                         (public/supplied-labels id entries
+                                                                 (cond-> exposed (::alias-peers ctx) (assoc ::public/alias-peers true))
+                                                                 graph @uses))))
               occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings id])))
               shared-event (shared-label-event ctx frame labels)
               steps (into {} (map (fn [edge]
@@ -4601,6 +4605,36 @@
        :events events :births fields :steps steps})))
 
 
+(defn- header-caller
+  [{:keys [graph stock target] :as ctx} plan trusted known issues owner]
+  (let [closure (matched-closure target (constantly true) owner known)
+        rows (get-in target [:bindings owner])]
+    (when (and (seq rows) (every? (comp issues :id) rows) (some known closure)
+               (not (known owner)) (isolated-form-closure ctx owner))
+      (let [missing (sort (remove #(or (known %) (same-nested-call? stock target %)) (disj closure owner)))
+            frame (candidate ctx owner)
+            helpers (mapv (partial candidate ctx) missing)]
+        (when (and frame (every? some? helpers)
+                   (not-any? (fn [id] (some (comp issues :id) (get-in target [:bindings id]))) missing))
+          (let [trial (reduce add-frame (add-frame target frame) helpers)
+                matched? #(or (known %) (same-nested-call? stock trial %))]
+            (when (matched-closure trial matched? owner known)
+              (let [checked (restore-input-names (assoc ctx ::alias-peers true) graph trial trusted owner frame)]
+                (when (= :ordered (:match checked))
+                  (let [support (conj helpers (:frame checked))
+                        result (install-support target plan support (map (comp issues :id) rows))]
+                    (when-let [actual (installed-context ctx (:source ctx) result)]
+                      (when (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted (:owner %))) support)
+                        result))))))))))))
+
+
+(defn- header-callers
+  [{:keys [target] :as ctx} plan trusted owners]
+  (let [issues (into {} (keep #(when (= :cross-reference-input (:code %)) [(:id %) %])) (:exceptions plan))
+        callers (set (keep #(get-in target [:by-id % :fn-id]) (keys issues)))]
+    (or (some #(header-caller ctx plan trusted owners issues %) (sort callers)) plan)))
+
+
 (defn- replay-headers
   [{:keys [target graph source installed] :as ctx} plan trusted]
   (let [pending (filter #(= :rename-projection-required (:code %)) (:exceptions plan))]
@@ -4622,7 +4656,7 @@
                     (when-let [actual (installed-context ctx source result)]
                       (when (and (headers/verified? (:target actual) trusted groups)
                                  (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) owners))
-                        result))))))))
+                        (header-callers actual result trusted owners)))))))))
         plan)))
 
 

@@ -2804,3 +2804,27 @@
     (is (nil? (check current [(assoc event :change-id (random-uuid))])))
     (is (nil? (check current [(assoc event :change-revision 11)])))
     (is (nil? (check current [event (assoc event :id (random-uuid))])))))
+
+
+(deftest generated-projections-stop-at-an-inherited-identity-relay
+  (let [[root owner base parent child edge link key field source-field change] (repeatedly 11 random-uuid)
+        event (fn [id row]
+                (merge row {:id (random-uuid) :input-binding-id id :branch-id root :change-id change
+                            :change-revision 7 :created-at #inst "2026-01-01"}))
+        row {:id key :fn-id owner :scope-path [edge link] :target-path [field] :value-present false
+             :expression-kind "projection" :projection-scope-path [] :projection-path [source-field]}
+        expected (assoc row :scope-path [edge])
+        relay (assoc row :id (random-uuid) :fn-id parent :scope-path [link] :projection-path [field])
+        ctx {:root root :target {:fns {owner {:parent-ids [base]}}}
+             :stock {:bindings {parent [relay]}}
+             :projected {key [(event key row)]
+                         edge [(event edge {:fn-id base :expression-kind "ref" :ref-fn-id parent})]
+                         link [(event link {:fn-id parent :expression-kind "ref" :ref-fn-id child})]}}
+        propose #(#'frames/forwarded-projection % row expected)]
+    (is (= [key {:scope-path [edge]}] (propose ctx)))
+    (is (nil? (propose (assoc-in ctx [:projected link 0 :change-revision] 8))))
+    (is (nil? (propose (assoc-in ctx [:stock :bindings parent 0 :projection-path] [source-field]))))
+    (is (nil? (propose (assoc-in ctx [:target :fns owner :parent-ids] [parent]))))
+    (is (nil? (propose (assoc-in ctx [:origins [[owner [edge]] [field]]] (random-uuid)))))
+    (is (nil? (propose (assoc-in ctx [:histories :binding key] [{}]))))
+    (is (nil? (propose (update-in ctx [:projected key] conj (event key row)))))))

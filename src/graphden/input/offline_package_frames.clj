@@ -615,6 +615,44 @@
   (and fixed (@fixed (:fn-id event) event) (matching-ports? ctx event nested)))
 
 
+(defn- forwarded-projection
+  "A generated reader may already reach the callee through a new
+   identity projection. Stop at that relay only within one atomic change."
+  [{:keys [root histories projected stock target origins]}
+   {:keys [fn-id id scope-path target-path] :as row} expected]
+  (when (and (= "projection" (:expression-kind row)) (route? row)
+             (= [] (:projection-scope-path row)) (next scope-path)
+             (empty? (get-in histories [:binding id])))
+    (let [scope (pop scope-path)
+          edit {:scope-path scope}
+          event (revisions/single-root-event root (projected id))
+          step #(revisions/single-root-event root (projected %))
+          calls (mapv step scope-path)
+          owner (:ref-fn-id (step (peek scope)))
+          edge (peek scope-path)
+          forward? #(and (= [edge] (:scope-path %)) (= target-path (:target-path %)))
+          [relay & others] (filter forward? (get-in stock [:bindings owner]))
+          stamp (juxt :change-id :change-revision)]
+      (when (and (uuid? (:change-id event)) (integer? (:change-revision event))
+                 (= id (:input-binding-id event)) (= fn-id (:fn-id event))
+                 (migration/same-edn? (payload row) (payload (select-keys (assoc event :id id) (keys row))))
+                 (migration/same-edn? (payload (merge row edit)) (payload expected))
+                 (uuid? owner) (= owner (:fn-id (step edge)))
+                 (= [(:fn-id (first calls))] (get-in target [:fns fn-id :parent-ids]))
+                 (= (mapv :ref-fn-id (pop calls)) (mapv :fn-id (next calls)))
+                 (every? (fn [key]
+                           (let [entry (step key)]
+                             (and (= key (:input-binding-id entry)) (= "ref" (:expression-kind entry))
+                                  (uuid? (:ref-fn-id entry)) (= (stamp event) (stamp entry))))) scope-path)
+                 relay (empty? others) (route? relay) (= "projection" (:expression-kind relay))
+                 (= [] (:projection-scope-path relay)) (= target-path (:projection-path relay))
+                 (not-any? #(and (= scope (:scope-path %)) (= target-path (:target-path %)))
+                           (get-in target [:bindings fn-id]))
+                 (not (get origins [[fn-id scope] target-path]))
+                 (not (get origins [[fn-id scope-path] target-path])))
+        [id edit]))))
+
+
 (defn- nested-literal
   "An inherited reference can consume a literal written directly on the
    caller. Move only the address, after tracing its single original use."
@@ -1346,7 +1384,8 @@
                                    [(:id row) (cond-> {:target-path (:target-path desired)}
                                                 (seq (:scope-path row)) (assoc :scope-path []))]
                                    (and desired (not= (:scope-path row) (:scope-path desired)))
-                                   (nested-literal ctx input row desired)
+                                   (or (forwarded-projection ctx row desired)
+                                       (nested-literal ctx input row desired))
                                    (and desired (not= (:target-path row) (:target-path desired)))
                                    (native-port ctx input row desired)
                                    (:type-override-fn-id desired)

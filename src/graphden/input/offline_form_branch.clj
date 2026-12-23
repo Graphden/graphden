@@ -137,3 +137,113 @@
                        (:projection-scope-path row) (update :projection-scope-path expand)))
             move (fn [f] (-> f (update :routes #(mapv adjust %)) (assoc-in [:steps guard] event)))]
         [context (into [frame] (map move) others)]))))
+
+
+(defn- replace-rows
+  [reference owner rows]
+  (let [old (get-in reference [:bindings owner])]
+    (-> reference
+        (assoc-in [:bindings owner] rows)
+        (update :by-id #(into (apply dissoc % (map :id old)) (map (juxt :id identity)) rows)))))
+
+
+(defn- append-port
+  [reference owner id slot]
+  (let [input (get-in reference [:fns owner :input-type-fn-id])
+        members (get-in reference [:members input])
+        position (inc (reduce max -1 (keep :position members)))]
+    (when (and input (not-any? #(or (= slot (:slot-id %)) (= id (:id %))) members))
+      (update-in reference [:members input] conj {:fn-id input :slot-id slot :id id :position position}))))
+
+
+(defn- deferred-control
+  "Keep the control call after the two index arguments without renumbering
+   the inherited control field. The package frame verifies the lexical move."
+  [reference {:keys [fn-id id target-path] :as control}]
+  (let [slot (migration/derived-id :lexical-field id)
+        member (migration/derived-id :lexical-member id)
+        field (get-in reference [:fields (first target-path)])
+        relay {:id (migration/derived-id :render-control id) :fn-id fn-id :scope-path [] :target-path target-path
+               :expression-kind "projection" :projection-scope-path [] :projection-path [slot] :value-present false}
+        rows (get-in reference [:bindings fn-id])]
+    (when (and (= 1 (count target-path)) (:type-fn-id field) (not (get-in reference [:fields slot]))
+               (= target-path (get-in reference [:by-id id :target-path]))
+               (= (:ref-fn-id control) (get-in reference [:by-id id :ref-fn-id])))
+      (-> reference
+          (assoc-in [:fields slot] {:id slot :name (str "$lexical-" id)
+                                    :type-fn-id (:type-fn-id field) :required false})
+          (replace-rows fn-id (conj (mapv #(cond-> % (= id (:id %)) (assoc :target-path [slot])) rows) relay))
+          (append-port fn-id member slot)))))
+
+
+(defn- path-readers
+  "Replace the duplicated type annotations by the original typed field.
+   The six physical reads must coincide with the caller's projections."
+  [{:keys [graph list-paths]} owner slot]
+  (let [sites (:readers (routes/supplied-reader-ownership graph owner :form-path))]
+    (when (and (seq sites) (some #(= slot (:slot-id %)) sites)
+               (every? #(empty? (:callbacks %)) sites))
+      (into #{} (map #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]])) sites))))
+
+
+(defn- relay-path
+  [{:keys [target] :as ctx} reference owner caller prefix writer guard]
+  (let [[row & others] (filter #(and (:type-override-fn-id %) (nil? (:expression-kind %)))
+                               (get-in target [:bindings owner]))
+        id (:id row)
+        [slot :as path] (:target-path row)
+        routes (get-in reference [:bindings owner])
+        copies (sort-by :scope-path (filter #(= path (:target-path %)) routes))
+        readers (when slot (path-readers ctx owner slot))
+        typed (sort (keep (fn [[via field]] (when (= path field) via)) readers))
+        expected (map-indexed (fn [n via]
+                                (cond-> (assoc row :scope-path via)
+                                  (pos? n) (assoc :id (migration/derived-id :scoped-annotation id via)))) typed)
+        clean #(into {} (remove (comp nil? val)) (dissoc % :author-id :author-label :description))
+        calls (get-in reference [:bindings caller])
+        relays (filter #(= path (:projection-path %)) calls)
+        wanted (set (map (fn [[via field]] [(into prefix via) field]) readers))
+        project (fn [[via field]]
+                  {:id (migration/derived-id :annotated-input-projection id via (first field))
+                   :fn-id owner :scope-path via :target-path field :value-present false
+                   :expression-kind "projection" :projection-scope-path [] :projection-path path})
+        expand (fn [r] (update r :scope-path #(into [] (mapcat (fn [x] (if (= writer x) [guard x] [x]))) %)))
+        relay {:id (migration/derived-id :branch-form-path caller prefix)
+               :fn-id caller :scope-path prefix :target-path path :expression-kind "projection"
+               :value-present false :projection-scope-path [] :projection-path path}]
+    (when (and row (empty? others) (= [] (:scope-path row)) (= 1 (count path)) (seq readers)
+               (= "form-path" (get-in target [:fields slot :name]))
+               (= (:type-override-fn-id row) (get-in target [:fields slot :type-fn-id]) (ids/primitive-fn-id :text))
+               (= (map clean expected) (map clean copies))
+               (= (count wanted) (count relays))
+               (= wanted (set (map (juxt :scope-path :target-path) relays)))
+               (every? #(and (= [] (:projection-scope-path %)) (= "projection" (:expression-kind %))) relays))
+      (let [carried (mapv expand (remove (set copies) routes))]
+        (-> reference
+            (replace-rows owner (into (conj carried (clean row)) (map project) (sort readers)))
+            (replace-rows caller (conj (filterv (complement (set relays)) calls) relay))
+            (append-port owner (migration/derived-id :annotated-input-member owner slot) slot))))))
+
+
+(defn union-proposal
+  "Recover the installed union renderer only after its option guard exists."
+  [{:keys [target stock list-paths] :as ctx}]
+  (let [branch (ids/fn-id "app.forms" :_render-branch)
+        [edge & more] (filter #(= branch (:ref-fn-id %)) (vals (:by-id target)))
+        caller (:fn-id edge)
+        control (local target branch (ids/fn-id "app.forms" :_form-union-branch) :control)
+        owner (:ref-fn-id control)
+        [_ [options]] (render-groups target)
+        [enum & duplicate] (filter #(= (ids/fn-id "app.forms" :_control-enum) (:ref-fn-id %))
+                                   (get-in target [:bindings options]))
+        writer (:id enum)
+        guard (migration/derived-id :archived-guarded-capture writer)]
+    (when (and owner edge (empty? more) (= edge (local target caller mapper :func))
+               (= [mapper] (get-in target [:fns caller :parent-ids]))
+               (= [(ids/fn-id "app.forms" :_form-build-leaf)] (get-in target [:fns owner :parent-ids]))
+               writer (empty? duplicate) (= [guard] (:scope-path enum))
+               (= assertion (get-in target [:by-id guard :ref-fn-id])))
+      (when-let [ordered (deferred-control stock control)]
+        (when-let [adjusted (relay-path ctx ordered owner caller [(:id edge) (:id control)] writer guard)]
+          [(assoc ctx :stock adjusted :list-paths (delay (assoc @list-paths writer {:path [guard writer]})))
+           [owner branch caller (ids/fn-id "app.forms" :_render-union)]])))))

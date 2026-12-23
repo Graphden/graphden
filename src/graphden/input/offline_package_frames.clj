@@ -1930,15 +1930,20 @@
               others)))))
 
 
-(defn- checked-analysis
-  [target trusted id]
+(defn- stored-analysis
+  [check target trusted id]
   (try
     (let [frozen (view/collect-frozen id target)
           paths (scopes/verified-filter-partitions frozen id)]
-      (:analysis (compile/compile-stored (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
+      (:analysis (check (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
         (throw error)))))
+
+
+(defn- checked-analysis
+  [target trusted id]
+  (stored-analysis compile/compile-stored target trusted id))
 
 
 (defn- input-match
@@ -4164,12 +4169,30 @@
     (mapv #(assoc % :position (order (:id %))) expected)))
 
 
+(defn- form-step?
+  "An inherited reader can predate numbered installs. Require the exact
+   reference in the approved frame and its sole, earlier root version."
+  [{:keys [stock target root projected]} stamp [id event]]
+  (let [change (juxt :change-id :change-revision)
+        row (get-in target [:by-id id])]
+    (or (= (change stamp) (change event))
+        (and (nil? (:change-revision event)) (nil? (:change-id event))
+             (= event (revisions/single-root-event root (projected id)))
+             (= id (:input-binding-id event)) (= "ref" (:expression-kind event))
+             (uuid? (:ref-fn-id event)) (= (:ref-fn-id event) (:ref-fn-id row))
+             (neg? (compare (:created-at event) (:created-at stamp)))
+             (migration/same-edn? (payload row) (payload (get-in stock [:by-id id])))))))
+
+
 (defn- branch-labels
   [{:keys [graph list-paths projected root] :as ctx} history trial trusted {:keys [owner input] :as frame}]
   (let [entries (surface/public-free-entries owner graph)
-        analysis (checked-analysis trial trusted owner)
+        ;; Discover candidate names before lowering. The completed group
+        ;; must still compile with every historical declaration.
+        analysis (stored-analysis compile/analyze-stored trial trusted owner)
         index (ids/slot-id (ids/fn-id "app.forms" :_render-indexed-branch) :branches)
-        [reader & more] (:readers (routes/supplied-reader-ownership graph owner :branches))
+        [reader & more] (when (= owner (ids/fn-id "app.forms" :_render-branch-fits?))
+                          (:readers (routes/supplied-reader-ownership graph owner :branches)))
         labels (if (and (= index (:slot-id reader)) (empty? more) (empty? (:callbacks reader)))
                  (let [ports (into {} (map (fn [{:keys [slot-id ext-name]}]
                                              [(if (#{:current-value :value} ext-name)
@@ -4188,9 +4211,10 @@
                         (= [index] (:target-path (first labels)))))
                (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
                               (get-in ctx [:histories :binding (:id %)])) labels)
-               (every? #(= (change stamp) (change %)) (concat (:events frame) (vals (:steps frame))))
+               (every? #(= (change stamp) (change %)) (:events frame))
+               (every? (partial form-step? ctx stamp) (:steps frame))
                (every? (fn [[id event]]
-                         (and (= id (:input-binding-id event)) (= (change stamp) (change event))
+                         (and (= id (:input-binding-id event)) (form-step? ctx stamp [id event])
                               (= "ref" (:expression-kind event))
                               (= (:ref-fn-id event) (get-in trial [:by-id id :ref-fn-id])))) steps)
                (every? #(= sites (supplied-sites ((:graph history) %) owner)) (subseq (:cuts history) >= revision)))
@@ -4201,8 +4225,13 @@
   [{:keys [graph stock target] :as ctx} plan history trusted owners prepare]
   (let [proposals (mapv (partial candidate ctx) owners)
         bindings (into {} (map (juxt :id identity)) (mapcat #(get-in graph [:bindings-by-fn %]) owners))]
-    (when (every? #(and % (empty? (:edits %)) (empty? (:defaults %)) (empty? (:slots %))
-                        (not-any? % [:request :constraint :retirement])) proposals)
+    (when (every? (fn [{:keys [edits slots] :as proposal}]
+                    (and proposal (empty? (:defaults proposal)) (not-any? proposal [:request :constraint :retirement])
+                         (= (count edits) (count slots))
+                         (every? (fn [[id edit]]
+                                   (let [slot (migration/derived-id :lexical-field id)]
+                                     (and (get slots slot) (= {:target-path [slot]} edit)))) edits)))
+                  proposals)
       (let [reference (reduce add-frame target proposals)]
         (when (every? #(migration/same-edn? (contract stock %) (contract reference %)) owners)
           (when-let [[updated completed] (prepare ctx proposals)]
@@ -4223,6 +4252,18 @@
   (let [input (get-in target [:fns predicate :input-type-fn-id])
         adjusted (update-in ctx [:stock :members input] branch-members (get-in target [:members input]))]
     (verify-form-group adjusted plan history trusted owners vector)))
+
+
+(defn- replay-union
+  [{:keys [installed original graph timeline histories root] :as ctx} plan trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (or (when-let [[adapted owners] (form-branch/union-proposal ctx)]
+          (when (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                              (some (comp pending :id) (get-in graph [:bindings-by-fn %]))
+                              (isolated-form-closure ctx %)) owners)
+            (when-let [history (revisions/numbered-root-readers @timeline histories root)]
+              (verify-form-group adapted plan history trusted owners vector))))
+        plan)))
 
 
 (defn- replay-renderers
@@ -4261,21 +4302,22 @@
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
-                                               (partial installed-record-inputs ctx trusted))]
-    (if-let [updated (installed-context ctx (:source ctx) records)]
-      (let [resolved (if (identical? plan records)
-                       records
-                       (form-resolver/replay-installed updated records trusted apply-writer-edits
-                                                       (partial resolver-contracts? (:stock ctx))))
-            current (if (identical? resolved records) updated (installed-context ctx (:source ctx) resolved))]
-        (if current
-          (let [selected (replay-selectors current resolved trusted)
-                branch (replay-branch current selected trusted)]
-            (if-let [ready (if (identical? resolved branch) current (installed-context ctx (:source ctx) branch))]
-              (replay-renderers ready branch trusted)
-              branch))
-          resolved))
-      records)))
+                                               (partial installed-record-inputs ctx trusted))
+        resolve-records (fn [current previous native]
+                          (form-resolver/replay-installed current previous native apply-writer-edits
+                                                          (partial resolver-contracts? (:stock ctx))))
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union]
+                 (not (identical? plan records)) (cons resolve-records))]
+    (loop [current (installed-context ctx (:source ctx) records)
+           previous records
+           [stage & remaining] stages]
+      (if (and current stage)
+        (let [result (stage current previous trusted)]
+          (recur (if (or (empty? remaining) (identical? result previous))
+                   current
+                   (installed-context ctx (:source ctx) result))
+                 result remaining))
+        previous))))
 
 
 (defn replay

@@ -3091,3 +3091,48 @@
                      (assoc-in ctx [:projected (:id default) 0 :change-revision] 8)
                      (assoc-in ctx [:target :by-id check] writer)]]
       (is (nil? (prepare changed frame))))))
+
+
+(deftest branch-path-relay-preserves-the-authored-field-and-every-reader
+  (let [[owner caller input field other id first-edge second-edge] (repeatedly 8 random-uuid)
+        prefix [(random-uuid) (random-uuid)]
+        text (ids/primitive-fn-id :text)
+        annotation {:id id :fn-id owner :scope-path [] :target-path [field] :type-override-fn-id text}
+        context {:target {:fields {field {:name "form-path" :type-fn-id text}} :bindings {owner [annotation]}}
+                 :list-paths (delay {})}
+        sites [{:uses [first-edge] :slot-id field} {:uses [second-edge] :slot-id other}]
+        rows (mapv (fn [{:keys [uses slot-id]}]
+                     {:id (random-uuid) :fn-id caller :scope-path (into prefix uses) :target-path [slot-id]
+                      :expression-kind "projection" :projection-scope-path [] :projection-path [field]}) sites)
+        reference {:by-id {} :fns {owner {:input-type-fn-id input}}
+                   :members {input [{:id (random-uuid) :slot-id other :position 4}]}
+                   :bindings {owner [(assoc annotation :scope-path [first-edge])] caller rows}}
+        convert (fn [model readers]
+                  (with-redefs [routes/supplied-reader-ownership (fn [& _] {:readers readers})]
+                    (#'form-branch/relay-path context model owner caller prefix (random-uuid) (random-uuid))))
+        result (convert reference sites)]
+    (is (= annotation (get-in result [:by-id id])))
+    (is (= [field 5] ((juxt :slot-id :position) (last (get-in result [:members input])))))
+    (is (= [[prefix [field]]] (mapv (juxt :scope-path :target-path) (get-in result [:bindings caller]))))
+    (is (= #{[[first-edge] [field]] [[second-edge] [other]]}
+           (into #{} (map (juxt :scope-path :target-path)) (rest (get-in result [:bindings owner])))))
+    (is (nil? (convert reference (pop sites))))
+    (is (nil? (convert (update-in reference [:bindings caller] pop) sites)))
+    (is (nil? (convert (assoc-in reference [:bindings owner 0 :id] (random-uuid)) sites)))
+    (is (nil? (convert (assoc-in reference [:bindings caller 1 :projection-scope-path] [second-edge]) sites)))
+    (is (nil? (convert reference (assoc-in sites [1 :callbacks] [[owner field caller first-edge]]))))))
+
+
+(deftest preexisting-form-reader-requires-one-earlier-matching-root-version
+  (let [[root id target] (repeatedly 3 random-uuid)
+        row {:id id :expression-kind "ref" :ref-fn-id target :scope-path [] :target-path [(random-uuid)]}
+        version (assoc row :id (random-uuid) :branch-id root :input-binding-id id :created-at (java.util.Date. 1))
+        stamp {:change-id (random-uuid) :change-revision 7 :created-at (java.util.Date. 2)}
+        context {:root root :stock {:by-id {id row}} :target {:by-id {id row}} :projected {id [version]}}
+        valid? #(#'frames/form-step? % stamp [id version])]
+    (is (valid? context))
+    (is (not (valid? (assoc context :root (random-uuid)))))
+    (is (not (valid? (assoc-in context [:target :by-id id :ref-fn-id] (random-uuid)))))
+    (is (not (valid? (assoc-in context [:stock :by-id id :scope-path] [(random-uuid)]))))
+    (is (not (valid? (update-in context [:projected id] conj version))))
+    (is (not (#'frames/form-step? context (assoc stamp :created-at (java.util.Date. 0)) [id version])))))

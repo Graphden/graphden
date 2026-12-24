@@ -3223,7 +3223,7 @@
     (and (= scope owner) (= 1 (count path) (count fields)) (not= path fields)
          (= :supplied (:op target) (:op cell))
          (not (contains? cell :default)) (nil? (:default-source cell))
-         (or (and (= [:union :null :uuid] (:type cell))
+         (or (and (contains? #{:uuid [:union :null :uuid]} (:type cell))
                   (contains? #{:any [:union :null :uuid]} (:type target)))
              (= [:union :null [:map :keyword :any]] (:type cell) (:type target))))))
 

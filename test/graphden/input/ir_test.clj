@@ -2750,6 +2750,10 @@
                 (try (#'ir/references! cells) :valid
                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
     (is (= :valid (check expressions)))
+    (let [required (assoc-in expressions [source :type] :uuid)]
+      (is (= :valid (check required)))
+      (is (= :valid (check (assoc-in required [target :type] [:union :null :uuid]))))
+      (is (= :invalid-default-source (check (assoc-in required [source :default] nil)))))
     (let [domain [:union :null [:map :keyword :any]]
           maps (-> expressions (assoc-in [source :type] domain) (assoc-in [target :type] domain))]
       (is (= :valid (check maps)))

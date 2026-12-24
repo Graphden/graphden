@@ -69,3 +69,25 @@
         (is (nil? (#'memo/inherited-target (assoc-in analysis [:public-input :root :fields] ports) id)))))
     (with-redefs [package-identity/known? (constantly false)]
       (is (nil? (#'memo/inherited-target analysis id))))))
+
+
+(deftest collection-and-callback-reasons-have-distinct-lifetimes
+  (let [root [@#'memo/rows []]
+        scope (fn [& path] [(first root) (vec path)])
+        call (fn [parent child] (first {[parent [:port]] {:op :invoke :scope child}}))
+        names (scope :names)
+        coll (scope :coll)
+        direct (scope :reasons)
+        first-name (scope :names :a)
+        second-name (scope :names :b)
+        reasons @#'memo/reasons
+        groups {@#'memo/names-index [(call root names)]
+                @#'memo/row-ids [(call root coll)]
+                reasons [(call root direct) (call coll (scope :coll :reader))
+                         (call names first-name) (call names second-name)]}
+        shared #(#'memo/reason-scopes root %)]
+    (is (= #{direct first-name second-name} (set (shared groups))))
+    (is (nil? (shared (update groups reasons pop))))
+    (is (nil? (shared (assoc-in groups [reasons 3] (call names first-name)))))
+    (is (nil? (shared (assoc-in groups [reasons 1] (call names (scope :names :c))))))
+    (is (nil? (shared (update groups @#'memo/row-ids conj (call root (scope :other))))))))

@@ -45,7 +45,10 @@
   (every? (fn [[scope {:keys [target-id base-fn-id root-entry]}]]
             (let [{:keys [args return] actual :effects} root-entry]
               (or (empty? actual)
-                  (and (= actual (effects base-fn-id))
+                  (and (or (= actual (effects base-fn-id))
+                           (and (= (:fn-id analysis) (ids/fn-id "app.secrets" :_find-fn-usages-rows))
+                                (= target-id (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners))
+                                (= base-fn-id (crud :query-ref-many-owners)) (= actual #{:db})))
                        (or (not (contains? actual :raw-sql)) (version-queries target-id))
                        (package-identity/known? target-id)
                        (domain/native? analysis scopes scope base-fn-id args return actual)))))
@@ -83,12 +86,11 @@
       (if (= found seen) seen (recur found)))))
 
 
-(defn- comparable
+(defn- canonical-plan
   "Rebase transparent reads and their presence tests for comparison only.
    The executable plan retains all original scopes and obligations."
-  [plan anchor]
-  (let [aliases (relays plan anchor)
-        canonical #(if (aliases %) anchor %)
+  [plan aliases anchor]
+  (let [canonical #(if (aliases %) anchor %)
         normalize (fn [expr]
                     (if (aliases (:source expr))
                       (-> expr (assoc :source anchor) (dissoc :enclosing-projection))
@@ -97,6 +99,11 @@
     (-> plan
         (update :expressions update-vals normalize)
         (update :frame-layouts update-vals #(update % :presence-program (partial mapv presence))))))
+
+
+(defn- comparable
+  [plan anchor]
+  (canonical-plan plan (relays plan anchor) anchor))
 
 
 (defn- matching-scopes
@@ -114,7 +121,7 @@
             entries))))))
 
 
-(defn reads
+(defn- reverse-reads
   "A target cell belongs to this invocation, even when two inputs compare equal."
   [{:keys [root-scope scopes expressions] :as plan} analysis]
   (let [root (first root-scope)]
@@ -138,3 +145,93 @@
                            (= :invoke (:op input)) (conj (crud :_ref-owner-item-cand-ids) (crud :_ref-owner-item-cand-identities)))
                 match (partial matching-scopes analysis (comparable plan anchor) creators anchor lookups)]
             (zipmap (mapcat match (select-keys groups eligible)) (repeat anchor))))))))
+
+
+(def ^:private secret (partial ids/fn-id "app.secrets"))
+(def ^:private rows (secret :_find-fn-usages-rows))
+(def ^:private reasons (secret :_find-fn-usages-reasons-merged))
+(def ^:private names-index (secret :_find-fn-usages-name-by-id))
+(def ^:private row-ids (secret :_find-fn-usages-fn-ids))
+(def ^:private filters #{(secret :_find-fn-usages-as-binding) (secret :_find-fn-usages-as-list-item)})
+
+
+(defn- reason-scopes
+  "The collection builds its own reasons. Only the name lookup and the
+   callback's direct reasons reader share the second evaluation."
+  [root groups]
+  (let [direct (fn [id] (keep (fn [[[scope _] call]] (when (= root scope) (:scope call))) (groups id)))
+        [names & more] (direct names-index)
+        [coll & extra] (direct row-ids)
+        [reader & others] (direct reasons)
+        scopes (mapv (comp :scope val) (groups reasons))]
+    (when (and names coll reader (empty? (concat more extra others))
+               (= 4 (count (distinct scopes)) (count scopes))
+               (= 1 (count (filter (partial scoped/inside? coll) scopes)))
+               (= 2 (count (filter (partial scoped/inside? names) scopes))))
+      (conj (filterv (partial scoped/inside? names) scopes) reader))))
+
+
+(defn- filter-reads
+  "Give each nested filter its own target cell, including the two list
+   lookups within one evaluation of reasons."
+  [analysis plan creators target scope]
+  (let [inside? (partial scoped/inside? scope)
+        local (-> plan
+                  (update :scopes #(into {} (filter (comp inside? key)) %))
+                  (update :expressions #(into {} (filter (comp inside? first key)) %)))
+        [anchor & more] (keep (fn [[address {:keys [op source type]}]]
+                                (when (and (= scope (first address)) (= :read op)
+                                           (= target source) (= nullable-uuid type))
+                                  address)) (:expressions local))]
+    (when (and anchor (empty? more)
+               (= {:op :read :source target :type nullable-uuid} (get-in local [:expressions anchor]))
+               (= [nullable-uuid] (get-in local [:value-obligations anchor]))
+               (empty? (get-in local [:container-obligations anchor])))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) (:expressions local))
+            groups (group-by (comp :target-id val) calls)
+            lookups (mapv (comp :scope val) (groups identities))
+            aliases (relays local anchor)
+            match (partial matching-scopes analysis (canonical-plan local aliases anchor) creators anchor lookups)
+            shared (mapcat match (select-keys groups (conj (disj reads-by-id chain) (crud :_ref-owner-item-cand-ids))))]
+        {:aliases aliases :reads (zipmap shared (repeat anchor))}))))
+
+
+(defn- row-reads
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [[target id & more] (get-in analysis [:public-input :root :fields])
+        anchor (:address target)
+        inputs (set [anchor (:address id)])
+        port (juxt :kind :name :type :required)]
+    (when (and (= rows (:fn-id analysis) (first root-scope)) (empty? more)
+               (= [:input-field :target-fn-id :any true] (port target))
+               (= (:address id) (:default-source (expressions anchor)))
+               (= 2 (count inputs))
+               (= [:input-field :fn-id :uuid true] (port id))
+               (every? #(and (= root-scope (first %)) (= :supplied (:op (expressions %)))) inputs)
+               (every? package-identity/known? (into filters [rows reasons names-index row-ids]))
+               (read-only? analysis scopes))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+            creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            groups (group-by (comp :target-id val) calls)
+            shared (reason-scopes root-scope groups)
+            program #(scoped/program analysis plan % inputs creators (constantly true))
+            nested (mapv (comp :scope val) (mapcat groups filters))]
+        (when (and shared (= 12 (count nested))
+                   (when-let [sample (program (first shared))]
+                     (every? #(= sample (program %)) (rest shared))))
+          ;; Candidate identities come from the same public target across
+          ;; filters. Keep version resolution local to each filter.
+          (let [local (mapv (partial filter-reads analysis plan creators anchor) nested)
+                aliases (into #{} (mapcat :aliases) local)
+                match (partial matching-scopes analysis (canonical-plan plan aliases anchor) creators anchor [])
+                global (mapcat match (select-keys groups [chain (crud :_ref-owner-item-cand-identities)]))]
+            (when (every? some? local)
+              (into (zipmap (concat global shared) (repeat anchor)) (mapcat :reads) local))))))))
+
+
+(defn reads
+  "Share verified reads at their original invocation boundaries."
+  [plan analysis]
+  (if (= rows (:fn-id analysis))
+    (row-reads plan analysis)
+    (reverse-reads plan analysis)))

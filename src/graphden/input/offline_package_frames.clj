@@ -64,6 +64,7 @@
     [graphden.input.offline-test-selection :as selection]
     [graphden.input.offline-try-captures :as attempts]
     [graphden.input.offline-usage-rollups :as usage-rollups]
+    [graphden.input.offline-usage-rows :as usage-rows]
     [graphden.input.offline-validation-inputs :as validation-inputs]
     [graphden.input.offline-version-resolution :as versions]
     [graphden.input.read-view :as view]
@@ -2062,7 +2063,9 @@
   [check target trusted id]
   (try
     (let [frozen (view/collect-frozen id target)
-          paths (scopes/verified-filter-partitions frozen id)]
+          paths (if (= usage-rows/owner id)
+                  (scopes/partitions frozen id)
+                  (scopes/verified-filter-partitions frozen id))]
       (:analysis (check (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
@@ -5602,6 +5605,22 @@
         plan)))
 
 
+(defn- replay-usage-rows
+  [{:keys [target graph source] :as ctx} plan trusted]
+  (let [owner usage-rows/owner
+        pending (filterv #(and (= :cross-reference-input (:code %))
+                               (= owner (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (and (= 2 (count pending))
+                   (= #{"names" "reasons"}
+                      (set (map #(get-in target [:fields (first (get-in target [:by-id (:id %) :target-path])) :name]) pending))))
+          (when-let [frames (usage-rows/frames ctx (candidate ctx owner) (isolated-form-closure ctx owner))]
+            (let [trial (install-support target plan frames pending)]
+              (when-let [updated (installed-context ctx source trial)]
+                (when (= :ordered (checked-inputs updated graph (:target updated) trusted owner))
+                  trial)))))
+        plan)))
+
+
 (defn- install-ordered-pairs
   [{:keys [target graph source] :as ctx} plan trusted pairs]
   (or (when (seq pairs)
@@ -6142,7 +6161,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

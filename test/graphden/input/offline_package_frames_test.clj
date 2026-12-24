@@ -18,6 +18,7 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-try-captures :as attempts]
     [graphden.input.offline-usage-rollups :as rollups]
+    [graphden.input.offline-usage-rows :as usage-rows]
     [graphden.input.offline-validation-inputs :as validation-inputs]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -3748,3 +3749,23 @@
                      (assoc-in ctx [:projected (:id reader) 0 :created-at] (:created-at event))
                      (assoc ctx :member-events {})]]
       (is (= stock (align changed))))))
+
+
+(deftest usage-row-target-only-falls-back-on-omission
+  (let [parent (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners)
+        direct (set (for [n (range 4)] {:fn-id parent :name :fn-id :uses [n]}))
+        targets (set (for [n (range 240)] {:name :target-fn-id :uses [n]}))
+        samples {[:fn-id :target-fn-id] direct
+                 [:fn-id] (into direct targets)
+                 [:target-fn-id] targets
+                 [:target-fn-id :fn-id] targets}
+        observe (fn [cases]
+                  (with-redefs [surface/surface-names (fn [_ _] {:names [:target-fn-id :fn-id]})
+                                routes/usage-readers (fn [_ owner inputs] (when (= owner usage-rows/owner) (cases inputs)))
+                                routes/supplied-reader-ownership (constantly {:readers []})]
+                    (#'usage-rows/observed {})))]
+    (is (= [direct targets []] (observe samples)))
+    (doseq [changed [(assoc samples [:fn-id] direct)
+                     (assoc samples [:target-fn-id :fn-id] (into direct targets))
+                     (update samples [:fn-id :target-fn-id] disj (first direct))]]
+      (is (thrown? clojure.lang.ExceptionInfo (observe changed))))))

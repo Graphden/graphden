@@ -42,6 +42,13 @@
                                   code)))))
 
 
+(defn- ordered-presence
+  "Render each normalized instruction once. Reprinting long scope paths
+   at every comparator call dominates large nested lookups."
+  [instructions]
+  (->> instructions (map (juxt pr-str identity)) (sort-by first) (mapv second)))
+
+
 (defn program
   "Compare checked programs using relative scopes and the same external input cells."
   [analysis {:keys [expressions scopes closures frame-layouts] :as plan} root expected-inputs creators approved?]
@@ -73,7 +80,7 @@
                          (cond-> entry (and (:delayed-list? entry) (:generated-list entry)) (dissoc :impl))))
               layout (fn [frame]
                        (-> frame (update :scopes set) normalize
-                           (update :presence-program #(sort-by pr-str %))))]
+                           (update :presence-program ordered-presence)))]
           {:code (supplied-value-binders (table nodes code))
            :native (into {} (map #(vector (paths %) (native %))) local)
            :closures (table closures #(normalize (dissoc % :type)))

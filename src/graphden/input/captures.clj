@@ -4,6 +4,7 @@
     [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration :as migration]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.surface :as surface]
@@ -279,6 +280,33 @@
       recursive (assoc :recursive-parameters? true))))
 
 
+(defn- omitted-capture?
+  "A migrated use may explicitly seal an unused optional scalar. Match
+   only that edge's own omission, never an ordinary user-authored seal."
+  [{:keys [bindings]} graph {:keys [binding-id to]} {:keys [target value-path]}]
+  (let [[scope [field :as path]] target
+        node (descriptor/find-node (get-in graph [:scopes (second to) :configured-contract]) path)]
+    (when (and (= to scope) (= [] value-path) (= [field] path)
+               (false? (:required node)) (true? (:terminal node))
+               (not-any? #(contains? node %) [:default :default-source :fields]))
+      (let [owner (:fn-id (bindings binding-id))
+            id (migration/derived-id :omitted-callback-input owner binding-id field)
+            row (bindings id)]
+        (and owner (= id (:id row)) (= owner (:fn-id row))
+             (= [binding-id] (:scope-path row)) (= path (:target-path row))
+             (false? (:required row)) (true? (:terminal row))
+             (not-any? row [:expression-kind :value-present :projection-path :type-override-fn-id]))))))
+
+
+(defn- seal-omissions
+  [ctx graph edge {:keys [external-captures] :as plan}]
+  (let [omitted (into #{} (comp (filter (partial omitted-capture? ctx graph edge)) (map :target)) external-captures)]
+    (cond-> plan
+      (seq omitted) (-> (assoc :omitted omitted)
+                        (update :hidden into omitted)
+                        (update :external-captures #(filterv (complement (comp omitted :target)) %))))))
+
+
 (defn prepare-edge
   "Partition one incoming use after its target's outgoing uses are resolved."
   [ctx graph {:keys [from to binding-id mode] :as edge}]
@@ -286,7 +314,7 @@
     (resolvers/bind-argument graph edge)
     (let [fields (:fields (surface/input-at-scope graph (second to)))]
       (if (= :graph-callable mode)
-        (let [{:keys [captures hidden callable-type] :as plan} (callable-plan ctx graph edge fields)]
+        (let [{:keys [captures hidden callable-type] :as plan} (seal-omissions ctx graph edge (callable-plan ctx graph edge fields))]
           (-> graph
               (update :input-routes into captures)
               (update :hidden-input-addresses into (into hidden (map :from captures)))

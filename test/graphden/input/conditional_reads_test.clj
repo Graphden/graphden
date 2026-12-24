@@ -356,3 +356,41 @@
     (is (= actual (inferred (update-in graph [:scopes [] :bindings] dissoc (:address test-ref)))))
     (is (= actual (inferred (assoc-in graph [::conditional/implementations producer :root-entry :effects] #{:db}))))
     (is (= actual (inferred (assoc-in graph [:dependencies 2 :target-fn-id] (random-uuid)))))))
+
+
+(deftest nonempty-prefix-proves-only-the-tested-text-on-the-positive-arm
+  (let [choice (ids/fn-id "core.logic" :if)
+        predicate (ids/fn-id "core.strings" :str-starts-with?)
+        [root test then reader] (repeatedly 4 random-uuid)
+        source [[root []] [(random-uuid)]]
+        input [[root [then]] [(random-uuid)]]
+        test-port [[root []] [(ids/slot-id choice :test)]]
+        then-port [[root []] [(ids/slot-id choice :then)]]
+        string-port [[root [test]] [(ids/slot-id predicate :string)]]
+        prefix [[root [test]] [(ids/slot-id predicate :prefix)]]
+        native (fn [id module op args result]
+                 {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+                  :root-entry {:fn-id id :namespace module :name op :args args :return result :effects #{}}})
+        implementations {root (native choice "core.logic" :if '{:test :any :then a :else b} '[:union a b])
+                         predicate (native predicate "core.strings" :str-starts-with?
+                                           {:string [:union :null :text] :prefix :text} :bool)}
+        projection (fn [at [scope fields :as origin]]
+                     {:address at :expected-type :text :expression {:kind :projection :scope scope :path fields}
+                      :reference {:mode :projection :source origin :actual-type [:union :null :text]}})
+        edge (fn [at id target] {:address at :binding-id id :expression {:kind :ref :fn-id target} :reference {:mode :value}})
+        graph {:fn-id root
+               :scopes {[] {:fn-id root :declaration-order [choice]
+                            :bindings {test-port (edge test-port test predicate) then-port (edge then-port then reader)}}
+                        [test] {:fn-id predicate :declaration-order [predicate]
+                                :bindings {string-port (projection string-port source)
+                                           prefix {:expression {:kind :value :value ":"} :reference {:mode :literal}}}}
+                        [then] {:fn-id reader :bindings {input (projection input source)}}}
+               :dependencies [{:from test-port :to [root [test]] :binding-id test :target-fn-id predicate :mode :value}
+                              {:from then-port :to [root [then]] :binding-id then :target-fn-id reader :mode :value}]}
+        proof #(get-in (conditional/install % [then] implementations nil)
+                       [:scopes [then] :bindings input :disjunction-read-type])]
+    (is (= :text (proof graph)))
+    (is (nil? (proof (assoc-in graph [:scopes [test] :bindings prefix :expression :value] ""))))
+    (is (nil? (proof (assoc-in graph [:dependencies 0 :mode] :identity))))
+    (is (nil? (proof (assoc-in graph [:scopes [test] :bindings string-port]
+                               (projection string-port [[root []] [(random-uuid)]])))))))

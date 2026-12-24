@@ -10,7 +10,8 @@
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (defn- step-event
@@ -145,3 +146,123 @@
                  :versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))}]
         (reduce (partial restore ctx) plan annotations/form-parser-readers))
       plan)))
+
+
+(defn- reader-version
+  [{:keys [root projected target]} id]
+  (let [row (get-in target [:by-id id])
+        events (sort-by :created-at (projected id))
+        current (last events)
+        path (juxt :fn-id :scope-path :target-path)]
+    (when (and (<= 1 (count events) 2) (= [] (:scope-path row))
+               (= (count events) (count (set (map :created-at events))))
+               (= (:ref-fn-id row) (:ref-fn-id current)) (= "ref" (:expression-kind row))
+               (every? #(and (revisions/single-root-event root [%])
+                             (= (path row) (path %)) (= id (:input-binding-id %))
+                             (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) events))
+      current)))
+
+
+(defn- direct-form-readers
+  [{:keys [graph stock target] :as ctx} owner field expected]
+  (let [readers (:readers (routes/supplied-reader-ownership graph owner :form-data))
+        address (juxt :scope-path :target-path)
+        expand (fn [id]
+                 (if-let [item (get-in ctx [:histories :item id])]
+                   [(:binding-id (first item)) id] [id]))
+        sites (set (for [{:keys [uses slot-id callbacks item-id]} readers
+                         :when (and (seq uses) (empty? callbacks) (nil? item-id))]
+                     [(vec (mapcat expand uses)) [slot-id]]))
+        rows (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
+        steps (into {} (map #(vector % (reader-version ctx %))) (set (mapcat first sites)))]
+    (when (and (= expected (count readers) (count rows) (count sites))
+               (= sites (set (map address rows))) (every? some? (vals steps))
+               (every? #(and (= owner (:fn-id %)) (= "projection" (:expression-kind %))
+                             (= [] (:projection-scope-path %)) (= [field] (:projection-path %))) rows))
+      {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+       :routes (vec rows)
+       :adapter-stamps (into {} (map (fn [{:keys [id scope-path]}]
+                                       [id (last (sort-by (juxt :created-at :id) (map steps scope-path)))])) rows)})))
+
+
+(defn- item-domain
+  [{:keys [graph target input-events root]} callback input field stamp]
+  (let [[item end & more] (surface/public-free-entries callback graph)
+        [member & others] (filter #(= field (:slot-id %)) (get-in target [:members input]))
+        birth (revisions/historical-event root (input-events input))
+        fk (get-in target [:fields field :type-fn-id])]
+    (when (and birth member (empty? others) (empty? more)
+               (= [:item false] ((juxt :ext-name :optional?) item)) (= [:end true] ((juxt :ext-name :optional?) end))
+               (= "nullable-text" (get-in graph [:fn-map (get-in graph [:slot-map (:slot-id item) :type-fn-id]) :name]))
+               (= fk (ids/primitive-fn-id :any)) (nil? (:constraint birth)) (nil? (get-in target [:fns input :constraint]))
+               (neg? (compare (:created-at birth) (:created-at stamp))))
+      (let [domain [receipt/tag [[(str field) (str fk) (str (:id member)) (:position member) [:union :null :text]]]]]
+        {:constraint domain
+         :input-revision (merge birth (select-keys stamp [:created-at :branch-id :change-id :change-revision :author-id :author-label])
+                                {:id (migration/derived-id :callback-item-domain input (:id stamp)) :constraint domain})}))))
+
+
+(defn- strip-inputs
+  [{:keys [graph target root projected member-events] :as ctx} callback uses]
+  (let [input (get-in target [:fns callback :input-type-fn-id])
+        item (fn [id]
+               (let [[row & more] (get-in graph [:fn-slots-by-fn id])]
+                 (when (and (empty? more) (= "item" (get-in target [:fields (:slot-id row) :name])))
+                   (:slot-id row))))
+        field (item callback)
+        rows (get-in target [:bindings callback])
+        edge (fn [name] (some #(when (= name (get-in target [:fields (first (:target-path %)) :name])) %) rows))
+        test (edge "test")
+        then (edge "then")
+        end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
+        member {:id (ids/fn-slot-id input end) :fn-id input :slot-id end :position 3}
+        events (mapv #(revisions/historical-event root (projected (:id %))) rows)
+        stamp (first events)
+        domain (when stamp (item-domain ctx callback input field stamp))
+        route (fn [edge source destination]
+                (let [path [(:id edge)]]
+                  {:id (migration/derived-id :callback-reader callback path destination) :fn-id callback
+                   :scope-path path :target-path [destination] :value-present false
+                   :expression-kind "projection" :projection-scope-path [] :projection-path [source]}))
+        close (fn [{:keys [id fn-id]}]
+                (let [stamp (reader-version ctx id)
+                      key (migration/derived-id :omitted-callback-input fn-id id end)]
+                  (when (and stamp (= ["func"] (mapv #(get-in target [:fields % :name]) (get-in target [:by-id id :target-path])))
+                             (not (neg? (compare (:created-at stamp) (:created-at (first events)))))
+                             (= {:names [:form-data] :accepted #{:form-data}} (surface/surface-names fn-id graph)))
+                    {:owner fn-id :input (get-in target [:fns fn-id :input-type-fn-id])
+                     :routes [{:id key :fn-id fn-id :scope-path [id] :target-path [end]
+                               :terminal true :required false :value-present false}]
+                     :adapter-stamps {key stamp}})))]
+    (when (and domain field (= 3 (count rows)) (every? some? events) (apply = (map :created-at events))
+               (item (:ref-fn-id test)) (item (:ref-fn-id then)) (= [field] (:projection-path (edge "else")))
+               (= [(ids/fn-id "core.strings" :subs)] (get-in graph [:fn-map (:ref-fn-id then) :parent-ids]))
+               (false? (get-in target [:fields end :required]))
+               (not (member-events (:id member))) (= [:item :end] (:names (surface/surface-names callback graph))))
+      (let [routes [(route test field (item (:ref-fn-id test)))
+                    (route then field (item (:ref-fn-id then))) (route then end end)]]
+        (into [(assoc domain :owner callback :input input :members [member] :events [stamp]
+                      :routes routes :adapter-stamps (zipmap (map :id routes) (repeat stamp)))]
+              (map close) uses)))))
+
+
+(defn parser-support
+  "The two CSV readers call the same unary transformer. Its direct public
+   end argument stays available, but neither map supplied that argument."
+  [{:keys [graph installed original target projected origins] :as ctx} owner closure]
+  (let [callback (ids/fn-id "web.crud" :_parse-fn-form-effects-strip-colon)
+        uses (sort-by :id (filter #(= callback (:ref-fn-id %)) (vals (:by-id target))))
+        field (ids/slot-id owner :form-data)
+        expected (second (some #(when (= :parse-fn-from-form (first %)) %) annotations/form-parser-readers))
+        participants (concat [owner callback] (map :fn-id uses)
+                             (keep :ref-fn-id (get-in target [:bindings callback])))]
+    (when (and closure (= 2 (count uses)) (every? closure participants)
+               (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) participants)
+               (= [:form-data] (:names (surface/surface-names owner graph))))
+      (when-let [frames (strip-inputs ctx callback uses)]
+        (let [all (conj frames (direct-form-readers ctx owner field expected))
+              rows (mapcat :routes all)]
+          (when (and (every? some? all) (= (count rows) (count (set (map :id rows))))
+                     (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                    (origins [[(:fn-id %) (:scope-path %)] (:target-path %)])) rows))
+            all))))))

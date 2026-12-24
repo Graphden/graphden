@@ -99,6 +99,7 @@
    :contains? ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool]
    :assoc ["core.collections" '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
+   :str-starts-with? ["core.strings" {:string [:union :null :text] :prefix :text} :bool]
    :some? ["core.logic" '{:value a} :bool]
    :nil? ["core.logic" '{:value a} :bool]
    :and ["core.logic" {:values [:list :any]} :bool]
@@ -271,6 +272,29 @@
                            (= origin (projection-origin graph (:address (selector-binding graph predicate test :some? :value)))))
                   origin)))))))
     (get-in graph [:scopes path :bindings])))
+
+
+(defn- prefix-source
+  "Only the positive arm can assume that the tested text is present.
+   A nonempty literal prefix cannot match an absent string."
+  [graph implementations path]
+  (when (and (seq path) (some #(and (= :text (:expected-type %)) (= :projection (get-in % [:reference :mode])))
+                              (vals (get-in graph [:scopes path :bindings]))))
+    (let [parent (pop path)]
+      (when-let [branch (selector-node graph implementations parent :if)]
+        (when (= path (selector-child graph parent (selector-binding graph branch parent :if :then)))
+          (let [test (selector-child graph parent (selector-binding graph branch parent :if :test))]
+            (when-let [predicate (selector-node graph implementations test :str-starts-with?)]
+              (let [arg #(selector-binding graph predicate test :str-starts-with? %)
+                    prefix (get-in (arg :prefix) [:expression :value])]
+                (when (and (string? prefix) (seq prefix) (literal-equals? (arg :prefix) prefix))
+                  (let [{:keys [address reference expression]} (arg :string)
+                        [scope fields :as source] (:source reference)]
+                    (if (and (true? (:nil-when-absent? reference)) (not (:presence-source reference))
+                             (= :projection (:mode reference)) (= scope [(:fn-id graph) test])
+                             (= {:kind :projection :scope scope :path fields} expression))
+                      (projection-origin graph source)
+                      (projection-origin graph address))))))))))))
 
 
 (defn disjunction-narrowing
@@ -582,9 +606,9 @@
   [graph path]
   (if (get-in graph [:scopes path ::non-null-source])
     (reduce-kv (fn [g address {:keys [expected-type reference]}]
-                 (if (and (= :projection (:mode reference)) (= :uuid expected-type)
-                          (= :uuid (get (disjunction-narrowing graph address (:actual-type reference)) address)))
-                   (assoc-in g [:scopes path :bindings address :disjunction-read-type] :uuid)
+                 (if (and (= :projection (:mode reference)) (#{:uuid :text} expected-type)
+                          (= expected-type (get (disjunction-narrowing graph address (:actual-type reference)) address)))
+                   (assoc-in g [:scopes path :bindings address :disjunction-read-type] expected-type)
                    g))
                graph (get-in graph [:scopes path :bindings]))
     graph))
@@ -596,7 +620,8 @@
   [graph path implementations baseline-readers]
   (let [graph (absent-lookup/install graph path implementations)
         graph (if-let [source (or (disjunction-guard graph implementations path)
-                                  (present-uuid-source graph implementations path))]
+                                  (present-uuid-source graph implementations path)
+                                  (prefix-source graph implementations path))]
                 (guarded-projections (assoc-in graph [:scopes path ::non-null-source] source) path)
                 graph)
         node (get-in graph [:scopes path])]

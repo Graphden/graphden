@@ -4,6 +4,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.arguments :as arguments]
     [graphden.input.callback-map :as callback-map]
+    [graphden.input.captures :as captures]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.frame :as frame]
@@ -3652,3 +3653,26 @@
     (is (not (accepts? (update-in graph [:scopes path :bindings input] dissoc :disjunction-read-type))))
     (is (not (accepts? (assoc-in graph [:scopes path :bindings input :reference :nil-when-absent?] true))))
     (is (not (accepts? (assoc-in graph [:scopes [] :configured-contract :fields 0 :default-source] [root [(random-uuid)]]))))))
+
+
+(deftest only-an-explicitly-omitted-callback-field-stays-local
+  (let [[owner binding field other] (repeatedly 4 random-uuid)
+        id (migration/derived-id :omitted-callback-input owner binding field)
+        scope [owner [binding]]
+        target [scope [field]]
+        route {:target target :value-path []}
+        edge {:to scope :binding-id binding}
+        plan {:external-captures [route] :hidden #{}}
+        node {:id field :required false :terminal true :type :int}
+        row {:id id :fn-id owner :scope-path [binding] :target-path [field]
+             :value-present false :required false :terminal true}
+        seal (fn [member marker]
+               (#'captures/seal-omissions {:bindings {binding {:fn-id owner} id marker}}
+                                          {:scopes {[binding] {:configured-contract {:fields [member]}}}}
+                                          edge plan))]
+    (is (= {:hidden #{target} :external-captures [] :omitted #{target}} (seal node row)))
+    (doseq [patch [{:required true} {:terminal false} {:default nil} {:default-source [scope [other]]}]]
+      (is (= plan (seal (merge node patch) row))))
+    (doseq [patch [{:fn-id other} {:id other} {:scope-path [other]} {:target-path [other]}
+                   {:required true} {:terminal false} {:expression-kind "value"} {:value-present true}]]
+      (is (= plan (seal node (merge row patch)))))))

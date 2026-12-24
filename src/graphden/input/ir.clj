@@ -4050,7 +4050,7 @@
       (reject! :closure-plan-mismatch {}))
     (into {}
           (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type original-parameters raw-envelope-parameters
-                                     recursive-parameters?]}]]
+                                     recursive-parameters? omitted]}]]
                  (let [{:keys [scope binding-id type]} (get expressions address)
                        owner (first address)
                        specialization (get (::hof/specializations analysis) address)
@@ -4130,7 +4130,15 @@
                                   (worker-inputs analysis expressions scopes address scope))
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
                          opaque-arguments (opaque-walk-arguments analysis scopes address callable-type parameters call-sites)]
+                     (doseq [[at path :as target] omitted]
+                       (let [field (descriptor/find-node contract path)]
+                         (when-not (and (= scope at) (= 1 (count path)) (true? (:terminal field))
+                                        (false? (:required field)) (= :supplied (:op (expressions target)))
+                                        (not-any? #(contains? (expressions target) %) [:default :default-source])
+                                        (empty? (by-address target)) (not (contains? (:required-addresses analysis) target)))
+                           (reject! :invalid-omitted-capture {:address target}))))
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
+                                (seq omitted) (assoc :omitted omitted)
                                 (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
@@ -4293,12 +4301,13 @@
           (reject! :cross-frame-expression {:address address}))))
     (into {} (map (fn [[frame scopes]]
                     (let [rules (get by-frame frame)
+                          callback (get callbacks frame)
                           inputs-by-kind (group-by :kind rules)
                           parameters (into (if (= frame root) local-defaults #{})
-                                           (comp (map :address) (remove #(or (contains? resolver-fields %) (local-defaults %))))
+                                           (comp (map :address) (remove #(or (contains? resolver-fields %) (local-defaults %)
+                                                                             (contains? (:omitted callback) %))))
                                            (:supplied inputs-by-kind))
-                          records (into #{} (comp (map :address) (remove #(contains? resolver-fields %))) (:supplied-record inputs-by-kind))
-                          callback (get callbacks frame)]
+                          records (into #{} (comp (map :address) (remove #(contains? resolver-fields %))) (:supplied-record inputs-by-kind))]
                       (when (and callback (or (not= parameters (into #{} (map :address) (:call-sites callback)))
                                               (not= records (:record-addresses callback))))
                         (reject! :unrouted-callback-input {:scope frame}))

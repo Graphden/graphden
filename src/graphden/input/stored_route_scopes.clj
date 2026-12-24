@@ -98,15 +98,26 @@
               (ids/fn-id "web.crud" (keyword (str "_" action "-validation")))])))
 
 
+(def ^:private action-handlers
+  (into {} (for [action ["create" "update"]]
+             [(ids/fn-id "web.crud" (keyword (str action "-entity-handler")))
+              (ids/fn-id "web.crud" (keyword (str "process-" action "-entity")))])))
+
+
 (defn validation-partitions
   "Analyze a stored validation and the remaining request independently.
    Only the original direct validation edge may start a second walk."
   [ctx owner]
-  (when-let [validation (entity-processes owner)]
-    (when (package/known? owner)
-      (let [local (filter #(and (= owner (:fn-id %)) (empty? (:scope-path %))) (vals (:bindings ctx)))]
-        (when-let [path (call-path ctx {owner local} package/known? owner [["validation" {:target validation}]])]
-          #{path})))))
+  (let [process (get action-handlers owner owner)]
+    (when-let [validation (entity-processes process)]
+      (when (package/known? owner)
+        (let [local (filter #(and (or (= owner (:fn-id %)) (= process (:fn-id %)))
+                                  (empty? (:scope-path %))) (vals (:bindings ctx)))
+              steps (cond-> []
+                      (not= owner process) (conj ["result" {:target process}])
+                      true (conj ["validation" {:target validation}]))]
+          (when-let [path (call-path ctx (group-by :fn-id local) package/known? owner steps)]
+            #{path}))))))
 
 
 (defn- run-partitions

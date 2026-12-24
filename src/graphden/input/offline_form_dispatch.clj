@@ -401,3 +401,44 @@
                 pairs (process-routes ctx owner ports sources births)]
             (when-let [f (frame ctx owner members pairs)]
               (assoc f :births (merge (projection-births pairs) births)))))))))
+
+
+(def action-handlers
+  (zipmap (map #(ids/fn-id "web.crud" %) [:create-entity-handler :update-entity-handler]) processes))
+
+
+(defn- handler-port
+  [{:keys [target] :as ctx} owner edge child input label position]
+  (let [field (:slot-id (named-field target child (name label)))
+        sites (read-sites ctx owner label)
+        nested (read-sites ctx child label)]
+    (when (and field (seq sites) (= (count nested) (count sites))
+               (= (set sites) (set (map (fn [[path address]] [(into [edge] path) address]) nested))))
+      (when-let [event (forms/reader-version ctx edge)]
+        (when-let [pair (validation-route ctx owner {edge event} field [[edge] [field]])]
+          [(member input field position) pair])))))
+
+
+(defn action-frame
+  "Forward the handler's two original inputs through the checked process.
+   Keep the child's optional default separate from the mandatory request."
+  [{:keys [target graph installed original timeline] :as ctx} owner]
+  (let [child (action-handlers owner)
+        [row & more] (get-in target [:bindings owner])
+        input (get-in target [:fns owner :input-type-fn-id])
+        prior (get-in target [:members input])
+        position (inc (reduce max -1 (keep :position prior)))
+        labels [:default :request]
+        port (partial handler-port ctx owner (:id row) child input)]
+    (when (and child input (= child (:ref-fn-id row)) (empty? more)
+               (every? #(and ((:reader-isolated? @timeline) %) (installed %)
+                             (migration/same-edn? (installed %) (original %))
+                             (= {:names labels :accepted (set labels)} (surface/surface-names % graph))) [owner child]))
+      (let [ports (mapv port labels [position (inc position)])
+            members (mapv first ports)
+            pairs (mapv second ports)]
+        (when (and (every? some? ports)
+                   (= [false true] (mapv #(get-in target [:fields (:slot-id %) :required]) members))
+                   (not-any? (set (map :slot-id prior)) (map :slot-id members)))
+          (when-let [f (frame ctx owner members pairs)]
+            (assoc f :births (projection-births pairs))))))))

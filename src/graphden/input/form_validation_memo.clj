@@ -21,6 +21,11 @@
 (def ^:private existing (ids/fn-id "web.crud" :_update-pre-existing))
 
 
+(def ^:private handlers
+  {(ids/fn-id "web.crud" :create-entity-handler) creation
+   (ids/fn-id "web.crud" :update-entity-handler) update-owner})
+
+
 (defn- read-only?
   [analysis scopes allowed local]
   (every? (fn [scope]
@@ -50,11 +55,12 @@
 
 (defn reads
   [{:keys [root-scope expressions scopes] :as plan} analysis]
-  (let [root (:fn-id analysis)]
-    (when (and (= root (first root-scope)) (#{validation creation update-owner} root))
+  (let [root (:fn-id analysis)
+        process (get handlers root root)]
+    (when (and (= root (first root-scope)) (#{validation creation update-owner} process))
       (let [{:keys [address kind required]} (get-in analysis [:public-input :routes [:request]])
-            target (if (= root update-owner) existing parser)
-            allowed (if (= root update-owner) #{(ids/fn-id "web.crud" :get-entity)} lookups)
+            target (if (= process update-owner) existing parser)
+            allowed (if (= process update-owner) #{(ids/fn-id "web.crud" :get-entity)} lookups)
             calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             entries (keep (fn [[_ {:keys [target-id op scope]}]]
                             (when (and (= target target-id) (= :invoke op)) scope)) calls)]
@@ -62,7 +68,8 @@
                    (= :record (:op (expressions address))) (next entries)
                    (every? package-identity/known? [root target]))
           (when-let [comparable (if (= validation root) plan
-                                    (checked-request plan address (if (= root creation) validation update-validation)))]
+                                    (when-let [request (if (handlers root) (checked-request plan address process) plan)]
+                                      (checked-request request address (if (= process creation) validation update-validation))))]
             (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
                   program #(scoped/program analysis comparable % #{address} creators (partial read-only? analysis scopes allowed))]
               (when-let [first-program (program (first entries))]

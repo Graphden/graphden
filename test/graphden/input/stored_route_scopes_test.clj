@@ -270,3 +270,24 @@
       (is (nil? (paths (assoc-in ctx [:bindings (random-uuid)] call)))))
     (with-redefs [package/known? #{owner}]
       (is (nil? (paths ctx))))))
+
+
+(deftest handler-validation-partition-requires-both-edges
+  (let [handler (ids/fn-id "web.crud" :update-entity-handler)
+        process (ids/fn-id "web.crud" :process-update-entity)
+        validation (ids/fn-id "web.crud" :_update-validation)
+        result (random-uuid)
+        field (random-uuid)
+        edge (fn [from slot to]
+               {:id (ids/binding-id from slot) :fn-id from :scope-path [] :target-path [slot]
+                :expression-kind "ref" :ref-fn-id to :value-present false})
+        call (edge handler result process)
+        check (edge process field validation)
+        ctx {:fields {result {:name "result"} field {:name "validation"}}
+             :bindings {(:id call) call (:id check) check}}
+        paths #(scopes/validation-partitions % handler)]
+    (with-redefs [package/known? #{handler process validation}]
+      (is (= #{[(:id call) (:id check)]} (paths ctx)))
+      (is (nil? (paths (update ctx :bindings dissoc (:id call)))))
+      (is (nil? (paths (assoc-in ctx [:bindings (:id check) :ref-fn-id] process))))
+      (is (nil? (paths (assoc-in ctx [:bindings (:id call) :terminal] true)))))))

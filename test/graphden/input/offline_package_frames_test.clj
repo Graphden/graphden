@@ -3848,3 +3848,25 @@
     (is (= later (second (relay later [activation]))))
     (is (nil? (relay nil [activation])))
     (is (nil? (relay later [(event 1) activation])))))
+
+
+(deftest published-order-requires-a-permutation-of-copied-owner-fields
+  (let [[owner parent root a b] (repeatedly 5 random-uuid)
+        local [{:id a :position 0} {:id b :position 1}]
+        approved [{:id a :position 1} {:id b :position 0}]
+        ctx {:root root :memberships {a {:fn-id owner} b {:fn-id owner}}}
+        before (fn [id]
+                 {:id (random-uuid) :branch-id root :fn-id (random-uuid)
+                  :fn-slot-id id :slot-id (random-uuid) :created-at (java.util.Date. 1)})
+        original {a (assoc (before a) :position 0) b (assoc (before b) :position 1)}
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid)
+               :change-revision 9 :created-at (java.util.Date. 2)}
+        publish #(#'frames/published-order %1 owner local %2 %3)]
+    (with-redefs-fn {#'frames/copied-port-event (fn [_ _ member] (original (:id member)))}
+      (fn []
+        (let [events (publish ctx approved stamp)]
+          (is (= {a 1 b 0} (into {} (map (juxt :fn-slot-id :position)) events)))
+          (is (= [9 9] (mapv :change-revision events))))
+        (is (nil? (publish (assoc-in ctx [:memberships b :fn-id] parent) approved stamp)))
+        (is (nil? (publish ctx (assoc-in approved [0 :position] 2) stamp)))
+        (is (nil? (publish ctx approved (dissoc stamp :change-id))))))))

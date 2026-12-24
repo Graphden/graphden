@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
     [graphden.input.offline-inheritance-command :as command]
+    [graphden.input.offline-inheritance-presentation :as presentation]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.stored-inheritance-program :as program]
     [graphden.input.stored-route-scopes :as partitions]
@@ -154,3 +155,16 @@
     (is (nil? (relay (random-uuid))))
     (is (= {:fn-id input :slot-id field :id (ids/fn-slot-id input field) :position 3}
            (:member (relay field))))))
+
+
+(deftest model-port-stops-at-the-nearest-unbound-presenter
+  (let [[edge child nested leaf input] (repeatedly 5 random-uuid)
+        model @#'presentation/model
+        reader {:uses [edge nested] :fn-id @#'presentation/model-owner :slot-id model :callbacks []}
+        index {:fields {model {:id model}} :members {input [{:slot-id model}]}
+               :by-id {edge {:ref-fn-id child} nested {:ref-fn-id leaf}}
+               :fns {child {:input-type-fn-id input} leaf {:input-type-fn-id input}}}
+        select-port (fn [t site] (#'presentation/model-port t {} site))]
+    (is (= [edge] (select-port index reader)))
+    (is (= [edge nested] (select-port (assoc-in index [:bindings child] [{:scope-path [] :target-path [model]}]) reader)))
+    (is (nil? (select-port index (assoc reader :callbacks [child]))))))

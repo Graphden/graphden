@@ -5,6 +5,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -69,6 +70,20 @@
       current)))
 
 
+(defn- model-port
+  [index list-uses {:keys [uses fn-id slot-id callbacks]}]
+  (when (and (seq uses) (= [model-owner model []] [fn-id slot-id callbacks]))
+    (let [[scope] (scoped/replay-address list-uses [uses [model]])]
+      (some (fn [n]
+              (let [prefix (subvec scope 0 n)
+                    target (get-in index [:by-id (peek prefix) :ref-fn-id])]
+                (when (and (contains? (fields index target) model)
+                           (not-any? #(and (empty? (:scope-path %)) (= [model] (:target-path %)))
+                                     (get-in index [:bindings target])))
+                  prefix)))
+            (range 1 (inc (count scope)))))))
+
+
 (defn- presenter
   [{:keys [source history stamps list-writers branch]} plan owner]
   (let [index (ordinary/index-target source plan)
@@ -77,17 +92,7 @@
     (when (and birth (empty? revisions) (= branch (:branch-id birth)) (nil? (:deleted-at birth)) membership)
       (when-let [readers (historical-readers history owner birth :model #{:model})]
         (let [list-uses (scoped/list-uses source (:by-id index) list-writers branch)
-              path-to-port (fn [{:keys [uses fn-id slot-id callbacks]}]
-                             (when (and (seq uses) (= [model-owner model []] [fn-id slot-id callbacks]))
-                               (let [[scope] (scoped/replay-address list-uses [uses [model]])]
-                                 (some (fn [n]
-                                         (let [prefix (subvec scope 0 n)
-                                               target (get-in index [:by-id (peek prefix) :ref-fn-id])]
-                                           (when (and (contains? (fields index target) model)
-                                                      (not-any? #(and (empty? (:scope-path %)) (= [model] (:target-path %)))
-                                                                (get-in index [:bindings target])))
-                                             prefix)))
-                                       (range 1 (inc (count scope)))))))
+              path-to-port (partial model-port index list-uses)
               ports (mapv path-to-port readers)]
           (when (every? some? ports)
             (ordinary/install-group source plan
@@ -95,6 +100,22 @@
                                       :position (:position membership) :stamp birth
                                       :reads (mapv #(projection owner % model model) (sort (set ports)))}]
                                     (constantly true))))))))
+
+
+(defn- preview-readers
+  [index writer-id target reads]
+  (let [available (vals (fields index preview))
+        readers (mapv (fn [[input target-field]]
+                        (let [info (get-in index [:fields target-field])
+                              input-alias (some #(when (= (name input) (:name %)) %) available)
+                              expected #{{:fn-id target :slot-id target-field :name input
+                                          :callbacks [] :uses [writer-id]}}]
+                          (when (and (= target-field (:source-slot-id input-alias))
+                                     (= (:type-fn-id info) (:type-fn-id input-alias))
+                                     (= expected (reads input)))
+                            (projection preview [writer-id] target-field (:id input-alias)))))
+                      (for [item [:command :request]] [item (ids/slot-id target item)]))]
+    readers))
 
 
 (defn- close-preview
@@ -109,17 +130,8 @@
     (when (and stamp membership
                (= [preview [] [model] "ref" target]
                   ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) existing)))
-      (let [available (vals (fields index preview))
-            readers (mapv (fn [[input target-field]]
-                            (let [info (get-in index [:fields target-field])
-                                  input-alias (some #(when (= (name input) (:name %)) %) available)
-                                  expected #{{:fn-id target :slot-id target-field :name input
-                                              :callbacks [] :uses [writer-id]}}]
-                              (when (and (= target-field (:source-slot-id input-alias))
-                                         (= (:type-fn-id info) (:type-fn-id input-alias))
-                                         (= expected (historical-readers history preview stamp input #{:command :request})))
-                                (projection preview [writer-id] target-field (:id input-alias)))))
-                          (for [item [:command :request]] [item (ids/slot-id target item)]))]
+      (let [readers (preview-readers index writer-id target
+                                     #(historical-readers history preview stamp % #{:command :request}))]
         (when (every? some? readers)
           (ordinary/install-group source plan
                                   [{:owner preview :writer writer-id :member (dissoc membership :position)
@@ -213,3 +225,88 @@
             plan
             (throw error))))
       plan)))
+
+
+(defn- installed-frame
+  [{:keys [root projected member-events origins]} index owner rows birth]
+  (let [port (member index owner model)
+        change (juxt :change-id :change-revision)
+        stamp (fn [{:keys [scope-path]}]
+                (let [path (mapv #(revisions/single-root-event root (projected %)) scope-path)]
+                  (when (every? #(= (change birth) (change %)) path)
+                    (last (sort-by (juxt :created-at :id) path)))))
+        events (mapv stamp rows)]
+    (when (and port (not (member-events (:id port))) (seq rows) (every? some? events)
+               (not-any? #(or (projected (:id %)) (get-in index [:by-id (:id %)])
+                              (origins [[owner (:scope-path %)] (:target-path %)])) rows))
+      {:owner owner :input (:fn-id port) :members [port] :routes rows
+       :events (sort-by :created-at events) :adapter-stamps (zipmap (map :id rows) events)})))
+
+
+(defn- presenter-frame
+  [{:keys [graph list-paths] :as ctx} index owner birth]
+  (let [sites (:readers (routes/supplied-reader-ownership graph owner :model))
+        ports (mapv (partial model-port index @list-paths) sites)]
+    (when (and (= [:model] (:names (surface/surface-names owner graph)))
+               (every? some? ports) (= 10 (count (set ports))))
+      (installed-frame ctx index owner (mapv #(projection owner % model model) (sort (set ports))) birth))))
+
+
+(defn- same-installation?
+  [{:keys [root histories installed original projected target member-events]} closure birth]
+  (let [change (juxt :change-id :change-revision)
+        same? #(= (change birth) (change (revisions/single-root-event root %)))
+        ports #{model descriptor}
+        affected (filter #(some ports (concat (:projection-path %) (:target-path %))) (vals (:by-id target)))
+        memberships (filter #(ports (:slot-id %)) (mapcat val (:members target)))
+        inputs (into #{} (map #(get-in target [:fns % :input-type-fn-id])) closure)]
+    (and (:change-revision birth)
+         (every? #(and (closure %) (installed %) (migration/same-edn? (installed %) (original %))
+                       (same? (get-in histories [:fn %]))) (conj nullable-returns descriptor-owner model-owner))
+         (every? #(and (closure (:fn-id %)) (same? (projected (:id %)))) affected)
+         (every? #(or (and (inputs (:fn-id %)) (same? (member-events (:id %))))
+                      (and (#{model-owner descriptor-owner} (:fn-id %))
+                           (nil? (member-events (:id %)))
+                           (same? (get-in histories [:fn-slot (:id %)])))) memberships))))
+
+
+(defn- installed-frames
+  [{:keys [graph target histories root] :as ctx} writer service {:keys [closure add-frame]}]
+  (let [birth (revisions/single-root-event root (get-in histories [:binding writer]))
+        group (closure preview)
+        reads #(set (:readers (routes/supplied-reader-ownership graph preview %)))
+        rows (preview-readers target writer service reads)]
+    (when (and group (every? some? rows) (same-installation? ctx group birth))
+      (when-let [single (presenter-frame ctx target (first presenters) birth)]
+        (let [result (presenter-frame ctx (add-frame target single) (second presenters) birth)
+              frame (installed-frame ctx target preview rows birth)]
+          (when (and result frame) [single result frame]))))))
+
+
+(defn- checked-presenters?
+  [target analyze]
+  (every? (fn [id]
+            (let [a (analyze target id)]
+              (and (= :checked (:status a))
+                   (= (if (= id preview) [:command :request] [:model])
+                      (mapv :name (get-in a [:public-input :root :fields]))))))
+          (conj presenters preview)))
+
+
+(defn replay-installed
+  "Restore the local preview and both presenters only when the affected
+   declarations and all uses of the nullable ports belong to one installation."
+  [{:keys [target source installed original] :as ctx} plan
+   {:keys [install resolve-plan analyze] :as checks}]
+  (let [writer (ids/binding-id preview model)
+        service (app :_preview-inheritance-model)
+        issues (filterv #(or (= [:cross-reference-input writer] ((juxt :code :id) %))
+                             (= [:rename-projection-required preview] ((juxt :code :id) %))) (:exceptions plan))]
+    (or (when (and (= 2 (count issues)) (installed preview)
+                   (migration/same-edn? (installed preview) (original preview))
+                   (= service (get-in target [:by-id writer :ref-fn-id])))
+          (when-let [frames (installed-frames ctx writer service checks)]
+            (when-let [candidate (nullable-ports source (install target plan frames issues))]
+              (when-let [actual (:target (resolve-plan candidate))]
+                (when (checked-presenters? actual analyze) candidate)))))
+        plan)))

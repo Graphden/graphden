@@ -6,6 +6,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-readers :as public-readers]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]))
@@ -64,8 +65,8 @@
 
 
 (defn- restore-default
-  [plan index original stamp trusted]
-  (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen report index) report trusted)
+  [plan index original stamp trusted owner]
+  (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen owner index) owner trusted)
         capture (only (mapcat :external-captures (vals (:closures analysis))))
         [[root scope] path :as address] (:target capture)
         node (get-in analysis [:scopes scope])
@@ -73,7 +74,7 @@
         key-path (ids/slot-id lookup :key)
         source (:signature-source node)
         reference (get-in original [:binding-by-fn-slot [getter key-path]])]
-    (when (and (= :checked (:status analysis)) (= root report) (= path default-path)
+    (when (and (= :checked (:status analysis)) (= root owner) (= path default-path)
                (= :get (get-in source [:root-entry :name]))
                (domain/native-source? source lookup '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
                                                       :key :any :default :any} :any #{})
@@ -81,8 +82,8 @@
                (= [true :name] ((juxt :value-present :value) reference))
                (nil? (get-in original [:binding-by-fn-slot [getter (first default-path)]]))
                (not (contains? (:bindings node) address)))
-      (let [row {:id (migration/derived-id :archived-import-native-nil report scope path)
-                 :fn-id report :scope-path scope :target-path path
+      (let [row {:id (migration/derived-id :archived-import-native-nil owner scope path)
+                 :fn-id owner :scope-path scope :target-path path
                  :expression-kind "value" :value-present true :value nil}
             candidate (ordinary/append-archived-projection plan index stamp row)]
         (when-not (identical? plan candidate) candidate)))))
@@ -113,7 +114,7 @@
                        (with-original #(every? (fn [cut] (= writer (archived-writer (graph cut)))) active)))
               (when-let [reader (restore-reader source plan index writer stamp)]
                 (let [intermediate (ordinary/index-target ((revisions/structured-target-at source reader) latest) {})]
-                  (when-let [candidate (restore-default reader intermediate original stamp trusted)]
+                  (when-let [candidate (restore-default reader intermediate original stamp trusted report)]
                     (let [at (revisions/structured-target-at source candidate)]
                       (when (every? (fn [cut]
                                       (let [index (ordinary/index-target (at cut) {})]
@@ -391,3 +392,41 @@
                                (subseq cuts >= start)))
               candidate))))
       plan))
+
+
+(defn- same-installation?
+  [{:keys [root projected]} stamp ids]
+  (and stamp (seq ids)
+       (every? #(= (:created-at stamp)
+                   (:created-at (revisions/historical-event root (projected %)))) ids)))
+
+
+(defn installed-reports
+  "Share the original get(:name) fallback only inside each report.
+   Standalone calls to the iterator still accept an explicit default."
+  [{:keys [source graph root projected timeline] :as ctx} plan trusted resolve-plan]
+  (let [writer (archived-writer graph)
+        id (:id writer)
+        stamp (revisions/historical-event root (projected id))
+        idx (:target (resolve-plan plan))
+        path (ids/slot-id definitions :fn-defs)
+        label {:id (migration/derived-id :installed-report-input id path)
+               :fn-id report :scope-path [id] :target-path [path] :value-present false
+               :public-root true :public-name "fn-defs"}]
+    (paths/prove! (and writer stamp (= writer (archived-writer ((:graph @timeline) (:created-at stamp))))
+                       (= path (paths/slot idx definitions "fn-defs"))))
+    (let [reader (restore-reader source plan idx writer stamp)
+          _ (paths/prove! reader)
+          labeled (ordinary/append-archived-projection reader (:target (resolve-plan reader)) stamp label)
+          _ (paths/prove! (not (identical? reader labeled)))
+          index (:target (resolve-plan labeled))
+          imported (restore-default labeled index graph stamp trusted report)
+          _ (paths/prove! imported)
+          both (restore-default imported index graph stamp trusted fork-report)
+          _ (paths/prove! both)
+          after (:target (resolve-plan both))]
+      (doseq [owner [report fork-report]]
+        (let [row (only (filter #(= default-path (:target-path %)) (get-in after [:bindings owner])))]
+          (paths/prove! (same-installation? ctx stamp (:scope-path row)))))
+      (paths/prove! (closed? after report [:fn-defs] trusted))
+      both)))

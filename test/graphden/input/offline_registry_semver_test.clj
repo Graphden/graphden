@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.archived-alias-reads :as aliases]
+    [graphden.input.offline-registry-import :as registry-import]
     [graphden.input.offline-registry-semver :as replay]
     [graphden.input.offline-registry-versions :as versions]
     [graphden.input.surface :as surface]))
@@ -81,3 +82,15 @@
     (is (= [(:id field)] (:target-path (first rows))))
     (is (= (assoc field :id (:id slot) :source-slot-id nil) slot))
     (is (thrown? clojure.lang.ExceptionInfo (create (assoc-in target [:fields (:id slot)] slot))))))
+
+
+(deftest report-default-follows-the-original-lookup
+  (let [[branch edge lookup] (repeatedly 3 random-uuid)
+        stamp {:id (random-uuid) :branch-id branch :created-at #inst "2026-01-01"}
+        history {edge [stamp] lookup [(assoc stamp :id (random-uuid))]}
+        matches? (fn [events]
+                   (#'registry-import/same-installation? {:root branch :projected events} stamp [edge lookup]))]
+    (is (matches? history))
+    (is (not (matches? (dissoc history edge))))
+    (is (not (matches? (assoc-in history [lookup 0 :created-at] #inst "2026-01-02"))))
+    (is (not (matches? (update history lookup conj stamp))))))

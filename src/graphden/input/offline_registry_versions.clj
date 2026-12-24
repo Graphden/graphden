@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-registry-import :as registry-import]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -313,5 +314,57 @@
               (prove! (and (= :checked (:status a))
                            (= arguments (mapv :name (get-in a [:public-input :root :fields])))))))
           candidate)
+        (catch clojure.lang.ExceptionInfo e
+          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))))
+
+
+(defn- fork-frames
+  [{:keys [target graph projected root installed original] :as ctx} plan {:keys [candidate closure]}]
+  (let [source (registry :_pkgv-fns)
+        report (registry :_fork-owned-names)
+        count-owner (registry :_fork-do-count)
+        guard (registry :_fork-owned-any?)
+        caller #(one (get-in target [:bindings %]))
+        negation (caller guard)
+        calls [(caller report) (caller count-owner) (caller (:ref-fn-id negation)) negation]
+        input (get-in target [:fns source :input-type-fn-id])
+        members (mapv (fn [k]
+                        (let [field (paths/slot target source (name k))]
+                          (one (filter #(= field (:slot-id %)) (get-in target [:members input])))))
+                      arguments)
+        event (one (filter #(= resolved (:fn-id %)) (get-in plan [:additions :fn-version])))
+        frames (mapv candidate [report count-owner])
+        relay-frame {:events [event] :steps (constantly event) :members members}]
+    (prove! (and (every? some? frames) (alias-reads/precedence? (:constraint event))
+                 (= [source source report] (mapv :ref-fn-id (take 3 calls)))
+                 (every? (fn [{:keys [id fn-id ref-fn-id] :as call}]
+                           (let [stamp (revisions/historical-event root (projected id))]
+                             (and stamp (= ref-fn-id (:ref-fn-id stamp))
+                                  (installed fn-id) (migration/same-edn? (installed fn-id) (original fn-id))
+                                  (when-let [family (closure fn-id)]
+                                    (= (:created-at event) (last (revisions/closure-cuts ctx (set family)))))
+                                  (same-readers? graph call)))) calls)))
+    (into frames (map (partial relay target relay-frame)) calls)))
+
+
+(defn replay-fork
+  "Verify the package guard and the fork's typed definition list together."
+  [{:keys [target] :as ctx} plan {:keys [trusted install analyze resolve-plan] :as ops}]
+  (let [reports #{(registry :_fork-owned-names) (registry :_imp-owned-names)}
+        owner #(get-in target [:by-id (:id %) :fn-id])
+        issues (filterv #(and (= :cross-reference-input (:code %)) (reports (owner %))) (:exceptions plan))]
+    (if-not (and (= 2 (count issues)) (= reports (set (map owner issues))))
+      plan
+      (try
+        (let [frames (fork-frames ctx plan ops)
+              base (install target plan frames issues)
+              result (registry-import/installed-reports ctx base trusted resolve-plan)]
+          (prove! result)
+          (let [after (:target (resolve-plan result))]
+            (doseq [{:keys [owner]} (drop 2 frames)]
+              (let [a (analyze after owner)]
+                (prove! (and (= :checked (:status a))
+                             (= arguments (mapv :name (get-in a [:public-input :root :fields])))))))
+            result))
         (catch clojure.lang.ExceptionInfo e
           (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))))

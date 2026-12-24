@@ -164,9 +164,10 @@
       current)))
 
 
-(defn- direct-form-readers
-  [{:keys [graph stock target] :as ctx} owner field expected]
-  (let [readers (:readers (routes/supplied-reader-ownership graph owner :form-data))
+(defn direct-readers
+  "Recover the complete set of projections from one supplied field."
+  [{:keys [graph stock target] :as ctx} owner label field expected]
+  (let [readers (:readers (routes/supplied-reader-ownership graph owner label))
         address (juxt :scope-path :target-path)
         expand (fn [id]
                  (if-let [item (get-in ctx [:histories :item id])]
@@ -261,7 +262,7 @@
                (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) participants)
                (= [:form-data] (:names (surface/surface-names owner graph))))
       (when-let [frames (strip-inputs ctx callback uses)]
-        (let [all (conj frames (direct-form-readers ctx owner field expected))
+        (let [all (conj frames (direct-readers ctx owner :form-data field expected))
               rows (mapcat :routes all)]
           (when (and (every? some? all) (= (count rows) (count (set (map :id rows))))
                      (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])

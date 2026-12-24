@@ -5710,6 +5710,53 @@
         plan)))
 
 
+(defn- parsed-write-types
+  [{:keys [stock] :as ctx} rows]
+  (let [tag (fn [row]
+              (let [id (:id row)
+                    pinned (get-in stock [:by-id id])
+                    event (forms/reader-version ctx id)
+                    edit (select-keys pinned [:type-override-fn-id])]
+                (when (and event (nil? (:type-override-fn-id row)) (declared-type? ctx pinned)
+                           (migration/same-edn? (merge (payload row) edit) (payload pinned)))
+                  [(:id event) edit])))
+        entries (mapv tag rows)]
+    (when (and (seq entries) (every? some? entries))
+      (into {} entries))))
+
+
+(defn- replay-update-result
+  "The UUID reader replaced an older reference. Annotate only the
+   current versions and date each parsed projection by its own path."
+  [{:keys [target stock graph source installed original timeline projected origins member-events] :as ctx} plan trusted]
+  (let [owner (ids/fn-id "web.crud" :_update-apply-result)
+        pending (filter #(and (= owner (:id %)) (= :rename-projection-required (:code %))) (:exceptions plan))
+        input (get-in target [:fns owner :input-type-fn-id])
+        prior (set (map :id (get-in target [:members input])))
+        [member & more] (remove (comp prior :id) (get-in stock [:members input]))
+        field (:slot-id member)
+        rows (get-in target [:bindings owner])]
+    (or (when (and (= 1 (count pending)) member (empty? more) (member? member)
+                   (= "parsed" (get-in target [:fields field :name])) (not (member-events (:id member)))
+                   (installed owner) (migration/same-edn? (installed owner) (original owner))
+                   ((:reader-isolated? @timeline) owner) (= 5 (count rows))
+                   (same-nested-call? stock target (ids/fn-id "web.crud" :try-apply-update)))
+          (when-let [frame (forms/direct-readers ctx owner :parsed field (count rows))]
+            (when-let [edits (parsed-write-types ctx rows)]
+              (when (every? #(and (route? %) (not (projected (:id %)))
+                                  (not (origins [[owner (:scope-path %)] (:target-path %)]))) (:routes frame))
+                (let [events (sort-by (juxt :created-at :id) (vals (:adapter-stamps frame)))
+                      support (assoc frame :members [member] :events events)
+                      result (update-in (install-support target plan [support] pending)
+                                        [:additions :input-binding-version] #(mapv (partial project edits :id) %))]
+                  (when-let [actual (installed-context ctx source result)]
+                    (let [current (:target actual)]
+                      (when (and (same-nested-call? stock current owner)
+                                 (= :ordered (checked-inputs actual graph current trusted owner)))
+                        result))))))))
+        plan)))
+
+
 (defn- replay-form-validations
   [{:keys [target] :as ctx} plan trusted]
   (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
@@ -6296,7 +6343,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

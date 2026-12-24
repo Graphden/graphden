@@ -3870,3 +3870,21 @@
         (is (nil? (publish (assoc-in ctx [:memberships b :fn-id] parent) approved stamp)))
         (is (nil? (publish ctx (assoc-in approved [0 :position] 2) stamp)))
         (is (nil? (publish ctx approved (dissoc stamp :change-id))))))))
+
+
+(deftest parsed-write-annotation-preserves-the-retired-reader
+  (let [[branch owner field type-id edge old current] (repeatedly 7 random-uuid)
+        row {:id edge :fn-id owner :scope-path [] :target-path [field]
+             :expression-kind "ref" :ref-fn-id current}
+        version (fn [id n]
+                  (assoc row :id (random-uuid) :branch-id branch :input-binding-id edge
+                         :ref-fn-id id :created-at (java.util.Date. n)))
+        prior (version old 1)
+        latest (version current 2)
+        edit {:type-override-fn-id type-id}
+        target {:fns {type-id {:id type-id}} :by-id {edge row} :fields {field {:type-fn-id type-id}}}
+        ctx {:root branch :target target :stock (assoc-in target [:by-id edge] (merge row edit))
+             :projected {edge [latest prior]}}]
+    (is (= {(:id latest) edit} (#'frames/parsed-write-types ctx [row])))
+    (is (nil? (#'frames/parsed-write-types (assoc-in ctx [:projected edge] [prior]) [row])))
+    (is (nil? (#'frames/parsed-write-types (assoc-in ctx [:target :fields field :type-fn-id] (random-uuid)) [row])))))

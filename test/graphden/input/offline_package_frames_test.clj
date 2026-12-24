@@ -13,6 +13,7 @@
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-record-renderer :as record-renderer]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
@@ -3901,3 +3902,18 @@
     (is (not (matches? (assoc row :public-name "parsed"))))
     (is (not (matches? (assoc row :scope-path []))))
     (is (not (matches? (assoc row :target-path [(random-uuid)]))))))
+
+
+(deftest nullable-record-label-requires-both-package-declarations
+  (let [field (ids/slot-id (ids/fn-id "app.forms" :_form-field-label-el) :field-name)
+        row {:name "field-name" :id field :required false :type-fn-id (ids/primitive-fn-id :text)}
+        before [{} [] [row] [] [{:position 0 :value "label"} {:position 2 :value {:as :field-name :type :text}}]]
+        after (-> before
+                  (assoc-in [2 0 :type-fn-id] (ids/fn-id "core.refinements" :nullable-text))
+                  (assoc-in [4 1 :value :type] :nullable-text))
+        matches? (fn [value] (#'record-renderer/corrected-label before value))]
+    (is (matches? after))
+    (is (not (matches? (assoc after 2 (nth before 2)))))
+    (is (not (matches? (assoc after 4 (nth before 4)))))
+    (is (not (matches? (assoc-in after [4 0 :value] "another label"))))
+    (is (not (matches? (assoc-in after [2 0 :id] (random-uuid)))))))

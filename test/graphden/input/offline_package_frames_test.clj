@@ -3838,7 +3838,7 @@
         activation (assoc (event 2) :change-id (random-uuid) :change-revision 7)
         target {:by-id {edge {:ref-fn-id child}} :fns {child {:input-type-fn-id input}}
                 :members {input [{:id port :slot-id field}]} :fields {field {:name "request"}}}
-        site (#'dispatch/request-site target [[edge (random-uuid)] [(random-uuid)]])
+        site (#'dispatch/reader-port target :request [[edge (random-uuid)] [(random-uuid)]])
         relay (fn [step stamps]
                 (#'dispatch/validation-route {:target target :root root :member-events {port stamps}}
                                              owner {edge step} field site))
@@ -3888,3 +3888,16 @@
     (is (= {(:id latest) edit} (#'frames/parsed-write-types ctx [row])))
     (is (nil? (#'frames/parsed-write-types (assoc-in ctx [:projected edge] [prior]) [row])))
     (is (nil? (#'frames/parsed-write-types (assoc-in ctx [:target :fields field :type-fn-id] (random-uuid)) [row])))))
+
+
+(deftest write-relays-only-stop-at-an-existing-local-label
+  (let [[edge child step field] (repeatedly 4 random-uuid)
+        row {:scope-path [step] :target-path [field] :public-root true :public-name "result"}
+        matches? (fn [entry]
+                   (#'dispatch/local-label? {:by-id {edge {:ref-fn-id child}} :bindings {child [entry]}}
+                                            :result [[edge step] [field]]))]
+    (is (matches? row))
+    (is (not (matches? (assoc row :public-root false))))
+    (is (not (matches? (assoc row :public-name "parsed"))))
+    (is (not (matches? (assoc row :scope-path []))))
+    (is (not (matches? (assoc row :target-path [(random-uuid)]))))))

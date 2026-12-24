@@ -7,6 +7,7 @@
     [graphden.input.offline-equality-captures :as equality]
     [graphden.input.offline-installed-forms :as forms]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -203,13 +204,12 @@
   (mapv #(ids/fn-id "web.crud" %) [:_update-validation :_create-validation]))
 
 
-(defn- request-site
-  "Stop at the first declared request port along each original reader path."
-  [target [path _]]
+(defn- reader-port
+  [target label [path _]]
   (some (fn [n]
           (let [scope (subvec path 0 n)
                 owner (get-in target [:by-id (peek scope) :ref-fn-id])]
-            (when-let [port (named-field target owner "request")]
+            (when-let [port (named-field target owner (name label))]
               [scope [(:slot-id port)]])))
         (range 1 (inc (count path)))))
 
@@ -252,7 +252,7 @@
                ((:reader-isolated? @timeline) owner) (installed owner)
                (migration/same-edn? (installed owner) (original owner))
                (= {:names [:request] :accepted #{:request}} (surface/surface-names owner graph)))
-      (let [requests (distinct (map (partial request-site target) (read-sites ctx owner :request)))
+      (let [requests (distinct (map (partial reader-port target :request) (read-sites ctx owner :request)))
             data (parsed-sites ctx owner field)]
         (when (and (seq requests) (every? some? requests) (seq data))
           (let [ids (set (mapcat first (concat requests data)))
@@ -261,3 +261,81 @@
                 pairs (concat (map (partial route request) requests) (map (partial route field) data))]
             (when-let [result (frame ctx owner [parsed (member input request 2)] pairs)]
               (assoc result :births {field birth request birth}))))))))
+
+
+(defn write-family
+  [operation]
+  (mapv #(ids/fn-id "web.crud" (keyword (str "_" operation "-apply" %)))
+        ["-do-invalidate" "-do-notify" "-success" ""]))
+
+
+(defn- result-sites
+  [{:keys [graph list-paths]} owner field]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner field]])
+        {:keys [complete? reads]} (routes/reference-reader-index graph owner writer {})]
+    (when (and complete? (seq reads)
+               (every? (fn [{:keys [origin reader]}]
+                         (and (= (:id writer) (:binding-id origin)) (empty? (:callbacks reader)))) reads))
+      (mapv (fn [{:keys [reader]}] (scoped/replay-address @list-paths [(:uses reader) [(:slot-id reader)]])) reads))))
+
+
+(defn- local-label?
+  [target label [path field]]
+  (some (fn [n]
+          (let [owner (get-in target [:by-id (nth path (dec n)) :ref-fn-id])
+                suffix (subvec path n)]
+            (some #(and (:public-root %) (= (name label) (:public-name %))
+                        (= suffix (:scope-path %)) (= field (:target-path %)))
+                  (get-in target [:bindings owner]))))
+        (range 1 (inc (count path)))))
+
+
+(defn- write-sites
+  "Only relay a supplied value as far as the first declared port.
+   A private reader can also terminate in an existing local label."
+  [{:keys [target] :as ctx} owner analysis result label]
+  (let [raw (if (and result (= :result label))
+              (result-sites ctx owner result)
+              (read-sites ctx owner label))
+        ports (set (map (partial reader-port target label) raw))
+        exposed (set (for [[k r] (get-in analysis [:public-input :routes])
+                           :when (and (= :input-field (:kind r)) (= label (peek k)))
+                           :let [[[_ path] field] (:address r)]]
+                       [path field]))]
+    (when (and (seq exposed) (not (contains? ports nil)) (every? ports exposed)
+               (every? (partial local-label? target label) (remove exposed ports))
+               (every? (fn [[_ [id]]]
+                         (let [field (get-in target [:fields id])]
+                           (and (false? (:required field)) (= (ids/primitive-fn-id :any) (:type-fn-id field))))) exposed))
+      (vec (sort exposed)))))
+
+
+(defn write-frame
+  [{:keys [target timeline graph installed original stock] :as ctx} owner analysis issue]
+  (let [result (when issue (named-field stock owner "result"))
+        input (get-in target [:fns owner :input-type-fn-id])
+        prior (get-in target [:members input])
+        position (inc (reduce max -1 (keep :position (cond-> prior result (conj result)))))
+        {:keys [names accepted]} (surface/surface-names owner graph)
+        labels (cond-> names result (conj :result))
+        sites (mapv (partial write-sites ctx owner analysis (:slot-id result)) labels)]
+    (when (and input analysis (installed owner) (migration/same-edn? (installed owner) (original owner))
+               ((:reader-isolated? @timeline) owner) (= accepted (set names))
+               (#{[:parsed] [:parsed :result]} names) (every? seq sites)
+               (or (not issue)
+                   (and result (= names [:parsed]) (= input (:fn-id result))
+                        (= [(:slot-id result)] (get-in target [:by-id (:id issue) :target-path])))))
+      (let [fields (mapv #(first (sort (map (comp first second) %))) sites)
+            members (mapv (partial member input) (take (count names) fields) (iterate inc position))
+            sources (cond-> (zipmap labels fields) result (assoc :result (:slot-id result)))
+            steps (into {} (map #(vector % (forms/reader-version ctx %))) (set (mapcat first (mapcat identity sites))))
+            pairs (mapcat (fn [label addresses]
+                            (map (partial validation-route ctx owner steps (sources label)) addresses)) labels sites)
+            birth (when result (original-call ctx (:id issue)))]
+        (when (and (or (not result) birth)
+                   (not-any? (set (map :slot-id prior)) (vals sources)))
+          (when-let [f (frame ctx owner (cond-> members result (conj result)) pairs)]
+            (assoc f :births (cond-> (into {} (map (fn [[field entries]]
+                                                     [field (first (sort-by (juxt :created-at :id) (map second entries)))]))
+                                           (group-by (comp first :projection-path first) pairs))
+                               result (assoc (:slot-id result) birth)))))))))

@@ -5,6 +5,7 @@
     [graphden.input.field-default :as defaults]
     [graphden.input.migration :as migration]
     [graphden.input.offline-equality-captures :as equality]
+    [graphden.input.offline-installed-forms :as forms]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -196,3 +197,67 @@
         (let [members (conj (vec fields) (member input request 4))
               inputs (mapv #(vector (project handler [(:id body)] [%] %) (first calls)) ports)]
           (frame ctx handler members (into inputs relay)))))))
+
+
+(def validations
+  (mapv #(ids/fn-id "web.crud" %) [:_update-validation :_create-validation]))
+
+
+(defn- request-site
+  "Stop at the first declared request port along each original reader path."
+  [target [path _]]
+  (some (fn [n]
+          (let [scope (subvec path 0 n)
+                owner (get-in target [:by-id (peek scope) :ref-fn-id])]
+            (when-let [port (named-field target owner "request")]
+              [scope [(:slot-id port)]])))
+        (range 1 (inc (count path)))))
+
+
+(defn- validation-route
+  [{:keys [target member-events root]} owner steps source [path [field :as fields]]]
+  (let [reader (get-in target [:by-id (peek path) :ref-fn-id])
+        port (named-field target reader (get-in target [:fields field :name]))
+        activation (revisions/single-root-event root (member-events (:id port)))
+        stamps (cons activation (map steps path))]
+    (when (and (= field (:slot-id port)) (every? some? stamps))
+      [(project owner path fields source) (last (sort-by (juxt :created-at :id) stamps))])))
+
+
+(defn- parsed-sites
+  [{:keys [graph histories]} owner field]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner field]])
+        {:keys [complete? reads]} (routes/reference-reader-index graph owner writer {})
+        expand (fn [id]
+                 (if-let [items (get-in histories [:item id])]
+                   [(:binding-id (first items)) id] [id]))]
+    (when (and complete? (seq reads)
+               (every? #(and (seq (:uses %)) (empty? (:callbacks %))) (map :reader reads)))
+      ;; Reads of the writer's own field already resolve lexically.
+      (vec (for [{:keys [uses slot-id]} (map :reader reads) :when (not= field slot-id)]
+             [(vec (mapcat expand uses)) [slot-id]])))))
+
+
+(defn validation-frame
+  [{:keys [target graph stock installed original timeline] :as ctx} owner issue]
+  (let [parsed (named-field stock owner "parsed")
+        field (:slot-id parsed)
+        request (:slot-id (named-field target handler "request"))
+        writer (get-in target [:by-id (:id issue)])
+        birth (original-call ctx (:id issue))
+        input (get-in target [:fns owner :input-type-fn-id])]
+    (when (and birth request parsed (= owner (:fn-id writer)) (= [field] (:target-path writer))
+               (= input (:fn-id parsed)) (= 1 (:position parsed))
+               (= (ids/fn-id "web.ring-adapter" :ring-request-shape) (get-in target [:fields request :type-fn-id]))
+               ((:reader-isolated? @timeline) owner) (installed owner)
+               (migration/same-edn? (installed owner) (original owner))
+               (= {:names [:request] :accepted #{:request}} (surface/surface-names owner graph)))
+      (let [requests (distinct (map (partial request-site target) (read-sites ctx owner :request)))
+            data (parsed-sites ctx owner field)]
+        (when (and (seq requests) (every? some? requests) (seq data))
+          (let [ids (set (mapcat first (concat requests data)))
+                steps (into {} (map #(vector % (forms/reader-version ctx %))) ids)
+                route (partial validation-route ctx owner steps)
+                pairs (concat (map (partial route request) requests) (map (partial route field) data))]
+            (when-let [result (frame ctx owner [parsed (member input request 2)] pairs)]
+              (assoc result :births {field birth request birth}))))))))

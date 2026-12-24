@@ -148,7 +148,8 @@
       plan)))
 
 
-(defn- reader-version
+(defn reader-version
+  "Return the current reference stamp after checking earlier versions at this address."
   [{:keys [root projected target]} id]
   (let [row (get-in target [:by-id id])
         events (sort-by :created-at (projected id))

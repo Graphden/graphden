@@ -4,6 +4,7 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.runtime :as runtime]
     [graphden.input.capture :as capture]
+    [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.frame :as frames]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.memo :as memo]
@@ -767,3 +768,26 @@
     (is (thrown? clojure.lang.ExceptionInfo (read-key model (assoc state :other identity))))
     (is (thrown? clojure.lang.ExceptionInfo (read-key model (assoc state :other delayed))))
     (is (not (realized? delayed)))))
+
+
+(deftest creation-reuses-only-identical-parser-programs-in-the-same-request
+  (let [owner (ids/fn-id "web.crud" :_create-validation)
+        parser (ids/fn-id "web.crud" :_create-entity-data-or-error)
+        root [owner []]
+        anchor [root [(random-uuid)]]
+        a [owner [(random-uuid)]]
+        b [owner [(random-uuid)]]
+        port [(random-uuid)]
+        parse (fn [scope] {:op :invoke :target-id parser :scope scope})
+        read-request {:op :read :source anchor}
+        plan {:root-scope root :scopes {a {:target-id parser} b {:target-id parser}}
+              :expressions {anchor {:op :record} [root [:test]] (parse a) [root [:then]] (parse b)
+                            [a port] read-request [b port] read-request}}
+        analysis {:fn-id owner :public-input {:routes {[:request] {:address anchor :required true :kind :input-field}}}}
+        reads #(form-validation/reads % analysis)]
+    (with-redefs [package-identity/known? #{owner parser}]
+      (is (= {a anchor b anchor} (reads plan)))
+      (is (nil? (reads (assoc-in plan [:expressions [a port] :source] [root [:other]]))))
+      (is (nil? (reads (assoc-in plan [:expressions [b [:extra]]] {:op :literal :value 1}))))
+      (is (nil? (reads (assoc-in plan [:scopes b :root-entry :effects] #{:db}))))
+      (is (nil? (reads (assoc-in plan [:value-obligations [b port]] [:text])))))))

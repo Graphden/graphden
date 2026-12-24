@@ -3830,3 +3830,21 @@
     (is (nil? (stamp (assoc-in ctx [:projected item 0 :ref-fn-id] current))))
     (is (nil? (stamp (assoc-in ctx [:projected item 1 :created-at] (java.util.Date. 1)))))
     (is (nil? (stamp (assoc-in ctx [:target :by-id item :ref-fn-id] old))))))
+
+
+(deftest validation-relay-waits-for-both-the-reader-and-its-field
+  (let [[root owner input child port field edge] (repeatedly 7 random-uuid)
+        event (fn [n] {:id (random-uuid) :branch-id root :created-at (java.util.Date. n)})
+        activation (assoc (event 2) :change-id (random-uuid) :change-revision 7)
+        target {:by-id {edge {:ref-fn-id child}} :fns {child {:input-type-fn-id input}}
+                :members {input [{:id port :slot-id field}]} :fields {field {:name "request"}}}
+        site (#'dispatch/request-site target [[edge (random-uuid)] [(random-uuid)]])
+        relay (fn [step stamps]
+                (#'dispatch/validation-route {:target target :root root :member-events {port stamps}}
+                                             owner {edge step} field site))
+        later (event 3)]
+    (is (= [[edge] [field]] site))
+    (is (= activation (second (relay (event 1) [activation]))))
+    (is (= later (second (relay later [activation]))))
+    (is (nil? (relay nil [activation])))
+    (is (nil? (relay later [(event 1) activation])))))

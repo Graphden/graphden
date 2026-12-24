@@ -8,6 +8,7 @@
     [graphden.input.capture :as capture]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
+    [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.history-method-memo :as history-methods]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
@@ -420,7 +421,7 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (merge (reference-query/reads plan analysis) (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (form-validation/reads plan analysis) (reference-query/reads plan analysis) (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)

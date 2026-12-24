@@ -3787,3 +3787,25 @@
     (is (not (accepts? (fn [args xs] (if (= [:fn-id] args) (pop xs) xs)))))
     (is (not (accepts? (fn [_ xs] (assoc-in xs [0 :uses] [operand])))))
     (is (not (accepts? (fn [_ xs] (conj xs {:uses [test-edge] :slot-id field})))))))
+
+
+(deftest deletion-keeps-parsed-and-explicit-target-reads-separate
+  (let [[edge field] (repeatedly 2 random-uuid)
+        parsed #{{:uses [edge] :slot-id field}}
+        direct #{{:uses [:guard]}}
+        target #{{:uses [:lookup]}}
+        both (into direct target)
+        route {:scope-path [edge] :target-path [field]}
+        reads (fn
+                ([_ args] (case args [:fn-id] both [:target-fn-id] target direct))
+                ([_ _ args] (if (= :parsed (first args)) parsed target)))
+        accepts? (fn [explicit row]
+                   (with-redefs [surface/surface-names (constantly {:names [:target-fn-id :parsed]})
+                                 routes/usage-readers reads
+                                 routes/reference-reader-index
+                                 (fn [_ _ _ args]
+                                   {:complete? true :readers-by-origin {:source (if (contains? args :target-fn-id) explicit both)}})]
+                     (#'usage-rows/same-deletion-reads? {} {} {} row)))]
+    (is (accepts? direct route))
+    (is (not (accepts? both route)))
+    (is (not (accepts? direct (assoc route :scope-path []))))))

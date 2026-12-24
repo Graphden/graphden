@@ -11,7 +11,8 @@
 (def ^:private secret (partial ids/fn-id "app.secrets"))
 (def ^:private rows (secret :_find-fn-usages-rows))
 (def ^:private lookup (secret :find-fn-usages))
-(def ^:private usage-roots #{rows lookup})
+(def ^:private delete-lookup (secret :_delete-secret-usages))
+(def ^:private usage-roots #{rows lookup delete-lookup})
 (def ^:private chain (ids/fn-id "storage.branches" :current-branch-chain))
 (def ^:private item (crud :_ref-owner-item-resolved))
 (def ^:private identities (crud :_ref-owner-item-owner-identities))
@@ -201,18 +202,23 @@
 (defn- row-inputs
   [{:keys [root-scope expressions value-obligations]} analysis]
   (let [root (first root-scope)
-        nested? (= root lookup)
+        nested? (not= root rows)
         fields (get-in analysis [:public-input :root :fields])
-        [target id] (if nested? (reverse fields) fields)
+        [target id] (if (= root lookup) (reverse fields) fields)
         port (juxt :kind :name :type :required)
         anchor (:address target)
-        source (:address id)]
+        source (:default-source (expressions anchor))
+        producer (expressions source)]
     (when (and (= root (:fn-id analysis)) (package-identity/known? root) (= 2 (count fields))
                (= [:input-field :target-fn-id :any true] (port target))
-               (= [:input-field :fn-id (if nested? nullable-uuid :uuid) true] (port id))
-               (= root-scope (first anchor) (first source)) (not= anchor source)
-               (= source (:default-source (expressions anchor)))
-               (= :supplied (:op (expressions anchor)) (:op (expressions source))))
+               (= root-scope (first anchor) (first source) (first (:address id))) (not= anchor source)
+               (= :supplied (:op (expressions anchor)) (:op (expressions (:address id))))
+               (if (= root delete-lookup)
+                 (and (= [:input-field :parsed :any false] (port id))
+                      (= [:invoke nullable-uuid (secret :_anon-9b3f74d237cc87fa)] (mapv producer [:op :type :target-id]))
+                      (package-identity/known? (:target-id producer)))
+                 (and (= [:input-field :fn-id (if nested? nullable-uuid :uuid) true] (port id))
+                      (= source (:address id)))))
       (if nested?
         (let [[scope & others] (keep (fn [[[parent _] call]]
                                        (when (and (= root-scope parent) (= :invoke (:op call)) (= rows (:target-id call)))

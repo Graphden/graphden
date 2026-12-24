@@ -246,10 +246,14 @@
   ([graph fields]
    (usage-readers graph (ids/fn-id "app.secrets" :find-fn-usages) fields))
   ([graph owner fields]
-   (let [marker (Object.)]
-     (when (and (#{(ids/fn-id "app.secrets" :find-fn-usages) (ids/fn-id "app.secrets" :_find-fn-usages-rows)} owner)
-                (= #{:fn-id :target-fn-id} (:accepted (surface/surface-names owner graph)))
-                (seq fields) (<= (count fields) 2) (every? #{:fn-id :target-fn-id} fields))
+   (let [marker (Object.)
+         accepted (cond
+                    (#{(ids/fn-id "app.secrets" :find-fn-usages) (ids/fn-id "app.secrets" :_find-fn-usages-rows)} owner)
+                    #{:fn-id :target-fn-id}
+                    (= owner (ids/fn-id "app.secrets" :_delete-secret-usages))
+                    #{:parsed :target-fn-id})]
+     (when (and accepted (= accepted (:accepted (surface/surface-names owner graph)))
+                (seq fields) (<= (count fields) 2) (every? accepted fields))
        (let [args (zipmap fields [marker (Object.)])
              supplied (surface/translate-arguments (surface/surface-entries owner graph) args)]
          (:readers (bounded-reader-ownership* graph owner nil marker supplied 16384)))))))

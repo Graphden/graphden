@@ -2063,7 +2063,7 @@
   [check target trusted id]
   (try
     (let [frozen (view/collect-frozen id target)
-          paths (if (or (= usage-rows/owner id) (= usage-rows/lookup id))
+          paths (if (#{usage-rows/owner usage-rows/lookup usage-rows/deletion} id)
                   (scopes/partitions frozen id)
                   (scopes/verified-filter-partitions frozen id))]
       (:analysis (check (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
@@ -5632,11 +5632,13 @@
 
 
 (defn- replay-usage-lookup
-  [ctx plan trusted]
-  (let [owner usage-rows/lookup
-        pending (filter #(and (= :rename-projection-required (:code %)) (= owner (:id %))) (:exceptions plan))]
+  [owner ctx plan trusted]
+  (let [pending (filter #(and (= :rename-projection-required (:code %)) (= owner (:id %))) (:exceptions plan))]
     (or (when (= 1 (count pending))
-          (when-let [frame (usage-rows/lookup-frame ctx (isolated-form-closure ctx owner))]
+          (when-let [frame (let [closure (isolated-form-closure ctx owner)]
+                             (if (= usage-rows/lookup owner)
+                               (usage-rows/lookup-frame ctx closure)
+                               (usage-rows/deletion-frame ctx (candidate ctx owner) closure)))]
             (install-ordered-pairs ctx plan trusted [[(first pending) frame]])))
         plan)))
 
@@ -6171,7 +6173,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows replay-usage-lookup]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion)]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

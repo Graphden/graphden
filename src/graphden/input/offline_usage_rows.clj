@@ -161,3 +161,48 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (#{:graphden.input.offline-reader-paths/unsupported ::routes/unsupported} (:type (ex-data error)))
           (throw error))))))
+
+
+(def deletion (secret :_delete-secret-usages))
+
+
+(defn- same-deletion-reads?
+  [graph writer uses route]
+  (let [reads #(routes/usage-readers graph deletion %)
+        parsed (reads [:parsed])
+        inherited (fn [args]
+                    (let [trace (routes/reference-reader-index graph deletion writer args)]
+                      (when (:complete? trace) (set (mapcat val (:readers-by-origin trace))))))]
+    (and (= [:target-fn-id :parsed] (:names (surface/surface-names deletion graph)))
+         (= 1 (count parsed)) (= parsed (reads [:parsed :target-fn-id]))
+         (= (address uses (first parsed)) [(:scope-path route) (:target-path route)])
+         (= (reads [:target-fn-id]) (reads [:target-fn-id :parsed]) (routes/usage-readers graph [:target-fn-id]))
+         (= (inherited {}) (routes/usage-readers graph [:fn-id]))
+         (= (inherited {:target-fn-id nil}) (routes/usage-readers graph [:fn-id :target-fn-id])))))
+
+
+(defn deletion-frame
+  "The parsed identifier feeds the guard and only supplies the reverse
+   lookup when the caller omits its explicit target."
+  [{:keys [root graph target timeline histories list-paths member-events] :as ctx} base closure]
+  (when (and base closure (closure lookup) (= [lookup] (get-in target [:fns deletion :parent-ids])))
+    (try
+      (let [writer (one (get-in graph [:bindings-by-fn deletion]))
+            event (revisions/single-root-event root (get-in histories [:binding (:id writer)]))
+            route (one (:routes base))
+            input (get-in target [:fns lookup :input-type-fn-id])
+            stamp (revisions/single-root-event root (member-events (ids/fn-slot-id input target-port)))
+            valid? (fn [at]
+                     (and (= writer (get-in at [:binding-by-fn-slot [deletion (:slot-id writer)]]))
+                          (same-deletion-reads? at writer @list-paths route)))]
+        (when (and event stamp (= [(:id writer)] (:scope-path route))
+                   (= "projection" (:expression-kind route))
+                   (= #{target-port (first (:projection-path route))} (set (map :slot-id (:members base))))
+                   (not (pos? (compare (:created-at event) (:created-at stamp))))
+                   (valid? graph)
+                   (every? #(valid? ((:graph @timeline) %))
+                           (subseq (revisions/closure-cuts ctx closure) >= (:created-at stamp))))
+          (assoc-in base [:births target-port] stamp)))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (#{:graphden.input.offline-reader-paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+          (throw error))))))

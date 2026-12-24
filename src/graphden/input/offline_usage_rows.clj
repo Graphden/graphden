@@ -4,7 +4,7 @@
     [clojure.set :as set]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-reader-paths :refer [one project prove!]]
+    [graphden.input.offline-reader-paths :refer [one project prove! slot]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -55,9 +55,9 @@
     paths))
 
 
-(defn- member
-  [input slot position]
-  {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position position})
+(defn- new-member
+  [input field position]
+  {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position position})
 
 
 (defn- additions
@@ -68,7 +68,7 @@
         item (:slot-id (one (filter #(empty? (:uses %)) items)))
         links (filterv #(and (= "projection" (:expression-kind %)) (not (get-in target [:by-id (:id %)])))
                        (get-in stock [:bindings row]))
-        members [(member input target-port 4) (member input field 5)]
+        members [(new-member input target-port 4) (new-member input field 5)]
         fallback {:id (migration/derived-id :usage-target-default owner target-port) :fn-id owner
                   :scope-path [] :target-path [target-port] :value-present false
                   :projection-path [field] :projection-scope-path []}
@@ -105,6 +105,59 @@
                              (not (or (projected id) (get-in target [:by-id id]) (origins [[fn-id scope-path] target-path]))))
                            (mapcat :routes result)))
           result))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (#{:graphden.input.offline-reader-paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+          (throw error))))))
+
+
+(def lookup (secret :find-fn-usages))
+
+
+(defn- matches-lookup?
+  [graph uses edge guard]
+  (let [readers (fn [id keys-in]
+                  (set (map (partial address uses) (routes/usage-readers graph id keys-in))))]
+    (and (= [:fn-id :target-fn-id] (:names (surface/surface-names lookup graph)))
+         (every? (fn [args]
+                   (let [inner (readers owner args)
+                         outer (readers lookup args)
+                         expected (set (map (fn [[path field]] [(into [edge] path) field]) inner))]
+                     (and (seq inner) (= outer (cond-> expected (= :fn-id (first args)) (conj guard))))))
+                 [[:fn-id] [:target-fn-id] [:fn-id :target-fn-id] [:target-fn-id :fn-id]]))))
+
+
+(defn lookup-frame
+  "Keep the original guard at the test edge. Stop the remaining projections
+   at the table's restored inputs once both of them exist."
+  [{:keys [target stock graph list-paths root installed original projected member-events timeline origins] :as ctx} closure]
+  (when (and closure (closure owner) (installed lookup) (migration/same-edn? (installed lookup) (original lookup)))
+    (try
+      (let [input (get-in target [:fns lookup :input-type-fn-id])
+            source (slot target lookup "fn-id")
+            id (slot target owner "fn-id")
+            edge (:id (one (filter #(= owner (:ref-fn-id %)) (get-in target [:bindings lookup]))))
+            original-rows (get-in stock [:bindings lookup])
+            guard (one (filter #(and (= 1 (count (:scope-path %))) (= [source] (:projection-path %))) original-rows))
+            fallback (one (filter #(and (= [target-port] (:target-path %)) (empty? (:scope-path %))) original-rows))
+            member (one (filter #(= target-port (:slot-id %)) (get-in stock [:members input])))
+            birth (fn [slot-id]
+                    (let [key (ids/fn-slot-id (get-in target [:fns owner :input-type-fn-id]) slot-id)]
+                      (revisions/single-root-event root (member-events key))))
+            stamp (birth id)
+            test-event (revisions/single-root-event root (projected (first (:scope-path guard))))
+            routes [guard fallback (project lookup source [[edge] [id]]) (project lookup target-port [[edge] [target-port]])]
+            valid? #(matches-lookup? % @list-paths edge [(:scope-path guard) (:target-path guard)])]
+        (prove! (and test-event stamp (= (:created-at stamp) (:created-at (birth target-port)))
+                     (not (pos? (compare (:created-at test-event) (:created-at stamp))))
+                     (= [source] (:projection-path fallback)) (nil? (:expression-kind fallback))
+                     (= "projection" (:expression-kind guard)) (not (member-events (:id member)))
+                     (every? #(not (or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                       (origins [[lookup (:scope-path %)] (:target-path %)]))) routes)
+                     (valid? graph)
+                     (every? #(valid? ((:graph @timeline) %))
+                             (subseq (revisions/closure-cuts ctx closure) >= (:created-at stamp)))))
+        {:owner lookup :input input :members [member] :events [stamp] :routes routes
+         :adapter-stamps (assoc (zipmap (map :id routes) (repeat stamp)) (:id guard) test-event)})
       (catch clojure.lang.ExceptionInfo error
         (when-not (#{:graphden.input.offline-reader-paths/unsupported ::routes/unsupported} (:type (ex-data error)))
           (throw error))))))

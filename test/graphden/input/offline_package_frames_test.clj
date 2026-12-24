@@ -3769,3 +3769,21 @@
                      (assoc samples [:target-fn-id :fn-id] (into direct targets))
                      (update samples [:fn-id :target-fn-id] disj (first direct))]]
       (is (thrown? clojure.lang.ExceptionInfo (observe changed))))))
+
+
+(deftest lookup-preserves-the-guard-and-every-table-reader
+  (let [[edge test-edge field operand] (repeatedly 4 random-uuid)
+        guard [[test-edge] [field]]
+        accepts? (fn [amend]
+                   (with-redefs [surface/surface-names (constantly {:names [:fn-id :target-fn-id]})
+                                 routes/usage-readers
+                                 (fn [_ owner args]
+                                   (if (= usage-rows/owner owner)
+                                     [{:uses [operand] :slot-id field}]
+                                     (amend args (cond-> [{:uses [edge operand] :slot-id field}]
+                                                   (= :fn-id (first args)) (conj {:uses [test-edge] :slot-id field})))))]
+                     (#'usage-rows/matches-lookup? {} {} edge guard)))]
+    (is (accepts? (fn [_ xs] xs)))
+    (is (not (accepts? (fn [args xs] (if (= [:fn-id] args) (pop xs) xs)))))
+    (is (not (accepts? (fn [_ xs] (assoc-in xs [0 :uses] [operand])))))
+    (is (not (accepts? (fn [_ xs] (conj xs {:uses [test-edge] :slot-id field})))))))

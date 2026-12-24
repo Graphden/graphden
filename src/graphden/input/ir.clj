@@ -3093,6 +3093,29 @@
          (= :value (get-in fallback [:expression :kind])))))
 
 
+(defn- forwarded-sibling-default?
+  "Both cells must be forwarded together. The enclosing field already
+   distinguishes an omitted argument from an explicitly supplied nil."
+  [analysis [owner path :as scope] entry {:keys [default-source type]}]
+  (let [projection (fn [{:keys [reference expression]}]
+                     (let [[from fields :as source] (:source reference)]
+                       (when (and (= :projection (:mode reference))
+                                  (= {:kind :projection :scope from :path fields} expression)
+                                  (not-any? reference [:nil-when-absent? :presence-source]))
+                         source)))
+        [[root prefix :as outer] field] (projection entry)
+        peer (get-in analysis [:scopes path :bindings default-source])
+        [from source :as fallback] (projection peer)]
+    (when (and (= :any type) (= scope (first default-source))
+               (= owner root (:fn-id analysis)) (= outer from)
+               (vector? prefix) (< (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))
+               (= 1 (count field) (count source) (count (second default-source))) (not= field source)
+               (= :uuid (:expected-type peer) (:disjunction-read-type peer))
+               (= [:union :null :uuid] (get-in peer [:reference :actual-type])))
+      (let [node (descriptor/find-node (get-in analysis [:scopes prefix :configured-contract]) field)]
+        (and (= type (:type node)) (= fallback (:default-source node)))))))
+
+
 (defn- lower-tree
   [analysis routes scope node path]
   (let [address [scope path]
@@ -3109,7 +3132,8 @@
                      :else (assoc (select-keys node [:default :default-source]) :op :supplied))
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
     (when (and (:default-source node) (not (#{:supplied :record} (:op expression)))
-               (not (and entry (overrides-inherited-literal? analysis scope entry node))))
+               (not (and entry (or (overrides-inherited-literal? analysis scope entry node)
+                                   (forwarded-sibling-default? analysis scope entry node)))))
       (reject! :occupied-field-default {:address address}))
     (into {address (assoc expression :type type)}
           (when (= :record (:op expression))

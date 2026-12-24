@@ -8,6 +8,10 @@
 
 
 (def ^:private crud (partial ids/fn-id "web.crud"))
+(def ^:private secret (partial ids/fn-id "app.secrets"))
+(def ^:private rows (secret :_find-fn-usages-rows))
+(def ^:private lookup (secret :find-fn-usages))
+(def ^:private usage-roots #{rows lookup})
 (def ^:private chain (ids/fn-id "storage.branches" :current-branch-chain))
 (def ^:private item (crud :_ref-owner-item-resolved))
 (def ^:private identities (crud :_ref-owner-item-owner-identities))
@@ -46,7 +50,7 @@
             (let [{:keys [args return] actual :effects} root-entry]
               (or (empty? actual)
                   (and (or (= actual (effects base-fn-id))
-                           (and (= (:fn-id analysis) (ids/fn-id "app.secrets" :_find-fn-usages-rows))
+                           (and (usage-roots (:fn-id analysis))
                                 (= target-id (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners))
                                 (= base-fn-id (crud :query-ref-many-owners)) (= actual #{:db})))
                        (or (not (contains? actual :raw-sql)) (version-queries target-id))
@@ -147,8 +151,6 @@
             (zipmap (mapcat match (select-keys groups eligible)) (repeat anchor))))))))
 
 
-(def ^:private secret (partial ids/fn-id "app.secrets"))
-(def ^:private rows (secret :_find-fn-usages-rows))
 (def ^:private reasons (secret :_find-fn-usages-reasons-merged))
 (def ^:private names-index (secret :_find-fn-usages-name-by-id))
 (def ^:private row-ids (secret :_find-fn-usages-fn-ids))
@@ -196,25 +198,48 @@
         {:aliases aliases :reads (zipmap shared (repeat anchor))}))))
 
 
-(defn- row-reads
-  [{:keys [root-scope expressions scopes] :as plan} analysis]
-  (let [[target id & more] (get-in analysis [:public-input :root :fields])
+(defn- row-inputs
+  [{:keys [root-scope expressions value-obligations]} analysis]
+  (let [root (first root-scope)
+        nested? (= root lookup)
+        fields (get-in analysis [:public-input :root :fields])
+        [target id] (if nested? (reverse fields) fields)
+        port (juxt :kind :name :type :required)
         anchor (:address target)
-        inputs (set [anchor (:address id)])
-        port (juxt :kind :name :type :required)]
-    (when (and (= rows (:fn-id analysis) (first root-scope)) (empty? more)
+        source (:address id)]
+    (when (and (= root (:fn-id analysis)) (package-identity/known? root) (= 2 (count fields))
                (= [:input-field :target-fn-id :any true] (port target))
-               (= (:address id) (:default-source (expressions anchor)))
-               (= 2 (count inputs))
-               (= [:input-field :fn-id :uuid true] (port id))
-               (every? #(and (= root-scope (first %)) (= :supplied (:op (expressions %)))) inputs)
-               (every? package-identity/known? (into filters [rows reasons names-index row-ids]))
+               (= [:input-field :fn-id (if nested? nullable-uuid :uuid) true] (port id))
+               (= root-scope (first anchor) (first source)) (not= anchor source)
+               (= source (:default-source (expressions anchor)))
+               (= :supplied (:op (expressions anchor)) (:op (expressions source))))
+      (if nested?
+        (let [[scope & others] (keep (fn [[[parent _] call]]
+                                       (when (and (= root-scope parent) (= :invoke (:op call)) (= rows (:target-id call)))
+                                         (:scope call))) expressions)
+              projected (fn [from type]
+                          (let [[address & extra] (keep (fn [[address expr]]
+                                                          (when (and (= scope (first address))
+                                                                     (= {:op :read :source from :type type} expr)
+                                                                     (= [type] (value-obligations address)))
+                                                            address)) expressions)]
+                            (when (empty? extra) address)))
+              target-cell (projected anchor :any)
+              id-cell (projected source :uuid)]
+          (when (and scope (empty? others) target-cell id-cell) [scope target-cell id-cell]))
+        [root-scope anchor source]))))
+
+
+(defn- row-reads
+  [{:keys [expressions scopes] :as plan} analysis]
+  (when-let [[root-scope anchor source] (row-inputs plan analysis)]
+    (when (and (every? package-identity/known? (into filters [rows reasons names-index row-ids]))
                (read-only? analysis scopes))
       (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
             groups (group-by (comp :target-id val) calls)
             shared (reason-scopes root-scope groups)
-            program #(scoped/program analysis plan % inputs creators (constantly true))
+            program #(scoped/program analysis plan % #{anchor source} creators (constantly true))
             nested (mapv (comp :scope val) (mapcat groups filters))]
         (when (and shared (= 12 (count nested))
                    (when-let [sample (program (first shared))]
@@ -232,6 +257,6 @@
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan analysis]
-  (if (= rows (:fn-id analysis))
+  (if (usage-roots (:fn-id analysis))
     (row-reads plan analysis)
     (reverse-reads plan analysis)))

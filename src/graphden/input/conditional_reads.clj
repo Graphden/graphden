@@ -576,6 +576,20 @@
       (guarded-type-expression graph implementations path binding)))
 
 
+(defn- guarded-projections
+  "A forwarded input may never appear among the native arguments. Check
+   that cell at its own UUID read under the same proven presence guard."
+  [graph path]
+  (if (get-in graph [:scopes path ::non-null-source])
+    (reduce-kv (fn [g address {:keys [expected-type reference]}]
+                 (if (and (= :projection (:mode reference)) (= :uuid expected-type)
+                          (= :uuid (get (disjunction-narrowing graph address (:actual-type reference)) address)))
+                   (assoc-in g [:scopes path :bindings address :disjunction-read-type] :uuid)
+                   g))
+               graph (get-in graph [:scopes path :bindings]))
+    graph))
+
+
 (defn install
   "Keep the assertion on the selected field. Each use is checked at runtime
    even when the producer and the guard reach the same authored field."
@@ -583,7 +597,7 @@
   (let [graph (absent-lookup/install graph path implementations)
         graph (if-let [source (or (disjunction-guard graph implementations path)
                                   (present-uuid-source graph implementations path))]
-                (assoc-in graph [:scopes path ::non-null-source] source)
+                (guarded-projections (assoc-in graph [:scopes path ::non-null-source] source) path)
                 graph)
         node (get-in graph [:scopes path])]
     (if (seq path)

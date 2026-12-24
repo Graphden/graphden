@@ -284,6 +284,11 @@
                :dependencies [{:from test-port :to [root [test]] :binding-id test :target-fn-id predicate :mode :value}
                               {:from then-port :to [root [then]] :binding-id then :target-fn-id reader :mode :value}]}
         proof #(conditional/disjunction-narrowing (conditional/install % path implementations nil) input nullable)]
+    (let [forwarded #(get-in (conditional/install % path implementations nil)
+                             [:scopes path :bindings input :disjunction-read-type])]
+      (is (= :uuid (forwarded graph)))
+      (is (nil? (forwarded (assoc-in graph [:dependencies 0 :mode] :identity))))
+      (is (nil? (forwarded (assoc-in graph [:scopes path :bindings input :reference :actual-type] :any)))))
     (is (= {input :uuid} (proof graph)))
     (is (nil? (proof (assoc-in graph [:scopes [test] :bindings value-port]
                                (projection value-port [[root []] [(random-uuid)]])))))

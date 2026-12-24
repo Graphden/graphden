@@ -3629,3 +3629,26 @@
     (is (empty? (proof graph (assoc-in expressions [(arg :coll) :source] (arg :coll)) [host])))
     (is (empty? (proof graph (assoc-in expressions [(arg :default) :value] :other) [host])))
     (is (empty? (proof (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)) expressions [host])))))
+
+
+(deftest forwarded-sibling-default-requires-the-guarded-source-pair
+  (let [[owner target source peer] (repeatedly 4 random-uuid)
+        root [owner []]
+        path [(random-uuid)]
+        scope [owner path]
+        fallback [root [source]]
+        input [scope [peer]]
+        project (fn [id type]
+                  {:expression {:kind :projection :scope root :path [id]}
+                   :reference {:mode :projection :source [root [id]] :actual-type type}})
+        entry (project target :any)
+        descriptor {:default-source input :type :any}
+        binding (assoc (project source [:union :null :uuid]) :expected-type :uuid :disjunction-read-type :uuid)
+        graph {:fn-id owner
+               :scopes {[] {:configured-contract {:fields [{:id target :type :any :default-source fallback}]}}
+                        path {:bindings {input binding}}}}
+        accepts? #(#'ir/forwarded-sibling-default? % scope entry descriptor)]
+    (is (accepts? graph))
+    (is (not (accepts? (update-in graph [:scopes path :bindings input] dissoc :disjunction-read-type))))
+    (is (not (accepts? (assoc-in graph [:scopes path :bindings input :reference :nil-when-absent?] true))))
+    (is (not (accepts? (assoc-in graph [:scopes [] :configured-contract :fields 0 :default-source] [root [(random-uuid)]]))))))

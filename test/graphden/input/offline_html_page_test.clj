@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-cdn-script :as cdn]
     [graphden.input.offline-html-page :as page]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -100,3 +101,17 @@
     (is (nil? (check (assoc-in ctx [:member-events :destination 0 :created-at] (java.util.Date. 2)) [reader])))
     (is (nil? (check (assoc-in ctx [:origins [[owner []] [port]]] (random-uuid)) [reader])))
     (is (nil? (check (assoc-in ctx [:target :fields port :name] "body") [reader])))))
+
+
+(deftest installed-script-default-starts-with-the-last-operand
+  (let [[edge first-item last-item root] (repeatedly 4 random-uuid)
+        event (fn [ms] {:id (random-uuid) :branch-id root :created-at (java.util.Date. ms)})
+        last-event (event 3)
+        events {edge [(event 1)] first-item [(event 2)] last-item [last-event]}
+        activate (fn [rows]
+                   (#'cdn/activation {:root root :projected rows} nil
+                                     [{:scope-path [edge last-item]} {:scope-path [edge first-item]}]))]
+    (is (= last-event (activate events)))
+    (is (thrown? clojure.lang.ExceptionInfo (activate (dissoc events first-item))))
+    (is (thrown? clojure.lang.ExceptionInfo (activate (update events edge conj (event 4)))))
+    (is (thrown? clojure.lang.ExceptionInfo (activate (assoc-in events [edge 0 :branch-id] (random-uuid)))))))

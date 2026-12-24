@@ -44,7 +44,12 @@
   (let [entries (surface/surface-entries owner graph)
         trace (fn [args]
                 (let [result (routes/forwarding-origin-index graph owner (surface/translate-arguments entries args))]
-                  (prove! (:complete? result))
+                  (when-not (:complete? result)
+                    (let [errors (keep :error (vals (:answers result)))]
+                      (throw (ex-info "Incomplete CDN reader trace"
+                                      {:type ::unproved
+                                       :missing-owner? (and (seq errors)
+                                                            (every? #(= :owner (:reason (ex-data %))) errors))}))))
                   (:reads result)))
         marker (Object.)
         sites (fn [reads] (filter #(identical? marker (get-in % [:origin :value])) reads))
@@ -90,7 +95,7 @@
 
 
 (defn- check-writers!
-  [source plan index {:keys [writers edges fns]}]
+  [source plan index {:keys [writers edges fns]} writer-stamp emitted-id]
   (let [context {:branch (get-in source [:branch 0 :id])
                  :writers (group-by :binding-id (:binding-version source))
                  :functions (group-by :fn-id (:fn-version source))}
@@ -106,8 +111,8 @@
     (prove! (= (:url fns) (:ref-fn-id (only (slots page)))))
     (prove! (every? :value-present (slots example)))
     (doseq [w (concat writers (map edges [:item :collection :tag :children :element-attrs :map :key :value]))
-            :let [version (ordinary/archived-writer-stamp context w)
-                  id (mirror w)
+            :let [version (writer-stamp context w)
+                  id (emitted-id w)
                   row (get-in index [:by-id id])
                   copy (only (copies id))]]
       (prove! (and version (= (stamp version) (stamp copy)) (nil? (:deleted-at copy))
@@ -181,11 +186,8 @@
 
 
 (defn- default-claims
-  [source index {:keys [defaults writers]}]
-  (let [paths (scoped/list-uses source (:by-id index) (into #{} (map :binding-id) (:binding-list-item source))
-                                (get-in source [:branch 0 :id]))
-        roots (into {} (map (juxt :id mirror)) writers)
-        versions (group-by :fn-id (:fn-version source))]
+  [index {:keys [defaults writers]} paths emitted-id activation]
+  (let [roots (into {} (map (juxt :id emitted-id)) writers)]
     (mapv (fn [owner]
             (let [input (get-in index [:fns owner :input-type-fn-id])
                   members (get-in index [:members input])
@@ -195,7 +197,7 @@
                           (do (prove! (= owner (get-in index [:by-id root :fn-id])))
                               (projection owner (assoc scope 0 root) fallback fallback)))]
               (prove! (not-any? #(= "default" (get-in index [:fields (:slot-id %) :name])) members))
-              {:owner owner :name "default" :stamp (only (versions owner))
+              {:owner owner :name "default" :stamp (activation owner reads)
                :member {:id (ids/fn-slot-id input fallback) :fn-id input :slot-id fallback}
                :position (inc (apply max (map :position members))) :reads (vec reads)}))
           [page editor])))
@@ -305,8 +307,11 @@
                        (empty? (:branch-merge source))))
         at (revisions/structured-target-at source plan)
         index (ordinary/index-target (at latest) {})
-        claims (default-claims source index spec)]
-    (check-writers! source plan index spec)
+        paths (scoped/list-uses source (:by-id index) (into #{} (map :binding-id) (:binding-list-item source))
+                                (get-in source [:branch 0 :id]))
+        versions (group-by :fn-id (:fn-version source))
+        claims (default-claims index spec paths mirror (fn [owner _] (only (versions owner))))]
+    (check-writers! source plan index spec ordinary/archived-writer-stamp mirror)
     (let [candidate (install source plan index spec claims)]
       (prove! candidate)
       (let [after (revisions/structured-target-at source candidate)]
@@ -327,6 +332,72 @@
       plan
       (try
         (update (replay-group source plan history with-original trusted) :exceptions #(filterv (complement issue?) %))
+        (catch clojure.lang.ExceptionInfo error
+          (let [type (:type (ex-data error))]
+            (if (or (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))
+              plan
+              (throw error))))))))
+
+
+(defn- installed-stamp
+  [root {:keys [writers functions]} {:keys [id fn-id slot-id]}]
+  (let [event (revisions/historical-event root (writers id))
+        owner (revisions/historical-event root (functions fn-id))]
+    (when (and event owner (= id (ids/binding-id fn-id slot-id))
+               (= fn-id (:fn-id event)) (= slot-id (:slot-id event))
+               (not-any? #(or (:author-id %) (:author-label %)) [event owner])
+               (not (pos? (compare (:created-at owner) (:created-at event)))))
+      event)))
+
+
+(defn- activation
+  "The last list operand completes the default paths. Never use the earlier
+   function creation time or a later unrelated edit."
+  [{:keys [root projected]} _ reads]
+  (let [events (mapv #(revisions/historical-event root (projected %))
+                     (distinct (mapcat :scope-path reads)))]
+    (prove! (and (seq events) (every? some? events)))
+    (last (sort-by (juxt :created-at :id) events))))
+
+
+(defn- stable-defaults!
+  [{:keys [timeline] :as ctx} closure spec {:keys [owner] birth :stamp}]
+  (let [expected (get-in spec [:defaults owner])
+        at (:graph @timeline)
+        cuts (subseq (revisions/closure-cuts ctx closure) >= (:created-at birth))]
+    (prove!
+      (reduce (fn [seen cut]
+                (try
+                  (prove! (= expected (reader-sites (at cut) owner :default)))
+                  true
+                  (catch clojure.lang.ExceptionInfo e
+                    ;; Early imports can still reference an absent function.
+                    ;; Once the graph resolves, every subsequent cut must resolve.
+                    (if (and (not seen) (:missing-owner? (ex-data e))) false (throw e)))))
+              false cuts))))
+
+
+(defn replay-installed
+  "Use the installation's own writers and historical list operands. In the
+   installed graph the editor still owns its original bindings."
+  [{:keys [source root graph target installed original list-paths] :as ctx} plan trusted closure-of resolve-plan]
+  (let [issue? #(and (= :fn (:entity %)) (= :rename-projection-required (:code %)) (family (:id %)))]
+    (if-not (and (= family (set (map :id (filter issue? (:exceptions plan)))))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) family))
+      plan
+      (try
+        (let [spec (archived graph)
+              claims (default-claims target spec @list-paths :id (partial activation ctx))]
+          (check-writers! source plan target spec (partial installed-stamp root) :id)
+          (doseq [owner family]
+            (let [closure (closure-of owner)]
+              (prove! (seq closure))
+              (when-let [claim (first (filter #(= owner (:owner %)) claims))]
+                (stable-defaults! ctx (set closure) spec claim))))
+          (let [candidate (install source plan target spec claims)]
+            (prove! candidate)
+            (verify! target (:target (resolve-plan candidate)) trusted spec claims)
+            (update candidate :exceptions #(filterv (complement issue?) %))))
         (catch clojure.lang.ExceptionInfo error
           (let [type (:type (ex-data error))]
             (if (or (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))

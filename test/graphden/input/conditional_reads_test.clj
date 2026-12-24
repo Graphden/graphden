@@ -284,6 +284,21 @@
                :dependencies [{:from test-port :to [root [test]] :binding-id test :target-fn-id predicate :mode :value}
                               {:from then-port :to [root [then]] :binding-id then :target-fn-id reader :mode :value}]}
         proof #(conditional/disjunction-narrowing (conditional/install % path implementations nil) input nullable)]
+    (let [record {:reason :text}
+          port [[root [test]] (second source)]
+          guarded (-> graph
+                      (assoc-in [:scopes [] :signature-source] (implementations root))
+                      (assoc-in [:scopes [test] :signature-source] (implementations predicate))
+                      (assoc-in [:scopes [test] :bindings value-port] (projection value-port port))
+                      (assoc-in [:scopes [] :bindings source :reference] {:mode :value :actual-type [:union :null record]})
+                      (assoc-in [:scopes path :bindings input :expected-type] record)
+                      (assoc-in [:scopes path :bindings input :reference :actual-type] [:union :null record])
+                      (assoc :input-routes [{:from port :source source}]))
+          checked #(conditional/projected-read? % input record)]
+      (is (checked guarded))
+      (is (not (checked (assoc-in guarded [:input-routes 0 :source] input))))
+      (is (not (checked (assoc-in guarded [:dependencies 0 :mode] :identity))))
+      (is (not (checked (update-in guarded [:scopes [] :bindings] dissoc then-port)))))
     (let [forwarded #(get-in (conditional/install % path implementations nil)
                              [:scopes path :bindings input :disjunction-read-type])]
       (is (= :uuid (forwarded graph)))
@@ -394,3 +409,24 @@
     (is (nil? (proof (assoc-in graph [:dependencies 0 :mode] :identity))))
     (is (nil? (proof (assoc-in graph [:scopes [test] :bindings string-port]
                                (projection string-port [[root []] [(random-uuid)]])))))))
+
+
+(deftest a-nullable-map-relay-needs-a-concrete-producer
+  (let [[root edge field item value] (repeatedly 5 random-uuid)
+        producer [[root []] [field]]
+        relay [[root [edge]] [value]]
+        reader [[root [edge item]] [value]]
+        domain [:map :keyword :any]
+        nullable [:union :null domain]
+        forward (fn [[scope path :as source]]
+                  {:expression {:kind :projection :scope scope :path path}
+                   :expected-type nullable :reference {:mode :projection :source source :actual-type nullable}})
+        graph {:fn-id root
+               :scopes {[] {:bindings {producer {:reference {:mode :value :actual-type domain}}}}
+                        [edge] {:bindings {relay (forward producer)}}
+                        [edge item] {:bindings {reader (forward relay)}}}}
+        check #(conditional/projected-read? % reader domain)]
+    (is (check graph))
+    (is (not (check (assoc-in graph [:scopes [] :bindings producer :reference :actual-type] nullable))))
+    (is (not (check (assoc-in graph [:scopes [edge] :bindings relay :reference :nil-when-absent?] true))))
+    (is (not (check (assoc-in graph [:scopes [] :bindings producer :reference :mode] :identity))))))

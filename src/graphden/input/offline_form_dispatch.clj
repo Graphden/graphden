@@ -310,6 +310,12 @@
       (vec (sort exposed)))))
 
 
+(defn- projection-births
+  [pairs]
+  (update-vals (group-by (comp first :projection-path first) pairs)
+               #(first (sort-by (juxt :created-at :id) (map second %)))))
+
+
 (defn write-frame
   [{:keys [target timeline graph installed original stock] :as ctx} owner analysis issue]
   (let [result (when issue (named-field stock owner "result"))
@@ -335,7 +341,63 @@
         (when (and (or (not result) birth)
                    (not-any? (set (map :slot-id prior)) (vals sources)))
           (when-let [f (frame ctx owner (cond-> members result (conj result)) pairs)]
-            (assoc f :births (cond-> (into {} (map (fn [[field entries]]
-                                                     [field (first (sort-by (juxt :created-at :id) (map second entries)))]))
-                                           (group-by (comp first :projection-path first) pairs))
+            (assoc f :births (cond-> (projection-births pairs)
                                result (assoc (:slot-id result) birth)))))))))
+
+
+(def processes
+  (mapv #(ids/fn-id "web.crud" %) [:process-create-entity :process-update-entity]))
+
+
+(defn- process-ports
+  [{:keys [target] :as ctx} owner label writer]
+  (let [sites (if writer (result-sites ctx owner writer) (read-sites ctx owner label))
+        ports (set (map (partial reader-port target label) sites))]
+    (when (and (seq ports) (every? some? ports))
+      (vec (sort ports)))))
+
+
+(defn- process-routes
+  [ctx owner ports sources births]
+  (let [ids (set (mapcat first (mapcat val ports)))
+        steps (into {} (map #(vector % (forms/reader-version ctx %))) ids)
+        route (fn [label site]
+                (let [source (sources label)]
+                  (when-let [[row stamp] (validation-route ctx owner steps source site)]
+                    (let [birth (births source)]
+                      [row (if (and birth (pos? (compare (:created-at birth) (:created-at stamp)))) birth stamp)]))))]
+    (mapv (fn [[label site]] (route label site))
+          (for [label [:default :request :validation :parsed] site (ports label)] [label site]))))
+
+
+(defn process-frame
+  "Both the presence test and its rejection response read one validation.
+   Date the response projection no earlier than the validation writer."
+  [{:keys [graph stock target installed original timeline] :as ctx} owner issues]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        validation (named-field stock owner "validation")
+        parsed (named-field stock owner "parsed")
+        v (:slot-id validation)
+        p (:slot-id parsed)
+        writers (mapv #(get-in target [:by-id (:id %)]) issues)
+        births (into {} (map #(vector (first (:target-path %)) (original-call ctx (:id %)))) writers)
+        request (:slot-id (named-field target handler "request"))]
+    (when (and input v p request (= 2 (count writers)) (= #{v p} (set (keys births)))
+               (= [3 4] (mapv :position [validation parsed])) (= input (:fn-id parsed) (:fn-id validation))
+               (every? some? (vals births)) (installed owner) (migration/same-edn? (installed owner) (original owner))
+               ((:reader-isolated? @timeline) owner)
+               (= {:names [:default :request] :accepted #{:default :request}} (surface/surface-names owner graph)))
+      (let [ports-for (partial process-ports ctx owner)
+            checks (ports-for :validation v)
+            [fallback :as defaults] (ports-for :default nil)
+            field (first (second fallback))
+            ports {:validation (remove #(= [v] (second %)) checks)
+                   :parsed (ports-for :parsed p) :default defaults :request (ports-for :request nil)}
+            sources {:validation v :parsed p :default field :request request}]
+        (when (and (= 2 (count checks)) (= 1 (count defaults) (count (:parsed ports)) (count (:validation ports)))
+                   (seq (:request ports)) (some #(= [request] (second %)) (:request ports))
+                   (= false (get-in target [:fields field :required])))
+          (let [members [validation parsed (member input field 5) (member input request 6)]
+                pairs (process-routes ctx owner ports sources births)]
+            (when-let [f (frame ctx owner members pairs)]
+              (assoc f :births (merge (projection-births pairs) births)))))))))

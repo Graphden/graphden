@@ -791,3 +791,24 @@
       (is (nil? (reads (assoc-in plan [:expressions [b [:extra]]] {:op :literal :value 1}))))
       (is (nil? (reads (assoc-in plan [:scopes b :root-entry :effects] #{:db}))))
       (is (nil? (reads (assoc-in plan [:value-obligations [b port]] [:text])))))))
+
+
+(deftest a-validation-relay-must-preserve-the-required-request-keys
+  (let [root [(random-uuid) []]
+        scope [(first root) [(random-uuid)]]
+        anchor [root [(random-uuid)]]
+        field [root (conj (second anchor) (random-uuid))]
+        target (ids/fn-id "web.crud" :_update-validation)
+        relay [scope (second anchor)]
+        domain {:uri :text}
+        plan {:scopes {scope {:target-id target}}
+              :expressions {anchor {:op :record :type domain :fields [[:uri field]] :required-fields [field]}
+                            relay {:op :read :source anchor :type domain}}
+              :container-obligations {relay {:required [:uri] :key-type :any}}}
+        compare-plan #(#'form-validation/checked-request % anchor target)]
+    (with-redefs [package-identity/known? #{target}]
+      (is (compare-plan plan))
+      (is (nil? (compare-plan (assoc-in plan [:value-obligations relay] [:text]))))
+      (is (nil? (compare-plan (assoc-in plan [:expressions anchor :required-fields] []))))
+      (is (nil? (compare-plan (assoc-in plan [:container-obligations relay :required] [:body]))))
+      (is (nil? (compare-plan (assoc-in plan [:expressions relay :default-source] anchor)))))))

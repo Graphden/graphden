@@ -91,3 +91,18 @@
            :containers (table (:container-obligations plan) normalize)
            :whole-inputs (table (:whole-record-inputs plan) normalize)
            :host-inputs (table (:host-input-domains plan) normalize)})))))
+
+
+(defn canonical-plan
+  "Rebase transparent reads and their presence tests for comparison only.
+   The executable plan retains all original scopes and obligations."
+  [plan aliases anchor]
+  (let [canonical #(if (aliases %) anchor %)
+        normalize (fn [expr]
+                    (if (aliases (:source expr))
+                      (-> expr (assoc :source anchor) (dissoc :enclosing-projection))
+                      expr))
+        presence #(cond-> % (:sources %) (update :sources (partial mapv canonical)))]
+    (-> plan
+        (update :expressions update-vals normalize)
+        (update :frame-layouts update-vals #(update % :presence-program (partial mapv presence))))))

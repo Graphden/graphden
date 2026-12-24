@@ -842,3 +842,46 @@
                        (= expected (:type (descriptor/find-node (:configured-contract holder) path)))
                        (every? (partial positive-literal? expressions producer child) [:then :else]))
               expected)))))))
+
+
+(defn- guarded-record?
+  [graph [[root path] _ :as address] expected]
+  (when (record-with-shallow-fields? expected)
+    (when-let [[[owner parent] field :as source] (simple-projection graph address)]
+      (let [binding (get-in graph [:scopes parent :bindings source])
+            branch (selector-node graph {} parent :if)
+            child #(selector-child graph parent (selector-binding graph branch parent :if %))
+            arm (child :then)
+            test (child :test)
+            predicate (selector-node graph {} test :some?)
+            value (selector-binding graph predicate test :some? :value)
+            port [[root test] field]]
+        (and (= owner root) branch predicate arm
+             (<= (count arm) (count path)) (= arm (subvec path 0 (count arm)))
+             (= :value (get-in binding [:reference :mode]))
+             (= [:union :null expected] (get-in binding [:reference :actual-type]))
+             (= port (simple-projection graph (:address value)))
+             (= [source] (mapv :source (filter #(= port (:from %)) (:input-routes graph)))))))))
+
+
+(defn- non-null-map-source?
+  [graph address]
+  (when-let [relay (simple-projection graph address)]
+    (when-let [origin (simple-projection graph relay)]
+      (let [entry (fn [a] (get-in graph [:scopes (second (first a)) :bindings a]))
+            producer (entry origin)
+            nullable [:union :null [:map :keyword :any]]]
+        (and (= nullable (get-in (entry address) [:reference :actual-type])
+                (get-in (entry relay) [:reference :actual-type]) (:expected-type (entry relay)))
+             (= :value (get-in producer [:reference :mode]))
+             (= [:map :keyword :any] (get-in producer [:reference :actual-type])))))))
+
+
+(defn projected-read?
+  "Keep the check at the reader. A present record is guarded by some?
+   on the same invocation cell. A non-null map can pass unchanged through
+   a nullable alias when its producer already proved the narrower type."
+  [graph address expected]
+  (if (= [:map :keyword :any] expected)
+    (non-null-map-source? graph address)
+    (guarded-record? graph address expected)))

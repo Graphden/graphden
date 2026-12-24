@@ -91,24 +91,9 @@
       (if (= found seen) seen (recur found)))))
 
 
-(defn- canonical-plan
-  "Rebase transparent reads and their presence tests for comparison only.
-   The executable plan retains all original scopes and obligations."
-  [plan aliases anchor]
-  (let [canonical #(if (aliases %) anchor %)
-        normalize (fn [expr]
-                    (if (aliases (:source expr))
-                      (-> expr (assoc :source anchor) (dissoc :enclosing-projection))
-                      expr))
-        presence #(cond-> % (:sources %) (update :sources (partial mapv canonical)))]
-    (-> plan
-        (update :expressions update-vals normalize)
-        (update :frame-layouts update-vals #(update % :presence-program (partial mapv presence))))))
-
-
 (defn- comparable
   [plan anchor]
-  (canonical-plan plan (relays plan anchor) anchor))
+  (scoped/canonical-plan plan (relays plan anchor) anchor))
 
 
 (defn- matching-scopes
@@ -194,7 +179,7 @@
             groups (group-by (comp :target-id val) calls)
             lookups (mapv (comp :scope val) (groups identities))
             aliases (relays local anchor)
-            match (partial matching-scopes analysis (canonical-plan local aliases anchor) creators anchor lookups)
+            match (partial matching-scopes analysis (scoped/canonical-plan local aliases anchor) creators anchor lookups)
             shared (mapcat match (select-keys groups (conj (disj reads-by-id chain) (crud :_ref-owner-item-cand-ids))))]
         {:aliases aliases :reads (zipmap shared (repeat anchor))}))))
 
@@ -254,7 +239,7 @@
           ;; filters. Keep version resolution local to each filter.
           (let [local (mapv (partial filter-reads analysis plan creators anchor) nested)
                 aliases (into #{} (mapcat :aliases) local)
-                match (partial matching-scopes analysis (canonical-plan plan aliases anchor) creators anchor [])
+                match (partial matching-scopes analysis (scoped/canonical-plan plan aliases anchor) creators anchor [])
                 global (mapcat match (select-keys groups [chain (crud :_ref-owner-item-cand-identities)]))]
             (when (every? some? local)
               (into (zipmap (concat global shared) (repeat anchor)) (mapcat :reads) local))))))))

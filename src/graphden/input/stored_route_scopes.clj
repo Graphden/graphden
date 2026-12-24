@@ -92,6 +92,23 @@
         path))))
 
 
+(def ^:private entity-processes
+  (into {} (for [action ["create" "update"]]
+             [(ids/fn-id "web.crud" (keyword (str "process-" action "-entity")))
+              (ids/fn-id "web.crud" (keyword (str "_" action "-validation")))])))
+
+
+(defn validation-partitions
+  "Analyze a stored validation and the remaining request independently.
+   Only the original direct validation edge may start a second walk."
+  [ctx owner]
+  (when-let [validation (entity-processes owner)]
+    (when (package/known? owner)
+      (let [local (filter #(and (= owner (:fn-id %)) (empty? (:scope-path %))) (vals (:bindings ctx)))]
+        (when-let [path (call-path ctx {owner local} package/known? owner [["validation" {:target validation}]])]
+          #{path})))))
+
+
 (defn- run-partitions
   [ctx by-owner known? execute-scope]
   (let [head (call-path ctx by-owner known? mcp-execute
@@ -383,7 +400,8 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))
-    (or (crud-partitions ctx owner)
+    (or (validation-partitions ctx owner)
+        (crud-partitions ctx owner)
         (when (and (command-roots owner) (package/known? owner) (package/known? single-command))
           (command-partitions ctx owner))
         (owned-cleanup-partitions ctx owner)

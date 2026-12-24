@@ -1,6 +1,7 @@
 (ns graphden.input.stored-route-scopes-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.package-identity :as package]
     [graphden.input.stored-marketplace :as marketplace]
     [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.owned :as owned]
@@ -250,3 +251,22 @@
     (is (= (set (map vector calls)) (scopes/cleanup-partitions ctx rows)))
     (is (nil? (scopes/cleanup-partitions (update ctx :bindings dissoc (first calls)) rows)))
     (is (nil? (scopes/cleanup-partitions (assoc-in ctx [:bindings (first calls) :ref-fn-id] rows) rows)))))
+
+
+(deftest only-the-direct-package-validation-starts-an-independent-walk
+  (let [owner (ids/fn-id "web.crud" :process-create-entity)
+        target (ids/fn-id "web.crud" :_create-validation)
+        field (random-uuid)
+        edge (ids/binding-id owner field)
+        call {:id edge :fn-id owner :scope-path [] :target-path [field]
+              :expression-kind "ref" :ref-fn-id target :value-present false}
+        ctx {:fields {field {:name "validation"}} :bindings {edge call}}
+        paths #(scopes/validation-partitions % owner)]
+    (with-redefs [package/known? #{owner target}]
+      (is (= #{[edge]} (paths ctx)))
+      (is (nil? (paths (assoc-in ctx [:bindings edge :scope-path] [(random-uuid)]))))
+      (is (nil? (paths (assoc-in ctx [:bindings edge :id] (random-uuid)))))
+      (is (nil? (paths (assoc-in ctx [:bindings edge :ref-fn-id] owner))))
+      (is (nil? (paths (assoc-in ctx [:bindings (random-uuid)] call)))))
+    (with-redefs [package/known? #{owner}]
+      (is (nil? (paths ctx))))))

@@ -2839,6 +2839,12 @@
                          (= [:container-type :container-materialization] [kind trigger]))
                      (empty? additional-types)
                      (or (projected-id-read? analysis expressions address expected-type)
+                         (when (= :read (get-in expressions [address :op]))
+                           (or (conditional/projected-read? analysis address expected-type)
+                               (let [source (get-in expressions [address :source])]
+                                 (and (= :read (get-in expressions [source :op]))
+                                      (= expected-type (get-in expressions [address :type]) (get-in expressions [source :type]))
+                                      (conditional/projected-read? analysis source expected-type)))))
                          (projected-union-arm? expressions address expected-type)
                          (projected-input-literal? analysis expressions address expected-type)))
                 (assoc-in plan [:value-obligations address] [expected-type])

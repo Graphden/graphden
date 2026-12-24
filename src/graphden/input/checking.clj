@@ -2,6 +2,7 @@
   "Adapters to the existing checker, including one solution across use scopes."
   (:require
     [graphden.input.asserted-dictionary :as asserted-dictionary]
+    [graphden.input.conditional-reads :as conditional]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
@@ -349,8 +350,13 @@
                       (mapcat (fn [[_ node]]
                                 (map (fn [[address entry]]
                                        (let [field (descriptor/node-at (:configured-contract node) (second address))
-                                             typed (assoc entry :expected-type (:type field))
-                                             dictionary (or (lookup/optional-dictionary-read graph typed)
+                                             domain (:type field)
+                                             narrowed (when (= :projection (get-in entry [:reference :mode]))
+                                                        (let [resolved (types/resolve initial domain)]
+                                                          (when (conditional/projected-read? graph address resolved)
+                                                            resolved)))
+                                             typed (assoc entry :expected-type (or narrowed domain))
+                                             dictionary (or narrowed (lookup/optional-dictionary-read graph typed)
                                                             (lookup/dictionary-projection-type graph typed)
                                                             (when (= :projection (get-in typed [:reference :mode]))
                                                               (lookup/projected-map-arm graph address)))]

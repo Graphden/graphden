@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-form-aliases :as form-aliases]
@@ -3940,3 +3941,20 @@
     (is (nil? (addresses owner reference label {:source #{(assoc site :callbacks [edge])}})))
     (is (nil? (addresses owner reference label {:source #{site (assoc site :uses [edge])}})))
     (is (nil? (addresses owner reference (assoc label :scope-path [edge]) readers)))))
+
+
+(deftest conditional-request-reader-follows-the-installed-callee
+  (let [id (random-uuid)
+        root (random-uuid)
+        prior (random-uuid)
+        current (random-uuid)
+        event {:input-binding-id id :branch-id root :ref-fn-id prior :created-at (java.util.Date. 1) :id (random-uuid)}
+        later (assoc event :ref-fn-id current :created-at (java.util.Date. 2) :id (random-uuid))
+        ctx {:root root :target {:by-id {id {:expression-kind "ref" :ref-fn-id current}}}}
+        step #(try (#'conditional-requests/step (assoc ctx :projected {id %}) id)
+                   (catch clojure.lang.ExceptionInfo _ nil))]
+    (is (= later (step [later event])))
+    (is (nil? (step [event])))
+    (is (nil? (step [event (assoc later :created-at (:created-at event))])))
+    (is (nil? (step [event (assoc later :branch-id (random-uuid))])))
+    (is (nil? (step [event (assoc later :deleted-at (:created-at later))])))))

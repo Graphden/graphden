@@ -50,6 +50,7 @@
     [graphden.input.offline-paired-lists :as paired-lists]
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-public-inputs :as public]
+    [graphden.input.offline-public-readers :as public-readers]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-reader-history :as reader-history]
@@ -6507,6 +6508,94 @@
                                    :resolve-plan (partial installed-context ctx (:source ctx))}))
 
 
+(defn- reader-addresses
+  "Match one nested use per named field. A local projection must keep
+   the original field identity. A label must stay on the original use."
+  [owner writer route readers]
+  (let [field (first (:target-path writer))
+        projection? (= "projection" (:expression-kind route))
+        name (if projection? (some (fn [[k sites]] (when (= field (:slot-id (first sites))) k)) readers)
+                 (keyword (:public-name route)))
+        site (first (get readers name))]
+    (when (and site (every? #(= 1 (count %)) (vals readers))
+               (every? (comp empty? :callbacks first) (vals readers))
+               (seq (:uses site)) (= (:uses site) (:scope-path route))
+               (= [(:slot-id site)] (:target-path route))
+               (if projection?
+                 (and (nil? (:expression-kind writer)) (= [field] (:projection-path route))
+                      (empty? (:projection-scope-path route)))
+                 (and (= "ref" (:expression-kind writer)) (= (:id writer) (first (:uses site)))
+                      (:public-root route) (nil? (:expression-kind route))))
+               (every? (comp empty? :uses first val) (dissoc readers name)))
+      (into {} (map (fn [[k sites]]
+                      (let [x (first sites)]
+                        [k [[owner (if projection? [] (:uses x))] [(:slot-id x)]]]))) readers))))
+
+
+(defn- restored-declaration?
+  [{:keys [graph target timeline] :as ctx} trusted trial closure owner writer route event]
+  (let [readers (public-readers/ownership graph owner)
+        analysis (checked-analysis trial trusted owner)
+        names (mapv :name (get-in analysis [:public-input :root :fields]))]
+    (and readers (= (set names) (set (keys readers))) (= names (:names (surface/surface-names owner graph)))
+         (= :checked (:status analysis))
+         (if route
+           (when-let [addresses (reader-addresses owner writer route readers)]
+             (and (every? (fn [[k address]] (= address (get-in analysis [:public-input :routes [k] :address]))) addresses)
+                  (every? (fn [cut]
+                            (let [prior ((:graph @timeline) cut)]
+                              (and (= names (:names (surface/surface-names owner prior)))
+                                   (= readers (public-readers/ownership prior owner)))))
+                          (subseq (revisions/closure-cuts ctx closure) >= (:created-at event)))))
+           ;; An inherited field already has a writer and all its projections.
+           ;; A local declaration alone must not change any executable scope.
+           (let [before (checked-analysis target trusted owner)]
+             (and (= "ref" (:expression-kind writer))
+                  (= (update before :public-input dissoc :snapshot-id)
+                     (update analysis :public-input dissoc :snapshot-id))))))))
+
+
+(defn- declaration-frame
+  [{:keys [stock target root origins projected] :as ctx} trusted owner [issue & others]]
+  (when (and owner (empty? others) (#{:cross-reference-input :rename-projection-required} (:code issue)))
+    (when-let [{:keys [members routes events steps births] :as frame} (candidate ctx owner)]
+      (let [field (:slot-id (first members))
+            id (origins [[owner []] [field]])
+            writer (get-in target [:by-id id])
+            event (revisions/single-root-event root (projected id))
+            route (first routes)]
+        (when (and (= 1 (count members)) (<= (count routes) 1)
+                   (not-any? frame [:retirement :request])
+                   (or (nil? (:constraint frame)) (nil? route))
+                   (every? empty? ((juxt :slots :edits :defaults :births) frame))
+                   event (= [owner [] [field]] ((juxt :fn-id :scope-path :target-path) writer))
+                   (= id (:binding-id (some #(when (= field (:slot-id %)) %) events)))
+                   (= (:created-at event) (:created-at (some #(when (= id (:binding-id %)) %) events)))
+                   (if route
+                     (and (= [:cross-reference-input :binding id] ((juxt :code :entity :id) issue))
+                          (= (:created-at event) (:created-at (route-stamp events steps births route))))
+                     (= [:rename-projection-required :fn owner] ((juxt :code :entity :id) issue))))
+          (when-let [closure (isolated-form-closure ctx owner)]
+            (let [trial (add-frame target frame)]
+              (when (and (migration/same-edn? (contract stock owner) (contract trial owner))
+                         (restored-declaration? ctx trusted trial closure owner writer route event))
+                [frame issue]))))))))
+
+
+(defn- replay-declarations
+  [{:keys [target] :as ctx} plan trusted]
+  (let [owner #(case (:entity %) :fn (:id %) :binding (get-in target [:by-id (:id %) :fn-id]) nil)
+        groups (group-by owner (:exceptions plan))
+        pairs (keep (fn [[id issues]] (declaration-frame ctx trusted id issues)) (sort-by (comp str key) groups))]
+    (if (seq pairs)
+      (let [result (install-support target plan (map first pairs) (map second pairs))
+            after (:target (installed-context ctx (:source ctx) result))]
+        (if (and after (every? (fn [[{:keys [owner]}]]
+                                 (migration/same-edn? (contract (:stock ctx) owner) (contract after owner))) pairs))
+          result plan))
+      plan)))
+
+
 (defn- replay-form-records
   [ctx live plan trusted]
   (let [records (form-records/replay-installed ctx live plan trusted form-captures/unary-reference-claims
@@ -6514,7 +6603,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations replay-mounted-callbacks replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

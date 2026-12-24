@@ -3917,3 +3917,26 @@
     (is (not (matches? (assoc after 4 (nth before 4)))))
     (is (not (matches? (assoc-in after [4 0 :value] "another label"))))
     (is (not (matches? (assoc-in after [2 0 :id] (random-uuid)))))))
+
+
+(deftest restored-declaration-matches-physical-reader
+  (let [owner (random-uuid)
+        field (random-uuid)
+        edge (random-uuid)
+        via [edge (random-uuid)]
+        writer {:id edge :target-path [field]}
+        site {:uses via :slot-id field :callbacks []}
+        readers {:source #{site}}
+        projection {:scope-path via :target-path [field] :expression-kind "projection"
+                    :projection-path [field] :projection-scope-path []}
+        label {:scope-path via :target-path [field] :public-root true :public-name "source"}
+        reference (assoc writer :expression-kind "ref")
+        addresses #'frames/reader-addresses]
+    (is (= {:source [[owner []] [field]]} (addresses owner writer projection readers)))
+    (is (= {:source [[owner via] [field]]} (addresses owner reference label readers)))
+    (is (nil? (addresses owner reference projection readers)))
+    (is (nil? (addresses owner writer (assoc projection :projection-path [(random-uuid)]) readers)))
+    (is (nil? (addresses owner (assoc reference :id (random-uuid)) label readers)))
+    (is (nil? (addresses owner reference label {:source #{(assoc site :callbacks [edge])}})))
+    (is (nil? (addresses owner reference label {:source #{site (assoc site :uses [edge])}})))
+    (is (nil? (addresses owner reference (assoc label :scope-path [edge]) readers)))))

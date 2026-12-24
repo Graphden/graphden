@@ -4,6 +4,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-paths :as paths :refer [prove! one alias-source slot local-row original-reads project]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -453,3 +454,70 @@
          (= 78 (count sites))
          (= #{[[command-parser []] [(slot target command-parser "body")]]}
             (set (map (partial paths/terminal links @list-paths command-parser) sites))))))
+
+
+(defn- request-relay
+  [target owner writer source-field]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        ports (get-in target [:members input])
+        json (ids/fn-id "web.crud" :parse-json-body)]
+    (if (= json (:ref-fn-id writer))
+      (when (= source-field (migration/derived-id :json-request-field json))
+        {:id source-field :member {:fn-id input :slot-id source-field :id (ids/fn-slot-id input source-field)
+                                   :position (inc (reduce max -1 (keep :position ports)))}})
+      (let [{port :field :keys [type membership]} (query/request-port owner input ports (:id writer))]
+        (when (and (= (:constraint type) (get-in target [:fns (:id type) :constraint]))
+                   (not (get-in target [:fields (:id port)])))
+          {:id (:id port) :slots {(:id port) port} :member membership})))))
+
+
+(defn- command-request
+  [{:keys [target root graph histories installed original projected member-events origins] :as ctx} owner isolated?]
+  (let [[writer & more] (get-in target [:bindings owner])
+        edge (:id writer)
+        child (:ref-fn-id writer)
+        call (revisions/historical-event root (projected edge))
+        source (revisions/historical-event root (get-in histories [:binding edge]))
+        input (get-in target [:fns owner :input-type-fn-id])]
+    (when (and call source child (empty? more) (empty? (:scope-path writer))
+               (= [command-parser] (get-in target [:fns owner :parent-ids]))
+               (= child (:ref-fn-id source) (:ref-fn-id call))
+               (= (:created-at source) (:created-at call))
+               (= [(:slot-id source)] (:target-path writer))
+               (= "body" (get-in target [:fields (:slot-id source) :name]))
+               (installed owner) (migration/same-edn? (installed owner) (original owner))
+               (isolated? child) ((:reader-isolated? @(:timeline ctx)) owner)
+               (not-any? #(= "request" (get-in target [:fields (:slot-id %) :name])) (get-in target [:members input])))
+      (let [[port & others] (filter #(= "request" (get-in target [:fields (:slot-id %) :name]))
+                                    (get-in target [:members (get-in target [:fns child :input-type-fn-id])]))
+            port-id (:slot-id port)
+            event (revisions/single-root-event root (member-events (:id port)))
+            layout (request-relay target owner writer port-id)
+            sites (:readers (routes/supplied-reader-ownership graph owner :request))]
+        (when (and layout port-id event (empty? others) (= 3 (count sites))
+                   (every? #(= edge (first (:uses %))) sites)
+                   (not (member-events (:id (:member layout)))))
+          (let [row (project owner (:id layout) [[edge] [port-id]])
+                stamp (last (sort-by :created-at [event call]))]
+            (when-not (or (projected (:id row)) (origins (address row)))
+              {:owner owner :input input :members [(:member layout)] :routes [row] :slots (:slots layout)
+               :events [stamp] :adapter-stamps {(:id row) stamp}})))))))
+
+
+(defn command-requests
+  "Reuse the HTTP parser's optional argument. For the editor use the nullable
+   query port, which is not the required Ring field of the inner reader."
+  [ctx isolated?]
+  (keep #(command-request ctx % isolated?) commands))
+
+
+(defn request-input?
+  [{:keys [graph list-paths target]} owner analysis]
+  (let [sites (:readers (routes/supplied-reader-ownership graph owner :request))
+        links (into {} (map (juxt :from :source)) (:projections analysis))
+        [argument & more] (get-in analysis [:public-input :root :fields])]
+    (and (= :checked (:status analysis)) (empty? more)
+         (= :request (:name argument)) (false? (:required-now? argument))
+         (= 3 (count sites))
+         (= #{[[owner []] [(slot target owner "request")]]}
+            (set (map (partial paths/terminal links @list-paths owner) sites))))))

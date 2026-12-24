@@ -1,6 +1,7 @@
 (ns graphden.input.offline-inheritance-command-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-inheritance-command :as command]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.stored-inheritance-program :as program]
@@ -139,3 +140,17 @@
     (is (nil? (stamp [later later])))
     (is (nil? (stamp [(assoc later :change-revision 9)])))
     (is (nil? (stamp [(assoc later :branch-id (random-uuid))])))))
+
+
+(deftest json-command-reuses-only-the-proved-optional-request
+  (let [parser (ids/fn-id "web.crud" :parse-json-body)
+        owner (ids/fn-id "app.inheritance" :_inheritance-command)
+        input (random-uuid)
+        field (migration/derived-id :json-request-field parser)
+        relay (fn [id]
+                (#'command/request-relay {:fns {owner {:input-type-fn-id input}}
+                                          :members {input [{:position 2}]}}
+                                         owner {:ref-fn-id parser} id))]
+    (is (nil? (relay (random-uuid))))
+    (is (= {:fn-id input :slot-id field :id (ids/fn-slot-id input field) :position 3}
+           (:member (relay field))))))

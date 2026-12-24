@@ -7,6 +7,7 @@
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-form-branch :as form-branch]
+    [graphden.input.offline-form-dispatch :as dispatch]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-package-frames :as frames]
@@ -3809,3 +3810,23 @@
     (is (accepts? direct route))
     (is (not (accepts? both route)))
     (is (not (accepts? direct (assoc route :scope-path []))))))
+
+
+(deftest dispatch-follows-the-current-parser-at-its-own-list-position
+  (let [[root clause item old current] (repeatedly 5 random-uuid)
+        row {:id item :binding-id clause :position 13 :ref-fn-id current}
+        version (fn [id n]
+                  {:id (random-uuid) :branch-id root :created-at (java.util.Date. n)
+                   :ref-fn-id id :binding-id clause :item-id item :position 13})
+        events [(version old 1) (version current 2)]
+        projected (mapv #(assoc % :id (random-uuid) :input-binding-id item
+                                :expression-kind "ref" :scope-path []) events)
+        ctx {:root root :target {:by-id {item row}}
+             :histories {:item {item events}} :projected {item projected}}
+        stamp #(#'dispatch/operand % row)]
+    (is (= (peek projected) (stamp ctx)))
+    (is (nil? (stamp (assoc-in ctx [:histories :item item 0 :position] 12))))
+    (is (nil? (stamp (assoc-in ctx [:histories :item item 1 :binding-id] (random-uuid)))))
+    (is (nil? (stamp (assoc-in ctx [:projected item 0 :ref-fn-id] current))))
+    (is (nil? (stamp (assoc-in ctx [:projected item 1 :created-at] (java.util.Date. 1)))))
+    (is (nil? (stamp (assoc-in ctx [:target :by-id item :ref-fn-id] old))))))

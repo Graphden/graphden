@@ -103,3 +103,26 @@
                        (assoc-in ctx [:bindings parent :projection-scope-path] [edge])]]
         (is (not (independent? changed))))
       (is (nil? (program/prepare-fragment ctx owner {} {} (fn [& _] (throw (AssertionError. "Missing boot proof")))))))))
+
+
+(deftest installed-readers-follow-only-local-aliases
+  (let [[edge child leaf sibling port argument] (repeatedly 6 random-uuid)
+        row {:scope-path [leaf] :target-path [port] :expression-kind "projection"
+             :projection-scope-path [] :projection-path [argument]}
+        follow (fn [rows]
+                 (#'command/installed-alias {:by-id {edge {:ref-fn-id child}} :bindings {child rows}}
+                                            [[edge leaf] [port]]))]
+    (is (= [[edge] [argument]] (follow [row])))
+    (is (= [[edge leaf] [port]] (follow [(assoc row :projection-scope-path [sibling])])))
+    (is (= [[edge leaf] [port]] (follow [(dissoc row :expression-kind)])))
+    (is (thrown? clojure.lang.ExceptionInfo (follow [row row])))
+    (is (thrown? clojure.lang.ExceptionInfo (follow [(assoc row :expression-kind "value")])))))
+
+
+(deftest independently-installed-callbacks-require-the-entire-family
+  (let [issues (mapv (fn [id] {:code :rename-projection-required :entity :fn :id id})
+                     [@#'command/item @#'command/pair-value])
+        ctx {:list-paths (delay {}) :target {:fns {}}}]
+    (doseq [pending [issues (pop issues)]]
+      (let [plan {:exceptions pending}]
+        (is (identical? plan (command/replay-installed ctx plan {})))))))

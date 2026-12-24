@@ -34,8 +34,35 @@
     (assoc row :scope-path scope :target-path target)))
 
 
+(defn- installed-alias
+  "Only follow a local relay. A projection between sibling scopes is
+   private to the nested definition. Check the final terminals after compilation."
+  [{:keys [bindings by-id]} [via target :as at]]
+  (let [rows (for [n (range 1 (inc (count via)))
+                   row (bindings (:ref-fn-id (by-id (nth via (dec n)))))
+                   :when (and (= target (:target-path row)) (= (subvec via n) (:scope-path row))
+                              (:expression-kind row) (empty? (:projection-scope-path row)))]
+               [n row])]
+    (if (seq rows)
+      (let [[n row] (one rows)]
+        (prove! (and (= "projection" (:expression-kind row)) (< n (count via))))
+        (recur {:bindings bindings :by-id by-id} [(subvec via 0 n) (:projection-path row)]))
+      at)))
+
+
+(defn- pair-ports
+  [t uses graph pair-read capture]
+  (let [body (slot t (parser :_inheritance-wire-body) "body")
+        reader (one (:readers (routes/supplied-reader-ownership graph pair-value :body)))
+        address (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])]
+    (prove! (= [body] (second address)))
+    (into [(project pair-value body address)
+           (project pair body [(:scope-path pair-read) [body]])]
+          (capture (local-row t pair-value value) 3))))
+
+
 (defn- recover-rows
-  [t uses graph lists]
+  [t uses graph lists installed?]
   (let [label (local-row t item field)
         renamed (local-row t item value)
         pair-label (local-row t pair-value field)
@@ -48,7 +75,7 @@
                     (if (= (:id label) (peek path))
                       (do (prove! (and (= [field] target) (= item (get-in t [:by-id (peek (pop path)) :ref-fn-id]))))
                           [(pop path) target])
-                      (alias-source t [path target]))))
+                      ((if installed? installed-alias alias-source) t [path target]))))
         ports (fn [id src readers n]
                 (let [addresses (vec (sort (distinct (map read-at readers))))]
                   (prove! (= n (count addresses)))
@@ -64,9 +91,9 @@
                             :when (and (= "projection" (:expression-kind row)) (= 1 (count (:scope-path row))))]
                         (:scope-path row)))
         pair-read (project pair (slot t pair "item") [(conj pair-via (:id pair-target)) [(slot t pair-value "item")]])
-        repairs (mapv (fn [id]
-                        (one (for [row (get-in t [:bindings id]) :when (= "projection" (:expression-kind row))
-                                   :let [fixed (relay t row)] :when (not= row fixed)] fixed))) lists)]
+        repairs (when-not installed? (mapv (fn [id]
+                                             (one (for [row (get-in t [:bindings id]) :when (= "projection" (:expression-kind row))
+                                                        :let [fixed (relay t row)] :when (not= row fixed)] fixed))) lists))]
     (prove! (and (nil? (:expression-kind renamed)) (nil? (:expression-kind pair-label))
                  (= adapter (:ref-fn-id label)) (= [constant] (get-in t [:fns adapter :parent-ids]))
                  (= ["projection" [] [field]] ((juxt :expression-kind :projection-scope-path :projection-path)
@@ -77,9 +104,10 @@
                   (assoc (one (capture label 1)) :id (:id label))
                   (assoc pair-source :id (:id pair-label)) pair-read]
                  more (remove #{pair-source} pair-rows) repairs
-                 (capture (local-row t application (slot t application "command")) 2)
+                 (when installed? (pair-ports t uses graph pair-read capture))
+                 (when-not installed? (capture (local-row t application (slot t application "command")) 2))
                  (mapcat #(capture (local-row t % field) 6) lists)
-                 (mapcat #(capture (local-row t % (slot t % "body")) 78) commands)))))
+                 (when-not installed? (mapcat #(capture (local-row t % (slot t % "body")) 78) commands))))))
 
 
 (defn- address
@@ -88,23 +116,27 @@
 
 
 (defn- install
-  [t plan lists rows born]
+  [t plan lists rows born installed?]
   (let [stamps (group-by :fn-id (get-in plan [:changes :fn-version]))
         stamp (fn [id]
                 (let [v (one (stamps id))]
                   (prove! (and (= born (:change-revision v)) (nil? (:deleted-at v)))) v))
         versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
-        members (mapv (fn [id]
+        body (when installed? (slot t (parser :_inheritance-wire-body) "body"))
+        ports (cond-> (mapv #(vector % field) (conj lists item))
+                installed? (into [[pair-value value] [pair-value body] [pair body]]))
+        members (mapv (fn [[id port]]
                         (let [record (get-in t [:fns id :input-type-fn-id])
-                              ports (get-in t [:members record])]
-                          (prove! (and record (not-any? #(= field (:slot-id %)) ports)))
-                          {:id (ids/fn-slot-id record field) :fn-id record :slot-id field
-                           :position (inc (reduce max -1 (keep :position ports)))})) (conj lists item))
-        member-versions (mapv (fn [id row]
+                              fields (get-in t [:members record])
+                              offset (if (and (= id pair-value) (= port body)) 2 1)]
+                          (prove! (and record (not-any? #(= port (:slot-id %)) fields)))
+                          {:id (ids/fn-slot-id record port) :fn-id record :slot-id port
+                           :position (+ offset (reduce max -1 (keep :position fields)))})) ports)
+        member-versions (mapv (fn [[id _] row]
                                 (let [v (stamp id)]
                                   (merge (select-keys v [:author-id :author-label :change-id :change-revision :branch-id :created-at])
                                          row {:id (migration/derived-id :inherited-member (:id v) (:id row))
-                                              :fn-slot-id (:id row)}))) (conj lists item) members)
+                                              :fn-slot-id (:id row)}))) ports members)
         existing (keep #(get-in t [:by-id (:id %)]) rows)
         replacements (into {} (map (juxt :id identity)) (filter #(get-in t [:by-id (:id %)]) rows))
         added (remove #(contains? replacements (:id %)) rows)
@@ -117,7 +149,8 @@
         repaired (set (map :id (concat [(local-row t item field) (local-row t item value)
                                         (local-row t pair-value field)] (map #(local-row t % field) lists))))
         solved? #(and (= :cross-reference-input (:code %)) (repaired (:id %)))]
-    (prove! (and (= 7 (count repaired) (count existing))
+    (prove! (and (= 7 (count repaired)) (= (if installed? 3 7) (count existing))
+                 (or (not installed?) (= (set (map :id existing)) (set (map :id [(local-row t item field) (local-row t item value) (local-row t pair-value field)]))))
                  (= repaired (set (map :id (filter solved? (:exceptions plan)))))
                  (= (count origins) (count rows) (count (set (map :id rows))))
                  (every? #(= born (:change-revision (one (versions %)))) (into repaired (keys replacements)))
@@ -142,9 +175,9 @@
         uses (scoped/list-uses source (:by-id t) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                (:id (first (:branch source))))
         owners (into (conj lists item pair pair-value application) commands)
-        rows-at (fn [base cut] (with-original #(recover-rows base uses (graph cut) lists)))
+        rows-at (fn [base cut] (with-original #(recover-rows base uses (graph cut) lists false)))
         rows (rows-at t latest)
-        candidate (install t plan lists rows born)
+        candidate (install t plan lists rows born false)
         after (revisions/structured-target-at source candidate)]
     (prove! (and (= 4 (count lists)) (= 1 (count (:branch source)))
                  (contains? cuts born) (every? #(= born (births %)) owners)))
@@ -302,4 +335,69 @@
                              (some-> error ex-data :type namespace)))
             plan
             (throw error))))
+      plan)))
+
+
+(defn- checked-ports?
+  [idx graph uses owner analysis]
+  (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        reads #(routes/supplied-reader-ownership graph owner %)
+        fields (get-in analysis [:public-input :root :fields])
+        expected (if (= item owner) [:item :wire-field] [:item :body])
+        counts (cond (= item owner) {:item 3} (= pair-value owner) {:item 2 :body 1} :else {:item 3 :body 1})]
+    (and (= :checked (:status analysis))
+         (= expected (mapv :name fields))
+         ;; The inherited coalesce argument was listed but never read from the caller.
+         (when-let [supplied (reads :value)] (empty? (:readers supplied)))
+         (or (= owner pair) (inherited-uuid? idx graph owner analysis))
+         (every? (fn [[k n]]
+                   (let [sites (:readers (reads k))
+                         terminal [[owner []] [(slot idx owner (name k))]]]
+                     (and (= n (count sites))
+                          (= #{terminal} (set (map (partial paths/terminal links uses owner) sites))))))
+                 counts))))
+
+
+(defn- installed-parsers
+  [{:keys [target root histories graph list-paths installed original projected]} plan
+   {:keys [resolve-plan analyze isolated?]} issues]
+  (let [lists (vec (sort (for [[id row] (:fns target)
+                               :when (= [(parser :_inheritance-wire-uuid-list)] (:parent-ids row))] id)))
+        owners (conj lists item pair pair-value)
+        stamp (juxt :branch-id :change-id :change-revision)
+        event #(revisions/single-root-event root (get-in histories [:fn %]))
+        birth (event item)
+        same? #(= (stamp birth) (stamp %))
+        uses @list-paths]
+    (prove! (and (= 4 (count lists)) (:change-revision birth)
+                 (every? (fn [id]
+                           (and (same? (event id)) (installed id) (migration/same-edn? (installed id) (original id))
+                                (isolated? id)
+                                (every? #(same? (revisions/single-root-event root (projected (:id %))))
+                                        (get-in target [:bindings id])))) owners)))
+    (let [rows (recover-rows target uses graph lists true)
+          candidate (install target plan lists rows (:change-revision birth) true)
+          idx (:target (resolve-plan candidate))
+          storage (assoc idx :bindings (:by-id idx))]
+      (prove! idx)
+      (doseq [id owners]
+        (doseq [row (get-in idx [:bindings id])] (inputs/validate-row! storage row))
+        (let [analysis (analyze idx id)]
+          (prove! (if (some #{id} lists)
+                    (and (= :checked (:status analysis))
+                         (= [:body] (mapv :name (get-in analysis [:public-input :root :fields]))))
+                    (checked-ports? idx graph uses id analysis)))))
+      (update candidate :exceptions #(filterv (complement issues) %)))))
+
+
+(defn replay-installed
+  "Restore the independently installed UUID callbacks without moving
+   command writers that predate this package revision."
+  [ctx plan checks]
+  (let [issues (set (for [id [item pair-value]] {:code :rename-projection-required :entity :fn :id id}))]
+    (if (every? (set (:exceptions plan)) issues)
+      (try
+        (installed-parsers ctx plan checks issues)
+        (catch clojure.lang.ExceptionInfo error
+          (if (= ::paths/unsupported (:type (ex-data error))) plan (throw error))))
       plan)))

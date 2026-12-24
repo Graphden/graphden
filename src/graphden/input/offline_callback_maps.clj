@@ -2511,3 +2511,19 @@
               (sort-by :id (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
                                    (vals (:source-rows context))))))
     plan))
+
+
+(defn install-request-handler
+  "Move a verified single-caller request into its original method scope.
+   This path only accepts writers whose route already existed at creation."
+  [{:keys [source projected] :as ctx} plan trusted owner target]
+  (when-let [{:keys [graph callers source-rows] :as context} (installed-context ctx trusted)]
+    (let [index (assoc context :historical? true :list-versions projected
+                       :caller-index (delay (index-callers source graph graph)))
+          [row & others] (filter #(and (= owner (:fn-id %)) (= target (:ref-fn-id %))
+                                       (= handler (:slot-id %))) (vals source-rows))]
+      (when (and row (empty? others) (= #{owner} (callers target))
+                 (some #(= [:cross-reference-input (:id row)] ((juxt :code :id) %)) (:exceptions plan)))
+        (when-let [proof (checked-route-scope index row)]
+          (when (and (nil? (:shared proof)) (= [:request] (get-in proof [:abi :parameters])))
+            (install-positional plan {(:id row) proof} #{})))))))

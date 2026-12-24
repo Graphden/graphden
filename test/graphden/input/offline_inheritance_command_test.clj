@@ -180,3 +180,48 @@
         (is (empty? (command/operation-frames ctx #{owner parent})))
         (is (empty? (command/operation-frames ctx #{owner parser})))
         (is (= [[owner parser]] (command/operation-frames ctx #{owner})))))))
+
+
+(deftest preview-can-supply-its-own-request-without-opening-the-fragment
+  (let [owner @#'program/preview
+        edge @#'program/command-edge
+        field (random-uuid)
+        row {:id (random-uuid) :fn-id owner :expression-kind "projection"
+             :scope-path [edge] :target-path [field] :projection-scope-path []
+             :projection-path [@#'program/request-port]}
+        writer {:id edge :fn-id owner :expression-kind "ref" :ref-fn-id @#'program/command
+                :scope-path [] :target-path [@#'program/command-port]}
+        ctx {:bindings {edge writer} :fields {field {:name "request"}}}
+        internal? (fn [r] (#'program/internal-request? ctx r))]
+    (is (internal? row))
+    (is (internal? (assoc row :scope-path [(str edge)])))
+    (doseq [changed [(assoc row :fn-id (random-uuid))
+                     (assoc row :target-path [(random-uuid)])
+                     (assoc row :scope-path [edge (random-uuid)])
+                     (assoc row :projection-scope-path [edge])
+                     (assoc row :projection-path [(random-uuid)])
+                     (assoc row :expression-kind "value")]]
+      (is (not (internal? changed))))
+    (is (not (#'program/internal-request? (assoc-in ctx [:bindings edge :ref-fn-id] (random-uuid)) row)))))
+
+
+(deftest detached-input-retains-only-the-terminal-request-projection
+  (let [handler @#'program/handler
+        [outer edge request input] (repeatedly 4 random-uuid)
+        row {:fn-id handler :expression-kind "projection"
+             :scope-path [outer edge] :projection-scope-path []
+             :target-path [request] :projection-path [@#'program/request-port]}
+        ctx {:bindings {edge {:ref-fn-id @#'program/preview}}
+             :fields {request {:name "request"}}
+             :members {input [{:slot-id request}]}
+             :fns {handler {} @#'program/preview {:input-type-fn-id input}}}
+        permitted? (fn [uses r] (#'program/handler-request? ctx uses r))]
+    (with-redefs [owned/owned-fn-id? #{handler}]
+      (is (permitted? #{edge} row))
+      (is (not (permitted? #{outer edge} row)))
+      (is (not (permitted? #{edge} (assoc row :fn-id (random-uuid)))))
+      (is (not (permitted? #{edge} (assoc row :scope-path [edge outer]))))
+      (is (not (permitted? #{edge} (assoc row :projection-scope-path [outer]))))
+      (is (not (permitted? #{edge} (assoc row :target-path [request outer])))))
+    (with-redefs [owned/owned-fn-id? (constantly false)]
+      (is (not (permitted? #{edge} row))))))

@@ -17,8 +17,51 @@
 (def ^:private dictionary [:map :keyword :any])
 
 
+(def ^:private presentation (ids/fn-id "app.inheritance" :preview-inheritance))
+(def ^:private request-port (ids/slot-id presentation :request))
+(def ^:private command-port (ids/slot-id presentation :command))
+(def ^:private command-edge (ids/binding-id preview command-port))
+
+
+(defn- internal-request?
+  "The preview itself can supply its request to the nested parser. No
+   enclosing binding may enter either program at this boundary."
+  [{:keys [bindings fields]} row]
+  (let [writer (bindings command-edge)
+        [target & more] (rows/uuid-path (or (:target-path row) []))]
+    (and (= preview (:fn-id row) (:fn-id writer))
+         (= command (:ref-fn-id writer))
+         (= [command-port] (rows/uuid-path (:target-path writer)))
+         (empty? (rows/uuid-path (:scope-path writer)))
+         (= "projection" (:expression-kind row))
+         (= [command-edge] (rows/uuid-path (:scope-path row)))
+         (empty? (rows/uuid-path (or (:projection-scope-path row) [])))
+         (= [request-port] (rows/uuid-path (or (:projection-path row) [])))
+         (empty? more) (= "request" (get-in fields [target :name])))))
+
+
+(def ^:private handler (ids/fn-id "app.editor" :_partial-inheritance-intent-handler))
+
+
+(defn- handler-request?
+  "Detaching a program keeps its request field identity. Only a whole
+   request projection ending at that field survives the split."
+  [{:keys [bindings fields fns members]} uses row]
+  (let [path (rows/uuid-path (:scope-path row))
+        child (:ref-fn-id (bindings (peek path)))
+        input (get-in fns [child :input-type-fn-id])
+        [target & more] (rows/uuid-path (or (:target-path row) []))]
+    (and (= handler (:fn-id row)) (= "projection" (:expression-kind row))
+         (owned/owned-fn-id? handler) (nil? (get-in fns [handler :org-id]))
+         (uses (peek path)) (not-any? uses (pop path))
+         (empty? (rows/uuid-path (or (:projection-scope-path row) [])))
+         (= [request-port] (rows/uuid-path (or (:projection-path row) [])))
+         (empty? more) (= "request" (get-in fields [target :name]))
+         (some #(= target (:slot-id %)) (get members input)))))
+
+
 (defn- independent?
-  [{:keys [fns bindings]} owner]
+  [{:keys [fns bindings] :as ctx} owner]
   (let [mounted? (= owner route)
         targets #{command preview}
         refs (filter #(targets (:ref-fn-id %)) (vals bindings))
@@ -42,7 +85,8 @@
          (not-any? #(some targets (:parent-ids %)) (vals fns))
          (not-any? (fn [r]
                      (or (targets (:resolver-fn-id r)) (targets (:type-override-fn-id r))
-                         (some uses (rows/uuid-path (:scope-path r)))
+                         (and (some uses (rows/uuid-path (:scope-path r)))
+                              (not (or (internal-request? ctx r) (handler-request? ctx uses r))))
                          (some uses (rows/uuid-path (or (:projection-scope-path r) [])))))
                    (vals bindings)))))
 
@@ -65,7 +109,8 @@
 (defn- compile-request
   [{:keys [context trusted]} id compile-stored request]
   (let [parser? (= command id)
-        args (if parser? [[:request]] [[:request] [:command :request]])
+        relayed? (some #(internal-request? context %) (vals (:bindings context)))
+        args (if (or parser? relayed?) [[:request]] [[:request] [:command :request]])
         result (if parser? dictionary [:union :null dictionary])
         returned (ids/fn-id "core.refinements" (if parser? :keyword-map :nullable-keyword-map))
         partitions (when parser? (routes/partitions context id))
@@ -92,7 +137,7 @@
          :trusted (assoc trusted id {:impl dispatch
                                      :signature (merge (select-keys signature [:return :execution :effects])
                                                        {:fn-id id :name (keyword (get-in context [:fns id :name]))
-                                                        :args {:request request}})})}))))
+                                                        :args {:request (if (and parser? (false? (get-in context [:fields field :required]))) [:union :null request] request)}})})}))))
 
 
 (defn prepare

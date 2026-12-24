@@ -172,7 +172,7 @@
    their own positional cells. Local initializers restore their caller keys.
    The bounded walk retains environment state because sibling frames may
    shadow the same physical alias with different writers."
-  [graph owner selected value supplied budget]
+  [graph owner selected value supplied budget boundary]
   (let [other (runtime/thunk (constantly ::other))
         seen (volatile! #{})
         reads (volatile! #{})
@@ -191,53 +191,54 @@
                   (when (neg? (vswap! remaining dec)) (reject! :budget))
                   (vswap! seen conj state)
                   (when-not (get-in graph [:fn-map fid]) (reject! :owner))
-                  (let [caller (renames/apply-rename-aliases caller (renames/compute-rename-aliases fid graph))
-                        native (bindings/collect-bindings fid graph)
-                        writers (bindings/collect-env-bindings fid graph)
-                        routes (mapv (partial writer-routes graph fid native) writers)
-                        env (reduce (fn [result [writer route-ids]]
-                                      (let [cell (cond (= [owner (:slot-id selected)] [fid (:slot-id writer)]) value
-                                                       (= :value (:kind writer)) ::literal
-                                                       (= :ref (:kind writer)) other
-                                                       :else (reject! :writer))]
-                                        (reduce #(assoc %1 %2 cell) (assoc result (:env-name writer) cell) route-ids)))
-                                    caller (map vector writers routes))]
-                    (doseq [[writer route-ids] (map vector writers routes)
-                            :when (not= [owner (:slot-id selected)] [fid (:slot-id writer)])]
-                      (case (:kind writer)
-                        :ref (walk (:ref-id writer) (reference-environment graph fid
-                                                                           (#'eager/binding-scope env caller (:env-name writer) route-ids) writer)
-                                   (cond-> callbacks (callback-edge graph fid writer) (conj (callback-edge graph fid writer)))
-                                   (conj uses (:id (lookups/closest-binding-for-slot fid (:slot-id writer) graph))))
-                        :value nil))
-                    (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
-                      (case kind
-                        :free (read! fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
-                        :ref (let [writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
-                                   local (if writer (#'eager/binding-scope env caller ext-name
-                                                                           (writer-routes graph fid native writer)) env)]
-                               (walk ref-id (reference-environment graph fid local binding)
-                                     (cond-> callbacks (callback-edge graph fid binding) (conj (callback-edge graph fid binding)))
-                                     (conj uses (:id (lookups/closest-binding-for-slot fid slot-id graph)))))
-                        :seq (doseq [item items]
-                               (cond
-                                 (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)))
-                                 (:projection-slot-id item)
-                                 (read! fid env callbacks uses (:projection-slot-id item)
-                                        (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])))
-                                 (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
-                                 (let [name (keyword (get-in item [:value :as]))
-                                       id (get-in graph [:slot-by-fn-name [(or binder-fn-id fid) name] :id])]
-                                   (read! fid env callbacks uses id name))))
-                        (:value :fn-ref) nil
-                        (reject! kind)))))))]
+                  (when-not (and boundary (boundary fid caller callbacks uses))
+                    (let [caller (renames/apply-rename-aliases caller (renames/compute-rename-aliases fid graph))
+                          native (bindings/collect-bindings fid graph)
+                          writers (bindings/collect-env-bindings fid graph)
+                          routes (mapv (partial writer-routes graph fid native) writers)
+                          env (reduce (fn [result [writer route-ids]]
+                                        (let [cell (cond (= [owner (:slot-id selected)] [fid (:slot-id writer)]) value
+                                                         (= :value (:kind writer)) ::literal
+                                                         (= :ref (:kind writer)) other
+                                                         :else (reject! :writer))]
+                                          (reduce #(assoc %1 %2 cell) (assoc result (:env-name writer) cell) route-ids)))
+                                      caller (map vector writers routes))]
+                      (doseq [[writer route-ids] (map vector writers routes)
+                              :when (not= [owner (:slot-id selected)] [fid (:slot-id writer)])]
+                        (case (:kind writer)
+                          :ref (walk (:ref-id writer) (reference-environment graph fid
+                                                                             (#'eager/binding-scope env caller (:env-name writer) route-ids) writer)
+                                     (cond-> callbacks (callback-edge graph fid writer) (conj (callback-edge graph fid writer)))
+                                     (conj uses (:id (lookups/closest-binding-for-slot fid (:slot-id writer) graph))))
+                          :value nil))
+                      (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
+                        (case kind
+                          :free (read! fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
+                          :ref (let [writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
+                                     local (if writer (#'eager/binding-scope env caller ext-name
+                                                                             (writer-routes graph fid native writer)) env)]
+                                 (walk ref-id (reference-environment graph fid local binding)
+                                       (cond-> callbacks (callback-edge graph fid binding) (conj (callback-edge graph fid binding)))
+                                       (conj uses (:id (lookups/closest-binding-for-slot fid slot-id graph)))))
+                          :seq (doseq [item items]
+                                 (cond
+                                   (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)))
+                                   (:projection-slot-id item)
+                                   (read! fid env callbacks uses (:projection-slot-id item)
+                                          (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])))
+                                   (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
+                                   (let [name (keyword (get-in item [:value :as]))
+                                         id (get-in graph [:slot-by-fn-name [(or binder-fn-id fid) name] :id])]
+                                     (read! fid env callbacks uses id name))))
+                          (:value :fn-ref) nil
+                          (reject! kind))))))))]
       (walk owner supplied [] [])
       {:readers @reads :all-reader-ids @all})))
 
 
 (defn- legacy-reader-ownership*
   [graph owner selected value supplied]
-  (bounded-reader-ownership* graph owner selected value supplied 8192))
+  (bounded-reader-ownership* graph owner selected value supplied 8192 nil))
 
 
 (defn usage-readers
@@ -256,7 +257,7 @@
                 (seq fields) (<= (count fields) 2) (every? accepted fields))
        (let [args (zipmap fields [marker (Object.)])
              supplied (surface/translate-arguments (surface/surface-entries owner graph) args)]
-         (:readers (bounded-reader-ownership* graph owner nil marker supplied 16384)))))))
+         (:readers (bounded-reader-ownership* graph owner nil marker supplied 16384 nil)))))))
 
 
 (defn- raw-entry-row
@@ -909,6 +910,29 @@
     (let [value (Object.)
           supplied (surface/translate-arguments (surface/surface-entries owner graph) {field value})]
       (reader-ownership* graph owner nil value supplied))))
+
+
+(defn request-boundaries
+  "Stop the outer walk at separately verified request consumers. Every
+   physical request key must still receive the original marker. An
+   intervening shadow or a read outside these consumers invalidates it."
+  [graph owner consumers]
+  (let [marker (Object.)
+        entries (surface/surface-entries owner graph)
+        supplied (surface/translate-arguments entries {:request marker})
+        slots (into {} (map (fn [id]
+                              [id (into #{} (map :slot-id)
+                                        (:readers (supplied-reader-ownership graph id :request)))])) consumers)
+        visited (volatile! {})
+        boundary (fn [id env callbacks via]
+                   (when-let [ports (slots id)]
+                     (when-not (and (seq via) (empty? callbacks) (seq ports)
+                                    (every? #(identical? marker (get env % (get env :request))) ports))
+                       (reject! :request-shadow))
+                     (vswap! visited assoc via id)
+                     true))
+        result (bounded-reader-ownership* graph owner nil marker supplied 8192 boundary)]
+    (when (empty? (:readers result)) @visited)))
 
 
 (defn captured-readers

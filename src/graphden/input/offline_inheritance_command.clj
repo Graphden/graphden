@@ -359,6 +359,15 @@
                  counts))))
 
 
+(defn- pair-writer?
+  [idx graph uses analysis]
+  (let [row (local-row idx pair-value value)
+        sites (original-reads graph row)
+        links (into {} (map (juxt :from :source)) (:projections analysis))]
+    (and (= 3 (count sites))
+         (= #{[[pair-value []] [value]]} (set (map (partial paths/terminal links uses pair-value) sites))))))
+
+
 (defn- installed-parsers
   [{:keys [target root histories graph list-paths installed original projected]} plan
    {:keys [resolve-plan analyze isolated?]} issues]
@@ -379,16 +388,18 @@
     (let [rows (recover-rows target uses graph lists true)
           candidate (install target plan lists rows (:change-revision birth) true)
           idx (:target (resolve-plan candidate))
-          storage (assoc idx :bindings (:by-id idx))]
+          storage (assoc idx :bindings (:by-id idx))
+          issue {:code :cross-reference-input :entity :binding :id (:id (local-row target pair-value value))}]
       (prove! idx)
       (doseq [id owners]
         (doseq [row (get-in idx [:bindings id])] (inputs/validate-row! storage row))
         (let [analysis (analyze idx id)]
+          (when (= pair-value id) (prove! (pair-writer? idx graph uses analysis)))
           (prove! (if (some #{id} lists)
                     (and (= :checked (:status analysis))
                          (= [:body] (mapv :name (get-in analysis [:public-input :root :fields]))))
                     (checked-ports? idx graph uses id analysis)))))
-      (update candidate :exceptions #(filterv (complement issues) %)))))
+      (update candidate :exceptions #(filterv (complement (conj issues issue)) %)))))
 
 
 (defn replay-installed

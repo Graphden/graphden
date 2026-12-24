@@ -3958,3 +3958,25 @@
     (is (nil? (step [event (assoc later :created-at (:created-at event))])))
     (is (nil? (step [event (assoc later :branch-id (random-uuid))])))
     (is (nil? (step [event (assoc later :deleted-at (:created-at later))])))))
+
+
+(deftest conditional-route-waits-for-the-inner-declaration
+  (let [root (random-uuid)
+        call (random-uuid)
+        callee (random-uuid)
+        input (random-uuid)
+        field (random-uuid)
+        member (random-uuid)
+        event {:id (random-uuid) :branch-id root :fn-id input :slot-id field
+               :fn-slot-id member :created-at (java.util.Date. 22)}
+        route {:scope-path [call] :target-path [field]}
+        target {:by-id {call {:ref-fn-id callee}}
+                :fns {callee {:input-type-fn-id input}}
+                :members {input [{:slot-id field :id member}]}}
+        lookup #(try (#'conditional-requests/destination-event
+                      {:root root :target target :member-events {member %}} route)
+                     (catch clojure.lang.ExceptionInfo _ nil))]
+    (is (= event (lookup [event])))
+    (is (nil? (lookup [])))
+    (is (nil? (lookup [(assoc event :fn-id (random-uuid))])))
+    (is (nil? (lookup [event (assoc event :created-at (java.util.Date. 23))])))))

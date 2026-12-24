@@ -87,9 +87,9 @@
 
 
 (defn- arguments
-  [ctx owner input start]
+  [ctx owner input start names]
   (let [readers (public/ownership (:graph ctx) owner)]
-    (prove! (= (set params) (set (keys readers))))
+    (prove! (= (set names) (set (keys readers))))
     (mapv (fn [k position]
             (let [sites (readers k)
                   field (ids/slot-id owner k)
@@ -104,7 +104,42 @@
               {:member {:fn-id input :slot-id field :position position :id (ids/fn-slot-id input field)}
                :slot (assoc slot :id field :source-slot-id nil)
                :sites sites}))
-          params (iterate inc start))))
+          names (iterate inc start))))
+
+
+(defn- destination-event
+  "An inner declaration can be newer than the stored call leading to it."
+  [{:keys [root target member-events]} {:keys [scope-path target-path]}]
+  (let [callee (get-in target [:by-id (peek scope-path) :ref-fn-id])
+        input (get-in target [:fns callee :input-type-fn-id])
+        field (one target-path)
+        member (one (filter #(= field (:slot-id %)) (get-in target [:members input])))
+        event (revisions/single-root-event root (member-events (:id member)))]
+    (prove! (and event (= [input field (:id member)] ((juxt :fn-id :slot-id :fn-slot-id) event))))
+    event))
+
+
+(defn- complete-frame
+  [ctx analyze {:keys [owner input members] :as frame} local writers names]
+  (let [analysis (analyze local owner)
+        args (arguments ctx owner input (inc (apply max (map :position (get-in local [:members input])))) names)
+        readers (into writers (map (fn [arg] [(get-in arg [:slot :id]) arg])) args)
+        rows (reader-destinations ctx owner analysis readers)
+        steps (into {} (for [id (set (mapcat :scope-path rows))] [id (step ctx id)]))
+        latest (fn [r]
+                 (last (sort-by (juxt :created-at :id)
+                                (cond-> (cons (destination-event ctx r) (map steps (:scope-path r)))
+                                  (get-in writers [(first (:projection-path r)) :birth])
+                                  (conj (get-in writers [(first (:projection-path r)) :birth]))))))
+        stamps (into {} (map (juxt :id latest)) rows)
+        births (into {} (for [[source {:keys [birth]}] readers]
+                          [source (or birth (first (sort-by (juxt :created-at :id)
+                                                            (keep #(when (= [source] (:projection-path %))
+                                                                     (stamps (:id %))) rows))))]))]
+    (prove! (and (= :checked (:status analysis)) (every? some? (vals births))))
+    (assoc frame :members (into members (map :member args))
+           :slots (into {} (map (juxt :id identity)) (map :slot args))
+           :routes rows :births births :adapter-stamps stamps)))
 
 
 (defn- proposal
@@ -120,25 +155,7 @@
                  (migration/same-edn? (contract stock owner) (contract local owner))
                  (= actual (set (map :id issues))) (= (count actual) (count issues))
                  (= {:names params :accepted (set params)} (surface/surface-names owner graph))))
-    (let [analysis (analyze local owner)
-          args (arguments ctx owner input (inc (apply max (map :position (get-in local [:members input])))))
-          readers (into writers (map (fn [arg] [(get-in arg [:slot :id]) arg])) args)
-          rows (reader-destinations ctx owner analysis readers)
-          steps (into {} (for [id (set (mapcat :scope-path rows))] [id (step ctx id)]))
-          latest (fn [r]
-                   (last (sort-by (juxt :created-at :id)
-                                  (cond-> (map steps (:scope-path r))
-                                    (get-in writers [(first (:projection-path r)) :birth])
-                                    (conj (get-in writers [(first (:projection-path r)) :birth]))))))
-          stamps (into {} (map (juxt :id latest)) rows)
-          births (into {} (for [[source {:keys [birth]}] readers]
-                            [source (or birth (first (sort-by (juxt :created-at :id)
-                                                              (keep #(when (= [source] (:projection-path %))
-                                                                       (stamps (:id %))) rows))))]))]
-      (prove! (and (= :checked (:status analysis)) (every? some? (vals births))))
-      (assoc frame :members (into members (map :member args))
-             :slots (into {} (map (juxt :id identity)) (map :slot args))
-             :routes rows :births births :adapter-stamps stamps))))
+    (complete-frame ctx analyze frame local writers params)))
 
 
 (defn- handler
@@ -213,3 +230,77 @@
     (restore ctx plan ops)
     (catch clojure.lang.ExceptionInfo e
       (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))
+
+
+(defn- request-frame
+  [{:keys [graph target] :as ctx} {:keys [analyze add-frame]} owner issues approved]
+  (let [names (:names (surface/surface-names owner graph))
+        {:keys [members routes]} approved
+        frame (select-keys approved [:owner :input :members])
+        local (add-frame target frame)
+        writers (reduce-kv (fn [m field birth]
+                             (prove! (and (m field) (not (neg? (compare (:created-at birth) (get-in m [field :birth :created-at]))))))
+                             (assoc-in m [field :birth] birth))
+                           (into {} (map #(writer ctx owner (:slot-id %))) members) (:births approved))
+        actual (set (map #(get-in ctx [:origins [[owner []] [%]]]) (keys writers)))]
+    (prove! (and (seq members) (seq routes) (= (count issues) (count actual)) (= actual (set (map :id issues)))
+                 (every? empty? ((juxt :slots :edits :defaults) approved))
+                 (not-any? approved [:constraint :retirement :request])
+                 (every? #(and (= "projection" (:expression-kind %)) (= [] (:projection-scope-path %))) routes)))
+    (let [result (complete-frame ctx analyze frame local writers names)
+          generated (group-by :projection-path (:routes result))
+          prior (group-by :projection-path routes)]
+      ;; A nested reader already served by a restored inner argument
+      ;; moves to that boundary, once per original route.
+      (doseq [[source original] prior]
+        (let [delivered (set (map #(dissoc % :id) (generated source)))
+              normalize (fn [{:keys [scope-path target-path] :as r}]
+                          (let [row (dissoc r :id)]
+                            (if (delivered row)
+                              row
+                              (let [[via path] (paths/alias-source target [scope-path target-path])]
+                                (assoc row :scope-path via :target-path path)))))]
+          (prove! (and (writers (one source)) (= (count original) (count delivered))
+                       (= delivered (set (map normalize original)))))))
+      (prove! (= (set (keys writers)) (set (map one (keys prior)))))
+      (assoc result :names names))))
+
+
+(defn- request-pass
+  [{:keys [graph target installed original] :as ctx} plan {:keys [closure install resolve-plan analyze candidate] :as ops} changed]
+  (let [pending (group-by #(get-in target [:by-id (:id %) :fn-id])
+                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        pairs (for [[owner issues] (sort-by (comp str key) pending)
+                    :when (and owner (installed owner) (migration/same-edn? (installed owner) (original owner))
+                               (empty? (get-in graph [:children-by-fn owner]))
+                               (#{[:request] [:request :pin-row]} (:names (surface/surface-names owner graph))))
+                    :let [approved (candidate owner)
+                          family (when approved (closure owner))]
+                    :when (and family (or (nil? changed) (some changed family)))
+                    :let [frame (try (request-frame ctx ops owner issues approved)
+                                     (catch clojure.lang.ExceptionInfo e
+                                       (when-not (= ::paths/unsupported (:type (ex-data e))) (throw e))))]
+                    :when frame]
+                [frame issues])]
+    (if (seq pairs)
+      (let [trial (install target plan (map first pairs) (mapcat second pairs))
+            updated (resolve-plan trial)
+            after (:target updated)]
+        (when (and after (every? (fn [[{:keys [owner names]}]]
+                                   (let [a (analyze after owner)]
+                                     (and (= :checked (:status a))
+                                          (= names (mapv :name (get-in a [:public-input :root :fields])))))) pairs))
+          [updated trial (into #{} (map (comp :owner first)) pairs)]))
+      nil)))
+
+
+(defn replay-requests
+  "A caller may depend on the input restored in the preceding pass.
+   A successful pass consumes at least one pending writer."
+  [ctx plan ops]
+  (loop [current ctx previous plan changed nil]
+    (if-let [[updated next-plan owners] (request-pass current previous (ops current) changed)]
+      (if (< (count (:exceptions next-plan)) (count (:exceptions previous)))
+        (recur updated next-plan owners)
+        previous)
+      previous)))

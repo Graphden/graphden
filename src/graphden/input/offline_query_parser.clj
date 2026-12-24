@@ -629,6 +629,23 @@
            :adapter-stamps (zipmap (map :id routes) (repeat stamp))})))))
 
 
+(defn- same-request-shape?
+  "The request may be omitted. When supplied, its required keys must
+   already belong to the original Ring record, including query-string."
+  [graph target]
+  (let [before (get-in graph [:fn-slots-by-fn ring-shape])
+        after (get-in target [:members ring-shape])
+        fields (fn [members index]
+                 (mapv #(select-keys (index (:slot-id %)) [:id :name :required :type-fn-id]) members))
+        source (fields before (:slot-map graph))
+        current (fields after (:fields target))]
+    (and (= (count before) (count after) (count (set source)))
+         (= (set source) (set current))
+         (not-any? :input-default (concat before after))
+         (every? #(and (:required %) (uuid? (:id %)) (uuid? (:type-fn-id %))) source)
+         (some #(and (= "query-string" (:name %)) (= (ids/primitive-fn-id :text) (:type-fn-id %))) source))))
+
+
 (defn replay-direct
   "Restore unnumbered parsers that split directly in the nonblank arm.
    Publish the inherited ports only after both decoded pair items exist."
@@ -650,12 +667,12 @@
                   (let [index (into {} (map (juxt :owner identity)) frames)
                         callers (keep (partial getter-frame ctx index) (sort (keys installed)))
                         candidate (install target plan (into frames callers) [])
-                        current (resolve-plan candidate)]
+                        current (resolve-plan candidate)
+                        resolved (if (and current (same-request-shape? graph (:target current)))
+                                   family (disj family query-params))]
                     (when (and current (every? #(ordered? current %) (into family (map :owner) callers)))
-                      ;; Partial Ring records need an independent compatibility
-                      ;; check before the request wrapper can be cleared.
                       (update candidate :exceptions
                               #(filterv (fn [{:keys [id code]}]
                                           (not (and (= code :rename-projection-required)
-                                                    (not= id query-params) (family id)))) %)))))))))
+                                                    (resolved id)))) %)))))))))
         plan)))

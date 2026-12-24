@@ -48,3 +48,21 @@
     (is (= (:created-at stamp) (:created-at (#'parser/pair-stamp ctx))))
     (is (nil? (#'parser/pair-stamp (update-in ctx [:histories :item] dissoc first-id))))
     (is (nil? (#'parser/pair-stamp (assoc-in ctx [:histories :item second-id 0 :created-at] #inst "2026-03-02"))))))
+
+
+(deftest optional-request-preserves-the-original-required-fields
+  (let [ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        query (random-uuid)
+        uri (random-uuid)
+        text (ids/primitive-fn-id :text)
+        fields {query {:id query :name "query-string" :type-fn-id text :required true}
+                uri {:id uri :name "uri" :type-fn-id text :required true}}
+        members [{:slot-id query} {:slot-id uri}]
+        source {:fn-slots-by-fn {ring members} :slot-map fields}
+        target {:members {ring (vec (reverse members))} :fields fields}
+        same? #'parser/same-request-shape?]
+    (is (same? source target))
+    (is (not (same? (assoc-in source [:slot-map uri :required] false) target)))
+    (is (not (same? source (assoc-in target [:fields query :type-fn-id] (random-uuid)))))
+    (is (not (same? source (assoc-in target [:members ring 1 :input-default] {:value nil}))))
+    (is (not (same? source (update-in target [:members ring] pop))))))

@@ -41,9 +41,8 @@
         (update-in [:additions :input-binding-version] changes/revise :input-binding-id id edit))))
 
 
-(defn- common-rows
-  "Keep the inferred element type of both menu buttons through the generated list."
-  [plan index]
+(defn- menu-builder
+  [index]
   (let [owner (targets/account :_account-menu-common-rows)
         field (ids/slot-id (ids/fn-id "core.collections" :list) :items)
         row (one (get-in index [:bindings owner]))
@@ -51,13 +50,20 @@
         builder (:builder-id origin)
         items (get-in index [:bindings builder])
         fragment (assoc origin :tail :append-only :resolved-identity? true :items items)
-        signature #(receipt/receipt fragment (ids/primitive-fn-id :any) (ids/primitive-fn-id :sequence) %)
-        refine (fn [f]
-                 (prove! (= (signature [:list :any]) (:constraint f)))
-                 (assoc f :constraint (signature '[:list a])))]
+        signature #(receipt/receipt fragment (ids/primitive-fn-id :any) (ids/primitive-fn-id :sequence) %)]
     (prove! (and (= [owner [] [field] "ref" builder] (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
                  (= 2 (count items))
                  (= (set (map targets/account [:settings-row :organization-row])) (set (map :ref-fn-id items)))))
+    [builder (signature [:list :any]) (signature '[:list a])]))
+
+
+(defn- common-rows
+  "Keep the inferred element type of both menu buttons through the generated list."
+  [plan index]
+  (let [[builder prior inferred] (menu-builder index)
+        refine (fn [f]
+                 (prove! (= prior (:constraint f)))
+                 (assoc f :constraint inferred))]
     (-> plan
         (update-in [:additions :fn] changes/revise :id builder refine)
         (update-in [:additions :fn-version] changes/revise :fn-id builder refine))))
@@ -149,3 +155,45 @@
               plan
               (throw error)))))
       plan)))
+
+
+(defn- installed-menu
+  [{:keys [stock target graph] :as ctx} plan
+   {:keys [candidate install resolve-plan contract isolated ordered?]}]
+  (let [owner (targets/account :_root-base-view)
+        issues (filterv #(and (= :cross-reference-input (:code %))
+                              (= owner (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (if (seq issues)
+      (let [parent (one (get-in target [:fns owner :parent-ids]))
+            [builder prior inferred] (menu-builder target)
+            fields (set (for [issue issues
+                              :let [row (get-in target [:by-id (:id issue)])]]
+                          (get-in target [:fields (one (:target-path row)) :name])))
+            owners [parent owner]
+            frames (mapv candidate owners)
+            comparable (assoc-in target [:fns builder :constraint] inferred)]
+        ;; An installed builder can have several historical arities. Compare
+        ;; its current signature to the package without rewriting any version.
+        (prove! (and (= 2 (count issues)) (= fields (views owner)) (every? some? frames)
+                     (= #{owner} (set (get-in graph [:children-by-fn parent])))
+                     (empty? (get-in graph [:children-by-fn owner]))
+                     (= prior (get-in target [:fns builder :constraint]))
+                     (= inferred (get-in stock [:fns builder :constraint]))
+                     (= (contract stock builder) (contract comparable builder))
+                     (isolated (assoc ctx :target comparable) owner)
+                     (not-any? (comp seq :edits) frames)))
+        (let [result (install target plan frames issues)
+              after (:target (resolve-plan result))]
+          (prove! (and after (every? #(and (= (contract stock %) (contract after %))
+                                           (ordered? after %)) owners)))
+          result))
+      plan)))
+
+
+(defn replay-installed-menu
+  "Restore both installed account view interfaces with the local list history."
+  [ctx plan ops]
+  (try
+    (installed-menu ctx plan ops)
+    (catch clojure.lang.ExceptionInfo error
+      (if (= ::paths/unsupported (:type (ex-data error))) plan (throw error)))))

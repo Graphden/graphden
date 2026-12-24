@@ -1,7 +1,10 @@
 (ns graphden.input.offline-component-inputs-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.offline-component-inputs :as components]))
+    [graphden.input.list-builder :as lists]
+    [graphden.input.offline-component-inputs :as components]
+    [graphden.packages.records.ids :as ids]
+    [graphden.ui.migration-targets :as targets]))
 
 
 (deftest component-getters-share-one-compatible-record-and-one-default
@@ -35,3 +38,21 @@
     (is (= [{:slot-id other}] (get-in proof [:members carrier])))
     (is (= [prior] (mapv :id (#'components/projected-reads index owner slot))))
     (is (= index (#'components/without-captures index [])))))
+
+
+(deftest installed-menu-compares-only-the-current-button-list
+  (let [owner (targets/account :_account-menu-common-rows)
+        slot (ids/slot-id (ids/fn-id "core.collections" :list) :items)
+        edge (ids/binding-id owner slot)
+        builder (:builder-id (lists/origin owner slot edge))
+        items (mapv #(hash-map :ref-fn-id (targets/account %)) [:settings-row :organization-row])
+        row {:id edge :fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref" :ref-fn-id builder}
+        index {:bindings {owner [row] builder items}}
+        [actual prior inferred] (#'components/menu-builder index)]
+    (is (= builder actual))
+    (is (= ["[:list :any]" "[:list a]"] (mapv #(nth % 6) [prior inferred])))
+    (is (= inferred (assoc prior 6 (nth inferred 6))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'components/menu-builder (assoc-in index [:bindings builder 1] (first items)))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'components/menu-builder (assoc-in index [:bindings owner 0 :ref-fn-id] (random-uuid)))))))

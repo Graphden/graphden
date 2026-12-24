@@ -511,13 +511,67 @@
   (keep #(command-request ctx % isolated?) commands))
 
 
-(defn request-input?
-  [{:keys [graph list-paths target]} owner analysis]
+(defn- verified-request?
+  [{:keys [graph list-paths target]} owner analysis required? expected]
   (let [sites (:readers (routes/supplied-reader-ownership graph owner :request))
         links (into {} (map (juxt :from :source)) (:projections analysis))
         [argument & more] (get-in analysis [:public-input :root :fields])]
     (and (= :checked (:status analysis)) (empty? more)
-         (= :request (:name argument)) (false? (:required-now? argument))
-         (= 3 (count sites))
+         (= :request (:name argument)) (= required? (:required-now? argument))
+         (= expected (count sites))
          (= #{[[owner []] [(slot target owner "request")]]}
             (set (map (partial paths/terminal links @list-paths owner) sites))))))
+
+
+(defn request-input?
+  [ctx owner analysis]
+  (verified-request? ctx owner analysis false 3))
+
+
+(defn- request-member
+  [idx owner]
+  (let [[port & more] (filter #(= "request" (get-in idx [:fields (:slot-id %) :name]))
+                              (get-in idx [:members (get-in idx [:fns owner :input-type-fn-id])]))]
+    (when (empty? more) port)))
+
+
+(defn- operation-frame
+  [{:keys [graph target histories root member-events projected origins installed original]} [owner command]]
+  (let [[writer & extra] (filter :ref-fn-id (get-in target [:bindings owner]))
+        edge (:id writer)
+        source (request-member target owner)
+        destination (request-member target command)
+        written (revisions/historical-event root (projected edge))
+        declared (revisions/historical-event root (get-in histories [:binding edge]))
+        local (revisions/historical-event root (member-events (:id source)))
+        available (revisions/single-root-event root (member-events (:id destination)))]
+    (when (and (installed owner) (migration/same-edn? (installed owner) (original owner))
+               source destination written declared local available (empty? extra)
+               (= (:created-at declared) (:created-at written))
+               (= command (:ref-fn-id declared) (:ref-fn-id written) (:ref-fn-id writer))
+               (= [] (:scope-path writer)) (= [(:slot-id declared)] (:target-path writer))
+               (= "command" (get-in target [:fields (:slot-id declared) :name]))
+               (true? (get-in target [:fields (:slot-id source) :required]))
+               (false? (get-in target [:fields (:slot-id destination) :required])))
+      (let [row (project owner (:slot-id source) [[edge] [(:slot-id destination)]])
+            stamp (last (sort-by (juxt :created-at :id) [local available written]))
+            sites (:readers (routes/supplied-reader-ownership graph owner :request))]
+        (when (and (= 4 (count sites)) (= 3 (count (filter #(= edge (first (:uses %))) sites)))
+                   (not (projected (:id row))) (not (origins (address row))))
+          {:owner owner :input (:fn-id source) :routes [row] :events [stamp]
+           :adapter-stamps {(:id row) stamp}})))))
+
+
+(defn operation-frames
+  "Use one request for the original model read and all three parser reads."
+  [ctx pending]
+  (keep (fn [[owner command :as entry]]
+          (when (and (pending owner) (not (pending command))
+                     (not-any? pending (get-in ctx [:target :fns owner :parent-ids])))
+            (operation-frame ctx entry)))
+        (sort (assoc previews application (first commands)))))
+
+
+(defn operation-input?
+  [ctx owner analysis]
+  (verified-request? ctx owner analysis true 4))

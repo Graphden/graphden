@@ -168,3 +168,15 @@
     (is (= [edge] (select-port index reader)))
     (is (= [edge nested] (select-port (assoc-in index [:bindings child] [{:scope-path [] :target-path [model]}]) reader)))
     (is (nil? (select-port index (assoc reader :callbacks [child]))))))
+
+
+(deftest request-replay-waits-for-both-dependencies
+  (let [owner (ids/fn-id "app.inheritance" :_inheritance-preview)
+        parent (ids/fn-id "app.inheritance" :preview-inheritance)
+        parser (ids/fn-id "app.inheritance" :_inheritance-command)
+        ctx {:target {:fns {owner {:parent-ids [parent]}}}}]
+    (with-redefs-fn {#'command/operation-frame (fn [_ entry] (vec entry))}
+      (fn []
+        (is (empty? (command/operation-frames ctx #{owner parent})))
+        (is (empty? (command/operation-frames ctx #{owner parser})))
+        (is (= [[owner parser]] (command/operation-frames ctx #{owner})))))))

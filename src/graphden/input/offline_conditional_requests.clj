@@ -388,3 +388,142 @@
         (recur updated next-plan owners)
         previous)
       previous)))
+
+
+(def ^:private storage (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
+(def ^:private storage-params [:storage-query :request])
+
+
+(defn- storage-member
+  [input field position]
+  {:fn-id input :slot-id field :position position :id (ids/fn-slot-id input field)})
+
+
+(defn- storage-sites
+  [graph owner]
+  (into {} (for [key storage-params]
+             [key (set (:readers (routes/supplied-reader-ownership graph owner key)))])))
+
+
+(defn- storage-readers
+  "Some uses already terminate at their original local writer. Restore
+   only the remaining leaves and require a complete partition of them."
+  [ctx owner analysis writers sites request]
+  (let [links (into {} (map (juxt :from :source)) (concat (:projections analysis) (:input-routes analysis)))
+        resolve-sites (fn [xs]
+                        (let [uses (item-paths ctx xs)]
+                          (set (map (partial paths/terminal links uses owner) xs))))
+        exposed (set (for [field (vals (get-in analysis [:public-input :routes]))
+                           :when (= :input-field (:kind field))]
+                       (:address field)))
+        rows (for [[source {:keys [sites]}] (sort-by key writers)
+                   [[id via] path] (sort (resolve-sites sites))
+                   :when (or (seq via) (not= [source] path))]
+               (do
+                 (prove! (and (= owner id) (seq via) (= 1 (count path))))
+                 (paths/project owner source [via path])))
+        [[id via] path] (one (resolve-sites (:storage-query sites)))
+        all (conj (vec rows) (paths/project owner storage [via path]))
+        supplied (conj (set (for [row all] [[owner (:scope-path row)] (:target-path row)])) [[owner []] [request]])]
+    (prove! (and (= :checked (:status analysis))
+                 (= id owner) (= path [storage]) (= (inc (count all)) (count supplied))
+                 (= exposed supplied)
+                 (= #{[[owner []] [request]]} (resolve-sites (:request sites)))))
+    all))
+
+
+(defn- storage-frame
+  [{:keys [graph target] :as ctx} {:keys [candidate add-frame analyze closure]} owner issues]
+  (let [{:keys [input members routes] :as frame} (candidate owner)
+        call (one routes)
+        request (one (:projection-path call))
+        sources (disj (set (map :slot-id members)) request)
+        writers (into {} (map (partial writer ctx owner)) sources)
+        local (add-frame target frame)
+        positions (keep :position (get-in local [:members input]))]
+    (prove! (and (= #{:parsed :resolved-parent} (set (map #(keyword (get-in target [:fields % :name])) sources)))
+                 (= (set (map :id issues)) (set (map #(get-in ctx [:origins [[owner []] [%]]]) sources)))
+                 (= "request" (get-in target [:fields request :name]))
+                 (= [request] (:target-path call)) (= [] (:projection-scope-path call))
+                 (= "projection" (:expression-kind call))
+                 (= (:slot-id (one (get-in target [:members input]))) (ids/slot-id conditional :clauses))
+                 (closure owner)))
+    (let [sites (storage-sites graph owner)
+          extra (storage-readers ctx owner (analyze local owner) writers sites request)
+          all (into routes extra)
+          latest (fn [row]
+                   (let [birth (get-in writers [(one (:projection-path row)) :birth])]
+                     (last (sort-by (juxt :created-at :id)
+                                    (cond-> (cons (destination-event ctx row) (map (partial step ctx) (:scope-path row)))
+                                      birth (conj birth))))))
+          stamps (into {} (map (juxt :id latest)) all)
+          births (assoc (update-vals writers :birth) request (stamps (:id call)) storage (stamps (:id (peek extra))))]
+      (prove! (= (count all) (count stamps)))
+      (assoc frame :members (conj members (storage-member input storage (inc (apply max positions))))
+             :routes all :adapter-stamps stamps :births births))))
+
+
+(defn- storage-wrapper
+  [{:keys [graph installed original target origins] :as ctx} closure child row]
+  (let [{owner :fn-id id :id} row
+        input (get-in target [:fns owner :input-type-fn-id])
+        start (inc (apply max -1 (keep :position (get-in target [:members input]))))
+        fields [storage (one (:projection-path (first (:routes child))))]
+        event (step ctx id)
+        prefix #(update % :uses (partial into [id]))
+        times (into {} (for [k fields]
+                         [k (last (sort-by (juxt :created-at :id) [event (get-in child [:births k])]))]))]
+    (prove! (and input (= [row] (get-in target [:bindings owner]))
+                 (= [] (:scope-path row)) (= id (origins [[owner []] (:target-path row)]))
+                 (installed owner) (migration/same-edn? (installed owner) (original owner))
+                 (= (mapv name storage-params) (get-in graph [:fn-map owner :lambda-params]))
+                 (= storage-params (:names (surface/surface-names owner graph)))
+                 (= (storage-sites graph owner)
+                    (update-vals (storage-sites graph (:owner child)) #(set (map prefix %))))
+                 (closure owner)))
+    {:owner owner :input input :births times :events [event] :steps {id event}
+     :members (mapv (partial storage-member input) fields (iterate inc start))
+     :routes (mapv #(paths/project owner % [[id] [%]]) fields)}))
+
+
+(defn- restore-storage
+  [{:keys [graph target projected] :as ctx} plan {:keys [closure install resolve-plan analyze] :as ops}]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        pairs (for [[owner issues] (sort-by (comp str key) groups)
+                    :when (and owner (= 2 (count issues))
+                               (= #{"parsed" "resolved-parent"}
+                                  (set (for [issue issues
+                                             :let [field (first (get-in target [:by-id (:id issue) :target-path]))]]
+                                         (get-in target [:fields field :name]))))
+                               (= storage-params (:names (surface/surface-names owner graph)))
+                               (nil? (get-in graph [:fn-map owner :lambda-params])))
+                    :let [calls (filter #(= owner (:ref-fn-id %)) (vals (:by-id target)))]
+                    :when (and (= 1 (count calls))
+                               (= (mapv name storage-params) (get-in graph [:fn-map (:fn-id (first calls)) :lambda-params])))
+                    :let [child (storage-frame ctx ops owner issues)]]
+                [child (storage-wrapper ctx closure child (first calls))])]
+    (if (seq pairs)
+      (let [frames (vec (mapcat identity pairs))
+            ids (map :id (mapcat :routes frames))]
+        (prove! (and (= (count ids) (count (set ids)))
+                     (not-any? #(or (get-in target [:by-id %]) (seq (projected %))) ids)))
+        (let [result (install target plan frames (mapcat (comp groups :owner first) pairs))
+              after (:target (resolve-plan result))]
+          (prove! after)
+          (doseq [{:keys [owner routes]} frames]
+            (let [analysis (analyze after owner)]
+              (prove! (and (= :checked (:status analysis))
+                           (= storage-params (mapv :name (get-in analysis [:public-input :root :fields])))
+                           (every? #(= % (select-keys (get-in after [:by-id (:id %)]) (keys %))) routes)))))
+          result))
+      plan)))
+
+
+(defn replay-storage
+  "Keep storage callbacks positional in both a conditional and its response wrapper."
+  [ctx plan ops]
+  (try
+    (restore-storage ctx plan ops)
+    (catch clojure.lang.ExceptionInfo e
+      (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))

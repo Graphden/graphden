@@ -4105,3 +4105,22 @@
                            (assoc-in [:graph :fn-map child :lambda-params] ["inputs"])
                            (assoc-in [:target :fns child :lambda-params] ["inputs"])))))
     (is (not (#'frames/view-capture? ctx :inputs (assoc site :uses [edge edge]))))))
+
+
+(deftest conditional-storage-keeps-existing-local-sources
+  (let [[owner edge storage-edge request parsed other] (repeatedly 6 random-uuid)
+        storage (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query)
+        site (fn [via field] {:uses via :slot-id field})
+        writers {parsed {:sites [(site [] parsed) (site [edge] other)]}}
+        sites {:storage-query [(site [storage-edge] storage)] :request [(site [] request)]}
+        leaf (fn [via field] {:kind :input-field :address [[owner via] [field]]})
+        analysis {:status :checked
+                  :public-input {:routes {:content (leaf [edge] other)
+                                          :query (leaf [storage-edge] storage)
+                                          :request (leaf [] request)}}}
+        recover #(#'conditional-requests/storage-readers {:list-paths (delay {})} owner % writers %2 request)
+        rows (recover analysis sites)]
+    (is (= [[[edge] [other] [parsed]] [[storage-edge] [storage] [storage]]]
+           (mapv (juxt :scope-path :target-path :projection-path) rows)))
+    (is (thrown? clojure.lang.ExceptionInfo (recover (update-in analysis [:public-input :routes] dissoc :query) sites)))
+    (is (thrown? clojure.lang.ExceptionInfo (recover analysis (assoc sites :request [(site [] other)]))))))

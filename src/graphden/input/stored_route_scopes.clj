@@ -193,7 +193,7 @@
 (def ^:private secret-route (ids/fn-id "app.routes" :api-secret-delete))
 
 
-(def ^:private usage-roots (set (map secret [:find-fn-usages :_delete-secret-usages])))
+(def ^:private usage-roots (set (map secret [:_find-fn-usages-rows :find-fn-usages :_delete-secret-usages])))
 
 
 (defn- reference-index

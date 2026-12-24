@@ -239,3 +239,14 @@
         (is (nil? (split changed)))))
     (with-redefs [owned/owned-fn-id? (complement #{owner})]
       (is (nil? (split ctx))))))
+
+
+(deftest standalone-usage-rows-use-the-same-four-lookup-paths
+  (let [rows (ids/fn-id "app.secrets" :_find-fn-usages-rows)
+        lookup (ids/fn-id "app.secrets" :_find-fn-usages-li-bindings)
+        calls (vec (repeatedly 4 random-uuid))
+        binding (fn [id] {:id id :fn-id rows :expression-kind "ref" :scope-path [] :ref-fn-id lookup})
+        ctx {:fns {rows {} lookup {}} :bindings (zipmap calls (map binding calls))}]
+    (is (= (set (map vector calls)) (scopes/cleanup-partitions ctx rows)))
+    (is (nil? (scopes/cleanup-partitions (update ctx :bindings dissoc (first calls)) rows)))
+    (is (nil? (scopes/cleanup-partitions (assoc-in ctx [:bindings (first calls) :ref-fn-id] rows) rows)))))

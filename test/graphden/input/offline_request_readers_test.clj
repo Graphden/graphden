@@ -203,3 +203,20 @@
     (is (nil? (path (assoc-in ctx [:histories :item item 1 :binding-id] (random-uuid)))))
     (is (nil? (path (assoc-in ctx [:histories :item item 1 :ref-fn-id] old))))
     (is (nil? (path (assoc-in ctx [:target :by-id item :fn-id] (random-uuid)))))))
+
+
+(deftest resolver-request-must-cover-all-and-only-the-original-sites
+  (let [[owner caller edge port request] (repeatedly 5 random-uuid)
+        local (mapv (fn [id]
+                      {:fn-id owner :scope-path [id] :target-path [port]
+                       :expression-kind "projection" :projection-scope-path [] :projection-path [request]})
+                    (repeatedly 2 random-uuid))
+        old (mapv #(assoc % :fn-id caller :public-root true :scope-path (into [edge] (:scope-path %))) local)
+        transfers? #(#'readers/request-transfer? owner edge request % local)]
+    (is (transfers? old))
+    (doseq [changed [(pop old) (conj old (first old))
+                     (assoc-in old [0 :target-path] [request])
+                     (assoc-in old [0 :public-root] false)
+                     (assoc-in old [1 :projection-path] [port])
+                     (mapv #(assoc % :projection-scope-path [edge]) old)]]
+      (is (not (transfers? changed))))))

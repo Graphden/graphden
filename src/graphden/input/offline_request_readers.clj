@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -464,3 +465,88 @@
         (when-let [render (direct-request ctx html body)]
           (when-let [route (direct-request ctx handler render)]
             [body render route]))))))
+
+
+(defn- request-transfer-stamp
+  "Use the final batch of the numbered change that installed the last
+   actual request reader. Earlier batches may lack callback parameters."
+  [{:keys [timeline] :as ctx} closure caller owner edge]
+  (let [events (revisions/closure-events ctx closure)
+        graph (:graph @timeline)
+        sites (request-sites (:graph ctx) caller)
+        local (request-sites (:graph ctx) owner)
+        nested (set (for [[path slot] sites :when (= edge (first path))] [(subvec path 1) slot]))
+        paths (set (mapcat first sites))
+        reader (last (sort-by :created-at (filter #(or (paths (:binding-id %)) (paths (:item-id %))) events)))
+        revision (juxt :change-id :change-revision)
+        batch (filter #(= (revision reader) (revision %)) events)
+        stamp (last (sort-by (juxt :created-at :id) batch))]
+    (when (and (seq local) (= local nested) (uuid? (:change-id reader)) (pos-int? (:change-revision reader))
+               (apply = (map (juxt :author-id :author-label) batch))
+               (every? (fn [cut]
+                         (let [at (graph cut)]
+                           (and (= sites (request-sites at caller)) (= local (request-sites at owner)))))
+                       (subseq (revisions/closure-cuts ctx closure) >= (:created-at stamp))))
+      stamp)))
+
+
+(defn- request-transfer?
+  "Every old projection must descend through the same invocation, and
+   the new local projections must cover exactly those addresses."
+  [owner edge field old local]
+  (let [source (juxt :fn-id :projection-scope-path :projection-path)
+        address (juxt :scope-path :target-path)]
+    (and (seq old) (= 1 (count (set (map source old))))
+         (every? #(and (:public-root %) (= "projection" (:expression-kind %))
+                       (= edge (first (:scope-path %))) (not (some #{edge} (:projection-scope-path %)))) old)
+         (every? #(and (= [owner [] [field]] (source %)) (= "projection" (:expression-kind %))) local)
+         (= (count local) (count old) (count (set (map address local))))
+         (= (set (map address old))
+            (set (map #(address (update % :scope-path (partial into [edge]))) local))))))
+
+
+(defn resolver-transfer
+  "A package resolver already inherits its name field. Move the caller's
+   request wiring to a single input without duplicating that inherited field."
+  [{:keys [target stock graph installed original histories root projected member-events origins] :as ctx}
+   owner writer closure-of]
+  (let [parent (ids/fn-id "app.registry" :resolve-package-version)
+        name-port (first (get-in target [:by-id writer :target-path]))]
+    (when (and (= [parent] (get-in target [:fns owner :parent-ids]))
+               (= "pkg-name" (get-in target [:fields name-port :name]))
+               (some #(= name-port (:slot-id %)) (get-in target [:members (get-in target [:fns parent :input-type-fn-id])]))
+               (empty? (ports target owner)))
+      (let [input (get-in target [:fns owner :input-type-fn-id])
+            [member & more] (ports stock owner)
+            field (:slot-id member)
+            local (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
+            enters? #(some (fn [id] (= owner (get-in target [:by-id id :ref-fn-id])))
+                           (concat (:scope-path %) (:projection-scope-path %)))
+            old (sort-by :id (filter enters? (vals (:by-id target))))
+            caller (:fn-id (first old))
+            edge (first (:scope-path (first old)))
+            source (first old)
+            id (migration/derived-id :installed-request-transfer caller owner [edge])
+            row (assoc (dissoc source :author-id :author-label) :id id :scope-path [edge] :target-path [field])
+            available? (fn [{:keys [fn-id scope-path target-path id]}]
+                         (not (or (projected id) (get-in target [:by-id id]) (origins [[fn-id scope-path] target-path]))))]
+        (when (and member (empty? more) (= input (:fn-id member)) (not (member-events (:id member)))
+                   (= {:value nil} (:input-default member)) (= owner (get-in target [:by-id edge :ref-fn-id]))
+                   (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                                 (empty? (get-in graph [:children-by-fn %]))) [caller owner])
+                   (request-transfer? owner edge field old local) (every? available? (cons row local)))
+          (when-let [closure (closure-of caller)]
+            (when-let [stamp (request-transfer-stamp ctx closure caller owner edge)]
+              (when (every? (fn [{:keys [id scope-path target-path]}]
+                              (let [prior (revisions/single-root-event root (projected id))]
+                                (and prior (not (get-in histories [:binding id]))
+                                     (= id (origins [[caller scope-path] target-path]))
+                                     (neg? (compare (:created-at prior) (:created-at stamp)))))) old)
+                (let [frame (fn [owner input rows]
+                              {:owner owner :input input :events [stamp] :routes (vec rows)
+                               :adapter-stamps (zipmap (map :id rows) (repeat stamp))})
+                      retire #(assoc (ordinary/projection-version stamp (dissoc % :author-id :author-label))
+                                     :deleted-at (:created-at stamp))]
+                  [(assoc (frame owner input local) :members [member])
+                   (assoc (frame caller (get-in target [:fns caller :input-type-fn-id]) [row])
+                          :prior-readers (mapv retire old))])))))))))

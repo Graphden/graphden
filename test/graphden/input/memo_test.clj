@@ -665,6 +665,10 @@
                            (second leaf) {:fn-id registry :signature-source signature}}}
         reads #(package-identity/verify-with-packages {:native-ids %1}
                                                       (fn [] (#'memo/form-registry-read-scopes %2 analysis)))]
+    (let [renderer (assoc plan :root-scope [(form :build-form) []] :closures {})]
+      (is (= #{leaf} (reads [registry] renderer)))
+      (is (empty? (reads [] renderer)))
+      (is (empty? (reads [registry] (assoc-in renderer [:scopes leaf :root-entry :effects] #{:io})))))
     (is (= #{leaf} (reads [registry] plan)))
     (is (empty? (reads [] plan)))
     (doseq [changed [(assoc plan :closures {})

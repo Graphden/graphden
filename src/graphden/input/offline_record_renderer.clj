@@ -2,10 +2,12 @@
   "Recover the record iterator's positional field and its shared recursive render state."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -198,3 +200,65 @@
         (restore-record ctx plan issues ops)
         (catch clojure.lang.ExceptionInfo e
           (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))))
+
+
+(def ^:private builder (form :build-form))
+
+
+(defn- state-route
+  [{:keys [target timeline] :as ctx} cuts row]
+  (let [field (one (:projection-path row))
+        key-name (get-in target [:fields field :name])
+        edge (one (:scope-path row))
+        input (get-in target [:by-id edge])
+        state (:ref-fn-id input)
+        operand (one (filter #(= (:target-path row) (:projection-path %)) (get-in target [:bindings state])))
+        stamp (stored-event ctx (:id operand))
+        birth (stored-event ctx edge)
+        expected [(:scope-path row) (one (:target-path row)) []]]
+    (prove! (and (= "projection" (:expression-kind row) (:expression-kind operand))
+                 (= [] (:projection-scope-path row) (:projection-scope-path operand))
+                 (= builder (:fn-id row) (:fn-id input))
+                 (= "input" (get-in target [:fields (one (:target-path input)) :name]))
+                 (= key-name (get-in target [:fields (one (:target-path row)) :name]))
+                 (= (:change-id birth) (:change-id stamp)) (pos-int? (:change-revision stamp))
+                 (= (:change-revision birth) (:change-revision stamp))
+                 (neg? (compare (:created-at birth) (:created-at stamp)))))
+    (doseq [cut (subseq cuts >= (:created-at birth))]
+      (let [graph ((:graph @timeline) cut)
+            readers (:readers (routes/supplied-reader-ownership graph builder (keyword key-name)))]
+        (if (neg? (compare cut (:created-at stamp)))
+          (prove! (empty? readers))
+          (prove! (= expected ((juxt :uses :slot-id :callbacks) (one readers)))))))
+    [(:id row) stamp]))
+
+
+(defn replay-builder
+  "Bind the initial recursive state when its two list operands exist.
+   Check the same shared bounds computation used by the editor at boot."
+  [{:keys [target installed original] :as ctx} plan trusted {:keys [candidate closure install resolve-plan]}]
+  (let [issues (filter #(= [:rename-projection-required builder] ((juxt :code :id) %)) (:exceptions plan))]
+    (if-not (and (= 1 (count issues)) (installed builder)
+                 (migration/same-edn? (installed builder) (original builder)))
+      plan
+      (try
+        (let [frame (candidate ctx builder)
+              family (closure builder)
+              _ (prove! (and frame (seq family) (= 2 (count (:routes frame)))
+                             (not-any? seq (map frame [:edits :members :slots :defaults]))
+                             (= #{"form" "current-value"}
+                                (set (map #(get-in target [:fields (one (:projection-path %)) :name]) (:routes frame))))))
+              cuts (revisions/closure-cuts ctx (set family))
+              stamps (into {} (map (partial state-route ctx cuts)) (:routes frame))
+              result (install target plan [(assoc frame :adapter-stamps stamps)] issues)
+              after (:target (resolve-plan result))
+              frozen (view/collect-frozen builder after)
+              prepared (compile/prepare-form frozen builder trusted)]
+          (prove! prepared)
+          (let [analysis (:analysis (compile/compile-stored (:context prepared) builder (:trusted prepared)))]
+            (prove! (and (= :checked (:status analysis))
+                         (= [:form :current-value] (mapv :name (get-in analysis [:public-input :root :fields]))))))
+          result)
+        (catch clojure.lang.ExceptionInfo e
+          (if (or (= ::paths/unsupported (:type (ex-data e)))
+                  (contains? #{"input" "types"} (some-> e ex-data :type namespace))) plan (throw e)))))))

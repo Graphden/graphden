@@ -77,7 +77,93 @@
             actual))))))
 
 
-(defn literal-result-type
+(defn- value-child
+  [analysis [[root path] :as address] {:keys [binding-id reference expression]}]
+  (when (and (uuid? binding-id) (= :value (:mode reference)) (= :ref (:kind expression)))
+    (let [child (conj path binding-id)
+          id (:fn-id expression)]
+      (when (and (uuid? id) (= id (get-in analysis [:scopes child :fn-id]))
+                 (some #(= [address [root child] :value id]
+                           (mapv % [:from :to :mode :target-fn-id])) (:dependencies analysis)))
+        [root child]))))
+
+
+(defn- direct-argument
+  [analysis [_ path :as scope] key]
+  (when-let [field (get-in analysis [:scopes path :signature-source :argument-paths key])]
+    (let [address [scope field]]
+      (value-child analysis address (get-in analysis [:scopes path :bindings address])))))
+
+
+(defn- projected-value
+  [analysis start]
+  (loop [[[_ path] :as address] start seen #{}]
+    (when (and address (not (seen address)))
+      (let [binding (get-in analysis [:scopes path :bindings address])
+            {:keys [mode source]} (:reference binding)]
+        (if (= :projection mode)
+          (when (and (= :projection (get-in binding [:expression :kind]))
+                     (some #(= [address source] ((juxt :from :source) %)) (:projections analysis)))
+            (recur source (conj seen address)))
+          (value-child analysis address binding))))))
+
+
+(defn- fixed-operands
+  [analysis [_ path :as scope]]
+  (when scope
+    (let [node (get-in analysis [:scopes path])
+          {:keys [append-only? operands]} (get-in node [:signature-source :generated-list])
+          tail (get-in node [:signature :resolved-bindings :tail])]
+      (when (and append-only? (seq operands) (:value-present tail) (= [] (:value tail)))
+        operands))))
+
+
+(defn- null-zipmap-entry?
+  "A heterogeneous value list can infer a union too wide for a single
+   field. A truncated key requires a proven literal nil lookup default."
+  [analysis [_ path :as scope] key default]
+  (let [source (get-in analysis [:scopes path :signature-source])
+        id (ids/fn-id "core.collections" :zipmap)]
+    (when (and scope (keyword? key)
+               (domain/native-source? source id '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+      (let [ks (direct-argument analysis scope :keys)
+            vs (direct-argument analysis scope :vals)
+            names (mapv #(get-in analysis [:scopes (second ks) :signature :resolved-bindings %])
+                        (fixed-operands analysis ks))
+            fields (mapv :value names)
+            values (fixed-operands analysis vs)
+            position (.indexOf ^java.util.List fields key)]
+        (when (and (seq values) (every? :value-present names) (every? keyword? fields)
+                   (= (count fields) (count (set fields))) (<= 0 position))
+          (if (< position (count values))
+            (let [child (direct-argument analysis vs (nth values position))
+                  node (get-in analysis [:scopes (second child)])
+                  value (get-in node [:signature :resolved-bindings :value])]
+              (and child (domain/native-source? (:signature-source node) (ids/fn-id "core.logic" :const)
+                                                '{:value a} 'a #{})
+                   (:value-present value) (nil? (:value value))))
+            (and (:value-present default) (nil? (:value default)))))))))
+
+
+(defn- nullable-lookup
+  [analysis address binding expected]
+  (when (and (types/union-type? expected) (= :value (get-in binding [:reference :mode]))
+             (contains? #{#{:null :bool} #{:null :uuid}} (set (types/union-members expected)))
+             (= #{:null :text} (set (types/union-members (get-in binding [:reference :actual-type])))))
+    (when-let [[_ path :as scope] (value-child analysis address binding)]
+      (let [node (get-in analysis [:scopes path])
+            source (:signature-source node)
+            entry (:root-entry source)
+            key (get-in node [:signature :resolved-bindings :key])]
+        (when (and (:value-present key) (collection-argument entry 'a)
+                   (domain/native-source? source (ids/fn-id "core.collections" :get) (:args entry) :any #{})
+                   (null-zipmap-entry? analysis
+                                       (projected-value analysis [scope (get-in source [:argument-paths :coll])])
+                                       (:value key) (get-in node [:signature :resolved-bindings :default])))
+          expected)))))
+
+
+(defn- refined-lookup
   "Check a concrete scalar refinement from a native lookup of a literal map."
   [analysis [[root path] :as address] binding expected]
   (when (and (types/refine-type? expected) (types/primitive? (types/refine-base expected))
@@ -99,6 +185,13 @@
           (when (and (types/subtype? (literals/classify-literal value) (types/refine-base expected))
                      (true? (literals/literal-satisfies-refinement? value (types/refine-constraint expected))))
             expected))))))
+
+
+(defn literal-result-type
+  "Prove literal map refinements and constant nil reads from a fixed zipmap."
+  [analysis address binding expected]
+  (or (refined-lookup analysis address binding expected)
+      (nullable-lookup analysis address binding expected)))
 
 
 (defn dictionary-reader-argument

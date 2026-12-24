@@ -638,3 +638,41 @@
                      (assoc-in graph [:scopes path :configured-contract :fields 0 :required] true)]]
       (is (nil? (proof changed))))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! (proof graph) nil)))))
+
+
+(deftest a-fixed-zipmap-distinguishes-explicit-nil-from-truncated-keys
+  (let [[owner k v c key-list value-list] (repeatedly 6 random-uuid)
+        zip (ids/fn-id "core.collections" :zipmap)
+        constant (ids/fn-id "core.logic" :const)
+        native (fn [id module label args result]
+                 {:base-fn-id id
+                  :root-entry {:fn-id id :namespace module :name label :args args :return result :effects #{}}
+                  :argument-paths (into {} (for [key (keys args)] [key [(ids/slot-id id key)]]))})
+        call (fn [edge target]
+               {:binding-id edge :expression {:kind :ref :fn-id target} :reference {:mode :value}})
+        root [owner []]
+        kp [root [(ids/slot-id zip :keys)]]
+        vp [root [(ids/slot-id zip :vals)]]
+        item [[owner [v]] [(random-uuid)]]
+        edge (fn [from path id] {:from from :to [owner path] :mode :value :target-fn-id id})
+        literal (fn [x] {:value-present true :value x})
+        plan {:dependencies [(edge kp [k] key-list) (edge vp [v] value-list) (edge item [v c] constant)]
+              :scopes {[] {:signature-source (native zip "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+                           :bindings {kp (call k key-list) vp (call v value-list)}}
+                       [k] {:fn-id key-list :signature-source {:generated-list {:append-only? true :operands [:a :b]}}
+                            :signature {:resolved-bindings {:a (literal :first) :b (literal :last) :tail (literal [])}}}
+                       [v] {:fn-id value-list :signature-source {:generated-list {:append-only? true :operands [:a]}
+                                                                 :argument-paths {:a (second item)}}
+                            :bindings {item (call c constant)}
+                            :signature {:resolved-bindings {:tail (literal [])}}}
+                       [v c] {:fn-id constant :signature-source (native constant "core.logic" :const '{:value a} 'a)
+                              :signature {:resolved-bindings {:value (literal nil)}}}}}
+        check #(#'lookup/null-zipmap-entry? %1 root %2 %3)]
+    (is (check plan :first (literal true)))
+    (is (check plan :last (literal nil)))
+    (is (not (check plan :last (literal false))))
+    (is (not (check plan :last {})))
+    (is (not (check (assoc-in plan [:scopes [v c] :signature :resolved-bindings :value] (literal "x")) :first nil)))
+    (is (not (check (assoc-in plan [:scopes [k] :signature :resolved-bindings :b] (literal :first)) :first nil)))
+    (is (not (check (assoc-in plan [:scopes [v] :signature :resolved-bindings :tail] (literal [false])) :last (literal nil))))
+    (is (not (check (update plan :dependencies pop) :first nil)))))

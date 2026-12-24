@@ -486,8 +486,68 @@
      :routes (mapv #(paths/project owner % [[id] [%]]) fields)}))
 
 
+(defn- forwarded-storage
+  "An encoder or tool result can forward both arguments and independently
+   read the request for the response ID. Keep each destination's own date."
+  [{:keys [graph target] :as ctx} {:keys [candidate closure]} child {owner :fn-id id :id :as row} issues]
+  (let [{:keys [input members routes edits] :as frame} (candidate owner)
+        member (one (filter #(= "request" (get-in target [:fields (:slot-id %) :name])) members))
+        request (:slot-id member)
+        source (one (:target-path row))
+        call (step ctx id)
+        added (paths/project owner storage [[id] [storage]])
+        sites (storage-sites graph owner)
+        prefix #(update % :uses (partial into [id]))
+        nested (update-vals (storage-sites graph (:owner child)) #(set (map prefix %)))
+        other (remove (:request nested) (:request sites))
+        direct (one (filter #(= [id] (:scope-path %)) routes))
+        inherited (remove #{direct} routes)
+        top? (seq issues)
+        times (fn [k]
+                (let [birth (get-in child [:births k])]
+                  (prove! birth)
+                  (last (sort-by (juxt :created-at :id) [call birth]))))
+        start (inc (apply max -1 (keep :position (get-in target [:members input]))))]
+    (prove! (and (= [row] (get-in target [:bindings owner]))
+                 (= [] (:scope-path row)) (empty? edits) (closure owner)
+                 (= storage-params (:names (surface/surface-names owner graph)))
+                 (= (:storage-query sites) (:storage-query nested))
+                 (every? (:request sites) (:request nested))
+                 (= [request] (:target-path direct))
+                 (every? #(and (= [request] (:projection-path %) (:target-path %))
+                               (= [] (:projection-scope-path %)) (= "projection" (:expression-kind %))) routes)
+                 (if top?
+                   (and (= id (:id (one issues))) (= "text" (get-in target [:fields source :name]))
+                        (= #{request source} (set (map :slot-id members)))
+                        (= #{(one (:scope-path (one inherited)))} (set (map (comp first :uses) other))))
+                   (and (empty? other) (empty? inherited) (= [member] members)))))
+    (let [extra (into {} (for [r inherited]
+                           [(:id r) (last (sort-by (juxt :created-at :id)
+                                                   [(step ctx (one (:scope-path r))) (destination-event ctx r)]))]))
+          stamps (assoc extra (:id direct) (times request) (:id added) (times storage))
+          births (cond-> {storage (times storage)
+                          request (first (sort-by (juxt :created-at :id) (cons (times request) (vals extra))))}
+                   top? (assoc source (:birth (second (writer ctx owner source)))))
+          ordered (if top? [storage request source] [request storage])]
+      (prove! (every? some? (vals births)))
+      (assoc frame :members (mapv (partial storage-member input) ordered (iterate inc start))
+             :routes (conj routes added) :adapter-stamps stamps :births births))))
+
+
+(defn- storage-chain
+  [{:keys [graph target] :as ctx} {:keys [closure] :as ops} groups child call]
+  (let [id (:fn-id call)]
+    (if (= (mapv name storage-params) (get-in graph [:fn-map id :lambda-params]))
+      [child (storage-wrapper ctx closure child call)]
+      (let [outer (one (filter #(= id (:ref-fn-id %)) (vals (:by-id target))))
+            issues (groups (:fn-id outer))]
+        (prove! (and (empty? (groups id)) (seq issues)))
+        (let [encoder (forwarded-storage ctx ops child call [])]
+          [child encoder (forwarded-storage ctx ops encoder outer issues)])))))
+
+
 (defn- restore-storage
-  [{:keys [graph target projected] :as ctx} plan {:keys [closure install resolve-plan analyze] :as ops}]
+  [{:keys [graph target projected] :as ctx} plan {:keys [install resolve-plan analyze] :as ops}]
   (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
         pairs (for [[owner issues] (sort-by (comp str key) groups)
@@ -499,16 +559,15 @@
                                (= storage-params (:names (surface/surface-names owner graph)))
                                (nil? (get-in graph [:fn-map owner :lambda-params])))
                     :let [calls (filter #(= owner (:ref-fn-id %)) (vals (:by-id target)))]
-                    :when (and (= 1 (count calls))
-                               (= (mapv name storage-params) (get-in graph [:fn-map (:fn-id (first calls)) :lambda-params])))
+                    :when (= 1 (count calls))
                     :let [child (storage-frame ctx ops owner issues)]]
-                [child (storage-wrapper ctx closure child (first calls))])]
+                (storage-chain ctx ops groups child (first calls)))]
     (if (seq pairs)
       (let [frames (vec (mapcat identity pairs))
             ids (map :id (mapcat :routes frames))]
         (prove! (and (= (count ids) (count (set ids)))
                      (not-any? #(or (get-in target [:by-id %]) (seq (projected %))) ids)))
-        (let [result (install target plan frames (mapcat (comp groups :owner first) pairs))
+        (let [result (install target plan frames (mapcat (comp groups :owner) frames))
               after (:target (resolve-plan result))]
           (prove! after)
           (doseq [{:keys [owner routes]} frames]

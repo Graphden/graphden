@@ -12,6 +12,7 @@
     [graphden.input.offline-form-dispatch :as dispatch]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
+    [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
@@ -4051,3 +4052,56 @@
            ((juxt :scope-path :target-path :projection-scope-path :projection-path) projection)))
     (is (thrown? clojure.lang.ExceptionInfo (labels #{other})))
     (is (thrown? clojure.lang.ExceptionInfo (labels #{original [[peer [b]] [peer-field]]})))))
+
+
+(deftest catalog-cell-uses-both-inherited-and-local-membership-dates
+  (let [[parent child a b field x y root edge] (repeatedly 9 random-uuid)
+        event (fn [input member date]
+                {:id (random-uuid) :branch-id root :fn-id input :slot-id field
+                 :fn-slot-id member :created-at date})
+        earlier (event a x #inst "2026-03-01")
+        later (event b y #inst "2026-04-01")
+        ctx {:root root
+             :target {:fns {parent {:input-type-fn-id a}
+                            child {:input-type-fn-id b :parent-ids [parent]}}
+                      :by-id {edge {:ref-fn-id child}}
+                      :members {a [{:id x :slot-id field}] b [{:id y :slot-id field}]}}
+             :member-events {x [earlier] y [later]}}
+        birth #(#'market-items/destination % {:scope-path [edge] :target-path [field]})]
+    (is (= later (birth ctx)))
+    (is (= earlier (birth (update-in ctx [:target :members] dissoc b))))
+    (is (thrown? clojure.lang.ExceptionInfo (birth (assoc-in ctx [:member-events y] [earlier]))))
+    (is (thrown? clojure.lang.ExceptionInfo (birth (update-in ctx [:member-events x] conj earlier))))))
+
+
+(deftest catalog-attrs-are-read-only-through-the-lazy-default
+  (let [owner (random-uuid)
+        relay (ids/slot-id owner :$cell-attrs)
+        [call coll key fallback :as rows] (#'market-items/optional-attrs owner relay)
+        getter (ids/fn-id "core.collections" :get)]
+    (is (= rows (#'market-items/optional-attrs owner relay)))
+    (is (= [getter [relay]] ((juxt :ref-fn-id :target-path) call)))
+    (is (= [{} :missing] (mapv :value [coll key])))
+    (is (every? #(= [(:id call)] (:scope-path %)) [coll key fallback]))
+    (is (= [[(ids/slot-id getter :default)] [] [(ids/slot-id (ids/fn-id "web.html" :hiccup) :attrs)]]
+           ((juxt :target-path :projection-scope-path :projection-path) fallback)))))
+
+
+(deftest view-inputs-must-be-distinct-from-the-row-parameter
+  (let [[parent edge child] (repeatedly 3 random-uuid)
+        hof (ids/fn-id "core.hof" :map)
+        slot (ids/slot-id hof :func)
+        site {:callbacks [[parent slot child edge]] :uses [edge]}
+        ctx {:graph {:fn-map {child {:lambda-params ["row"]}}}
+             :target {:fns {parent {:parent-ids [hof]} child {:lambda-params ["row"]}}
+                      :fields {slot {:name "func"}}
+                      :by-id {edge {:fn-id parent :scope-path [] :target-path [slot]
+                                    :ref-fn-id child :expression-kind "ref"}}}}
+        capture? #(#'frames/view-capture? % :inputs site)]
+    (is (capture? ctx))
+    (is (not (capture? (assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid)))))
+    (is (not (capture? (assoc-in ctx [:target :fns child :lambda-params] ["other"]))))
+    (is (not (capture? (-> ctx
+                           (assoc-in [:graph :fn-map child :lambda-params] ["inputs"])
+                           (assoc-in [:target :fns child :lambda-params] ["inputs"])))))
+    (is (not (#'frames/view-capture? ctx :inputs (assoc site :uses [edge edge]))))))

@@ -7,6 +7,7 @@
     [graphden.input.form-validation-memo :as form-validation]
     [graphden.input.frame :as frames]
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.marketplace-memo :as marketplace]
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.runtime :as input]
@@ -816,3 +817,30 @@
       (is (nil? (compare-plan (assoc-in plan [:expressions anchor :required-fields] []))))
       (is (nil? (compare-plan (assoc-in plan [:container-obligations relay :required] [:body]))))
       (is (nil? (compare-plan (assoc-in plan [:expressions relay :default-source] anchor)))))))
+
+
+(deftest notice-lookup-sharing-requires-equivalent-reads-in-one-frame
+  (let [owner (random-uuid)
+        root [owner []]
+        field (random-uuid)
+        anchor [root [field]]
+        branch (random-uuid)
+        notice [owner [branch]]
+        notice-id (ids/fn-id "app.marketplace" :_mkl-notice)
+        row-id (ids/fn-id "app.marketplace" :_mkl-row)
+        a [owner [branch (random-uuid)]]
+        b [owner [branch (random-uuid)]]
+        row {:target-id row-id :root-entry {:effects #{}}}
+        read-arg {:op :read :source anchor}
+        plan {:scopes {notice {:target-id notice-id :root-entry {:effects #{}}} a row b row}
+              :frame-layouts {root {:scopes [root notice a b]}}
+              :expressions {[a [field]] read-arg [b [field]] read-arg}}
+        analysis {:fn-id owner :public-input {:root {:fields [{:name :request :kind :input-field :address anchor}]}}}
+        reads #(marketplace/reads % analysis)]
+    (is (nil? (reads plan)))
+    (with-redefs [package-identity/known? #{owner notice-id row-id}]
+      (is (= {a anchor b anchor} (reads plan)))
+      (is (nil? (reads (assoc-in plan [:scopes notice :root-entry :effects] #{:db}))))
+      (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [root notice a]))))
+      (is (nil? (reads (assoc-in plan [:expressions [a [field]] :source] [root [(random-uuid)]]))))
+      (is (nil? (reads (assoc-in plan [:expressions [b [field]] :default] 42)))))))

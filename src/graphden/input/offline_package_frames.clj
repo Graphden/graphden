@@ -42,6 +42,7 @@
     [graphden.input.offline-installed-forms :as forms]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-marketplace-cards :as cards]
+    [graphden.input.offline-marketplace-items :as marketplace-items]
     [graphden.input.offline-marketplace-readers :as marketplace-readers]
     [graphden.input.offline-method-readers :as method-readers]
     [graphden.input.offline-native-links :as native-links]
@@ -1621,6 +1622,24 @@
         (assoc frame :transition (:transition proposal))))))
 
 
+(defn- view-capture?
+  "A unary map or filter supplies only its element. A separate inputs
+   record can be captured when the archived edge still calls that lambda."
+  [{:keys [target graph]} label {[callback & more] :callbacks :keys [uses]}]
+  (let [[parent slot child edge] callback
+        [arg & extra :as params] (get-in target [:fns child :lambda-params])
+        row (get-in target [:by-id edge])
+        hof (case (get-in target [:fields slot :name]) "func" :map "pred" :filter nil)
+        native (when hof (ids/fn-id "core.hof" hof))]
+    (and (= :inputs label) (empty? more) (uuid? child) (uuid? edge)
+         (string? arg) (empty? extra) (not= arg (name label))
+         (= params (get-in graph [:fn-map child :lambda-params]))
+         (= 1 (count (filter #{edge} uses)))
+         (= [parent [] [slot] child "ref"] ((juxt :fn-id :scope-path :target-path :ref-fn-id :expression-kind) row))
+         native (= [native] (get-in target [:fns parent :parent-ids]))
+         (= slot (ids/slot-id native (if (= :map hof) :func :pred))))))
+
+
 (defn- shared-port
   "Reconstruct one shared argument when one physical reader fixes its
    type and the remaining uses accept any value. Match every occurrence
@@ -1647,7 +1666,9 @@
         (when (and (next sites) (= 1 (count types)) (get-in target [:fns type-id])
                    (= {:id slot :name (name label) :required false :type-fn-id type-id} field)
                    (every? #(and (= (:name field) (:name %)) (false? (:required %)) (nil? (:org-id %))) fields)
-                   (every? #(and (empty? (:callbacks %)) (nil? (:item-id %)) (seq (:uses %))) sites))
+                   (every? #(and (or (empty? (:callbacks %))
+                                     (and (:view-inputs? ctx) (view-capture? ctx label %)))
+                                 (nil? (:item-id %)) (seq (:uses %))) sites))
           (when-let [{:keys [members routes steps events edits] :as frame}
                      (candidate (assoc-in ctx [:target :fields slot] field) owner)]
             (when (and (= [(payload member)] members) (empty? edits)
@@ -5335,6 +5356,41 @@
     (install-support target plan support [])))
 
 
+(defn- view-pair
+  [{:keys [graph target stock] :as ctx} trusted [id [issue & more]]]
+  (let [row (get-in target [:by-id (:id issue)])
+        [parent & extra] (get-in target [:fns id :parent-ids])]
+    (when (and parent (empty? extra) (empty? more)
+               (= "inputs" (get-in target [:fields (first (:target-path row)) :name]))
+               (empty? (get-in graph [:children-by-fn id]))
+               (= #{id} (set (get-in graph [:children-by-fn parent]))))
+      (when-let [outer (shared-port ctx parent)]
+        (when-let [inner (shared-parent-reader ctx {parent outer} id)]
+          (let [pair [outer inner]
+                trial (reduce add-frame target pair)]
+            (when (and (get-in inner [:edits (:id issue)])
+                       (every? #(and (= (contract stock %) (contract trial %))
+                                     (= :ordered (checked-inputs ctx graph trial trusted %))) [id parent]))
+              pair)))))))
+
+
+(defn- replay-view-inputs
+  "Restore an inherited inputs record and its original writer together."
+  [{:keys [graph target] :as ctx} plan trusted]
+  (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
+                         (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        current (assoc ctx :current-projections? true :view-inputs? true)
+        pairs (keep (partial view-pair current trusted) (sort-by (comp str key) groups))
+        support (vec (mapcat identity pairs))]
+    (if (seq support)
+      (let [issues (mapcat (comp groups :owner second) pairs)
+            result (install-support target plan support issues)
+            after (:target (installed-context ctx (:source ctx) result))]
+        (if (and after (every? #(= :ordered (checked-inputs ctx graph after trusted (:owner %))) support))
+          result plan))
+      plan)))
+
+
 (defn- replay-shared-requests
   [{:keys [graph target] :as ctx} plan trusted]
   (let [groups (group-by #(get-in target [:by-id (:id %) :fn-id])
@@ -5352,15 +5408,21 @@
       plan)))
 
 
+(defn- empty-tag-children
+  [ctx trusted]
+  (let [options (assoc ctx :current-projections? true :empty-tag-children? true)
+        stamp (fn [rows id] (or (label-step ctx id) (current-operand options rows id)))]
+    #(execution-items/empty-children ctx % trusted stamp)))
+
+
 (defn- replay-tag-inputs
   "An unbound optional argument of a child tag can surface as an input of
    a static page. Install only groups reachable from a checked public root."
   [{:keys [graph target] :as ctx} plan trusted]
   (let [hiccup (ids/fn-id "web.html" :hiccup)
-        options (assoc ctx :current-projections? true :empty-tag-children? true)
-        stamp (fn [rows id] (or (label-step ctx id) (current-operand options rows id)))
+        empty-children (empty-tag-children ctx trusted)
         owners (sort (get-in graph [:children-by-fn hiccup]))
-        frames (into [] (comp (mapcat #(vector (child-attributes ctx %) (execution-items/empty-children ctx % trusted stamp)))
+        frames (into [] (comp (mapcat #(vector (child-attributes ctx %) (empty-children %)))
                               (remove nil?)) owners)
         trial (reduce add-frame target frames)
         roots (distinct (map :owner frames))
@@ -6493,7 +6555,7 @@
 
 (defn- package-operations
   [trusted ctx]
-  {:trusted trusted :repeated-capture? repeated-capture? :contract contract :candidate (partial candidate ctx) :install install-support :add-frame add-frame
+  {:trusted trusted :empty-children (empty-tag-children ctx trusted) :repeated-capture? repeated-capture? :contract contract :candidate (partial candidate ctx) :install install-support :add-frame add-frame
    :analyze #(checked-analysis %1 trusted %2) :closure (partial isolated-form-closure ctx)
    :resolve-plan (partial installed-context ctx (:source ctx))})
 
@@ -6617,7 +6679,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay)]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

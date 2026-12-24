@@ -14,6 +14,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.marketplace-memo :as marketplace]
     [graphden.input.mcp-request-memo :as mcp-request]
     [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.package-identity :as package-identity]
@@ -422,7 +423,7 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (merge (form-validation/reads plan analysis) (reference-query/reads plan analysis) (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (marketplace/reads plan analysis) (form-validation/reads plan analysis) (reference-query/reads plan analysis) (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)

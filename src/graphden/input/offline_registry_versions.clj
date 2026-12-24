@@ -2,10 +2,12 @@
   "Share version lookup arguments without collapsing the two presence-sensitive names."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.archived-alias-reads :as alias-reads]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -32,14 +34,14 @@
 
 
 (defn- check-readers!
-  [idx graph uses a id leaves]
+  [idx graph uses a id leaves expected]
   (let [links (into {} (map (juxt :from :source)) (:projections a))
         reads (fn [k]
                 (into #{} (map (partial paths/terminal links uses id))
                       (:readers (routes/supplied-reader-ownership graph id k))))
         exposed (fn [k] (set (map :address (leaves k))))]
-    (prove! (and (= {:names (labels id) :accepted (set (labels id))} (surface/surface-names id graph))
-                 (= (set (labels id)) (set (keys leaves)))
+    (prove! (and (= {:names expected :accepted (set expected)} (surface/surface-names id graph))
+                 (= (set expected) (set (keys leaves)))
                  (empty? (get-in graph [:children-by-fn id]))))
     (if (:input leaves)
       (prove! (= (reads :input) (exposed :input)))
@@ -97,7 +99,7 @@
                                        (vals (get-in a [:public-input :routes]))))
         input (get-in idx [:fns id :input-type-fn-id])
         start (inc (apply max (map :position (get-in idx [:members input]))))
-        _ (original #(check-readers! idx graph uses a id leaves))
+        _ (original #(check-readers! idx graph uses a id leaves (labels id)))
         changes (mapv (partial argument idx id input leaves) (labels id) (iterate inc start))
         fields (zipmap (labels id) (map #(get-in % [:member :slot-id]) changes))
         destinations (into {} (for [[k rs] leaves r rs] [(:address r) k]))
@@ -126,7 +128,7 @@
   [idx graph uses original trusted]
   (let [a (:analysis (compile/compile-stored (view/collect-frozen pin idx) pin trusted))
         leaves (group-by :name (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes]))))
-        _ (original #(check-readers! idx graph uses a pin leaves))
+        _ (original #(check-readers! idx graph uses a pin leaves (labels pin)))
         input (get-in idx [:fns pin :input-type-fn-id])
         name-field (paths/slot idx pin "pkg-name")
         version (paths/slot idx pin "pkg-version")
@@ -184,3 +186,132 @@
                   {:operations (select-keys labels [pin]) :labels public-labels :version-kind :pin-request-version
                    :observe-at (fn [idx graph uses archived roots]
                                  [(pin-proposal idx graph uses archived roots)])}))
+
+
+(def ^:private lookup-row (registry :_pkgv-row))
+(def ^:private arguments [:pkg-name :pkg-version :spec])
+
+
+(defn- same-readers?
+  [graph {:keys [fn-id ref-fn-id id]}]
+  (let [readers (fn [owner k] (:readers (routes/supplied-reader-ownership graph owner k)))]
+    (and (= {:names arguments :accepted (set arguments)} (surface/surface-names fn-id graph))
+         (empty? (get-in graph [:children-by-fn fn-id]))
+         (every? (fn [k]
+                   (let [sites (readers ref-fn-id k)]
+                     (and (seq sites)
+                          (= (frequencies (readers fn-id k))
+                             (frequencies (map #(update % :uses (partial into [id])) sites))))))
+                 arguments))))
+
+
+(defn- local-argument
+  "These are separate declarations. Copy the domain, never the nested
+   selector's rename edge, which would reorder the two optional names."
+  [target input leaves position k]
+  (let [{:keys [member rows slot]} (argument target lookup-row input leaves k position)
+        field (ids/slot-id lookup-row k)
+        domain (or slot (get-in target [:fields (:slot-id member)]))]
+    (prove! (and domain (nil? (get-in target [:fields field])) (nil? (:org-id domain))))
+    {:slot (assoc domain :id field :source-slot-id nil)
+     :member (assoc member :id (ids/fn-slot-id input field) :slot-id field)
+     :rows (mapv #(assoc % :projection-path [field]) rows)}))
+
+
+(defn- installed-arguments
+  [{:keys [graph list-paths]} target analyze event]
+  (let [analysis (analyze target lookup-row)
+        leaves (group-by :name (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes]))))
+        input (get-in target [:fns lookup-row :input-type-fn-id])
+        start (inc (apply max (map :position (get-in target [:members input]))))
+        _ (check-readers! target graph @list-paths analysis lookup-row leaves arguments)
+        args (mapv (partial local-argument target input leaves) (iterate inc start) arguments)]
+    {:owner lookup-row :input input :events [event] :steps (constantly event)
+     :members (mapv :member args) :routes (vec (mapcat :rows args))
+     :slots (into {} (map (juxt :id identity)) (map :slot args))}))
+
+
+(defn- relay
+  [target {:keys [events members steps]} {:keys [fn-id id]}]
+  (let [input (get-in target [:fns fn-id :input-type-fn-id])
+        start (inc (apply max (map :position (get-in target [:members input]))))
+        fields (mapv :slot-id members)]
+    {:owner fn-id :input input :events events :steps steps
+     :members (mapv (fn [field position]
+                      {:id (ids/fn-slot-id input field) :slot-id field :fn-id input :position position})
+                    fields (iterate inc start))
+     :routes (mapv #(paths/project fn-id % [[id] [%]]) fields)}))
+
+
+(defn- installed-family
+  [target]
+  (let [calls (group-by :ref-fn-id (filter #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %)))
+                                           (vals (:by-id target))))
+        direct (calls lookup-row)
+        chain (map registry [:_pkgv-deps :_pkgv-missing :_pkgv-missing-empty? :_pkgv-missing-any?])]
+    (prove! (and (seq direct) (some #(= (first chain) (:fn-id %)) direct)))
+    (into (vec (sort-by :id direct))
+          (map (fn [[callee caller]] (one (filter #(= caller (:fn-id %)) (calls callee)))))
+          (partition 2 1 chain))))
+
+
+(defn- installed-frames
+  [{:keys [graph target installed original root projected] :as ctx} plan
+   {:keys [candidate analyze add-frame closure]}]
+  (let [base (candidate lookup-row)
+        _ (prove! base)
+        writer (one (get-in target [:bindings lookup-row]))
+        parent (one (get-in target [:fns lookup-row :parent-ids]))
+        readers (:readers (routes/supplied-reader-ownership graph parent :resolved))
+        event (one (filter #(= resolved (:fn-id %)) (get-in plan [:additions :fn-version])))
+        callers (installed-family target)
+        owners (into [lookup-row] (map :fn-id) callers)
+        output (one (:target-path writer))]
+    (prove! (and (= resolved (:ref-fn-id writer)) (= "ref" (:expression-kind writer))
+                 (= [output] (mapv :slot-id (:members base)))
+                 (= 2 (count readers) (count (:routes base)))
+                 (= (set (map (juxt :uses :slot-id) readers))
+                    (set (map (juxt :scope-path (comp one :target-path)) (:routes base))))
+                 (every? #(= [output] (:projection-path %)) (:routes base))
+                 (= root (:branch-id event)) (pos-int? (:change-revision event))
+                 (alias-reads/precedence? (:constraint event))
+                 (= (:constraint event) (get-in target [:fns resolved :constraint]))
+                 (= (count owners) (count (set owners)))
+                 (every? (fn [id]
+                           (and (installed id) (migration/same-edn? (installed id) (original id))
+                                (when-let [family (closure id)]
+                                  (= (:created-at event) (last (revisions/closure-cuts ctx (set family)))))))
+                         owners)
+                 (every? (fn [{:keys [id ref-fn-id] :as call}]
+                           (let [events (projected id)]
+                             (and (seq events)
+                                  (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                                                (= ref-fn-id (:ref-fn-id %))
+                                                (not (pos? (compare (:created-at %) (:created-at event))))) events)
+                                  (same-readers? graph call)))) callers)))
+    (let [frame (installed-arguments ctx (add-frame target base) analyze event)]
+      (into [base frame] (map (partial relay target frame)) callers))))
+
+
+(defn replay-installed
+  "Install inherited lookup projections at their writer events. Expose the
+   independent arguments only when both selector priorities have been stored."
+  [{:keys [target] :as ctx} plan {:keys [install analyze resolve-plan] :as ops}]
+  (let [issue? (fn [{:keys [id code]}]
+                 (or (and (= :cross-reference-input code) (= lookup-row (get-in target [:by-id id :fn-id])))
+                     (and (= :rename-projection-required code) (= id (registry :_pkgv-missing)))))
+        issues (filterv issue? (:exceptions plan))]
+    (if-not (= 2 (count issues) (count (set (map :code issues))))
+      plan
+      (try
+        (let [frames (installed-frames ctx plan ops)
+              candidate (install target plan frames issues)
+              after (:target (resolve-plan candidate))]
+          (prove! after)
+          (doseq [{:keys [owner]} (rest frames)]
+            (let [a (analyze after owner)]
+              (prove! (and (= :checked (:status a))
+                           (= arguments (mapv :name (get-in a [:public-input :root :fields])))))))
+          candidate)
+        (catch clojure.lang.ExceptionInfo e
+          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))))

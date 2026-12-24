@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.archived-alias-reads :as aliases]
     [graphden.input.offline-registry-semver :as replay]
+    [graphden.input.offline-registry-versions :as versions]
     [graphden.input.surface :as surface]))
 
 
@@ -65,3 +66,18 @@
       (is (nil? (revision changed approved))))
     (is (nil? (revision port (assoc-in approved [1 0] ["changed"]))))
     (is (nil? (revision port (update approved 1 conj entry))))))
+
+
+(deftest lookup-arguments-declare-independent-names
+  (let [[input source-id alias-id edge type-id] (repeatedly 5 random-uuid)
+        field {:id source-id :name "pkg-version" :type-fn-id type-id :required false :source-slot-id alias-id}
+        target {:fields {source-id field}}
+        leaves {:pkg-version [{:address [[(random-uuid) [edge]] [source-id]]}]}
+        create (fn [t] (#'versions/local-argument t input leaves 4 :pkg-version))
+        {:keys [member rows slot] :as arg} (create target)]
+    (is (= arg (create target)))
+    (is (= (:id slot) (:slot-id member)))
+    (is (= [(:id slot)] (:projection-path (first rows))))
+    (is (= [(:id field)] (:target-path (first rows))))
+    (is (= (assoc field :id (:id slot) :source-slot-id nil) slot))
+    (is (thrown? clojure.lang.ExceptionInfo (create (assoc-in target [:fields (:id slot)] slot))))))

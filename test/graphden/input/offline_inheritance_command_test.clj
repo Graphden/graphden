@@ -126,3 +126,16 @@
     (doseq [pending [issues (pop issues)]]
       (let [plan {:exceptions pending}]
         (is (identical? plan (command/replay-installed ctx plan {})))))))
+
+
+(deftest command-readers-start-at-the-last-edge-in-the-same-revision
+  (let [[branch change a b] (repeatedly 4 random-uuid)
+        event {:id a :created-at (java.util.Date. 1) :change-id change :branch-id branch :change-revision 8}
+        later (assoc event :id b :created-at (java.util.Date. 2))
+        stamp (fn [versions]
+                (#'command/reader-stamp {:root branch :projected {a [event] b versions}} [change 8] [b a]))]
+    (is (= later (stamp [later])))
+    (is (nil? (stamp [])))
+    (is (nil? (stamp [later later])))
+    (is (nil? (stamp [(assoc later :change-revision 9)])))
+    (is (nil? (stamp [(assoc later :branch-id (random-uuid))])))))

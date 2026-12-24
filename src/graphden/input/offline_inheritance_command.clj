@@ -401,3 +401,55 @@
         (catch clojure.lang.ExceptionInfo error
           (if (= ::paths/unsupported (:type (ex-data error))) plan (throw error))))
       plan)))
+
+
+(def command-parser (parser :parse-inheritance-command))
+
+
+(defn- reader-stamp
+  [{:keys [root projected]} change path]
+  (let [events (mapv #(revisions/single-root-event root (projected %)) path)]
+    (when (and (seq events) (every? #(= change ((juxt :change-id :change-revision) %)) events))
+      (last (sort-by (juxt :created-at :id) events)))))
+
+
+(defn command-frame
+  "Install each command projection at the last edge of its own reader
+   path. The earlier parser version has no such edges."
+  [{:keys [target root histories graph list-paths installed original projected origins timeline] :as ctx}]
+  (let [id command-parser
+        [before after :as versions] (sort-by :created-at (get-in histories [:fn id]))
+        change ((juxt :change-id :change-revision) after)]
+    (when (and (= 2 (count versions)) (revisions/historical-event root [before])
+               (revisions/single-root-event root [after]) (:change-revision after)
+               (neg? (compare (:created-at before) (:created-at after)))
+               (installed id) (migration/same-edn? (installed id) (original id))
+               ((:reader-isolated? @timeline) id))
+      (try
+        (let [body (slot target id "body")
+              sites (:readers (routes/supplied-reader-ownership graph id :body))
+              pairs (mapv (fn [{:keys [uses slot-id]}]
+                            (let [[via :as at] (scoped/replay-address @list-paths [uses [slot-id]])
+                                  row (project id body (installed-alias target at))]
+                              [row (reader-stamp ctx change via)])) sites)
+              rows (mapv first pairs)
+              stamps (mapv second pairs)]
+          (when (and (= 78 (count rows) (count (set (map address rows))) (count (set (map :id rows))))
+                     (every? some? stamps)
+                     (not-any? #(or (origins (address %)) (projected (:id %)) (get-in target [:by-id (:id %)])) rows))
+            {:owner id :input (get-in target [:fns id :input-type-fn-id])
+             :routes (vec (sort-by :id rows)) :adapter-stamps (zipmap (map :id rows) stamps)}))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))))
+
+
+(defn command-input?
+  "Check every original read against the final compiled body, including batch callbacks."
+  [{:keys [graph list-paths target]} analysis]
+  (let [sites (:readers (routes/supplied-reader-ownership graph command-parser :body))
+        links (into {} (map (juxt :from :source)) (:projections analysis))]
+    (and (= :checked (:status analysis))
+         (= [:body] (mapv :name (get-in analysis [:public-input :root :fields])))
+         (= 78 (count sites))
+         (= #{[[command-parser []] [(slot target command-parser "body")]]}
+            (set (map (partial paths/terminal links @list-paths command-parser) sites))))))

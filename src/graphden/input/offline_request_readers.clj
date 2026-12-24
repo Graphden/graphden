@@ -23,7 +23,7 @@
     (filter #(= "request" (get-in target [:fields (:slot-id %) :name])) (get-in target [:members input]))))
 
 
-(defn- occupied
+(defn occupied
   "A caller already targeting a descendant must retain its physical path."
   [{:keys [by-id]}]
   (into #{} (comp (mapcat #(concat (:scope-path %) (:projection-scope-path %)))
@@ -474,8 +474,8 @@
   (let [events (revisions/closure-events ctx closure)
         graph (:graph @timeline)
         sites (request-sites (:graph ctx) caller)
-        local (request-sites (:graph ctx) owner)
-        nested (set (for [[path slot] sites :when (= edge (first path))] [(subvec path 1) slot]))
+        local (if edge (request-sites (:graph ctx) owner) sites)
+        nested (if edge (set (for [[path slot] sites :when (= edge (first path))] [(subvec path 1) slot])) sites)
         paths (set (mapcat first sites))
         reader (last (sort-by :created-at (filter #(or (paths (:binding-id %)) (paths (:item-id %))) events)))
         revision (juxt :change-id :change-revision)
@@ -485,7 +485,7 @@
                (apply = (map (juxt :author-id :author-label) batch))
                (every? (fn [cut]
                          (let [at (graph cut)]
-                           (and (= sites (request-sites at caller)) (= local (request-sites at owner)))))
+                           (and (= sites (request-sites at caller)) (or (nil? edge) (= local (request-sites at owner))))))
                        (subseq (revisions/closure-cuts ctx closure) >= (:created-at stamp))))
       stamp)))
 
@@ -550,3 +550,77 @@
                   [(assoc (frame owner input local) :members [member])
                    (assoc (frame caller (get-in target [:fns caller :input-type-fn-id]) [row])
                           :prior-readers (mapv retire old))])))))))))
+
+
+(defn- original-membership
+  "An early change can have an identity without a revision. Preserve it
+   verbatim when comparing copies, never use it to date a new reader."
+  [root [event & more :as events]]
+  (or (revisions/single-root-event root events)
+      (when (and (empty? more) (uuid? (:change-id event)) (nil? (:change-revision event))
+                 (revisions/historical-event root [(dissoc event :change-id)]))
+        event)))
+
+
+(defn- inherited-copy?
+  "Check both generated versions against one original membership. The
+   inherited writer must already have the same default in the package."
+  [{:keys [root histories target stock memberships member-events]} owner parent row]
+  (let [{:keys [id slot-id position fn-id]} row
+        origin (memberships id)
+        source (original-membership root (get-in histories [:fn-slot (:id origin)]))
+        same? (fn [actor default]
+                (let [input (migration/derived-id :input-type actor)
+                      copy (migration/derived-id :membership actor (:id origin))
+                      version (original-membership root (member-events copy))]
+                  (and (= input (get-in target [:fns actor :input-type-fn-id]))
+                       (= origin (memberships copy))
+                       (some #(and (= copy (:id %)) (= slot-id (:slot-id %)) (= position (:position %))
+                                   (not (:org-id %)) (= default (:input-default %))) (get-in target [:members input]))
+                       (migration/same-edn? (assoc source :id (migration/derived-id :membership-version actor (:id source))
+                                                   :fn-slot-id copy :fn-id input :input-default default) version))))]
+    (and source (= parent (:fn-id origin) (:fn-id source)) (= (:id origin) (:fn-slot-id source))
+         (= id (migration/derived-id :membership owner (:id origin)))
+         (= slot-id (:slot-id source)) (= position (:position source))
+         (not-any? :org-id [source row (get-in target [:fields slot-id])])
+         (nil? (:input-default source)) (nil? (:input-default row))
+         (some #(and (= id (:id %)) (= slot-id (:slot-id %)) (= position (:position %))
+                     (= {:value nil} (:input-default %))) (get-in stock [:members fn-id]))
+         (same? owner nil) (same? parent {:value nil}))))
+
+
+(defn- relay-coverage?
+  [owner field rows children sites]
+  (let [edges (map (comp first :scope-path) rows)]
+    (and (seq sites) (= (count rows) (count (set edges)))
+         (every? (fn [{:keys [fn-id expression-kind scope-path target-path projection-scope-path projection-path]}]
+                   (and (= owner fn-id) (= "projection" expression-kind) (= [] projection-scope-path)
+                        (= [field] projection-path target-path) (= 1 (count scope-path))
+                        (seq (children (first scope-path))))) rows)
+         (= sites (set (for [edge edges [path slot] (children edge)] [(into [edge] path) slot]))))))
+
+
+(defn inherited-relay
+  "Restore request wiring only when all original reads enter through
+   the immediate references and the inherited default has a unique source."
+  [{:keys [target stock installed original graph projected origins member-events] :as ctx} owner used closure-of]
+  (let [[parent & other] (get-in target [:fns owner :parent-ids])
+        input (get-in target [:fns owner :input-type-fn-id])
+        [member & more] (ports stock owner)]
+    (when (and parent (empty? other) member (empty? more) (= input (:fn-id member))
+               (= {:value nil} (:input-default member)) (not (member-events (:id member)))
+               (not (used owner)) (empty? (ports target owner)) (empty? (get-in graph [:children-by-fn owner]))
+               (installed owner) (migration/same-edn? (installed owner) (original owner)))
+      (let [routes (remove (comp (:by-id target) :id) (get-in stock [:bindings owner]))
+            refs (into {} (keep #(when (and (= [] (:scope-path %)) (= "ref" (:expression-kind %)))
+                                   [(:id %) %])) (get-in target [:bindings owner]))
+            [row & extra] (filter #(inherited-copy? ctx owner parent %) (get-in target [:members input]))
+            children (into {} (for [[id ref] refs] [id (request-sites graph (:ref-fn-id ref))]))]
+        (when (and row (empty? extra) (some #(= [(:slot-id row)] (:target-path %)) (vals refs))
+                   (every? #(not (or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)]))) routes)
+                   (relay-coverage? owner (:slot-id member) routes children (request-sites graph owner)))
+          (when-let [closure (closure-of owner)]
+            (when-let [stamp (request-transfer-stamp ctx closure owner owner nil)]
+              {:owner owner :input input :members [member] :routes (vec routes)
+               :defaults {(:id row) {:input-default {:value nil}}}
+               :events [stamp] :adapter-stamps (zipmap (map :id routes) (repeat stamp))})))))))

@@ -220,3 +220,32 @@
                      (assoc-in old [1 :projection-path] [port])
                      (mapv #(assoc % :projection-scope-path [edge]) old)]]
       (is (not (transfers? changed))))))
+
+
+(deftest inherited-request-must-cover-every-original-reader
+  (let [[owner field left right nested slot] (repeatedly 6 random-uuid)
+        rows (mapv #(hash-map :fn-id owner :scope-path [%] :target-path [field]
+                              :projection-scope-path [] :projection-path [field] :expression-kind "projection")
+                   [left right])
+        sites #{[[left nested] slot] [[right] slot]}
+        children {left #{[[nested] slot]} right #{[[] slot]}}
+        covered? #(#'readers/relay-coverage? owner field % children sites)]
+    (is (covered? rows))
+    (doseq [changed [(pop rows) (conj rows (first rows))
+                     (assoc-in rows [1 :scope-path] [right nested])
+                     (assoc-in rows [0 :target-path] [slot])
+                     (assoc-in rows [1 :projection-scope-path] [left])
+                     (assoc-in rows [0 :projection-path] [slot])]]
+      (is (not (covered? changed))))
+    (is (not (#'readers/relay-coverage? owner field rows children (conj sites [[] slot]))))))
+
+
+(deftest matching-an-early-copy-preserves-its-entire-change
+  (let [root (random-uuid)
+        event {:branch-id root :created-at (java.util.Date. 1) :id (random-uuid) :change-id (random-uuid)}
+        original #(#'readers/original-membership root %)]
+    (is (= event (original [event])))
+    (is (nil? (original [event event])))
+    (doseq [patch [{:branch-id (random-uuid)} {:change-revision 0} {:merge-edge-id (random-uuid)}
+                   {:deleted-at (java.util.Date. 2)}]]
+      (is (nil? (original [(merge event patch)]))))))

@@ -12,6 +12,7 @@
     [graphden.input.offline-form-dispatch :as dispatch]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
+    [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-query :as query]
@@ -4033,3 +4034,20 @@
     (is (= [target] (fallback b)))
     (is (thrown? clojure.lang.ExceptionInfo (select [a (assoc b :projection-path [source])])))
     (is (thrown? clojure.lang.ExceptionInfo (select [a])))))
+
+
+(deftest package-name-labels-are-local-to-the-declaring-call
+  (let [[owner peer field peer-field a b] (repeatedly 6 random-uuid)
+        original [[owner [a]] [field]]
+        other [[owner [b]] [peer-field]]
+        labels #(#'market-readers/labels owner field %)
+        rows (labels #{original other})
+        label (first (filter :public-name rows))
+        projection (first (filter :expression-kind rows))]
+    (is (= 2 (count rows)))
+    (is (every? :public-root rows))
+    (is (= ["pkg-name" [a] [field]] ((juxt :public-name :scope-path :target-path) label)))
+    (is (= [[b] [peer-field] [a] [field]]
+           ((juxt :scope-path :target-path :projection-scope-path :projection-path) projection)))
+    (is (thrown? clojure.lang.ExceptionInfo (labels #{other})))
+    (is (thrown? clojure.lang.ExceptionInfo (labels #{original [[peer [b]] [peer-field]]})))))

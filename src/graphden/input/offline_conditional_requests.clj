@@ -16,7 +16,7 @@
 (def ^:private timestamp (juxt :branch-id :created-at :change-revision :change-id))
 
 
-(defn- step
+(defn step
   "Use the event that selected this callee. Earlier versions at the same
    UUID may have pointed to a different function."
   [{:keys [projected root target]} id]
@@ -31,7 +31,7 @@
     event))
 
 
-(defn- item-paths
+(defn item-paths
   [{:keys [histories target list-paths]} sites]
   (let [extra (for [id (set (mapcat :uses sites))
                     :let [versions (get-in histories [:item id])]
@@ -125,7 +125,7 @@
         names (iterate inc start)))
 
 
-(defn- destination-event
+(defn destination-event
   "An inner declaration can be newer than the stored call leading to it."
   [{:keys [root target member-events]} {:keys [scope-path target-path]}]
   (let [callee (get-in target [:by-id (peek scope-path) :ref-fn-id])

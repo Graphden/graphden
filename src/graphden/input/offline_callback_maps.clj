@@ -2431,14 +2431,20 @@
 (defn replay-installed
   "Accept an installed map callback only after checking both the original
    timeline and the public inputs of the mounted and direct calls."
-  [ctx plan trusted labels verified-plan]
+  [ctx plan trusted labels verified-plan & [published]]
   (if-let [context (installed-context ctx trusted)]
     (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
           handlers (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))
                            (vals (:source-rows context)))
           proposals (keep (fn [row]
                             (when-let [proposal (some->> (installed-proposal context row) (after-selector ctx))]
-                              (named-layout proposal labels))) handlers)]
+                              (if published
+                                (when-not (:prefix proposal)
+                                  (when-let [layout (share-public-addresses proposal (published (:ref-fn-id row) (:activation proposal)))]
+                                    (when-not (:direct-relay layout)
+                                      (update layout :rows #(filterv (complement :public-root) %)))))
+                                (named-layout proposal labels))))
+                          (if published (filter #(published (:ref-fn-id %) nil) handlers) handlers))]
       (first
         (reduce (fn [[current index :as prior] proposal]
                   (let [trial (install-at-activation current index proposal)]

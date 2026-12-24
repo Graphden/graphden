@@ -74,7 +74,9 @@
                    [[_ via] path] (sort (set (map terminal sites)))]
                (do
                  (prove! (and (seq via) (get-in analysis [:scopes via]) (= 1 (count path))))
-                 (paths/project owner source [via path])))
+                 (cond-> (paths/project owner source [via path])
+                   (get-in readers [source :birth])
+                   (assoc :id (migration/derived-id :forwarded-field owner via (first path))))))
         exposed (for [route (vals (get-in analysis [:public-input :routes]))
                       :when (and (= :input-field (:kind route)) (= 1 (count (second (:address route)))))]
                   (:address route))
@@ -158,6 +160,34 @@
     (complete-frame ctx analyze frame local writers params)))
 
 
+(defn- public-arguments
+  [owner id child]
+  (mapv (fn [k]
+          (let [path [(ids/slot-id child k)]]
+            {:fn-id owner :scope-path [id] :target-path path :value-present false
+             :id (migration/derived-id :public-root owner [id] path)
+             :public-root true :public-name (name k)}))
+        params))
+
+
+(defn installed-arguments
+  "Reuse the labels already published by the direct wrapper. Each must
+   predate the mounted selector and address the same single call."
+  [{:keys [target projected root]} owner activation]
+  (let [{[call & more] false labels true} (group-by (comp boolean :public-root) (get-in target [:bindings owner]))
+        child (:ref-fn-id call)]
+    (when (and child (empty? more) (empty? (:scope-path call))
+               (= [conditional] (get-in target [:fns child :parent-ids]))
+               (= (count labels) (count params)))
+      (let [expected (public-arguments owner (:id call) child)]
+        (when (every? (fn [r]
+                        (let [event (revisions/single-root-event root (projected (:id r)))]
+                          (and event (= r (select-keys (get-in target [:by-id (:id r)]) (keys r)))
+                               (or (nil? activation) (not (pos? (compare (:created-at event) (:created-at activation))))))))
+                      expected)
+          expected)))))
+
+
 (defn- handler
   "A single call in a response wrapper must expose the same arguments,
    including the optional limit accepted outside the two lambda parameters."
@@ -175,20 +205,17 @@
             prefix #(update % :uses (partial into [id]))
             expected (update-vals (public/ownership graph child) #(into #{} (map prefix) %))
             fields (mapv #(ids/slot-id child %) params)
-            start (inc (apply max -1 (map :position prior)))
             call (step ctx id)
             births (into {} (for [field fields]
                               [field (last (sort-by (juxt :created-at :id)
                                                     [call (get-in children [child :births field])]))]))
-            routes (mapv #(paths/project owner % [[id] [%]]) fields)]
+            routes (public-arguments owner id child)]
         (prove! (and (= readers expected) (= (set params) (set (keys readers)))
                      (not-any? (set fields) (map :slot-id prior))
                      (not-any? (comp (:projected ctx) :id) routes)))
         {:owner owner :input input :births births
-         :members (mapv (fn [field position]
-                          {:fn-id input :slot-id field :id (ids/fn-slot-id input field) :position position})
-                        fields (iterate inc start))
-         :routes routes :adapter-stamps (into {} (map (fn [r] [(:id r) (births (first (:projection-path r)))]) routes))}))))
+         :members [] :routes routes
+         :adapter-stamps (into {} (map (fn [r] [(:id r) (births (first (:target-path r)))]) routes))}))))
 
 
 (defn- restore

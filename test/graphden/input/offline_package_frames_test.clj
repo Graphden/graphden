@@ -3980,3 +3980,22 @@
     (is (nil? (lookup [])))
     (is (nil? (lookup [(assoc event :fn-id (random-uuid))])))
     (is (nil? (lookup [event (assoc event :created-at (java.util.Date. 23))])))))
+
+
+(deftest mounted-handler-reuses-the-existing-direct-arguments
+  (let [[owner child edge root] (repeatedly 4 random-uuid)
+        call {:id edge :fn-id owner :ref-fn-id child :scope-path []}
+        labels (#'conditional-requests/public-arguments owner edge child)
+        at {:created-at #inst "2026-03-01"}
+        birth (assoc at :id (random-uuid) :branch-id root)
+        context {:target {:bindings {owner (conj labels call)}
+                          :by-id (into {} (map (juxt :id identity)) labels)
+                          :fns {child {:parent-ids [(ids/fn-id "core.logic" :cond)]}}}
+                 :projected (zipmap (map :id labels) (repeat [birth])) :root root}
+        arguments #(conditional-requests/installed-arguments % owner at)
+        id (:id (first labels))]
+    (is (= ["request" "default" "limit"] (mapv :public-name (arguments context))))
+    (is (nil? (arguments (assoc-in context [:target :by-id id :public-name] "other"))))
+    (is (nil? (arguments (update-in context [:target :bindings owner] conj call))))
+    (is (nil? (arguments (update-in context [:projected id] conj birth))))
+    (is (nil? (arguments (assoc-in context [:projected id 0 :created-at] #inst "2026-03-02"))))))

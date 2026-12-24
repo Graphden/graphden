@@ -148,7 +148,11 @@
                 (recur source trail (dec remaining)))
               (let [node (get-in analysis [:scopes (second (first current))])
                     field (descriptor/find-node (:configured-contract node) (second current))]
-                (when (and (= request-field (second current)) (= request-shape (:type-id field))
+                ;; A wrapper can expose its child's typed request directly.
+                ;; The selector still has to read the native Ring key.
+                (when (and (or (= request-field (second current))
+                               (= [(ids/slot-id (:fn-id node) :request)] (second current)))
+                           (= request-shape (:type-id field))
                            (some #(selector? analysis expressions scopes % expression) carriers))
                   [current trail])))))))))
 

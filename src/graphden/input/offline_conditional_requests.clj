@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-public-readers :as public]
+    [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-reader-paths :as paths :refer [prove! one]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
@@ -40,11 +41,16 @@
                           builder (get-in target [:by-id edge])
                           row (get-in target [:by-id id])]]
                 (do
-                  (prove! (and (uuid? edge) (empty? (:scope-path row)) (empty? (:scope-path builder))
+                  (prove! (and (uuid? edge) (empty? (:scope-path row))
+                               (or (empty? (:scope-path builder))
+                                   (and (= 1 (count (:scope-path builder)))
+                                        (every? #(= [edge (:position item)] ((juxt :binding-id :position) %)) versions)
+                                        (= (get-in target [:fns (:fn-id builder) :parent-ids])
+                                           [(get-in target [:by-id (first (:scope-path builder)) :fn-id])])))
                                (nil? (:deleted-at item)) (uuid? (:ref-fn-id item))
                                (= (:ref-fn-id item) (:ref-fn-id row))
                                (= (:ref-fn-id builder) (:fn-id row))))
-                  [id {:path [edge id]}]))]
+                  [id {:path (conj (:scope-path builder) edge id)}]))]
     (into @list-paths extra)))
 
 
@@ -66,17 +72,28 @@
 
 
 (defn- reader-destinations
-  [ctx owner analysis readers]
+  [ctx owner analysis readers overrides]
   (let [uses (item-paths ctx (mapcat :sites (vals readers)))
         links (into {} (map (juxt :from :source)) (:projections analysis))
-        terminal (partial paths/terminal links uses owner)
+        resolve-site (partial paths/terminal links uses owner)
+        terminal (fn [site]
+                   (let [[[_ via] path :as at] (resolve-site site)]
+                     (if (or (empty? overrides) (get-in analysis [:scopes via]))
+                       at
+                       (let [[scope field :as port] (query-parser/rebased-request ctx [via path])]
+                         (prove! port)
+                         (or (links [[owner scope] field]) [[owner scope] field])))))
         rows (for [[source {:keys [sites]}] (sort-by key readers)
-                   [[_ via] path] (sort (set (map terminal sites)))]
+                   [[[_ via] path] group] (sort-by key (group-by terminal sites))
+                   :let [shadowed (filter overrides group)]]
                (do
-                 (prove! (and (seq via) (get-in analysis [:scopes via]) (= 1 (count path))))
+                 (prove! (and (seq via) (get-in analysis [:scopes via]) (= 1 (count path))
+                              (or (empty? shadowed) (and (get-in readers [source :birth])
+                                                         (= (count shadowed) (count group))))))
                  (cond-> (paths/project owner source [via path])
                    (get-in readers [source :birth])
-                   (assoc :id (migration/derived-id :forwarded-field owner via (first path))))))
+                   (assoc :id (migration/derived-id :forwarded-field owner via (first path)))
+                   (seq shadowed) (assoc ::override true))))
         exposed (for [route (vals (get-in analysis [:public-input :routes]))
                       :when (and (= :input-field (:kind route)) (= 1 (count (second (:address route)))))]
                   (:address route))
@@ -89,24 +106,23 @@
 
 
 (defn- arguments
-  [ctx owner input start names]
-  (let [readers (public/ownership (:graph ctx) owner)]
-    (prove! (= (set names) (set (keys readers))))
-    (mapv (fn [k position]
-            (let [sites (readers k)
-                  field (ids/slot-id owner k)
-                  sources (map #(get-in ctx [:target :fields (:slot-id %)]) sites)
-                  ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
-                  slot (first (sort-by :id (if (= k :request) (filter #(= ring (:type-fn-id %)) sources) sources)))]
-              (prove! (and (seq sites) (nil? (get-in ctx [:target :fields field]))
-                           (every? #(= (name k) (:name %)) sources)
-                           (every? #(false? (:required %)) sources)
-                           slot (every? #(or (= (:type-fn-id slot) (:type-fn-id %))
-                                             (and (= k :request) (= (ids/primitive-fn-id :any) (:type-fn-id %)))) sources)))
-              {:member {:fn-id input :slot-id field :position position :id (ids/fn-slot-id input field)}
-               :slot (assoc slot :id field :source-slot-id nil)
-               :sites sites}))
-          names (iterate inc start))))
+  [ctx owner input start names readers]
+  (prove! (= (set names) (set (keys readers))))
+  (mapv (fn [k position]
+          (let [sites (readers k)
+                field (ids/slot-id owner k)
+                sources (map #(get-in ctx [:target :fields (:slot-id %)]) sites)
+                ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
+                slot (first (sort-by :id (if (= k :request) (filter #(= ring (:type-fn-id %)) sources) sources)))]
+            (prove! (and (seq sites) (nil? (get-in ctx [:target :fields field]))
+                         (every? #(= (name k) (:name %)) sources)
+                         (every? #(false? (:required %)) sources)
+                         slot (every? #(or (= (:type-fn-id slot) (:type-fn-id %))
+                                           (and (= k :request) (= (ids/primitive-fn-id :any) (:type-fn-id %)))) sources)))
+            {:member {:fn-id input :slot-id field :position position :id (ids/fn-slot-id input field)}
+             :slot (assoc slot :id field :source-slot-id nil)
+             :sites sites}))
+        names (iterate inc start)))
 
 
 (defn- destination-event
@@ -121,12 +137,11 @@
     event))
 
 
-(defn- complete-frame
-  [ctx analyze {:keys [owner input members] :as frame} local writers names]
+(defn- assemble
+  [ctx analyze {:keys [owner members] :as frame} local writers args overrides]
   (let [analysis (analyze local owner)
-        args (arguments ctx owner input (inc (apply max (map :position (get-in local [:members input])))) names)
         readers (into writers (map (fn [arg] [(get-in arg [:slot :id]) arg])) args)
-        rows (reader-destinations ctx owner analysis readers)
+        rows (reader-destinations ctx owner analysis readers overrides)
         steps (into {} (for [id (set (mapcat :scope-path rows))] [id (step ctx id)]))
         latest (fn [r]
                  (last (sort-by (juxt :created-at :id)
@@ -144,8 +159,15 @@
            :routes rows :births births :adapter-stamps stamps)))
 
 
-(defn- proposal
-  [{:keys [stock target graph] :as ctx} {:keys [contract add-frame analyze]} owner issues]
+(defn- complete-frame
+  [ctx analyze {:keys [owner input] :as frame} local writers names]
+  (let [start (inc (apply max (map :position (get-in local [:members input]))))
+        args (arguments ctx owner input start names (public/ownership (:graph ctx) owner))]
+    (assemble ctx analyze frame local writers args #{})))
+
+
+(defn- verified-writers
+  [{:keys [stock target graph] :as ctx} {:keys [contract add-frame]} owner issues names]
   (let [input (get-in target [:fns owner :input-type-fn-id])
         prior (one (get-in target [:members input]))
         members (filterv #(not= (:id prior) (:id %)) (get-in stock [:members input]))
@@ -156,18 +178,43 @@
     (prove! (and (= (:slot-id prior) (ids/slot-id conditional :clauses))
                  (migration/same-edn? (contract stock owner) (contract local owner))
                  (= actual (set (map :id issues))) (= (count actual) (count issues))
-                 (= {:names params :accepted (set params)} (surface/surface-names owner graph))))
+                 (= {:names names :accepted (set names)} (surface/surface-names owner graph))))
+    [frame local writers prior]))
+
+
+(defn overridden-frame
+  "A supplied branch row shadows two independent local writers. A shared
+   destination must be wholly shadowed or wholly independent of that name."
+  [{:keys [graph] :as ctx} {:keys [analyze] :as ops} owner issues]
+  (let [names (into [:branch-row] params)
+        [{:keys [input members] :as frame} local writers prior] (verified-writers ctx ops owner issues names)
+        sites (into {} (for [k names] [k (:readers (routes/supplied-reader-ownership graph owner k))]))
+        overrides (set (:branch-row sites))
+        covered (filter overrides (mapcat :sites (vals writers)))
+        [override & args] (arguments ctx owner input 1 names sites)]
+    (prove! (and (zero? (:position prior)) (= 3 (count members)) (= #{1 2 3} (set (map :position members)))
+                 (= overrides (set covered)) (= (count covered) (count overrides))))
+    ;; These writer members are new. Reserve the original argument positions
+    ;; before adding them so a local computation cannot reorder the inputs.
+    [(assemble ctx analyze (update frame :members #(mapv (fn [m] (update m :position + (count names))) %))
+               local writers args overrides)
+     override]))
+
+
+(defn- proposal
+  [ctx {:keys [analyze] :as ops} owner issues]
+  (let [[frame local writers] (verified-writers ctx ops owner issues params)]
     (complete-frame ctx analyze frame local writers params)))
 
 
 (defn- public-arguments
-  [owner id child]
+  [owner id child names]
   (mapv (fn [k]
           (let [path [(ids/slot-id child k)]]
             {:fn-id owner :scope-path [id] :target-path path :value-present false
              :id (migration/derived-id :public-root owner [id] path)
              :public-root true :public-name (name k)}))
-        params))
+        names))
 
 
 (defn installed-arguments
@@ -179,7 +226,7 @@
     (when (and child (empty? more) (empty? (:scope-path call))
                (= [conditional] (get-in target [:fns child :parent-ids]))
                (= (count labels) (count params)))
-      (let [expected (public-arguments owner (:id call) child)]
+      (let [expected (public-arguments owner (:id call) child params)]
         (when (every? (fn [r]
                         (let [event (revisions/single-root-event root (projected (:id r)))]
                           (and event (= r (select-keys (get-in target [:by-id (:id r)]) (keys r)))
@@ -190,32 +237,52 @@
 
 (defn- handler
   "A single call in a response wrapper must expose the same arguments,
-   including the optional limit accepted outside the two lambda parameters."
-  [{:keys [graph target installed original origins] :as ctx} closure children row]
+   including the optional limit accepted outside the lambda parameters."
+  [{:keys [graph target installed original origins] :as ctx} closure children names ownership row]
   (let [{owner :fn-id child :ref-fn-id id :id} row
         input (get-in target [:fns owner :input-type-fn-id])
         prior (get-in target [:members input])]
     (when (and (children child) (= [row] (get-in target [:bindings owner]))
                (= [] (:scope-path row)) (= id (origins [[owner []] (:target-path row)]))
                (installed owner) (migration/same-edn? (installed owner) (original owner))
-               (= ["request" "default"] (get-in graph [:fn-map owner :lambda-params]))
-               (= {:names params :accepted (set params)} (surface/surface-names owner graph))
+               (= (mapv name (pop names)) (get-in graph [:fn-map owner :lambda-params]))
+               (= {:names names :accepted (set names)} (surface/surface-names owner graph))
                (closure owner))
-      (let [readers (public/ownership graph owner)
+      (let [readers (ownership graph owner)
             prefix #(update % :uses (partial into [id]))
-            expected (update-vals (public/ownership graph child) #(into #{} (map prefix) %))
-            fields (mapv #(ids/slot-id child %) params)
+            expected (update-vals (ownership graph child) #(into #{} (map prefix) %))
+            fields (mapv #(ids/slot-id child %) names)
             call (step ctx id)
             births (into {} (for [field fields]
                               [field (last (sort-by (juxt :created-at :id)
                                                     [call (get-in children [child :births field])]))]))
-            routes (public-arguments owner id child)]
-        (prove! (and (= readers expected) (= (set params) (set (keys readers)))
+            routes (public-arguments owner id child names)]
+        (prove! (and (every? seq (vals readers)) (= readers expected) (= (set names) (set (keys readers)))
                      (not-any? (set fields) (map :slot-id prior))
                      (not-any? (comp (:projected ctx) :id) routes)))
         {:owner owner :input input :births births
          :members [] :routes routes
          :adapter-stamps (into {} (map (fn [r] [(:id r) (births (first (:target-path r)))]) routes))}))))
+
+
+(defn with-wrappers
+  "Publish each restored input on its one-call HTTP wrapper. Stamp the
+   label only once both the call and the argument are available."
+  [{:keys [target] :as ctx} closure frames names ownership]
+  (let [children (into {} (map (juxt :owner identity)) frames)
+        calls (filter #(children (:ref-fn-id %)) (vals (:by-id target)))]
+    (into frames (keep (partial handler ctx closure children names ownership)) (sort-by :id calls))))
+
+
+(defn verified?
+  [after analyze names frames]
+  (and after
+       (every? (fn [{:keys [owner routes]}]
+                 (let [a (analyze after owner)]
+                   (and (= :checked (:status a))
+                        (= names (mapv :name (get-in a [:public-input :root :fields])))
+                        (every? #(= % (select-keys (get-in after [:by-id (:id %)]) (keys %))) routes))))
+               frames)))
 
 
 (defn- restore
@@ -233,20 +300,10 @@
                     :when (and frame (= :checked (:status (analyze ((:add-frame ops) target frame) owner))))]
                 [frame issues])]
     (if (seq pairs)
-      (let [children (into {} (map (comp (juxt :owner identity) first)) pairs)
-            wrappers (keep (partial handler ctx closure children)
-                           (sort-by :id (filter #(children (:ref-fn-id %)) (vals (:by-id target)))))
-            frames (into (mapv first pairs) wrappers)
+      (let [frames (with-wrappers ctx closure (mapv first pairs) params public/ownership)
             trial (install target plan frames (mapcat second pairs))
             after (:target (resolve-plan trial))]
-        (if (and after
-                 (every? (fn [{:keys [owner routes]}]
-                           (let [a (analyze after owner)]
-                             (and (= :checked (:status a))
-                                  (= params (mapv :name (get-in a [:public-input :root :fields])))
-                                  (every? #(= % (select-keys (get-in after [:by-id (:id %)]) (keys %))) routes))))
-                         frames))
-          trial plan))
+        (if (verified? after analyze params frames) trial plan))
       plan)))
 
 

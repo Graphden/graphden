@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-branch-overrides :as overrides]
     [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
@@ -3985,7 +3986,7 @@
 (deftest mounted-handler-reuses-the-existing-direct-arguments
   (let [[owner child edge root] (repeatedly 4 random-uuid)
         call {:id edge :fn-id owner :ref-fn-id child :scope-path []}
-        labels (#'conditional-requests/public-arguments owner edge child)
+        labels (#'conditional-requests/public-arguments owner edge child [:request :default :limit])
         at {:created-at #inst "2026-03-01"}
         birth (assoc at :id (random-uuid) :branch-id root)
         context {:target {:bindings {owner (conj labels call)}
@@ -3999,3 +4000,36 @@
     (is (nil? (arguments (update-in context [:target :bindings owner] conj call))))
     (is (nil? (arguments (update-in context [:projected id] conj birth))))
     (is (nil? (arguments (assoc-in context [:projected id 0 :created-at] #inst "2026-03-02"))))))
+
+
+(deftest branch-overrides-keep-distinct-lazy-defaults
+  (let [[owner input left right source target record] (repeatedly 7 random-uuid)
+        override (ids/slot-id owner :branch-row)
+        slot {:id override :name "branch-row" :type-fn-id (ids/primitive-fn-id :any) :required false}
+        reader (fn [id field]
+                 {:id id :fn-id owner :scope-path [(random-uuid)] :target-path [(random-uuid)]
+                  :projection-path [field] ::conditional-requests/override true})
+        a (reader left source)
+        b (reader right target)
+        first-read {:created-at #inst "2026-01-01"}
+        later {:created-at #inst "2026-02-01"}
+        select (fn [rows]
+                 (#'overrides/select-branches
+                  {:target {:fields {}} :projected {}} record
+                  [{:owner owner :input input :routes rows :adapter-stamps {left first-read right later}
+                    :slots {} :members [] :births {}}
+                   {:slot slot :member {:slot-id override}}]))
+        {:keys [routes adapter-stamps births]} (select [b a])
+        getter (ids/fn-id "core.collections" :get)
+        fallback (fn [r]
+                   (let [call (first (filter #(= (:scope-path r) (:scope-path %)) routes))
+                         via (conj (:scope-path r) (:id call))]
+                     (is (= getter (:ref-fn-id call)))
+                     (is (= (adapter-stamps (:id call)) (if (= a r) first-read later)))
+                     (some #(when (and (= via (:scope-path %)) (= [(ids/slot-id getter :default)] (:target-path %)))
+                              (:projection-path %)) routes)))]
+    (is (= first-read (births override)))
+    (is (= [source] (fallback a)))
+    (is (= [target] (fallback b)))
+    (is (thrown? clojure.lang.ExceptionInfo (select [a (assoc b :projection-path [source])])))
+    (is (thrown? clojure.lang.ExceptionInfo (select [a])))))

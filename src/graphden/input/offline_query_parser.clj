@@ -533,6 +533,25 @@
                  :target-path [key] :expression-kind "value" :value-present true :value (get-in proof [:key :value])}]})))
 
 
+(defn rebased-request
+  "Recognize the archived Ring holder removed by request-lookup. Follow
+   only the exact replacement getter and its generated collection route."
+  [{:keys [graph target]} [via path]]
+  (let [n (- (count via) 2)]
+    (when (pos? n)
+      (let [prefix (subvec via 0 n)
+            id (nth via n)
+            edge (get-in target [:by-id id])
+            proof (query-lookup-with-return graph {:scope-path (subvec via n) :target-path path}
+                                            (ids/primitive-fn-id :text))
+            route (projection query-params request-port {:uses [id] :slot-id (ids/slot-id getter :coll)})]
+        (when (and proof (= query-params (get-in target [:by-id (peek prefix) :ref-fn-id]))
+                   (= [query-params [] [optional-string] getter]
+                      ((juxt :fn-id :scope-path :target-path :ref-fn-id) edge))
+                   (= route (select-keys (get-in target [:by-id (:id route)]) (keys route))))
+          [prefix [request-port]])))))
+
+
 (defn- pair-stamp
   [{:keys [graph root histories]}]
   (let [owner (ids/fn-id "core.strings" :_qs-decode-pair)

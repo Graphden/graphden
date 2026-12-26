@@ -23,10 +23,12 @@
 (def ^:private try-arguments '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]})
 
 
-(def ^:private install-routes
+(def installers
   #{(ids/fn-id "app.registry" :install-package)
     (ids/fn-id "app.registry" :_install-result)
     (ids/fn-id "app.registry" :_pkg-install-do)
+    (ids/fn-id "app.registry" :install-package-handler)
+    (ids/fn-id "app.registry" :_pkg-install-panel-handler)
     (ids/fn-id "app.registry" :api-packages-install)
     (ids/fn-id "app.registry" :api-packages-panel-install)})
 
@@ -43,7 +45,7 @@
 
 (defn- mirror-request?
   [root target]
-  (and (or (= root (ids/fn-id "app.registry" :_anon-21d22df29cd226fd)) (install-routes root))
+  (and (or (= root (ids/fn-id "app.registry" :_anon-21d22df29cd226fd)) (installers root))
        (registry-downloads target)))
 
 

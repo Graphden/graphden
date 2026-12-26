@@ -40,6 +40,12 @@
         analysis {:fn-id root :scopes {(second eligible) {:signature-source native}
                                        (second other) {:signature-source native}}}
         selected (fn [body] (::memo/registry-reads (memo/with-query-read-keys body analysis)))]
+    (doseq [id (map #(ids/fn-id "app.registry" %) [:install-package-handler :_pkg-install-panel-handler])]
+      (let [direct (fn [] (::memo/registry-reads (memo/with-query-read-keys plan (assoc analysis :fn-id id))))]
+        (with-redefs [package-identity/known? #{id step}]
+          (is (= #{eligible} (direct))))
+        (with-redefs [package-identity/known? #{id}]
+          (is (nil? (direct))))))
     (with-redefs [owned/owned-fn-id? #{root step}]
       (is (= #{eligible} (selected plan)))
       (is (nil? (selected (assoc-in plan [:closures callback :fix-step?] false))))

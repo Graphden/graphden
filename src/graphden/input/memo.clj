@@ -416,7 +416,7 @@
                        (let [address [[root []] (get-in scopes [[root []] :argument-paths :else])]
                              child (list-domain/value-scope analysis expressions address)]
                          (when (= compatibility (get-in scopes [child :target-id])) child)))
-        install? (and (contains? #{(registry :install-package) (registry :_install-result) (registry :_pkg-install-do)} root)
+        install? (and (hof-memo/installers root)
                       (package-identity/known? root) (package-identity/known? fix))
         handlers
         (when (or install? direct? expansion updates fork? direct-check (owned/owned-fn-id? root))
@@ -425,8 +425,7 @@
             updates updates
             (or direct? fork?) #{[root []]}
 
-            (or install? (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
-                              (owned/owned-fn-id? fix)))
+            install?
             (into #{} (keep (fn [[address {:keys [scope fix-step?]}]]
                               (when (and fix-step? (= fix (:target-id (expressions address)))) scope))) closures)
 
@@ -591,8 +590,7 @@
         fetch (registry :_anon-21d22df29cd226fd)]
     (cond
       (= fetch fn-id) (mirror-writes-at plan analysis [fetch []])
-      (and (contains? #{(registry :install-package) (registry :_install-result) (registry :_pkg-install-do)
-                        (registry :api-packages-install) (registry :api-packages-panel-install)} fn-id)
+      (and (hof-memo/installers fn-id)
            (package-identity/known? fn-id))
       (into #{} (mapcat (fn [[at node]]
                           (when (= fetch (:target-id node))

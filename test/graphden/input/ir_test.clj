@@ -3774,3 +3774,34 @@
     (is (thrown? clojure.lang.ExceptionInfo (second rows)))
     (is (nil? (proof model (assoc cell :target-id (random-uuid)))))
     (is (nil? (proof (assoc-in model [:scopes [edge] :signature :return] :text) cell)))))
+
+
+(deftest returned-component-keeps-only-plain-lookup-defaults
+  (let [root (random-uuid)
+        via [(random-uuid)]
+        child (conj via (random-uuid))
+        scope [root via]
+        signature (fn [name arg]
+                    (let [id (ids/fn-id "core.collections" name)]
+                      {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name}
+                       :argument-paths {arg [(ids/slot-id id arg)]}}))
+        assoc-op (signature :assoc :value)
+        get-op (signature :get :default)
+        fallback (get-in get-op [:argument-paths :default])
+        source [scope fallback]
+        reader [[root child] fallback]
+        address [[root []] (get-in assoc-op [:argument-paths :value])]
+        key-address [[root []] [(ids/slot-id (:base-fn-id assoc-op) :key)]]
+        a {:scopes {[] {:signature-source assoc-op}
+                    via {:configured-contract {:fields [{:id (first fallback) :name :default :required false}]}}
+                    child {:signature-source get-op}}}
+        expressions {key-address {:op :literal :value :update} source {:op :supplied}}
+        accepts? (fn [analysis e readers retained]
+                   (#'ir/component-lookup-default? analysis e {source readers} address scope retained))]
+    (is (accepts? a expressions [reader] [source]))
+    (is (accepts? a (assoc-in expressions [key-address :value] :view) [reader] [source]))
+    (is (not (accepts? a (assoc-in expressions [key-address :value] :other) [reader] [source])))
+    (is (not (accepts? a (assoc-in expressions [source :default-source] reader) [reader] [source])))
+    (is (not (accepts? a expressions [reader address] [source])))
+    (is (not (accepts? a expressions [reader] [source reader])))
+    (is (not (accepts? (assoc-in a [:scopes child :signature-source] assoc-op) expressions [reader] [source])))))

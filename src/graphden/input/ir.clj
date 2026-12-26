@@ -3946,6 +3946,26 @@
           [target frame])))))
 
 
+(defn- component-lookup-default?
+  "A returned record callback may keep the supplied fallback shared by its get calls."
+  [analysis expressions reads [owner :as address] scope [target & others]]
+  (let [[at path] target
+        field (descriptor/find-node (get-in analysis [:scopes (second at) :configured-contract]) path)
+        expression (get expressions target)
+        key-address [owner [(ids/slot-id (ids/fn-id "core.collections" :assoc) :key)]]
+        readers (get reads target)]
+    (and (or (= at scope) (ancestor-scope? scope at)) (empty? others) (seq readers)
+         (native-argument? analysis address "core.collections" :assoc :value)
+         (= :literal (:op (get expressions key-address)))
+         (#{:update :view} (:value (get expressions key-address)))
+         (= [(ids/slot-id (ids/fn-id "core.collections" :get) :default)] path)
+         (= :default (:name field)) (false? (:required field))
+         (= :supplied (:op expression))
+         (not-any? #(contains? expression %) [:default :default-source])
+         (every? #(and (ancestor-scope? at (first %))
+                       (native-argument? analysis % "core.collections" :get :default)) readers))))
+
+
 (defn- returned-route-handler?
   [analysis expressions scopes [scope path :as address] parameters external]
   (let [handler (ids/fn-id "app.common" :assoc-handler)
@@ -4195,6 +4215,8 @@
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
                                                        record-parameter?)
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
+                                              (and record-parameter? (seq external)
+                                                   (component-lookup-default? analysis expressions @reads address scope external))
                                               returned-method?))
                          worker (when (and detached-closures? (not recursive?) (empty? parameters)
                                            (empty? captures) (empty? external-captures))

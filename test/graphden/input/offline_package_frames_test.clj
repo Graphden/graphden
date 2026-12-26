@@ -8,6 +8,7 @@
     [graphden.input.offline-bound-predicates :as predicates]
     [graphden.input.offline-branch-overrides :as overrides]
     [graphden.input.offline-branch-popover :as popover]
+    [graphden.input.offline-component-update :as component-update]
     [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-delete-guards :as delete-guards]
@@ -5056,3 +5057,22 @@
     (is (false? (check (fail error))))
     (is (thrown? clojure.lang.ExceptionInfo (check (fail (assoc error :type :unexpected)))))
     (is (thrown? clojure.lang.ExceptionInfo (check (fail (dissoc error :unknown)))))))
+
+
+(deftest component-writer-must-supply-all-inherited-reader-aliases
+  (let [owner (ids/fn-id "app.ui-account-menu" :root-update)
+        [root id port child other] (repeatedly 5 random-uuid)
+        writer {:id id :fn-id owner :slot-id port :ref-fn-id child :value-present false}
+        event (assoc writer :id (random-uuid) :branch-id root :binding-id id :created-at (java.util.Date. 1))
+        row (migration/path-binding {} writer false)
+        ctx {:root root :histories {:binding {id [event]}}
+             :projected {id [(migration/path-binding {} event true)]} :origins {[[owner []] [port]] id}
+             :graph {:binding-by-fn-slot {[owner port] writer} :slot-map {port {:name "event"}}}}
+        readers [{:slot-id port :uses [(random-uuid)]} {:slot-id other :uses [(random-uuid)]}]
+        check (fn [sites]
+                (with-redefs [routes/reference-reader-index (constantly {:complete? true :readers-by-origin {{:binding-id id} sites}})
+                              routes/supplied-reader-ownership (constantly {:readers readers})]
+                  (#'component-update/checked-writer ctx event row)))]
+    (is (= [:event row] (check (reverse readers))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (pop readers))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in readers [1 :uses] [(random-uuid)]))))))

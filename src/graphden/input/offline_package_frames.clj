@@ -6255,10 +6255,11 @@
 (defn- replay-mounted-callbacks
   [published? {:keys [graph source] :as ctx} plan trusted]
   (callback-maps/replay-installed
-    (assoc ctx :list-paths (delay (merge (into {} (keep (partial switched-operand ctx)) (get-in ctx [:histories :item]))
-                                         (reduce-kv (fn [paths id evidence]
-                                                      (assoc paths id (numbered-reader ctx id evidence)))
-                                                    {} @(:list-paths ctx)))))
+    (assoc ctx :replaced-reference (partial replaced-reference ctx)
+           :list-paths (delay (merge (into {} (keep (partial switched-operand ctx)) (get-in ctx [:histories :item]))
+                                     (reduce-kv (fn [paths id evidence]
+                                                  (assoc paths id (numbered-reader ctx id evidence)))
+                                                {} @(:list-paths ctx)))))
     plan trusted (partial mounted-labels ctx trusted)
     (fn [trial {{caller :fn-id owner :ref-fn-id} :source :keys [direct-relays] :as proposal}]
       (when-let [{:keys [target] :as current} (installed-context ctx source trial)]

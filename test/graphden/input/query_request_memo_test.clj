@@ -508,3 +508,34 @@
                        (assoc-in plan [:scopes scope :target-id] (random-uuid))
                        (assoc-in plan [:scopes scope :root-entry :effects] #{:network})]]
         (is (nil? (selected changed)))))))
+
+
+(deftest mounted-version-queries-use-the-current-handler-cell
+  (let [root (ids/fn-id "app.routes" :api-fn-versions)
+        handler (ids/fn-id "app.branches" :list-fn-versions-handler)
+        selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+        method [root [(random-uuid)]]
+        call [root (conj (second method) (random-uuid))]
+        port [(ids/slot-id selector-id :preferred)]
+        edge (random-uuid)
+        query [method [(random-uuid)]]
+        type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
+        plan {:scopes {method {:target-id handler :argument-paths {}}
+                       call {:base-fn-id selector-id :argument-paths {:preferred port}}}
+              :closures {:entry {:scope method :raw-envelope-parameters [:storage-query :request :default]}}
+              :frame-layouts {method {:scopes [method]}}
+              :expressions {query {:op :invoke :type type :binding-id edge :scope call :target-id selector-id}
+                            [call port] {:op :literal :value :storage-query}}}
+        binding {:host-selector? true :binding-id edge :expected-type type}
+        analysis {:fn-id root :scopes {(second method) {:bindings {query binding}}}}
+        reader (fn [cell]
+                 (memo/scope-key-reader {:ir (assoc plan ::memo/mounted-queries {method query})
+                                         :cells {query cell} :invocation-key (Object.)}))
+        cell (Object.)]
+    (with-redefs [owned/owned-fn-id? #{root handler}]
+      (is (= {:address query :scope method} (hof-memo/mounted-query plan analysis)))
+      (is (nil? (hof-memo/mounted-query (assoc-in plan [:expressions [call port] :value] :request) analysis)))
+      (is (nil? (hof-memo/mounted-query (assoc-in plan [:frame-layouts method :scopes] []) analysis)))
+      (is (nil? (hof-memo/mounted-query plan (assoc-in analysis [:scopes (second method) :bindings query :host-selector?] false)))))
+    (is (= ((reader cell) method) ((reader cell) method)))
+    (is (not= ((reader cell) method) ((reader (Object.)) method)))))

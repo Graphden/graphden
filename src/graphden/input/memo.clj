@@ -67,6 +67,7 @@
 (defn with-checked-hof-keys
   [plan analysis]
   (let [versions (hof-memo/version-scopes plan analysis)
+        mounted (when (seq versions) (hof-memo/mounted-query plan analysis))
         prepared (cond-> plan (seq versions) (assoc ::hof-memo/version-reads true))]
     (if-let [profiles (not-empty (hof-memo/profiles prepared analysis))]
       (let [hub-scopes (into #{}
@@ -79,7 +80,8 @@
                                          scope))))
                              profiles)]
         (cond-> (assoc plan ::checked-hof-keys profiles)
-          (or (seq versions) (seq hub-scopes)) (assoc ::request-scopes (into hub-scopes versions))))
+          mounted (assoc ::mounted-queries (zipmap versions (repeat (:address mounted))))
+          (or (seq hub-scopes) (and (seq versions) (not mounted))) (assoc ::request-scopes (into hub-scopes versions))))
       plan)))
 
 
@@ -783,9 +785,9 @@
             (key-for
               [scope]
               (let [key (arguments scope scope)
-                    boundary (if (contains? (::request-scopes ir) scope)
-                               root-request-key
-                               invocation-key)]
+                    boundary (if-let [query (get (::mounted-queries ir) scope)]
+                               (or (cells query) (ir/reject! :callback-outside-invocation {:scope scope}))
+                               (if (contains? (::request-scopes ir) scope) root-request-key invocation-key))]
                 (if boundary [boundary key] key)))]
       (fn [scope]
         (locking field-keys

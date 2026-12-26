@@ -3,6 +3,7 @@
   (:require
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.package-identity :as package-identity]
+    [graphden.input.scoped-program-memo :as scoped]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -154,8 +155,13 @@
 (def ^:private call (ids/fn-id "core.system" :call))
 
 
+(def ^:private version-route (ids/fn-id "app.routes" :api-fn-versions))
+(def ^:private version-handler (branches :list-fn-versions-handler))
+(def ^:private storage-type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown])
+
+
 (def ^:private version-roots
-  #{(branches :list-fn-versions) (branches :_lfv-versions-json) (branches :_list-fn-versions-data)
+  #{version-route version-handler (branches :list-fn-versions) (branches :_lfv-versions-json) (branches :_list-fn-versions-data)
     (ids/fn-id "app.editor" :_partial-fn-versions-data)})
 
 
@@ -173,12 +179,35 @@
   #{(branches :_lfv-versions) (branches :_lfv-fn-row) (branches :_lfv-branches-from-storage)})
 
 
+(defn mounted-query
+  "Use the selector cell allocated by each handler invocation. The route
+   factory can outlive any number of independent requests."
+  [{:keys [scopes expressions closures frame-layouts]} analysis]
+  (when (= version-route (:fn-id analysis))
+    (let [selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+          [handler & others] (filter #(= version-handler (get-in scopes [(:scope %) :target-id])) (vals closures))
+          local (set (get-in frame-layouts [(:scope handler) :scopes]))
+          [address & more] (for [[[[root path :as scope] _ :as address] {:keys [op target-id type binding-id] sub :scope}] expressions
+                                 :when (and (= root version-route) (local scope) (= :invoke op) (= type storage-type)
+                                            (= target-id selector-id (get-in scopes [sub :base-fn-id])))
+                                 :let [binding (get-in analysis [:scopes path :bindings address])
+                                       port (get-in scopes [sub :argument-paths :preferred])]
+                                 :when (and (:host-selector? binding) (= binding-id (:binding-id binding))
+                                            (= storage-type (:expected-type binding))
+                                            (= {:op :literal :value :storage-query}
+                                               (select-keys (expressions [sub port]) [:op :value])))]
+                             address)]
+      (when (and (empty? others) (empty? more) (package-identity/known? version-handler)
+                 (= [:storage-query :request :default] (:raw-envelope-parameters handler)))
+        (when address {:address address :scope (:scope handler)})))))
+
+
 (defn- storage-source?
-  [expressions query address]
+  [expressions query address mounted?]
   (loop [at address remaining 3]
     (let [{:keys [op source default-source]} (expressions at)]
       (if (= at query)
-        (and (= :supplied op) (nil? default-source))
+        (and (= (if mounted? :invoke :supplied) op) (nil? default-source))
         (and (pos? remaining) (= :read op) source (nil? default-source)
              (recur source (dec remaining)))))))
 
@@ -187,10 +216,12 @@
   "The version count, row mapper and visibility check read one snapshot.
    Keep the checked argument keys, including the actual storage callable,
    and share their memo boundary only within this root invocation."
-  [{:keys [scopes expressions]} {:keys [fn-id] :as analysis}]
+  [{:keys [scopes expressions] :as plan} {:keys [fn-id] :as analysis}]
   (when (and (version-roots fn-id) (package-identity/known? fn-id))
     (let [[field & more] (filter #(= :storage-query (:name %)) (get-in analysis [:public-input :root :fields]))
-          query (:address field)
+          mounted (mounted-query plan analysis)
+          query (or (:address mounted) (:address field))
+          local (if mounted (filter (comp (partial scoped/inside? (:scope mounted)) key) scopes) scopes)
           checked? (fn [[scope {:keys [base-fn-id target-id root-entry argument-paths]}]]
                      (let [{:keys [effects args return]} root-entry]
                        (and (not= base-fn-id (ids/fn-id "core.system" :invoke))
@@ -199,16 +230,18 @@
                                      (list-domain/native? analysis scopes scope base-fn-id args return effects)
                                      (if (= base-fn-id call)
                                        (and (= #{} effects)
-                                            (storage-source? expressions query [scope (:func argument-paths)]))
+                                            (storage-source? expressions query [scope (:func argument-paths)] mounted))
                                        (and (= #{:db} effects) (version-reads base-fn-id))))))))]
-      (when (and (= :input-field (:kind field)) (empty? more)
-                 (= [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown] (:type field))
-                 (not-any? :resolver-call? (vals expressions)) (every? checked? scopes))
+      (when (and (empty? more)
+                 (if (= version-route fn-id)
+                   (and mounted (nil? field))
+                   (and (= :input-field (:kind field)) (= storage-type (:type field))))
+                 (not-any? :resolver-call? (vals expressions)) (every? checked? local))
         (into #{} (keep (fn [[scope {:keys [target-id base-fn-id]}]]
                           (when (and (or (= visible base-fn-id)
                                          (snapshot-owners target-id))
                                      (package-identity/known? target-id))
-                            scope))) scopes)))))
+                            scope))) local)))))
 
 
 (defn- checked-program

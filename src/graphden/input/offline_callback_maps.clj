@@ -941,7 +941,10 @@
   (let [sites (mapcat (juxt :reader :fallback) reads)
         paths (set (mapcat :uses sites))
         events (mapv #(or (installed-use context %) (retargeted-use context %)
-                          (get-in context [:list-uses % :reader-event])) paths)]
+                          (get-in context [:list-uses % :reader-event])
+                          (when-let [verify (:replaced-reference context)]
+                            (when-let [row (get-in context [:source-rows %])]
+                              (verify row)))) paths)]
     (when (and (seq events) (every? some? events)
                (every? (:reader-isolated? installed-history) (keep :fn-id sites))
                (apply = (map (comp class :created-at) events)))
@@ -2333,7 +2336,7 @@
 
 
 (defn- installed-context
-  [{:keys [source graph target root timeline projected histories list-paths]} trusted]
+  [{:keys [source graph target root timeline projected histories list-paths replaced-reference]} trusted]
   (let [type-id (get-in graph [:slot-map handler :type-fn-id])
         {:keys [members fns fields by-id]} target
         signature (get-in trusted [selector :signature])
@@ -2345,7 +2348,7 @@
                (every? :required (vals arguments)))
       (index-rows
         {:graph (with-callable-bodies graph [(fns type-id)])
-         :branch root :installed-history @timeline :projected projected
+         :branch root :installed-history @timeline :projected projected :replaced-reference replaced-reference
          :original-items (into {} (map (juxt :id identity)) (mapcat val (:items-by-binding graph)))
          :source-rows (into {} (map (juxt :id identity)) (mapcat val (:bindings-by-fn graph)))
          :versions (:binding histories) :item-history (:item histories) :function-versions (:fn histories)

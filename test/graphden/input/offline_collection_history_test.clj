@@ -54,3 +54,31 @@
     (is (= [[1 nil] [2 2]] (mapv (juxt :created-at :deleted-at) (:versions history))))
     (is (thrown? clojure.lang.ExceptionInfo (project {} (assoc reader :callbacks []))))
     (is (thrown? clojure.lang.ExceptionInfo (project {} (assoc-in reader [:callbacks 0 2] (random-uuid)))))))
+
+
+(deftest historical-forwarding-preserves-later-identities
+  (let [[owner root port old current] (repeatedly 5 random-uuid)
+        row (fn [id]
+              {:id id :fn-id owner :scope-path [id] :target-path [port]
+               :projection-scope-path [] :projection-path [port] :expression-kind "projection"})
+        start (java.util.Date. 1)
+        stop (java.util.Date. 2)
+        event (fn [t] {:id (random-uuid) :branch-id root :created-at t})
+        stamps {start (event start) stop (event stop)}
+        address (fn [id] [[owner [id]] [port]])
+        ctx {:root root :target {:by-id {current (row current)}} :member-events {}
+             :projected {current [(stamps stop)]} :origins {(address current) current}}
+        later (ordinary/projection-version (stamps stop) (row current))
+        plan {:additions {:input-binding [(row current)] :input-binding-version [later]}
+              :mapping {:binding-origins (:origins ctx)}}
+        replay (fn [c] (#'history/add-prior-readers c plan owner stop stamps [[start [(row old) (row current)]]]))
+        result (replay ctx)
+        versions (get-in result [:additions :input-binding-version])]
+    (is (= later (first versions)))
+    (is (= {old 2 current 2} (frequencies (map :input-binding-id versions))))
+    (is (= [[old stop]] (keep #(when (:deleted-at %) [(:input-binding-id %) (:deleted-at %)]) versions)))
+    (is (= [(row current) (row old)] (get-in result [:additions :input-binding])))
+    (is (= old (get-in result [:mapping :binding-origins (address old)])))
+    (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in ctx [:target :by-id current :projection-path] [old]))))
+    (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in ctx [:origins (address old)] current))))
+    (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in ctx [:projected current] [(stamps start)]))))))

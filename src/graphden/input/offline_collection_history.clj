@@ -5,6 +5,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-equality-captures :as equality]
     [graphden.input.offline-filtered-collections :as filtered]
+    [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-reader-paths :as paths]
@@ -200,6 +201,85 @@
     (:created-at (first events))))
 
 
+(defn- forwarded-at
+  [analyze paths target graph owner member]
+  (let [before (analyze target owner)
+        links (reader-links owner before)
+        inputs [:fn-id :storage-query]
+        entries (surface/public-free-entries owner graph)
+        input (:fn-id member)
+        readers (into {} (for [k inputs] [k (:readers (routes/supplied-reader-ownership graph owner k))]))
+        ports {:fn-id (paths/slot target owner "fn-id") :storage-query (:slot-id member)}]
+    (paths/prove! (and before (= input (get-in target [:fns owner :input-type-fn-id]))
+                       (= inputs (mapv :ext-name entries)) (every? (comp false? :optional?) entries)
+                       (every? seq (vals readers)) (not-any? #(= (:slot-id member) (:slot-id %)) (get-in target [:members input]))))
+    (let [rows (for [[k sites] readers reader sites
+                     :let [[[root via] path] (paths/terminal links paths owner reader)]]
+                 (do (paths/prove! (and (= owner root) (= (name k) (get-in target [:fields (paths/one path) :name]))))
+                     (mounted/forwarded (paths/project owner (ports k) [via path]))))
+          rows (vec (sort-by :id (distinct rows)))
+          trial (-> target (update-in [:members input] conj member) (update-in [:bindings owner] into rows)
+                    (update :by-id into (map (juxt :id identity) rows)))
+          after (analyze trial owner)
+          resolved (reader-links owner after)]
+      (paths/prove! (and (= (mapv #(vector % true) inputs)
+                            (mapv (juxt :name :required) (get-in after [:public-input :root :fields])))
+                         (every? true? (for [[k sites] readers r sites]
+                                         (= [[owner []] [(ports k)]] (get-in after [:public-input :routes [k] :address])
+                                            (paths/terminal resolved paths owner r))))))
+      rows)))
+
+
+(defn- add-prior-readers
+  "Reuse the identity of a later forwarding only for the exact same edge.
+   Retire paths that disappeared, leaving all later versions untouched."
+  [{:keys [target root projected origins] :as ctx} plan owner stop witnesses observations]
+  (let [existing (fn [{:keys [id]}] (get-in target [:by-id id]))
+        keep-later (filterv existing (second (last observations)))
+        {:keys [rows versions]} (ordinary/projection-history witnesses (conj observations [stop keep-later]))
+        fresh (into {} (remove (comp existing val)) rows)]
+    (doseq [{:keys [id scope-path target-path] :as r} (filter existing (vals rows))]
+      (let [event (revisions/single-root-event root (projected id))]
+        (paths/prove! (and (= stop (:created-at event)) (= r (select-keys (existing r) (keys r)))
+                           (= id (origins [[owner scope-path] target-path]))))))
+    (paths/prove! (available? ctx owner [] (vals fresh)))
+    (-> plan
+        (append-rows {:history fresh})
+        (update-in [:additions :input-binding-version] into (sort-by :id versions)))))
+
+
+(defn- prior-version-list
+  [{:keys [root graph target member-events timeline list-paths] :as ctx} plan {:keys [closure analyze]} snapshot]
+  (let [owner (ids/fn-id "app.branches" :list-fn-versions)
+        input (get-in target [:fns owner :input-type-fn-id])
+        slot (paths/slot target owner "storage-query")
+        member (paths/one (filter #(= slot (:slot-id %)) (get-in target [:members input])))
+        stop (:created-at (revisions/single-root-event root (member-events (:id member))))
+        filter-id (ids/fn-id "app.branches" :_lfv-versions)
+        predicate (ids/fn-id "app.branches" :_lfv-readable?)
+        edge (paths/one (filter #(and (= filter-id (:fn-id %)) (= predicate (:ref-fn-id %)))
+                                (vals (:binding-by-fn-slot graph))))
+        history (get-in ctx [:histories :binding (:id edge)])
+        stamp (revisions/single-root-event root (filter #(= predicate (:ref-fn-id %)) history))
+        start (:created-at stamp)
+        nodes (closure owner)]
+    (paths/prove! (and nodes start stop (neg? (compare start stop))))
+    (let [events (group-by :created-at (revisions/closure-events ctx nodes))
+          cuts (sort (filter #(and (not (neg? (compare % start))) (neg? (compare % stop))) (keys events)))
+          witnesses (update-vals events #(first (sort-by :id %)))
+          attribution (juxt :author-id :author-label :change-id :change-revision)
+          observed (mapv (fn [cut]
+                           [cut (forwarded-at analyze @list-paths (ordinary/index-target (snapshot cut) {})
+                                              ((:graph @timeline) cut) owner member)]) cuts)]
+      (paths/prove! (and (= start (first cuts)) (events stop)
+                         (every? #(apply = (map attribution (events %))) (conj cuts stop))))
+      (-> (add-prior-readers ctx plan owner stop witnesses observed)
+          (update-in [:additions :fn-slot-version] conj
+                     (merge member (select-keys stamp [:created-at :branch-id :author-id :author-label :change-id :change-revision])
+                            {:fn-slot-id (:id member)
+                             :id (migration/derived-id :earlier-forwarded-input (:id member) (:id stamp))}))))))
+
+
 (defn installed-version-readers
   "The map writer and its new callback can arrive in separate saves. Replay
    each public read until the callback supplies its own routes. A hidden
@@ -225,7 +305,7 @@
                                                              ((:graph @timeline) cut) writer)]) cuts)
               {:keys [rows versions active]} (ordinary/projection-history (update-vals events #(first (sort-by :id %))) observations)]
           (paths/prove! (and (seq rows) (empty? active) (available? ctx owner [] (vals rows))))
-          (-> plan
+          (-> (prior-version-list ctx plan {:closure closure :analyze analyze} snapshot)
               (append-rows {:history rows})
               (update-in [:additions :input-binding-version] into (sort-by :id versions))
               (update :exceptions #(filterv (partial not= issue) %))))

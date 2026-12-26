@@ -703,3 +703,21 @@
       (is (thrown? clojure.lang.ExceptionInfo (check changed sites))))
     (is (thrown? clojure.lang.ExceptionInfo (check model (pop sites))))
     (is (thrown? clojure.lang.ExceptionInfo (check model (assoc-in sites [0 :callbacks] [inner]))))))
+
+
+(deftest rebuilt-record-must-consume-every-forwarded-read
+  (let [[owner outer inner slot producer] (repeatedly 5 random-uuid)
+        direct {:uses [outer] :slot-id slot}
+        nested {:uses [outer inner] :slot-id slot}
+        root [[owner [outer]] [slot]]
+        address [[owner [outer inner]] [slot]]
+        producer-address [[owner [inner]] [slot]]
+        analysis {:scopes {[inner] {:bindings {producer-address {:expression {:kind :ref :fn-id producer}}}}}}
+        proof {:via [inner] :fn-id producer :sites #{nested}}
+        check (fn [links forwarded]
+                (#'inputs/rebuilt-readers owner {} links analysis [direct nested] #{root} forwarded))]
+    (is (= [#{root} nil] (check {address producer-address} proof)))
+    (is (thrown? clojure.lang.ExceptionInfo (check {} proof)))
+    (is (thrown? clojure.lang.ExceptionInfo (check {address root} proof)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (check {address producer-address} (assoc proof :fn-id (random-uuid)))))))

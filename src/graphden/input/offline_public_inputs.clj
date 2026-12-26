@@ -237,6 +237,20 @@
     [exposed (mapv (fn [address] {:address address}) (sort (keys hidden)))]))
 
 
+(defn- rebuilt-readers
+  "The inner record already carries these reads. Check its compiled
+   source before sharing the public argument across the outer getters."
+  [owner uses links analysis sites exposed {:keys [via fn-id] forwarded :sites}]
+  (let [terminal (partial aliases/terminal links uses owner)
+        [source & more] (distinct (map terminal forwarded))
+        expression (get-in analysis [:scopes via :bindings source :expression])]
+    (paths/prove!
+      (and (seq forwarded) (every? (set sites) forwarded)
+           (empty? more) (= [owner via] (first source)) (not (exposed source))
+           (= :ref (:kind expression)) (uuid? fn-id) (= fn-id (:fn-id expression))))
+    [(set (map terminal (remove forwarded sites))) nil]))
+
+
 (defn- supplied-group
   [owner original uses links analysis routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
@@ -244,6 +258,8 @@
         found (set (map (partial aliases/terminal links uses owner) sites))
         [targets hidden] (cond
                            (= found exposed) [found nil]
+                           (get-in analysis [::rebuilt ext-name])
+                           (rebuilt-readers owner uses links analysis sites exposed (get-in analysis [::rebuilt ext-name]))
                            (and (::nested-get-defaults analysis) (= :default ext-name))
                            (nested-get-defaults owner uses links analysis sites exposed)
                            (::alias-peers analysis) (distinct-reads owner original uses links analysis sites exposed)

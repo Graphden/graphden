@@ -1,10 +1,14 @@
 (ns graphden.input.offline-recent-failures
   "Keep the row cap and the storage limit on one input in execution history."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback]
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-execution-inputs :as execution]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -69,3 +73,57 @@
   (mounted/replay source plan history original trusted
                   {:operations {page true} :labels [:limit :days] :observe-at proposal
                    :version-kind :recent-failure-days}))
+
+
+(defn- check-readers!
+  [{:keys [graph list-paths timeline]} id a stamp]
+  (let [links (into {} (map (juxt :from :source)) (:projections a))
+        fields (get-in a [:public-input :root :fields])]
+    (prove! (and (= :checked (:status a)) (= [[:limit true] [:days true]] (mapv (juxt :name :required-now?) fields))))
+    (doseq [g [graph ((:graph @timeline) (:created-at stamp))]]
+      (prove! (= [[:limit false] [:days false]] (mapv (juxt :ext-name :optional?) (surface/public-free-entries id g))))
+      (doseq [[k n] [[:limit 2] [:days 1]]]
+        (let [sites (:readers (routes/supplied-reader-ownership g id k))
+              route (get-in a [:public-input :routes [k]])]
+          (prove! (and (= n (count sites)) (= :int (:type route)) (:whole-bindable? route)
+                       (= #{(:address route)} (set (map (partial paths/terminal links @list-paths id) sites))))))))))
+
+
+(defn- installed-frame
+  [{:keys [target stock installed original root projected origins] :as ctx} {:keys [closure candidate]} id]
+  (let [nodes (closure id)
+        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+        frame (if (= id page)
+                (candidate page)
+                {:owner id :input (get-in target [:fns id :input-type-fn-id])
+                 :routes (filterv #(= "projection" (:expression-kind %)) (get-in stock [:bindings id]))})
+        rows (:routes frame)]
+    (prove! (and frame (seq nodes) (revisions/single-root-event root [stamp])
+                 (installed id) (migration/same-edn? (installed id) (original id))
+                 (not-any? seq (map frame [:edits :slots :defaults]))
+                 (not-any? frame [:constraint :retirement :request])
+                 (= 2 (count rows))
+                 (every? #(and (= id (:fn-id %)) (= "projection" (:expression-kind %))
+                               (seq (:scope-path %)) (= [] (:projection-scope-path %))
+                               (not (projected (:id %))) (not (origins [[id (:scope-path %)] (:target-path %)]))) rows)))
+    (assoc frame :events [stamp] :adapter-stamps (zipmap (map :id rows) (repeat stamp)))))
+
+
+(defn installed
+  [{:keys [target] :as ctx} plan {:keys [resolve-plan analyze install contract] :as ops}]
+  (let [issues (filterv #(and (= :rename-projection-required (:code %)) (#{page recent} (:id %))) (:exceptions plan))]
+    (or (when (= #{page recent} (set (map :id issues)))
+          (try
+            (when-let [counted (execution/installed-signed-count ctx plan page (paths/slot target page "limit"))]
+              (let [current (resolve-plan counted)
+                    frames (mapv (partial installed-frame current ((:operations ops) current)) [page recent])
+                    result (install (:target current) counted frames issues)
+                    after (:target (resolve-plan result))]
+                (prove! (and after (migration/same-edn? (contract (:stock ctx) page) (contract after page))))
+                (doseq [{:keys [owner events]} frames]
+                  (check-readers! current owner (analyze after owner) (one events)))
+                result))
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

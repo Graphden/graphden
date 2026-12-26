@@ -12,6 +12,7 @@
     [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-delete-guards :as delete-guards]
+    [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-execution-results :as execution-results]
     [graphden.input.offline-feedback-inputs :as feedback-inputs]
@@ -5076,3 +5077,26 @@
     (is (= [:event row] (check (reverse readers))))
     (is (thrown? clojure.lang.ExceptionInfo (check (pop readers))))
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in readers [1 :uses] [(random-uuid)]))))))
+
+
+(deftest signed-count-adapter-keeps-the-original-storage-limit
+  (let [owner (random-uuid)
+        writer (random-uuid)
+        limit (random-uuid)
+        stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid)
+               :change-revision 7 :created-at (java.util.Date.)}
+        storage {:id (random-uuid) :fn-id owner :expression-kind "projection"
+                 :projection-path [limit] :scope-path [(random-uuid)] :target-path [(random-uuid)]}
+        source {:additions {:input-binding [{:id writer :fn-id owner} storage]
+                            :input-binding-version [(assoc stamp :input-binding-id writer)]}}
+        result (#'execution-inputs/clamped-count source owner writer limit stamp)
+        [check unchanged maximum cons-row domain zero item] (get-in result [:additions :input-binding])
+        versions (get-in result [:additions :input-binding-version])]
+    (is (= storage unchanged))
+    (is (= writer (:id check)))
+    (is (= [writer (:id maximum) (:id cons-row)] (:scope-path zero) (:scope-path item)))
+    (is (= [0] (:value zero)))
+    (is (= [:refine :int [:>= 0]] (:value domain)))
+    (is (= [limit] (:projection-path item)))
+    (is (= 6 (count versions)))
+    (is (every? #(= (dissoc stamp :id) (select-keys % (keys (dissoc stamp :id)))) versions))))

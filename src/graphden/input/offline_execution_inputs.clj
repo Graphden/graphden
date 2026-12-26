@@ -368,3 +368,19 @@
             plan
             (throw error))))
       plan)))
+
+
+(defn installed-signed-count
+  "Replay an unchanged signed count at its actual binding event in an installed package."
+  [{:keys [graph root histories target projected timeline origins]} plan owner limit]
+  (let [field (get-in target [:fields limit])
+        {:keys [id] :as writer} (get-in graph [:binding-by-fn-slot [owner count-port]])
+        stamp (when id (ordinary/archived-writer-stamp {:branch root :writers (:binding histories) :functions (:fn histories)} writer))]
+    (when (and stamp (= [count-port integer] ((juxt :source-slot-id :type-fn-id) field))
+               (= [count-port integer false nil] (mapv writer [:slot-id :type-override-fn-id :value-present :ref-fn-id]))
+               (not-any? writer [:resolver-fn-id :required :terminal :list-append :list-closed])
+               (= id (origins [[owner []] [count-port]]))
+               (migration/same-edn? (migration/path-binding {} writer false) (get-in target [:by-id id]))
+               (migration/same-edn? [(migration/path-binding {} stamp true)] (projected id))
+               (every? #(original-count-input id owner field %) [graph ((:graph @timeline) (:created-at stamp))]))
+      (clamped-count plan owner id limit stamp))))

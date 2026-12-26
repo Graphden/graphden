@@ -67,6 +67,7 @@
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-registry-semver-replay :as selector-replay]
+    [graphden.input.offline-registry-update :as registry-update]
     [graphden.input.offline-registry-versions :as registry-versions]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-reordered-inputs :as reordered]
@@ -4187,6 +4188,43 @@
     (assoc proposals :frames frames :trial trial :compatible? compatible? :stock stock)))
 
 
+(defn- list-writer-revision
+  "The storage type sequence loses the element domain. Install the
+   verified domain on the generated input when the writer first exists."
+  [{:keys [root histories input-events projected target] :as ctx}
+   {:keys [owner input constraint]} {:keys [id scope fk domain] :as entry}]
+  (let [row (get-in target [:by-id id])
+        birth (revisions/single-root-event root (input-events input))
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (projected id))]
+    (when (and birth source event (nil? (:constraint birth)) (= input (:fn-id birth))
+               (= owner (:owner entry) (:fn-id row)) (= [] scope (:scope-path row))
+               (= (:target entry) (:target-path row)) (= 1 (count (:target entry)))
+               (= (ids/primitive-fn-id :sequence) fk (:type-override-fn-id row))
+               (types/list-type? domain) (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row))
+               (= id (:binding-id source) (:input-binding-id event))
+               (same-writer-event? ctx source event row)
+               (= (class (:created-at birth)) (class (:created-at event)))
+               (neg? (compare (:created-at birth) (:created-at event))))
+      (merge birth (select-keys event [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+             {:id (migration/derived-id :list-writer-input-version input (:id event))
+              :constraint constraint}))))
+
+
+(defn- shared-list-writer
+  [{:keys [graph stock target] :as ctx} trusted {:keys [owner constraint] :as frame}]
+  (when (and (receipt/binding-domains? constraint) (empty? (second constraint))
+             (shared-label-frame? graph owner (dissoc frame :constraint)))
+    (let [[entry & extra] (receipt/bindings constraint)
+          revision (when (and entry (empty? extra)) (list-writer-revision ctx frame entry))]
+      (when revision
+        (let [trial (add-frame target frame)]
+          (when (and (migration/same-edn? (contract stock owner) (contract trial owner))
+                     (matched-closure trial (partial same-nested-call? stock trial) owner)
+                     (= :ordered (checked-inputs ctx graph trial trusted owner)))
+            (assoc frame :input-revision revision)))))))
+
+
 (defn- apply-frames
   [ctx plan graph trusted candidates issues]
   (let [{:keys [bindings roots frames trial target grouping response callback optional shared-members push stock compatible?]}
@@ -4263,6 +4301,12 @@
                           id)) remaining)
         support (keep #(when (frames %) (if (shared %) (frames %) (:frame (tested %))))
                       (sort (into (into (into labels selected) shared) natives)))
+        blocked (into (set (map :owner support)) roots)
+        writers (keep (fn [id]
+                        (when-not (blocked id)
+                          (shared-list-writer ctx trusted (remaining id))))
+                      (sort (keys remaining)))
+        support (into (vec support) writers)
         plan (if (and callback (selected (:owner callback))) (:plan callback) plan)
         plan (if (and push (selected (:owner push))) (hub/install-push plan push) plan)
         plan (if (and grouping (selected (:owner grouping))) (execution-items/install-key plan grouping) plan)
@@ -6809,6 +6853,20 @@
                 [frame issue]))))))))
 
 
+(defn- replay-install-receipts
+  [{:keys [target stock installed original origins] :as ctx} plan trusted]
+  (let [owner registry-update/install-step]
+    (or (when (and (installed owner) (migration/same-edn? (installed owner) (original owner)))
+          (when-let [closure (isolated-form-closure ctx owner)]
+            (when-let [{:keys [routes] :as frame} (registry-update/installed-receipts ctx closure)]
+              (let [trial (add-frame target frame)]
+                (when (and (not-any? #(origins [[owner (:scope-path %)] (:target-path %)]) routes)
+                           (same-nested-call? stock trial owner)
+                           (checked-analysis trial trusted owner))
+                  (install-support target plan [frame] []))))))
+        plan)))
+
+
 (defn- replay-inherited-annotation
   [{:keys [target stock graph root histories projected origins] :as ctx} plan trusted]
   (let [owner (ids/fn-id "app.registry" :_pub-prev-version)
@@ -6852,7 +6910,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs replay-menu (partial replay-package-row conditional-requests/replay-storage) replay-inherited-annotation]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs replay-menu (partial replay-package-row conditional-requests/replay-storage) replay-inherited-annotation replay-install-receipts]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

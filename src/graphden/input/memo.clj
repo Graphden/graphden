@@ -301,6 +301,24 @@
                 scopes))))))
 
 
+(defn- install-step-reads?
+  "One direct install step reads immutable package versions. Its writes
+   only materialize definitions and pin the selected version."
+  [analysis scopes root]
+  (let [registry #(ids/fn-id "app.registry" %)
+        allowed {(ids/fn-id "web.crud" :query-entities) #{:db}
+                 (registry :materialize-package-receipt) #{:db}
+                 (registry :_package-materialization-facts) #{:db}
+                 (registry :_package-pin-row) #{:db :time}}]
+    (and (= root (registry :_inst-write-then-continue)) (package-identity/known? root)
+         (list-domain/native? analysis scopes [root []] (ids/fn-id "core.concurrency" :do)
+                              {:steps [:list :any]} :any #{})
+         (every? (fn [{:keys [base-fn-id root-entry]}]
+                   (let [effects (:effects root-entry)]
+                     (or (= #{} effects) (and (seq effects) (= effects (allowed base-fn-id))))))
+                 (vals scopes)))))
+
+
 (defn- registry-version-read-scopes
   ;; The owned install loop resolves within one frame. A remote mirror
   ;; steps into a new frame before it can read the newly published version.
@@ -311,9 +329,12 @@
         compatibility (registry :_pub-compat-checked)
         branch (ids/fn-id "core.logic" :if)
         query (ids/fn-id "web.crud" :query-entities)
+        direct? (and (= root (registry :_inst-write-then-continue)) (install-step-reads? analysis scopes root))
         handlers
-        (when (owned/owned-fn-id? root)
+        (when (or direct? (owned/owned-fn-id? root))
           (cond
+            direct? #{[root []]}
+
             (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
                  (owned/owned-fn-id? fix))
             (into #{} (keep (fn [[address {:keys [scope recursive-parameters?]}]]
@@ -335,6 +356,7 @@
       (into #{}
             (keep (fn [[scope {:keys [argument-paths]}]]
                     (when (and (some #(inside? % scope) handlers)
+                               (or (not direct?) (= (registry :_pvr-rows) (get-in scopes [scope :target-id])))
                                (= {:op :literal :value "package-version"}
                                   (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
                                (list-domain/native? analysis scopes scope query

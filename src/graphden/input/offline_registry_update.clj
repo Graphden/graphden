@@ -266,3 +266,50 @@
                                                           ((juxt :code :entity :id) e))) %))
           plan))
       plan)))
+
+
+(def install-step (registry :_inst-write-then-continue))
+
+
+(defn- installed-receipt
+  [{:keys [graph stock target root list-paths histories projected timeline]} cuts [field step position]]
+  (let [name* (name field)
+        {:keys [writer readers]} (writer-reads install-step name* graph)
+        result (only (filter (comp seq :uses) readers))
+        local (only (filter (comp empty? :uses) readers))
+        slot (ids/slot-id install-step field)
+        stamp (revisions/single-root-event root (get-in histories [:item (or (:item-id result) (peek (:uses result)))]))
+        changes (sort-by :created-at (get-in histories [:item (:item-id local)]))
+        [before after] changes
+        projected-item (get-in target [:by-id (:item-id local)])
+        active (:created-at stamp)
+        shared (:created-at after)]
+    (when (and stamp projected-item (= 2 (count readers) (count changes)) local result
+               (= slot (:slot-id writer)) (= step (:item-position local)) (= position (:item-position result))
+               (= (if position (registry :_inst-ok) (registry :_package-created-namespaces)) (:fn-id result))
+               (every? #(and (= field (:name %)) (empty? (:callbacks %))) readers)
+               (= (:ref-fn-id writer) (:ref-fn-id before)) (uuid? (:ref-fn-id writer))
+               (= {:as field} (:value after)) (neg? (compare active shared))
+               (= ["projection" [] [slot]] (mapv projected-item [:expression-kind :projection-scope-path :projection-path]))
+               (= (set (map :id changes)) (set (map :id (projected (:item-id local)))))
+               (contains? cuts active) (contains? cuts shared)
+               (every? (fn [cut]
+                         (let [expected (if (neg? (compare cut shared)) #{result} readers)
+                               proof (writer-reads install-step name* ((:graph @timeline) cut))]
+                           (and (= writer (:writer proof)) (= expected (:readers proof)))))
+                       (subseq cuts >= active)))
+      (let [row (project {:list-uses @list-paths} install-step slot result)]
+        (when (and (= row (get-in stock [:by-id (:id row)]))
+                   (not (get-in target [:by-id (:id row)])) (not (projected (:id row))))
+          [row stamp])))))
+
+
+(defn installed-receipts
+  "The success envelope starts reading the two receipts before the
+   step list starts sharing them. Use each reader's own creation event."
+  [ctx closure]
+  (let [cuts (revisions/closure-cuts ctx closure)
+        pairs (mapv (partial installed-receipt ctx cuts) [[:materialization-receipt 0 nil] [:pin-receipt 1 6]])]
+    (when (every? some? pairs)
+      {:owner install-step :routes (mapv first pairs) :events (mapv second pairs)
+       :adapter-stamps (into {} (map (fn [[row stamp]] [(:id row) stamp])) pairs)})))

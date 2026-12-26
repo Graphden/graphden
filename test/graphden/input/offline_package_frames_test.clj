@@ -4191,3 +4191,28 @@
                      (assoc-in ctx [:stock :by-id edge :target-path] [field])
                      (update-in ctx [:projected edge] pop)]]
       (is (nil? (check changed))))))
+
+
+(deftest shared-sequence-writer-gets-its-domain-at-the-writer-event
+  (let [[root owner input writer slot ref-id] (repeatedly 6 random-uuid)
+        physical (ids/primitive-fn-id :sequence)
+        birth {:id (random-uuid) :branch-id root :fn-id input :created-at #inst "2026-01-01"}
+        source {:id (random-uuid) :branch-id root :binding-id writer :fn-id owner
+                :slot-id slot :type-override-fn-id physical :ref-fn-id ref-id
+                :created-at #inst "2026-01-02" :author-label "writer"}
+        event (migration/path-binding {} source true)
+        row (assoc (migration/path-binding {} source false) :id writer)
+        ctx {:root root :histories {:binding {writer [source]}} :input-events {input [birth]}
+             :projected {writer [event]} :target {:by-id {writer row}}}
+        frame {:owner owner :input input :constraint [:proof]}
+        entry {:owner owner :id writer :scope [] :target [slot] :fk physical :domain [:list :jsonb]}
+        check #(#'frames/list-writer-revision %1 frame %2)
+        revision (check ctx entry)]
+    (is (= [input (:created-at source) "writer" [:proof]]
+           (mapv revision [:fn-id :created-at :author-label :constraint])))
+    (is (not= (:id birth) (:id revision)))
+    (is (nil? (check ctx (assoc entry :domain :text))))
+    (is (nil? (check ctx (assoc entry :target [(random-uuid)]))))
+    (is (nil? (check (assoc-in ctx [:projected writer 0 :ref-fn-id] (random-uuid)) entry)))
+    (is (nil? (check (assoc-in ctx [:input-events input 0 :created-at] (:created-at source)) entry)))
+    (is (nil? (check (update-in ctx [:projected writer] conj event) entry)))))

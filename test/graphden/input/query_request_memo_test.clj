@@ -539,3 +539,32 @@
       (is (nil? (hof-memo/mounted-query plan (assoc-in analysis [:scopes (second method) :bindings query :host-selector?] false)))))
     (is (= ((reader cell) method) ((reader cell) method)))
     (is (not= ((reader cell) method) ((reader (Object.)) method)))))
+
+
+(deftest direct-install-shares-only-version-lookups-within-one-step
+  (let [registry #(ids/fn-id "app.registry" %)
+        root (registry :_inst-write-then-continue)
+        query (ids/fn-id "web.crud" :query-entities)
+        run (ids/fn-id "core.concurrency" :do)
+        scope [root [(random-uuid)]]
+        paths {:entity-type [(ids/slot-id query :entity-type)] :where [(ids/slot-id query :where)]}
+        caller {:base-fn-id run :argument-paths {:steps [(ids/slot-id run :steps)]}
+                :root-entry {:fn-id run :namespace "core.concurrency" :name :do
+                             :args {:steps [:list :any]} :return :any :effects #{}}}
+        lookup {:base-fn-id query :argument-paths paths :target-id (registry :_pvr-rows)
+                :root-entry {:fn-id query :namespace "web.crud" :name :query-entities
+                             :args {:entity-type :text :where [:map :keyword :any]}
+                             :return [:list [:map :keyword :any]] :effects #{:db}}}
+        plan {:scopes {[root []] caller scope lookup}
+              :expressions {[scope (:entity-type paths)] {:op :literal :value "package-version"}}}
+        analysis {:fn-id root :scopes {[] {:signature-source caller} (second scope) {:signature-source lookup}}}
+        select-for (fn [roots body]
+                     (package-identity/verify-with-packages
+                       {:native-ids roots}
+                       #(::memo/registry-reads (memo/with-query-read-keys body analysis))))
+        selected (partial select-for #{root})]
+    (is (= #{scope} (selected plan)))
+    (is (empty? (selected (assoc-in plan [:scopes scope :target-id] (random-uuid)))))
+    (is (empty? (selected (assoc-in plan [:scopes [root [(random-uuid)]]]
+                                    {:base-fn-id (random-uuid) :root-entry {:effects #{:db}}}))))
+    (is (empty? (select-for #{} plan)))))

@@ -401,7 +401,8 @@
               (reject! :list-item-structure-history-required (first ids)))
           swap (when (and (not reader) (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))
                           (> (count old-items) (count (:items (first chain)))))
-                 (permutations/replay ctx chain field names old-items))
+                 (or (permutations/replay ctx chain field names old-items)
+                     (permutations/replay-promotions ctx chain field names old-items)))
           rows (or (:rows swap) (records/materialize-chain chain field names))]
       (or (replaced-empty-list root-branch chain rows old-edges old-items batches)
           (historical-close root-branch chain field names old-edges old-items batches)

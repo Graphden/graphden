@@ -163,3 +163,60 @@
         operand (first (filter #(= (:item-id start) (:id %)) rows))]
     [member (event start) (assoc (event end) :deleted-at (:created-at end))
      (version (assoc operand :projection-path [replacement]) end (:id end))]))
+
+
+(defn- promoted-writer
+  [{:keys [graph member-events binding-versions root-branch]} owner edge
+   {:keys [fn-id position kind] :as item} [start end & extra]]
+  (when (and (= :ref kind) (uuid? fn-id) (not (:type item)) (empty? extra)
+             (marker-event? root-branch edge item end)
+             (revisions/single-root-event root-branch [start])
+             (= [edge position fn-id] (mapv start [:binding-id :position :ref-fn-id]))
+             (not-any? start [:value :literal]))
+    (let [field (get-in end [:value :as])
+          slot (ids/slot-id owner field)
+          member (ids/fn-slot-id owner slot)
+          writer (ids/binding-id owner slot)
+          port (get-in graph [:slot-map slot])
+          link (revisions/single-root-event root-branch (member-events member))
+          event (revisions/single-root-event root-branch (binding-versions writer))
+          row (get-in graph [:binding-by-fn-slot [owner slot]])
+          expected [owner slot fn-id false]
+          direct (juxt :fn-id :slot-id :ref-fn-id :value-present)]
+      (when (and link event (= slot (:id port)) (= (name field) (:name port))
+                 (= (ids/primitive-fn-id :any) (:type-fn-id port)) (false? (:required port))
+                 (not-any? port [:source-slot-id :org-id])
+                 (= [owner slot position] (mapv link [:fn-id :slot-id :position]))
+                 (nil? (:input-default link)) (= writer (:id row))
+                 (= expected (direct row) (direct event))
+                 (not-any? event [:value :list-append :resolver-fn-id :type-override-fn-id :required])
+                 (neg? (compare (:created-at start) (:created-at link)))
+                 (not (pos? (compare (:created-at link) (:created-at event))))
+                 (neg? (compare (:created-at event) (:created-at end))))
+        {:projection (-> item (dissoc :fn-id) (assoc :kind :projection :source-id slot :source-marker (:value end)))
+         :ref fn-id :start start :end end}))))
+
+
+(defn replay-promotions
+  "When a list starts sharing a writer, preserve its original call up to
+   the edit. The reference stays required until the projection takes over."
+  [ctx [{:keys [owner-id binding-id items] :as fragment}] field names versions]
+  (let [history (group-by :item-id versions)
+        edits (filter #(next (history (:id %))) items)
+        promoted (into {} (keep (fn [item]
+                                  (when-let [change (promoted-writer ctx owner-id binding-id item
+                                                                     (sort-by :created-at (history (:id item))))]
+                                    [(:id item) change]))) edits)]
+    (when (and (= [:list :any] (:type field)) (seq edits) (= (count edits) (count promoted))
+               (apply = (map (comp :created-at :end) (vals promoted)))
+               (= (count promoted) (count (set (map (comp :source-id :projection) (vals promoted))))))
+      (let [shape (assoc fragment :items (mapv #(get-in promoted [(:id %) :projection] %) items))
+            rows (records/materialize-chain [shape] field names)
+            restore (fn [row]
+                      (if-let [{:keys [ref start end]} (promoted (:id row))]
+                        (let [original (-> row (dissoc :projection-scope-path :projection-path)
+                                           (assoc :expression-kind "ref" :ref-fn-id ref :required true))]
+                          [original (version original start (:id start)) (version row end (:id end))])
+                        [row]))]
+        {:rows (mapcat restore rows)
+         :ordinary (remove #(promoted (:item-id %)) versions)}))))

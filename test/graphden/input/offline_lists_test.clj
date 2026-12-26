@@ -460,3 +460,36 @@
                      (assoc-in history [:item-versions (:item-id start) 0 :branch-id] (random-uuid))
                      (assoc-in history [:item-versions (:item-id start) 0 :position] 1)]]
       (is (thrown? clojure.lang.ExceptionInfo (fragment changed))))))
+
+
+(deftest direct-list-call-becomes-a-read-of-the-same-writer
+  (let [{:keys [root-branch fragments binding-versions item-versions] :as ctx} (fixture)
+        [[edge {:keys [owner-id target-id] :as fragment}]] (seq fragments)
+        id (get-in fragment [:items 0 :id])
+        ref-id (random-uuid)
+        field (ids/slot-id owner-id :receipt)
+        link (ids/fn-slot-id owner-id field)
+        writer (ids/binding-id owner-id field)
+        stamp {:branch-id root-branch :fn-id owner-id :slot-id field}
+        port (assoc stamp :id (random-uuid) :fn-slot-id link :position 0 :created-at #inst "2026-01-02")
+        row {:id writer :fn-id owner-id :slot-id field :ref-fn-id ref-id :value-present false}
+        event (merge row stamp {:id (random-uuid) :binding-id writer :created-at #inst "2026-01-03"})
+        first-call (assoc (first (item-versions id)) :ref-fn-id ref-id :value nil)
+        read-back (assoc first-call :id (random-uuid) :ref-fn-id nil :value {:as :receipt} :created-at #inst "2026-01-04")
+        sequence-type [:list :any]
+        history (-> ctx
+                    (assoc :member-events {link [port]} :binding-versions (assoc binding-versions writer [event])
+                           :graph {:slot-map {field {:id field :name "receipt" :required false :type-fn-id (ids/primitive-fn-id :any)}}
+                                   :binding-by-fn-slot {[owner-id field] row}})
+                    (assoc-in [:fields target-id] {:id target-id :type sequence-type :type-id (types/resolve-type-ref sequence-type {})})
+                    (assoc-in [:fragments edge :items 0] {:id id :position 0 :kind :ref :fn-id ref-id})
+                    (assoc-in [:item-versions id] [read-back first-call]))
+        replay #(filterv (fn [v] (= id (:input-binding-id v))) (#'lists/lower-chain % [edge]))
+        [before after] (sort-by :created-at (replay history))]
+    (is (= [(:id first-call) ref-id "ref" true] (mapv before [:id :ref-fn-id :expression-kind :required])))
+    (is (= [(:id read-back) [field] "projection"] (mapv after [:id :projection-path :expression-kind])))
+    (is (= [edge] (:scope-path before) (:scope-path after)))
+    (doseq [changed [(assoc-in history [:binding-versions writer 0 :ref-fn-id] (random-uuid))
+                     (assoc-in history [:binding-versions writer 0 :created-at] #inst "2026-01-05")
+                     (assoc-in history [:member-events link 0 :position] 1)]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))

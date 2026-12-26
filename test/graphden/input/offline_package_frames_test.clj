@@ -13,6 +13,7 @@
     [graphden.input.offline-form-dispatch :as dispatch]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
+    [graphden.input.offline-http-inputs :as http-inputs]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-namespace-path :as namespace-path]
@@ -4570,3 +4571,33 @@
     (is (thrown? clojure.lang.ExceptionInfo (birth (assoc-in ctx [:projected step] [original]))))
     (is (thrown? clojure.lang.ExceptionInfo (birth (assoc-in ctx [:projected step 1 :deleted-at] switch))))
     (is (thrown? clojure.lang.ExceptionInfo (birth (assoc ctx :member-events {}))))))
+
+
+(deftest raw-query-return-requires-the-unchanged-lookup-and-its-original-version
+  (let [[branch version binding event] (repeatedly 4 random-uuid)
+        ring (partial ids/fn-id "web.ring-adapter")
+        owner (ring :ring-query-string)
+        text (ids/primitive-fn-id :text)
+        nullable (ids/fn-id "core.refinements" :nullable-text)
+        stamp {:branch-id branch :created-at #inst "2026-01-01"}
+        source {:id owner :parent-ids [(ring :ring-request-field)] :return-type-fn-id text}
+        approved (assoc source :return-type-fn-id nullable)
+        field {:id binding :fn-id owner :value :query-string :value-present true :expression-kind "value"}
+        current (assoc source :fn-id owner :id version)
+        writer (assoc stamp :id event :binding-id binding :fn-id owner :value :query-string)
+        ctx {:root branch :installed {owner [source]} :original {owner [approved]}
+             :stock {owner [approved]} :target {:bindings {owner [field]} owner [source]
+                                                :fns {owner source nullable {:constraint [:union :null :text]}}}
+             :histories {:fn {owner [(merge current stamp)] nullable [(assoc stamp :id (random-uuid))]}
+                         :binding {binding [writer]}}
+             :projected {binding [(merge stamp field {:id event :input-binding-id binding})]}}
+        plan {:changes {:fn [source] :fn-version [current]}}
+        recover #(http-inputs/query-return % plan get)
+        fixed (recover ctx)]
+    (is (= approved (first (get-in fixed [:changes :fn]))))
+    (is (= (assoc current :return-type-fn-id nullable) (first (get-in fixed [:changes :fn-version]))))
+    (is (= {version text} (get-in fixed [:mapping :return-type-origins owner :source-versions])))
+    (is (nil? (recover (assoc-in ctx [:target :bindings owner 0 :value] :uri))))
+    (is (nil? (recover (assoc-in ctx [:installed owner 0 :parent-ids] []))))
+    (is (nil? (recover (assoc-in ctx [:histories :fn owner 0 :branch-id] (random-uuid)))))
+    (is (nil? (http-inputs/query-return ctx fixed get)))))

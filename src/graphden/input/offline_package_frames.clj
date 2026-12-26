@@ -35,6 +35,7 @@
     [graphden.input.offline-header-paths :as headers]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-html-page :as html-page]
+    [graphden.input.offline-http-inputs :as http-inputs]
     [graphden.input.offline-inheritance-command :as inheritance-command]
     [graphden.input.offline-inheritance-intent :as inheritance-intent]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
@@ -2623,7 +2624,7 @@
              (= :ordered (checked-inputs ctx graph trial trusted owner)))))))
 
 
-(defn- replaced-native-port
+(defn- native-port-retirement
   "A later local declaration can replace an inherited argument in place.
    Retire the redundant generated membership only at that declaration.
    Keep the native field and both original memberships intact."
@@ -2670,10 +2671,15 @@
                    (neg? (compare (:created-at early) (:created-at stamp)))
                    (not-any? #(and (= slot (:slot-id %)) (some #{(:fn-id %)} lineage))
                              (mapcat val (:binding histories))))
-          (let [frame {:owner owner :input input :events events
-                       :retirement {:member physical :stamp stamp :replacement (:slot-id local)}}]
-            (when (migration/same-edn? (contract stock owner) (contract (add-frame target frame) owner))
-              frame)))))))
+          {:owner owner :input input :events events
+           :retirement {:member physical :stamp stamp :replacement (:slot-id local)}})))))
+
+
+(defn- replaced-native-port
+  [{:keys [stock target] :as ctx} trusted owner]
+  (when-let [frame (native-port-retirement ctx trusted owner)]
+    (when (migration/same-edn? (contract stock owner) (contract (add-frame target frame) owner))
+      frame)))
 
 
 (defn- inherited-retirement
@@ -7209,6 +7215,37 @@
            :members (ordered (map :member ports))})))))
 
 
+(defn- ring-router-frames
+  [{:keys [target stock] :as ctx} trusted]
+  (let [router http-inputs/router
+        response http-inputs/ring-response]
+    (when-let [retired (native-port-retirement ctx trusted router)]
+      (when-let [direct (candidate (update ctx :target add-frame retired) router)]
+        (let [inner (assoc direct :retirement (:retirement retired))
+              trial (add-frame target inner)]
+          (when-let [outer (candidate (assoc ctx :target trial) response)]
+            (when (and (not (:retirement direct))
+                       (migration/same-edn? (contract stock router) (contract trial router))
+                       (migration/same-edn? (contract stock response) (contract (add-frame trial outer) response)))
+              (when-let [forwarded (http-inputs/forward-default ctx inner outer)]
+                [inner forwarded]))))))))
+
+
+(defn- replay-router-inputs
+  [{:keys [target source graph] :as ctx} plan trusted]
+  (let [roots #{http-inputs/router http-inputs/ring-response}
+        issues (filterv #(and (= :rename-projection-required (:code %)) (roots (:id %))) (:exceptions plan))]
+    (or
+      (when (and (= roots (set (map :id issues))) (every? #(isolated-form-closure ctx %) roots))
+        (when-let [base (http-inputs/query-return ctx plan contract)]
+          (when-let [support (ring-router-frames ctx trusted)]
+            (let [result (install-support target base support issues)]
+              (when-let [actual (installed-context ctx source result)]
+                (when (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) roots)
+                  result))))))
+      plan)))
+
+
 (defn- replay-registry-callers
   [parent {:keys [target graph source] :as ctx} plan trusted]
   (let [owner #(get-in target [:by-id (:id %) :fn-id])
@@ -7397,7 +7434,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs replay-menu (partial replay-package-row conditional-requests/replay-storage) replay-inherited-annotation replay-dependency-inputs replay-install-receipts replay-namespace-path replay-registry-comparisons (partial replay-registry-callers publication/parent) (partial replay-registry-callers forks/fork) replay-registry-export (partial replay-registry-input registry-pull/pull) (partial replay-registry-input registry-pull/upload) replay-service-indexes replay-execution-list replay-validation replay-execute-tool replay-parsed-record replay-completed-parents replay-unary-methods (partial replay-package-row method-captures/replay)]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs replay-menu (partial replay-package-row conditional-requests/replay-storage) replay-inherited-annotation replay-dependency-inputs replay-install-receipts replay-namespace-path replay-router-inputs replay-registry-comparisons (partial replay-registry-callers publication/parent) (partial replay-registry-callers forks/fork) replay-registry-export (partial replay-registry-input registry-pull/pull) (partial replay-registry-input registry-pull/upload) replay-service-indexes replay-execution-list replay-validation replay-execute-tool replay-parsed-record replay-completed-parents replay-unary-methods (partial replay-package-row method-captures/replay)]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

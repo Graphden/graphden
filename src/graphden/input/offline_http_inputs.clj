@@ -2,8 +2,11 @@
   "Check the middleware segments at the same handler boundaries as HTTP boot."
   (:require
     [graphden.input.callback-map :as callback]
+    [graphden.input.field-default :as defaults]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]
@@ -79,3 +82,71 @@
                      :companions (when-not pending? (select-keys labels [branch]))
                      :labels labels :observe-at proposal :collect segment
                      :verify-analysis verify-segment :version-kind :http-input})))
+
+
+(def router (ids/fn-id "web.ring-adapter" :router-result))
+(def ring-response response)
+(def ^:private query-string (ids/fn-id "web.ring-adapter" :ring-query-string))
+
+
+(defn- matches-return?
+  [original installed]
+  (and (seq installed)
+       (= (ids/primitive-fn-id :text) (:return-type-fn-id (first installed)))
+       (migration/same-edn? original (assoc-in installed [0 :return-type-fn-id] defaults/nullable-text-id))))
+
+
+(defn query-return
+  "The raw Ring request permits a nil query string. Restore that exact
+   package result only for the original lookup and its single declaration."
+  [{:keys [target root histories projected stock installed original]} plan contract]
+  (let [id query-string
+        text (ids/primitive-fn-id :text)
+        nullable defaults/nullable-text-id
+        birth (revisions/historical-event root (get-in histories [:fn id]))
+        type-event (revisions/historical-event root (get-in histories [:fn nullable]))
+        [row & more] (get-in target [:bindings id])
+        writer (revisions/historical-event root (get-in histories [:binding (:id row)]))
+        event (revisions/historical-event root (projected (:id row)))
+        version (:id birth)
+        rewrite (fn [key wanted rows]
+                  (mapv #(cond-> % (= wanted (key %)) (assoc :return-type-fn-id nullable)) rows))]
+    (when (and birth type-event writer event (empty? more)
+               (= id (:fn-id birth) (:fn-id writer) (:fn-id event) (:fn-id row))
+               (= version (:id (first (filter #(= id (:fn-id %)) (get-in plan [:changes :fn-version])))))
+               (= text (:return-type-fn-id birth) (get-in target [:fns id :return-type-fn-id]))
+               (= [:union :null :text] (get-in target [:fns nullable :constraint]))
+               (not (pos? (compare (:created-at type-event) (:created-at birth))))
+               (= (:id event) (:id writer)) (= (:binding-id writer) (:id row) (:input-binding-id event))
+               (= "value" (:expression-kind row) (:expression-kind event))
+               (= :query-string (:value row) (:value writer) (:value event))
+               (= [(ids/fn-id "web.ring-adapter" :ring-request-field)] (get-in target [:fns id :parent-ids]))
+               (matches-return? (original id) (installed id))
+               (matches-return? (contract stock id) (contract target id))
+               (not (get-in plan [:mapping :return-type-origins id])))
+      (-> plan
+          (update-in [:changes :fn] (partial rewrite :id id))
+          (update-in [:changes :fn-version] (partial rewrite :id version))
+          (assoc-in [:mapping :return-type-origins id]
+                    {:source-type-fn-id text :target-type-fn-id nullable :source-versions {version text}})))))
+
+
+(defn forward-default
+  "The response supplies the router and request. Its six optional get
+   defaults still belong to one public field on the enclosing handler."
+  [{:keys [target origins projected]} inner outer]
+  (let [[edge & other] (filter #(= router (:ref-fn-id %)) (get-in target [:bindings response]))
+        defaults (filter #(and (:public-root %) (= "default" (get-in target [:fields (first (:target-path %)) :name])))
+                         (:routes inner))
+        prepend #(into [(:id edge)] %)
+        rows (mapv (fn [row]
+                     (cond-> (assoc row :id (migration/derived-id :router-default response (:id edge) (:id row))
+                                    :fn-id response :scope-path (prepend (:scope-path row)))
+                       (:projection-path row) (update :projection-scope-path prepend))) defaults)
+        available? (fn [{:keys [id scope-path target-path projection-scope-path]}]
+                     (and (every? (:steps outer) (concat scope-path projection-scope-path))
+                          (not (or (projected id) (get-in target [:by-id id]) (origins [[response scope-path] target-path])))))]
+    (when (and edge (empty? other) (= 6 (count rows))
+               (= {"default" 1 nil 5} (frequencies (map :public-name rows)))
+               (every? available? rows))
+      (update outer :routes into rows))))

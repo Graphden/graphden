@@ -320,12 +320,12 @@
                 ;; in recursive form callbacks share their request's memo.
                 (seq (::memo/form-registry-reads ir))
                 (assoc :form-registry-key (or (:form-registry-key parent) (Object.))))
-        ;; An authored Hub Try can read the same request before and inside a
+        ;; A checked read can occur both before and inside a
         ;; callback. Keep its equal compiled arguments within this root call.
         frame (cond-> frame
                 (::entries parent) (assoc ::entries (::entries parent))
-                (seq (::memo/registry-hub-scopes ir))
-                (assoc :registry-hub-request-key (or (:registry-hub-request-key parent) (Object.))))
+                (seq (::memo/request-scopes ir))
+                (assoc :root-request-key (or (:root-request-key parent) (Object.))))
         frame (if (:invocation-local-memo? frame)
                 frame
                 (assoc frame :input-keys (if parent

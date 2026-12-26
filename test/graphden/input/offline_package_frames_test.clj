@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.list-builder :as builder]
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-overrides :as overrides]
     [graphden.input.offline-conditional-requests :as conditional-requests]
@@ -4156,3 +4157,37 @@
     (is (nil? (run (assoc-in ctx [:stock :bindings caller 1 :value] false) proposal routes)))
     (is (nil? (run (assoc-in ctx [:stock :bindings caller] [(first pins)]) proposal routes)))
     (is (nil? (run ctx (assoc proposal :observations {{:name :request :slot-id field} #{{:kind :writer}}}) routes)))))
+
+
+(deftest public-readers-start-at-the-replacement-of-a-list-or-call
+  (let [[root owner edge slot child field src] (repeatedly 7 random-uuid)
+        before {:id (random-uuid) :branch-id root :binding-id edge :fn-id owner :slot-id slot
+                :created-at #inst "2026-01-02" :list-append true :value-present false}
+        after (assoc (dissoc before :list-append) :id (random-uuid) :created-at #inst "2026-01-04" :ref-fn-id child)
+        emit #(migration/path-binding {} % true)
+        former (-> (emit before) (assoc :expression-kind "ref" :ref-fn-id (:builder-id (builder/origin owner slot edge))))
+        current (assoc (dissoc after :binding-id :branch-id :created-at) :id edge)
+        frame [{:id owner} [] [] [current]]
+        target {:by-id {edge (migration/path-binding {} current false)}}
+        ctx {:root root :target target :stock target :projected {edge [(emit after) former]}
+             :histories {:binding {edge [before after]}} :installed {owner frame} :original {owner frame}}
+        label {:id (random-uuid) :fn-id owner :scope-path [src] :target-path [field] :value-present false
+               :public-name "key" :public-root true}
+        read-row (assoc (dissoc label :public-name) :id (random-uuid) :scope-path [edge]
+                        :expression-kind "projection" :projection-scope-path [src] :projection-path [field])
+        resolve-step #(#'frames/replaced-reader-step %1 %2 edge)
+        check #(resolve-step % [label read-row])]
+    (is (= (emit after) (check ctx)))
+    (let [call (assoc (dissoc before :list-append) :ref-fn-id (random-uuid))]
+      (is (= (emit after) (check (-> ctx (assoc-in [:histories :binding edge 0] call)
+                                     (assoc-in [:projected edge 1] (emit call)))))))
+    (is (nil? (resolve-step ctx [read-row])))
+    (is (nil? (resolve-step ctx [label (assoc read-row :projection-scope-path [edge])])))
+    (is (nil? (resolve-step ctx [label (assoc read-row :projection-path [slot])])))
+    (doseq [changed [(assoc-in ctx [:projected edge 1 :ref-fn-id] child)
+                     (assoc-in ctx [:projected edge 0 :created-at] (:created-at before))
+                     (assoc-in ctx [:histories :binding edge 0 :branch-id] (random-uuid))
+                     (assoc-in ctx [:original owner 3 0 :slot-id] field)
+                     (assoc-in ctx [:stock :by-id edge :target-path] [field])
+                     (update-in ctx [:projected edge] pop)]]
+      (is (nil? (check changed))))))

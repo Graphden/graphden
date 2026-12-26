@@ -190,7 +190,12 @@
                                      [(= type :any)
                                       (and (types/type-var? type) (boolean (some #(presence-test? analysis links % route) routes)))
                                       (not required) (not (supplies-all? routes route))
-                                      (not= [slot-id] (second address)) path]) routes)
+                                      (not= [slot-id] (second address))
+                                      ;; Prefer a proven source for a polymorphic presence test
+                                      ;; over an equally typed reader in a different branch.
+                                      (not (and (types/union-type? type)
+                                                (some #(presence-test? analysis links route %) routes)))
+                                      path]) routes)
         [[_ source] path] (:address leader)]
     (paths/prove!
       (and (supplied-sites? analysis owner sites uses)

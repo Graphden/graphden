@@ -7,6 +7,7 @@
     [graphden.input.ambient-method :as method]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.compile :as compile]
+    [graphden.input.list-builder :as builder]
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-branch-overrides :as branch-overrides]
@@ -1431,6 +1432,54 @@
         (when (= builder (:fn-id event)) event)))))
 
 
+(defn- replaced-reference
+  "A reader below a replaced call starts at the replacement. Verify both
+   archived versions, including the derived ID of a former list builder."
+  [{:keys [root projected target stock histories]} {:keys [id fn-id slot-id ref-fn-id]}]
+  (let [events (get-in histories [:binding id])
+        versions (projected id)
+        row (get-in target [:by-id id])]
+    (when (and (= 2 (count events) (count versions))
+               row (every? uuid? [id fn-id slot-id ref-fn-id])
+               (= [fn-id [] [slot-id] "ref" ref-fn-id] (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (migration/same-edn? (payload row) (payload (get-in stock [:by-id id])))
+               (apply = (map (comp class :created-at) events))
+               (every? #(and (revisions/single-root-event root [%])
+                             (= [id fn-id slot-id false] (mapv % [:binding-id :fn-id :slot-id :value-present]))
+                             (not-any? % [:value :type-override-fn-id :required :resolver-fn-id :terminal :org-id :list-closed])) events))
+      (let [[before after] (sort-by :created-at events)
+            current (migration/path-binding {} after true)
+            prior (if (:list-append before)
+                    (merge (select-keys before [:id :branch-id :created-at :deleted-at :change-revision :change-id :author-id :author-label])
+                           {:input-binding-id id :fn-id fn-id :scope-path [] :target-path [slot-id]
+                            :expression-kind "ref" :value-present false :ref-fn-id (:builder-id (builder/origin fn-id slot-id id))})
+                    (migration/path-binding {} before true))]
+        (when (and (not= (:id before) (:id after)) (neg? (compare (:created-at before) (:created-at after)))
+                   (if (:list-append before) (nil? (:ref-fn-id before)) (uuid? (:ref-fn-id before)))
+                   (not (:list-append after)) (= ref-fn-id (:ref-fn-id after)) (not= ref-fn-id (:ref-fn-id prior))
+                   (migration/same-edn? [prior current] (vec (sort-by :created-at versions))))
+          current)))))
+
+
+(defn- replaced-reader-step
+  "Only the destination may cross a replaced call. Public projections
+   must still read a named source outside it."
+  [{:keys [installed original target] :as ctx} routes id]
+  (let [owner (get-in target [:by-id id :fn-id])
+        frame (installed owner)
+        reads (filter #(some #{id} (:scope-path %)) routes)
+        labels (set (for [r routes :when (and (:public-root r) (:public-name r) (route? r))]
+                      (mapv r [:fn-id :scope-path :target-path])))]
+    (when (and (seq reads) (not-any? #{id} (mapcat :projection-scope-path routes))
+               (every? #(and (= "projection" (:expression-kind %)) (route? %)
+                             (if (:public-root %)
+                               (labels (mapv % [:fn-id :projection-scope-path :projection-path]))
+                               (= [] (:projection-scope-path %)))) reads)
+               frame (migration/same-edn? frame (original owner)))
+      (when-let [binding (some #(when (= id (:id %)) %) (nth frame 3))]
+        (replaced-reference ctx binding)))))
+
+
 (defn- current-step
   "Use a retargeted step only if its owner still matches the pinned
    declaration and every writer version survived the conversion."
@@ -1497,7 +1546,7 @@
         latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)]
     (into {} (map (fn [id]
                     [id (or (latest id) (label-step proof id)
-                            (when additive? (current-step proof routes id))
+                            (when additive? (or (current-step proof routes id) (replaced-reader-step proof routes id)))
                             (when labels-only? (current-label-step proof routes id)))])) references)))
 
 
@@ -2436,6 +2485,7 @@
                                     [edge (or (label-step ctx edge)
                                               (when (= edge (:input-binding-id shared-event)) shared-event)
                                               (current-label-step ctx labels edge)
+                                              (replaced-reader-step ctx labels edge)
                                               (when (and (= edge (::writer ctx)) (some #{edge} (mapcat :scope-path shared))
                                                          (not-any? #{edge} (mapcat :projection-scope-path labels))
                                                          (not-any? #{edge} (mapcat :scope-path (remove (set shared) labels))))

@@ -175,11 +175,11 @@
         request [owner [(random-uuid)]]
         ordinary [owner [(random-uuid)]]
         scopes (zipmap [request ordinary] (repeat {:argument-paths {}}))
-        plan {:scopes scopes ::memo/registry-hub-scopes #{request}}
+        plan {:scopes scopes ::memo/request-scopes #{request}}
         root-key (Object.)
-        main (memo/scope-key-reader {:ir plan :registry-hub-request-key root-key})
-        callback (memo/scope-key-reader {:ir plan :registry-hub-request-key root-key :invocation-key (Object.)})
-        next-root (memo/scope-key-reader {:ir plan :registry-hub-request-key (Object.)})]
+        main (memo/scope-key-reader {:ir plan :root-request-key root-key})
+        callback (memo/scope-key-reader {:ir plan :root-request-key root-key :invocation-key (Object.)})
+        next-root (memo/scope-key-reader {:ir plan :root-request-key (Object.)})]
     (is (= (main request) (callback request)))
     (is (not= (main request) (next-root request)))
     (is (not= (main ordinary) (callback ordinary)))))
@@ -478,3 +478,33 @@
         (is (= {first-call anchor second-call anchor} (verify declared)))
         (is (nil? (verify (rest declared))))
         (is (nil? (verify (remove #{query} declared))))))))
+
+
+(deftest version-reads-require-the-original-storage-callable
+  (let [root (ids/fn-id "app.branches" :list-fn-versions)
+        versions (ids/fn-id "app.branches" :_lfv-versions)
+        raw (ids/fn-id "app.branches" :_lfv-versions-raw)
+        call (ids/fn-id "core.system" :call)
+        parent [root [(random-uuid)]]
+        scope [root (conj (second parent) (random-uuid))]
+        query [[root []] [(random-uuid)]]
+        func [scope [(ids/slot-id call :func)]]
+        signature {:base-fn-id call :argument-paths {:func (second func) :arg [(ids/slot-id call :arg)]}
+                   :root-entry {:fn-id call :namespace "core.system" :name :call :effects #{}
+                                :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        plan {:scopes {parent {:target-id versions :base-fn-id (ids/fn-id "core.logic" :if) :root-entry {:effects #{}}}
+                       scope (assoc signature :target-id raw)}
+              :expressions {query {:op :supplied} func {:op :read :source query}}}
+        field {:kind :input-field :address query :name :storage-query :type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]}
+        analysis {:fn-id root :scopes {(second scope) {:signature-source signature}} :public-input {:root {:fields [field]}}}
+        selected #(hof-memo/version-scopes % analysis)]
+    (with-redefs [owned/owned-fn-id? #{root versions raw}]
+      (is (= #{parent} (selected plan)))
+      (doseq [changed [(assoc-in plan [:expressions query :op] :literal)
+                       (assoc-in plan [:expressions func :source] func)
+                       (assoc-in plan [:expressions query :default-source] func)
+                       (assoc-in plan [:expressions func :resolver-call?] true)
+                       (assoc-in plan [:scopes parent :root-entry :effects] #{:db})
+                       (assoc-in plan [:scopes scope :target-id] (random-uuid))
+                       (assoc-in plan [:scopes scope :root-entry :effects] #{:network})]]
+        (is (nil? (selected changed)))))))

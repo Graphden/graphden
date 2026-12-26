@@ -413,6 +413,14 @@
         plan [analysis links leader reader]
         accepts? #(apply #'inputs/presence-test? %)]
     (is (accepts? plan))
+    (let [other (random-uuid)
+          route #(assoc %1 :path [%2 :key] :whole-bindable? true)
+          routes [(route (field other a [:union :null :uuid]) :a) (route reader :test) (route leader :z)]
+          sites (mapv (fn [{[[_ via] [slot]] :address}] {:uses via :slot-id slot}) routes)]
+      (with-redefs [env/supplied-reader-ownership (constantly {:readers sites})]
+        (let [group (#'inputs/supplied-group owner {} {} links analysis routes {:ext-name :key :slot-id a})]
+          (is (= (:address leader) (:address (:leader group))))
+          (is (= [[assertion] [assertion]] (mapv :projection-scope-path (:readers group)))))))
     (let [nil-test (signature :nil? 'a :bool)
           alternate (assoc-in plan [0 :scopes [check] :signature-source] nil-test)]
       (is (not (accepts? alternate)))

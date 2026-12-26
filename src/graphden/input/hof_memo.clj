@@ -148,6 +148,68 @@
           (update :fields #(mapv (fn [leaf] (update leaf :address relative)) %))))))
 
 
+(def ^:private branches (partial ids/fn-id "app.branches"))
+(def ^:private decoder (ids/fn-id "storage.pg" :decode-row))
+(def ^:private visible (ids/fn-id "web.crud" :fn-impl-visible?))
+(def ^:private call (ids/fn-id "core.system" :call))
+
+
+(def ^:private version-roots
+  #{(branches :list-fn-versions) (branches :_lfv-versions-json) (ids/fn-id "app.editor" :_partial-fn-versions-data)})
+
+
+(def ^:private version-reads
+  #{decoder visible (ids/fn-id "web.crud" :get-entity)})
+
+
+(def ^:private version-decoders
+  {(branches :_lfv-versions-from-storage) (branches :_lfv-versions-decode-row)
+   (branches :_lfv-branches-from-storage) (branches :_lfv-branches-decode-row)})
+
+
+(def ^:private snapshot-owners
+  ;; Execution counts remain local to each mapped version.
+  #{(branches :_lfv-versions) (branches :_lfv-fn-row) (branches :_lfv-branches-from-storage)})
+
+
+(defn- storage-source?
+  [expressions query address]
+  (loop [at address remaining 3]
+    (let [{:keys [op source default-source]} (expressions at)]
+      (if (= at query)
+        (and (= :supplied op) (nil? default-source))
+        (and (pos? remaining) (= :read op) source (nil? default-source)
+             (recur source (dec remaining)))))))
+
+
+(defn version-scopes
+  "The version count, row mapper and visibility check read one snapshot.
+   Keep the checked argument keys, including the actual storage callable,
+   and share their memo boundary only within this root invocation."
+  [{:keys [scopes expressions]} {:keys [fn-id] :as analysis}]
+  (when (and (version-roots fn-id) (package-identity/known? fn-id))
+    (let [[field & more] (filter #(= :storage-query (:name %)) (get-in analysis [:public-input :root :fields]))
+          query (:address field)
+          checked? (fn [[scope {:keys [base-fn-id target-id root-entry argument-paths]}]]
+                     (let [{:keys [effects args return]} root-entry]
+                       (and (not= base-fn-id (ids/fn-id "core.system" :invoke))
+                            (or (and (empty? effects) (not= base-fn-id call))
+                                (and (package-identity/known? target-id)
+                                     (list-domain/native? analysis scopes scope base-fn-id args return effects)
+                                     (if (= base-fn-id call)
+                                       (and (= #{} effects)
+                                            (storage-source? expressions query [scope (:func argument-paths)]))
+                                       (and (= #{:db} effects) (version-reads base-fn-id))))))))]
+      (when (and (= :input-field (:kind field)) (empty? more)
+                 (= [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown] (:type field))
+                 (not-any? :resolver-call? (vals expressions)) (every? checked? scopes))
+        (into #{} (keep (fn [[scope {:keys [target-id base-fn-id]}]]
+                          (when (and (or (= visible base-fn-id)
+                                         (snapshot-owners target-id))
+                                     (package-identity/known? target-id))
+                            scope))) scopes)))))
+
+
 (defn- checked-program
   [plan analysis [[creator path :as address] {:keys [scope] :as closure}]]
   (let [{:keys [scopes expressions frame-layouts routed]} plan
@@ -160,10 +222,16 @@
                      (when (or (= mirror-download [root target])
                                (and (install-routes root) (registry-downloads target))) "get")))
         operator (if method {:path path :args try-arguments :result '[:union a b]} (operators id))
-        allowed-effects (if (and method (= [(ids/slot-id id :body)] path)) registry-download-effects {})
         expression (expressions address)
         layout (frame-layouts scope)
         local (set (:scopes layout))
+        allowed-effects (cond
+                          (and method (= [(ids/slot-id id :body)] path)) registry-download-effects
+                          (and (::version-reads plan) (version-decoders target)
+                               (package-identity/known? target) (= #{scope} local)
+                               (= (version-decoders target) (get-in scopes [scope :target-id]))
+                               (= decoder (get-in scopes [scope :base-fn-id]))) {decoder #{:db}}
+                          :else {})
         record (when (and (operators id) (seq (:record-addresses closure)))
                  (local-record expressions local closure))]
     (when (and operator (= path (:path operator)) (not (routed address)) (= :closure (:op expression))

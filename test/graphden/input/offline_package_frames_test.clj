@@ -3518,6 +3518,12 @@
              :projected {item (mapv (partial #'frames/projected-item-version builder [slot]) [prior latest])}}
         proof #(#'frames/switched-operand % [item [latest prior]])]
     (is (= [item {:path [edge item] :reader-event latest}] (proof ctx)))
+    (let [ordinary {slot {:path [slot]}}
+          paths #(-> % (assoc :list-paths (delay ordinary))
+                     (assoc-in [:histories :item item] [latest prior])
+                     (#'frames/publication-paths))]
+      (is (= (assoc ordinary item (second (proof ctx))) (paths ctx)))
+      (is (= ordinary (paths (update-in ctx [:projected item] rest)))))
     (doseq [changed [(update-in ctx [:projected item] rest)
                      (assoc-in ctx [:projected item 0 :ref-fn-id] callee)
                      (assoc-in ctx [:installed owner 4 0 :position] 1)

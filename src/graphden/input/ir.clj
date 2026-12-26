@@ -2560,15 +2560,40 @@
         (host/independent-unary-domain expected)))))
 
 
+(defn- unconstrained-result?
+  "Follow a computed result through conditional branches until it is
+   returned to the caller or consumed by a field accepting any value."
+  [analysis expressions [owner via] result]
+  (loop [path via current result]
+    (if (empty? path)
+      true
+      (let [parent (pop path)
+            node (get-in analysis [:scopes parent])
+            [[address binding] & more] (filter #(= (peek path) (:binding-id (val %))) (:bindings node))
+            expr (expressions address)
+            expected (:expected-type binding)
+            returned (get-in node [:signature :return])]
+        (when (and address expr (empty? more) (= [owner parent] (first address))
+                   (= [:invoke (peek path) [owner path] expected] (mapv expr [:op :binding-id :scope :type]))
+                   (= :value (get-in binding [:reference :mode]))
+                   (= current (get-in binding [:reference :actual-type])))
+          (or (= :any expected)
+              (when (and (= expected current)
+                         (or (native-argument? analysis address "core.logic" :if :then)
+                             (native-argument? analysis address "core.logic" :if :else))
+                         (every? (set (types/union-members returned)) (or (types/union-members current) [current])))
+                (recur parent returned))))))))
+
+
 (defn- computed-unary-invocation
-  "A root invocation can return its independent result binder unchanged.
+  "An invocation can return its independent result binder unchanged.
    Validate the computed argument at the callable boundary. Only the free
    result has no concrete runtime restriction."
   [analysis expressions [scope :as address] expected]
-  (when (and (= [(:fn-id analysis) []] scope)
+  (when (and (= (:fn-id analysis) (first scope))
              (native-argument? analysis address "core.system" :invoke :func)
              (host/host-contract? expected))
-    (let [node (get-in analysis [:scopes []])
+    (let [node (get-in analysis [:scopes (second scope)])
           native (:signature-source node)
           arg [scope (get-in native [:argument-paths :arg])]
           {:keys [op type binding-id] child :scope} (expressions arg)
@@ -2577,12 +2602,13 @@
       (when (and (list-domain/native-source? native (:base-fn-id native)
                                              '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
                  (native-argument? analysis arg "core.system" :invoke :arg)
-                 (= :invoke op) (uuid? binding-id) (= child [(:fn-id analysis) [binding-id]])
+                 (= :invoke op) (uuid? binding-id) (= child [(:fn-id analysis) (conj (second scope) binding-id)])
                  (= :value (get-in binding [:reference :mode]))
                  (= type (:expected-type binding) (get-in binding [:reference :actual-type])
                     (get-in analysis [:scopes (second child) :signature :return]))
                  (= {:arg type} (types/fn-args expected))
                  (types/type-var? result) (= result (get-in node [:signature :return]))
+                 (unconstrained-result? analysis expressions scope result)
                  (not (types/type-any? types/type-var? type))
                  (= expected (types/resolve (:substitution analysis) expected)))
         (host/read-type [:fn {:arg type} :any :any :unknown])))))

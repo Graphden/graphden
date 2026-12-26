@@ -1341,3 +1341,29 @@
     (is (nil? (invoke direct {} {})))
     (is (empty? (get-in parent [:public-input :root :fields])))
     (is (= {:n 1} (invoke (compile/compile-named parent options) {} {})))))
+
+
+(deftest free-result-can-leave-a-conditional-but-cannot-satisfy-a-narrower-consumer
+  (let [[owner outer inner] (repeatedly 3 random-uuid)
+        native (ids/fn-id "core.logic" :if)
+        path [(ids/slot-id native :else)]
+        consumer [[owner []] [(random-uuid)]]
+        arm [[owner [outer]] path]
+        nested [owner [outer inner]]
+        result [:union 'b :text]
+        source {:base-fn-id native :argument-paths {:else path}
+                :root-entry {:fn-id native :namespace "core.logic" :name :if}}
+        model {:scopes {[] {:bindings {consumer {:binding-id outer :expected-type :any
+                                                 :reference {:mode :value :actual-type result}}}}
+                        [outer] {:signature-source source :signature {:return result}
+                                 :bindings {arm {:binding-id inner :expected-type 'b
+                                                 :reference {:mode :value :actual-type 'b}}}}}}
+        calls {arm {:op :invoke :scope nested :binding-id inner :type 'b}
+               consumer {:op :invoke :scope [owner [outer]] :binding-id outer :type :any}}
+        accepts? #(#'ir/unconstrained-result? %1 %2 nested 'b)]
+    (is (accepts? model calls))
+    (is (not (accepts? (assoc-in model [:scopes [] :bindings consumer :expected-type] :text)
+                       (assoc-in calls [consumer :type] :text))))
+    (is (not (accepts? model (dissoc calls arm))))
+    (is (not (accepts? (assoc-in model [:scopes [outer] :signature :return] :text) calls)))
+    (is (not (accepts? (assoc-in model [:scopes [outer] :bindings arm :reference :mode] :callable) calls)))))

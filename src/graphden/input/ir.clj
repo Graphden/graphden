@@ -853,8 +853,9 @@
                         (native-argument? analysis address "core.logic" :assert-eq :actual))
                    (and (= [:map :any :any] expected expected-type) (types/map-type? actual-type))
                    (and (= :any actual-type) (= expected expected-type)
-                        (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected))
-                        (native-argument? analysis address "core.hof" :map :coll))
+                        (native-argument? analysis address "core.hof" :map :coll)
+                        (when-let [items (if (types/list-type? expected) expected (nullable-list-domain expected))]
+                          (jsonb-scalar-union? (types/list-elem items))))
                    (and (= actual-type expected)
                         (or (and (or (native-argument? analysis address "core.logic" :if :then)
                                      (native-argument? analysis address "core.logic" :if :else))

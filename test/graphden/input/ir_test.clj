@@ -1691,13 +1691,13 @@
 
 (deftest computed-map-checks-retain-their-native-read-boundary
   (let [owner (random-uuid)
-        read-type (fn [module native field expected actual]
+        read-type (fn [module native field expected actual & [declared]]
                     (let [id (ids/fn-id module native)
                           path [(ids/slot-id id field)]
                           address [[owner []] path]
                           source {:base-fn-id id :root-entry {:fn-id id :namespace module :name native}
                                   :argument-paths {field path}}
-                          node {:signature-source source :bindings {address {:reference {:mode :value :actual-type actual}}}}]
+                          node {:signature-source source :bindings {address {:expected-type declared :reference {:mode :value :actual-type actual}}}}]
                       (#'ir/field-read-type {:scopes {[] node}} address expected :invoke)))
         record {:name :text :required :bool}
         dictionary [:map [:union :keyword :text] :any]
@@ -1714,6 +1714,18 @@
     (doseq [native [:get :contains?]]
       (is (= lookup (read-type "core.collections" native :coll lookup dictionary))))
     (is (nil? (read-type "core.collections" :get :key lookup dictionary)))
+    (let [domain [:union :null [:list [:union :jsonb :uuid]]]
+          checked (read-type "core.hof" :map :coll domain :any domain)]
+      (is (= domain checked))
+      (is (nil? (validator/validate! checked nil)))
+      (let [xs [(random-uuid) "one"]]
+        (is (= xs (validator/validate! checked xs))))
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! checked [:not-json])))
+      (is (nil? (read-type "core.hof" :map :func domain :any domain)))
+      (is (nil? (read-type "core.hof" :filter :coll domain :any)))
+      (is (nil? (read-type "core.hof" :map :coll domain :any)))
+      (let [other [:union :null [:list [:union :jsonb :fn]]]]
+        (is (nil? (read-type "core.hof" :map :coll other :any other)))))
     (let [items [:list [:union :jsonb :keyword :uuid]]]
       (doseq [[module native] [["core.collections" :vec] ["core.collections" :distinct]
                                ["core.hof" :filter] ["core.hof" :map]]]

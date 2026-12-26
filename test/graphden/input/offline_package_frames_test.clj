@@ -43,6 +43,7 @@
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-publish :as publish]
     [graphden.input.offline-registry-pull :as pull]
+    [graphden.input.offline-registry-versions :as versions]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -5100,3 +5101,25 @@
     (is (= [limit] (:projection-path item)))
     (is (= 6 (count versions)))
     (is (every? #(= (dissoc stamp :id) (select-keys % (keys (dissoc stamp :id)))) versions))))
+
+
+(deftest materialization-retains-every-version-reader-through-repeated-calls
+  (let [owner (random-uuid)
+        child (random-uuid)
+        slot (random-uuid)
+        edges [(random-uuid) (random-uuid)]
+        calls (mapv #(hash-map :id % :ref-fn-id child) edges)
+        names [:pkg-name :spec :pkg-version]
+        check (fn [paths]
+                (with-redefs [surface/surface-names (fn [_ _] {:accepted (set names) :names names})
+                              routes/supplied-reader-ownership
+                              (fn [_ id k]
+                                {:readers (mapv #(hash-map :uses % :slot-id slot :name k)
+                                                (cond (= child id) [[]]
+                                                      (= k :spec) paths
+                                                      :else (mapv vector edges)))})]
+                  (#'versions/forwarded-version-readers? {} owner calls)))]
+    (is (check (mapv vector edges)))
+    (is (not (check [[(first edges)]])))
+    (is (not (check [[(first edges)] [(first edges)]])))
+    (is (not (check (conj (mapv vector edges) []))))))

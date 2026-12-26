@@ -368,3 +368,76 @@
             result))
         (catch clojure.lang.ExceptionInfo e
           (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))))
+
+
+(defn- forwarded-version-readers?
+  [graph owner calls]
+  (let [readers (fn [id k] (:readers (routes/supplied-reader-ownership graph id k)))]
+    (and (seq calls) (empty? (get-in graph [:children-by-fn owner]))
+         (= (set arguments) (:accepted (surface/surface-names owner graph)))
+         (every? (fn [k]
+                   (let [via (fn [{:keys [id ref-fn-id]}]
+                               (map #(update % :uses (partial into [id])) (readers ref-fn-id k)))
+                         sites (readers owner k)]
+                     (and (seq sites) (= (frequencies sites) (frequencies (mapcat via calls))))))
+                 arguments))))
+
+
+(defn- materialization-frame
+  [{:keys [graph stock installed original root timeline projected origins member-events] :as ctx}
+   {:keys [analyze closure precision]} target id]
+  (let [nodes (closure id)
+        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+        owner (get-in target [:fns id])
+        input (:input-type-fn-id owner)
+        constraint (precision ctx owner (get-in target [:fns input]) (get-in stock [:fns input]))
+        base (cond-> target constraint (assoc-in [:fns input :constraint] constraint))
+        calls (filterv :ref-fn-id (get-in target [:bindings id]))
+        names (:names (surface/surface-names id graph))]
+    (prove! (and (seq nodes) (revisions/single-root-event root [stamp])
+                 (installed id) (migration/same-edn? (installed id) (original id))
+                 (every? #(and (= [] (:scope-path %)) (= "ref" (:expression-kind %))) calls)
+                 (= (count arguments) (count names))
+                 (or (not constraint)
+                     (every? #(migration/same-edn? (dissoc % :author-id :author-label)
+                                                   (dissoc (get-in stock [:by-id (:id %)]) :author-id :author-label)) calls))))
+    (doseq [g [graph ((:graph @timeline) (:created-at stamp))]]
+      (prove! (and (= names (:names (surface/surface-names id g))) (forwarded-version-readers? g id calls))))
+    (let [a (analyze base id)
+          leaves (group-by :name (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes]))))
+          start (inc (apply max (map :position (get-in target [:members input]))))]
+      (prove! (and (= :checked (:status a)) (= (set arguments) (set (keys leaves)))
+                   (every? (fn [[_ routes]]
+                             (and (= (count routes) (count calls))
+                                  (= (set (map (comp vector :id) calls)) (set (map (comp second first :address) routes)))))
+                           leaves)))
+      (let [args (mapv (partial argument target id input leaves) names (iterate inc start))
+            members (mapv :member args)
+            rows (vec (mapcat :rows args))]
+        (prove! (and (not-any? (comp member-events :id) members)
+                     (not-any? #(or (projected (:id %)) (origins [[id (:scope-path %)] (:target-path %)])) rows)))
+        {:owner id :input input :constraint constraint :members members :routes rows :events [stamp]
+         :slots (into {} (map (juxt :id identity)) (keep :slot args))
+         :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))))
+
+
+(defn replay-materialization
+  [{:keys [target] :as ctx} plan {:keys [install analyze resolve-plan add-frame] :as ops}]
+  (let [ids (mapv registry [:_upd-materialized? :_mat-receipt :_mat-vq-ns :_upd-mat-maybe :_mat-count])
+        issues (filterv #(and (= :rename-projection-required (:code %)) (= (first ids) (:id %))) (:exceptions plan))]
+    (if (= 1 (count issues))
+      (try
+        (let [frames (reduce (fn [frames id]
+                               (conj frames (materialization-frame ctx ops (reduce add-frame target frames) id))) [] ids)
+              result (install target plan frames issues)
+              after (:target (resolve-plan result))]
+          (prove! after)
+          (doseq [id ids]
+            (let [a (analyze after id)]
+              (prove! (and (= :checked (:status a))
+                           (= [[:pkg-name true] [:spec false] [:pkg-version false]]
+                              (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields])))))))
+          result)
+        (catch clojure.lang.ExceptionInfo e
+          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
+      plan)))

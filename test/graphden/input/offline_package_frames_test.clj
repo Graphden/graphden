@@ -3523,7 +3523,7 @@
       (is (nil? (#'frames/switched-operand ctx [item [latest changed]]))))))
 
 
-(deftest installed-csv-transitions-keep-earlier-bindings-and-memberships
+(deftest installed-table-and-csv-transitions-keep-earlier-bindings-and-memberships
   (doseq [foreign [:fn-slot-id :input-binding-id]]
     (let [[early simultaneous other author] (repeatedly 4 random-uuid)
           activation {:id (random-uuid) :created-at #inst "2026-03-01" :author-id author}
@@ -4601,3 +4601,16 @@
     (is (nil? (recover (assoc-in ctx [:installed owner 0 :parent-ids] []))))
     (is (nil? (recover (assoc-in ctx [:histories :fn owner 0 :branch-id] (random-uuid)))))
     (is (nil? (http-inputs/query-return ctx fixed get)))))
+
+
+(deftest table-transition-switches-the-list-type-and-default-at-the-same-revision
+  (let [[id required optional actor version-id] (repeatedly 5 random-uuid)
+        before {:id (random-uuid) :fn-slot-id id :slot-id required :created-at #inst "2026-01-01"
+                :position 0 :author-id (random-uuid)}
+        stamp {:change-id (random-uuid) :change-revision 7 :created-at #inst "2026-03-01" :author-id actor}
+        replacement {:id id :slot-id optional :position 2 :input-default {:value nil}}
+        version (fn [key row] (merge stamp (dissoc row :id) {:id version-id key (:id row)}))
+        rows (#'paired/transition-versions [before] :fn-slot-id {id replacement} stamp version)]
+    (is (= before (first rows)))
+    (is (= [before (merge stamp {:id version-id :fn-slot-id id :slot-id optional :position 2 :input-default {:value nil}})]
+           rows))))

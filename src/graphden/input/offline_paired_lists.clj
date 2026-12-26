@@ -63,16 +63,19 @@
 
 (defn- archive
   [graph families]
-  (let [ports (if (families table) public (dissoc public table cells))
+  (let [ports (cond (not (families csv)) (select-keys public [table cells])
+                    (not (families table)) (dissoc public table cells)
+                    :else public)
         sites (into {} (for [[owner names] ports]
                          (do (prove! (= names (mapv :ext-name (surface/public-free-entries owner graph))))
                              [owner (into {} (for [k names] [k (readers graph owner k)]))])))
-        frame (eager/resolved-frame csv graph)]
+        frame (when (families csv) (eager/resolved-frame csv graph))]
     (prove! (and (= (select-keys {table {:records 1 :columns 1} csv {:columns 2 :rows 1}
                                   cells {:value 2} header {:column 3} cell {:row 3 :column 5}} (keys ports))
                     (update-vals sites #(update-vals % count)))
-                 (= [:coll] (mapv :base-name (filter #(= :free (:kind %)) (:bindings frame))))
-                 (= [(ids/slot-id (ids/fn-id "core.collections" :cons) :coll)] (mapv :slot-id (:env-bindings frame)))))
+                 (or (not (families csv))
+                     (and (= [:coll] (mapv :base-name (filter #(= :free (:kind %)) (:bindings frame))))
+                          (= [(ids/slot-id (ids/fn-id "core.collections" :cons) :coll)] (mapv :slot-id (:env-bindings frame)))))))
     (doseq [[root family] families
             [k rs] (sites root)
             :let [field (ids/slot-id root k)]]
@@ -176,18 +179,33 @@
                       (version foreign (dissoc replacement :org-id :author-id :author-label)))))) versions)))
 
 
-(defn- rewrite
-  [source plan index sites families stamp]
-  (let [{:keys [ports narrow value]} (list-ports index sites)
-        fields (into (if (sites table) [value] []) (map :field) (vals ports))
+(defn- list-support
+  [index sites input {:keys [ports narrow value]}]
+  (let [installed-table? (not (sites csv))
+        record-type (get-in ports [(ids/slot-id table :records) :type :id])
+        value-field (if installed-table? (assoc value :type-fn-id record-type :required false) value)
+        fields (into (if (sites table) [value-field] []) (map :field) (vals ports))
         types (into (vec (vals narrow)) (map :type) (vals ports))
-        input #(get-in index [:fns % :input-type-fn-id])
-        {:keys [moved new]} (local-relays index sites)
+        {:keys [moved new]} (if installed-table?
+                              {:moved {} :new (mapcat #(lists/normalization cells (:slot-id %) value-port (:uses %))
+                                                      (sort-by :uses (get-in sites [cells :value])))}
+                              (local-relays index sites))
         reads (into (vec new) (mapcat :reads) (vals ports))
         members (mapv (fn [[owner slot pos]]
-                        {:id (ids/fn-slot-id (input owner) slot) :fn-id (input owner) :slot-id slot :position pos})
-                      (cond-> [[header column 3] [cell row 1] [cell column 2]]
-                        (sites table) (conj [cells value-port 3])))
+                        (cond-> {:id (ids/fn-slot-id (input owner) slot) :fn-id (input owner) :slot-id slot :position pos}
+                          installed-table? (assoc :input-default {:value nil})))
+                      (cond-> (if installed-table? [] [[header column 3] [cell row 1] [cell column 2]])
+                        (sites table) (conj [cells value-port (if installed-table? 4 3)])))]
+    {:members members :reads reads :fields fields :types types :moved moved}))
+
+
+(defn- rewrite
+  [source plan index sites families stamp]
+  (let [{:keys [ports narrow] :as layout} (list-ports index sites)
+        installed-table? (not (sites csv))
+        combined? (and (sites table) (sites csv))
+        input #(get-in index [:fns % :input-type-fn-id])
+        {:keys [members reads fields types moved]} (list-support index sites input layout)
         old-coll (ids/slot-id (ids/fn-id "core.collections" :cons) :coll)
         join-coll (ids/slot-id (ids/fn-id "core.strings" :str-join) :coll)
         env (ids/binding-id csv old-coll)
@@ -199,7 +217,7 @@
         family (into #{} cat (vals families))
         installed (:additions plan)
         bound (filter #(ports (first (:target-path %))) (:input-binding installed))
-        targets (into {env (assoc originals :target-path [join-coll])}
+        targets (into (if installed-table? {} {env (assoc originals :target-path [join-coll])})
                       (map (fn [{:keys [id target-path fn-id] :as r}]
                              (let [slot (first target-path)]
                                (prove! (and (family fn-id) (= id (ids/binding-id fn-id slot)) (empty? (:scope-path r))
@@ -226,8 +244,8 @@
                    :input-binding-version (mapv (partial ordinary/projection-version stamp) reads)}
         locations (map address updated)
         inherited-members (filter #(ports (:slot-id %)) (:fn-slot installed))]
-    (prove! (and (= [csv [] [old-coll] "ref"] (mapv originals [:fn-id :scope-path :target-path :expression-kind]))
-                 (= (if (sites table) 14 6) (count bound)) (= (* 2 (count family)) (count inherited-members))
+    (prove! (and (or installed-table? (= [csv [] [old-coll] "ref"] (mapv originals [:fn-id :scope-path :target-path :expression-kind])))
+                 (= (cond installed-table? 8 (sites table) 14 :else 6) (count bound)) (= (* 2 (count family)) (count inherited-members))
                  (= (set (for [[root owners] families owner owners k (public root)]
                            [(input owner) (ids/slot-id root k)]))
                     (set (map (juxt :fn-id :slot-id) inherited-members)))
@@ -246,7 +264,7 @@
             r rows
             :let [[v & extra] (history (:id r))]]
       (prove! (and v (empty? extra) (nil? (:deleted-at v))
-                   (if (sites table)
+                   (if combined?
                      (= (mapv stamp (take 3 stamps)) (mapv v (take 3 stamps)))
                      (and (revisions/single-root-event (:branch-id stamp) [v])
                           (= (class (:created-at stamp)) (class (:created-at v)))
@@ -256,12 +274,12 @@
     {:plan (-> plan
                (update-in [:additions :fn-slot] #(mapv adjust %))
                (update-in [:additions :fn-slot-version]
-                          #(if (sites table) (mapv adjust %)
+                          #(if combined? (mapv adjust %)
                                (transition-versions % :fn-slot-id (into {} (map (juxt :id adjust)) inherited-members)
                                                     stamp version)))
                (update-in [:additions :input-binding] (partial patch :id))
                (update-in [:additions :input-binding-version]
-                          #(if (sites table) (patch :input-binding-id %)
+                          #(if combined? (patch :input-binding-id %)
                                (transition-versions % :input-binding-id changes stamp version)))
                (update :additions #(merge-with into % additions))
                (assoc-in [:mapping :binding-origins] (into remainder (map (juxt address :id)) updated)))
@@ -274,7 +292,7 @@
     (doseq [r rows]
       (prove! (= r (select-keys (get-in index [:by-id (:id r)]) (keys r))))
       (inputs/validate-row! storage r))
-    (doseq [owner (sort (disj (into #{cell header} cat (vals families)) usage))
+    (doseq [owner (sort (disj (into (if (families csv) #{cell header} #{}) cat (vals families)) usage))
             :let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen owner index) owner trusted)
                   fields (get-in analysis [:public-input :root :fields])
                   closures (vals (:closures analysis))]]
@@ -363,6 +381,47 @@
                     #(filterv (fn [{:keys [code id]}]
                                 (not (or (and (= code :rename-projection-required) (fixed id))
                                          (and (= code :cross-reference-input) (= env id))))) %))))
+        (catch clojure.lang.ExceptionInfo error
+          (let [kind (:type (ex-data error))]
+            (if (or (= ::unproved kind) (= ::routes/unsupported kind)
+                    (contains? #{"input" "types" "compile"} (some-> kind namespace)))
+              plan
+              (throw error)))))
+      plan)))
+
+
+(defn installed-table
+  "Install row and column readers when both nested callbacks become available.
+   Earlier members and call addresses remain visible before that revision."
+  [{:keys [source graph target root installed original timeline] :as ctx} plan
+   {:keys [trusted candidate install closure]}]
+  (let [pending (into #{} (keep #(when (= :rename-projection-required (:code %)) (:id %))) (:exceptions plan))]
+    (if (and (pending table) (pending cells) timeline @timeline)
+      (try
+        (let [family (into #{} (filter #(some #{table} (lookups/inheritance-chain* % graph))) (keys (:fn-map graph)))
+              callbacks (mapv #(ids/fn-id "app.reprs" %) [:_tabulate-cell :_tabulate-row])
+              frames (mapv candidate callbacks)
+              scopes (mapv closure family)
+              families {table family}]
+          (prove! (and (= 5 (count family)) (family cells) (every? pending family)
+                       (every? some? frames) (every? seq scopes)
+                       (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) (into family callbacks))))
+          (let [events (mapcat (comp vals :steps) frames)
+                stamp (last (sort-by (juxt :created-at :id) events))
+                cut (:created-at stamp)
+                sites (archive graph families)
+                active ((:graph @timeline) cut)]
+            (prove! (and (revisions/single-root-event root [stamp]) (:change-revision stamp)
+                         (= cut (last (revisions/closure-cuts ctx (into #{} cat scopes))))
+                         (= sites (archive active families))))
+            (let [base (install target plan frames [])
+                  {result :plan :keys [rows]} (rewrite source base target sites families stamp)
+                  index (some-> (revisions/structured-root source result root) (ordinary/index-target {}))]
+              (prove! index)
+              (verify! index trusted families rows)
+              (update result :exceptions
+                      #(filterv (fn [{:keys [code id]}]
+                                  (not (and (= code :rename-projection-required) (family id)))) %)))))
         (catch clojure.lang.ExceptionInfo error
           (let [kind (:type (ex-data error))]
             (if (or (= ::unproved kind) (= ::routes/unsupported kind)

@@ -326,8 +326,13 @@
   (let [registry (partial ids/fn-id "app.registry")
         allowed #{(ids/fn-id "web.crud" :query-entities)
                   (registry :fork-package-fns) (registry :_registry-dependency-rows)}]
-    (and (contains? #{(registry :fork-package) (registry :_fork-result) (registry :_pkg-fork-result)} root)
+    (and (= (ids/fn-id "core.logic" :cond) (get-in scopes [[root []] :base-fn-id]))
          (package-identity/known? root)
+         (or (contains? #{(registry :fork-package) (registry :_fork-result) (registry :_pkg-fork-result)} root)
+             (let [callees (into #{} (keep :target-id) (vals scopes))]
+               (and (callees (ids/fn-id "app.marketplace" :_mka-name))
+                    (callees (ids/fn-id "app.marketplace" :_mka-version))
+                    (some #(= (registry :fork-package-fns) (:base-fn-id %)) (vals scopes)))))
          (list-domain/native? analysis scopes [root []] (ids/fn-id "core.logic" :cond)
                               {:clauses [:list :any]} :any #{})
          (every? (fn [{:keys [base-fn-id root-entry]}]

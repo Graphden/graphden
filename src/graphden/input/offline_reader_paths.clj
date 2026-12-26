@@ -75,3 +75,18 @@
       (if-let [next-address (links at)]
         (recur next-address (conj seen at))
         at))))
+
+
+(defn reader-port
+  "A reader inside a checked helper may have several ancestors with the same
+   argument. Only the innermost exposed port supplies this occurrence."
+  [lists layout label {:keys [uses slot-id]}]
+  (let [[via path] (scoped/replay-address lists [uses [slot-id]])]
+    (some (fn [n]
+            (let [prefix (subvec via 0 n)
+                  matches (for [[[scope field :as address] k] layout
+                                :when (and (= k label) (= prefix scope)
+                                           (or (< n (count via)) (= path field)))]
+                            address)]
+              (when (= 1 (count matches)) (first matches))))
+          (range (count via) 0 -1))))

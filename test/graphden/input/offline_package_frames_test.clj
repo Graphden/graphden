@@ -21,9 +21,11 @@
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-publication-inputs :as publication]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-record-renderer :as record-renderer]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-dependencies :as dependencies]
+    [graphden.input.offline-registry-forks :as forks]
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-publish :as publish]
     [graphden.input.offline-registry-pull :as pull]
@@ -4524,7 +4526,7 @@
         site {:uses [branch item] :slot-id field}
         lists {item {:path [list-id entry]}}
         layout {outer :pkg-version inner :pkg-version}
-        reader (partial #'publication/reader-port lists)]
+        reader (partial paths/reader-port lists)]
     (is (= inner (reader layout :pkg-version site)))
     (is (= outer (reader {outer :pkg-version} :pkg-version site)))
     (is (nil? (reader layout :request site)))
@@ -4548,3 +4550,23 @@
     (is (not (active? before [event (assoc event :created-at cut :deleted-at cut :id (random-uuid))])))
     (is (not (active? before [(assoc event :branch-id (random-uuid))])))
     (is (not (active? before [event (assoc event :id (random-uuid))])))))
+
+
+(deftest fork-reader-starts-with-the-selected-callee-and-its-field
+  (let [[root owner input field member step old callee] (repeatedly 8 random-uuid)
+        before #inst "2026-01-01"
+        switch #inst "2026-01-02"
+        after #inst "2026-01-03"
+        ref {:fn-id owner :expression-kind "ref" :ref-fn-id callee :scope-path [] :target-path [field]}
+        version (assoc ref :branch-id root :created-at switch :id (random-uuid))
+        original (assoc version :created-at before :id (random-uuid) :ref-fn-id old)
+        installed {:id (random-uuid) :branch-id root :created-at before}
+        ctx {:root root :target {:by-id {step ref} :fns {callee {:input-type-fn-id input}}
+                                 :members {input [{:id member :slot-id field}]}}
+             :projected {step [original version]} :member-events {member [installed]}}
+        birth #(:created-at (#'forks/reader-event % [[step] [field]]))]
+    (is (= switch (birth ctx)))
+    (is (= after (birth (assoc-in ctx [:member-events member 0 :created-at] after))))
+    (is (thrown? clojure.lang.ExceptionInfo (birth (assoc-in ctx [:projected step] [original]))))
+    (is (thrown? clojure.lang.ExceptionInfo (birth (assoc-in ctx [:projected step 1 :deleted-at] switch))))
+    (is (thrown? clojure.lang.ExceptionInfo (birth (assoc ctx :member-events {}))))))

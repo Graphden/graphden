@@ -466,13 +466,16 @@
         root [owner []]
         capture {:kind :input-field :address [root [captured]]}
         argument {:kind :input-field :address [root [field]]}
-        ctx {:fields {captured {:source-slot-id source} field {}}}
+        ctx {:fields {captured {:source-slot-id source :name "label"} source {:name "default"} field {}}}
         graph {:fn-id owner :scopes {[] {:bindings {:local {:binding-id call :origin-fn-id owner}
                                                     :base {:binding-id inherited :origin-fn-id parent}}}}
                :projections [{:source (:address capture) :from [[owner [inherited inner]] [source]]}
                              {:source (:address argument) :from [[owner [call]] [field]]}]}
         order #(#'surface/direct-argument-order ctx % [capture argument])]
     (is (= [argument capture] (order graph)))
+    (is (nil? (#'surface/direct-argument-order
+               (assoc-in ctx [:fields source :name] "label") graph [capture argument])))
+    (is (nil? (order (assoc-in graph [:projections 0 :from 1] [source field]))))
     (is (nil? (order (assoc-in graph [:scopes [] :bindings :base :origin-fn-id] owner))))
     (is (nil? (order (assoc-in graph [:projections 0 :from 0 1] [inherited]))))
     (is (nil? (order (assoc-in graph [:projections 1 :from 1] [source]))))

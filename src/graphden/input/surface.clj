@@ -234,8 +234,8 @@
 
 
 (defn- direct-argument-order
-  "A local call forwarding its own field precedes a capture inside an
-   inherited call. Leave shared inputs and multiple readers in use order."
+  "A local call forwarding its own field precedes a renamed capture inside
+   an inherited call. Same-name relays keep their original use order."
   [ctx {:keys [fn-id scopes projections]} fields]
   (when (and (next fields) (seq projections) (every? #(= :input-field (:kind %)) fields))
     (let [scope [fn-id []]
@@ -245,16 +245,19 @@
           [direct & others] (reads (:address argument))
           [nested & extra] (reads (:address capture))
           [[_ via] path] (:from direct)
-          [[root chain]] (:from nested)
+          [[root chain] nested-path] (:from nested)
           origins (into {} (map (juxt :binding-id :origin-fn-id)) (vals (get-in scopes [[] :bindings])))
           parent (origins (first chain))
-          inherited (first (second (:address capture)))]
+          inherited (first (second (:address capture)))
+          capture-name (get-in ctx [:fields inherited :name])
+          reader (get-in ctx [:fields (first nested-path) :name])]
       (when (and direct nested (empty? more) (empty? others) (empty? extra)
                  (= scope (first (:address capture)) (first (:address argument)))
                  (= 1 (count path) (count via) (count (second (:address capture))))
                  (= path (second (:address argument)))
                  (= fn-id root (ffirst (:from direct)) (origins (first via)))
                  (< 1 (count chain)) parent (not= parent fn-id)
+                 (= 1 (count nested-path)) (string? capture-name) (string? reader) (not= capture-name reader)
                  (uuid? (get-in ctx [:fields inherited :source-slot-id]))
                  (nil? (get-in ctx [:fields (first path) :source-slot-id])))
         (into (vec prefix) [argument capture])))))

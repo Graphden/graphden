@@ -64,6 +64,24 @@
          (= (:target-path reader) [(:slot-id site)]))))
 
 
+(defn annotated-input
+  "Keep a declared alias and its type-only annotation when a later native
+   installation adds a duplicate membership to the child's input."
+  [{:keys [target stock] :as ctx} index owner]
+  (let [parent (only (get-in target [:fns owner :parent-ids]))
+        input (get-in target [:fns owner :input-type-fn-id])
+        local (get-in target [:members input])
+        approved (get-in stock [:members input])
+        shadow (only (remove (comp (set (map :id approved)) :id) local))
+        writer (only (get-in target [:bindings owner]))
+        field (first (:target-path writer))]
+    (when (and parent shadow field (nil? (:expression-kind writer))
+               (= [field] (:target-path writer)) (= [] (:scope-path writer))
+               (= (:slot-id shadow) (get-in target [:fields field :source-slot-id]))
+               (shadowed-copy? ctx index owner parent local shadow))
+      {:owner owner :input input :shadow shadow :members [] :routes []})))
+
+
 (defn proposal
   "Match newly exposed inputs one-to-one with the original free argument
    reads. Derive their addresses and require the approved names and domains."

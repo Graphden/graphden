@@ -16,6 +16,7 @@
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-namespace-path :as namespace-path]
+    [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-query :as query]
@@ -4354,3 +4355,21 @@
       (is (nil? (check target {:walk (assoc declared :type :any) :cursor reader})))
       (is (nil? (check (assoc-in target [:fields slot :required] false) {:walk declared :cursor reader})))
       (is (nil? (check (assoc-in target [:by-id walk :ref-fn-id] (random-uuid)) {:walk declared :cursor reader}))))))
+
+
+(deftest late-native-input-keeps-the-single-annotated-reader
+  (let [[owner local physical type-id] (repeatedly 4 random-uuid)
+        graph {:slot-map {local {:type-fn-id type-id}}}
+        event {:fn-id owner :slot-id local :value-present false :type-override-fn-id type-id}
+        site {:fn-id owner :slot-id local :uses [] :callbacks []}
+        check (fn [e readers fields]
+                (with-redefs [routes/supplied-reader-ownership (fn [_ _ _] {:readers readers})
+                              routes/native-reader-slots (fn [_ _] fields)]
+                  (#'native-links/supplied-native-port? graph owner local physical :name e)))]
+    (is (check event [site] #{physical}))
+    (doseq [edit [{:ref-fn-id (random-uuid)} {:value-present true} {:required false}
+                  {:type-override-fn-id (random-uuid)} {:type-override-fn-id nil}]]
+      (is (not (check (merge event edit) [site] #{physical}))))
+    (doseq [sites [[] [site site] [(assoc site :uses [(random-uuid)])] [(assoc site :slot-id physical)]]]
+      (is (not (check event sites #{physical}))))
+    (is (not (check event [site] #{local physical})))))

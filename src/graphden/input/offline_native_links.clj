@@ -244,6 +244,21 @@
    :versions (group-by (juxt :fn-id :slot-id) (concat (:binding source) (:binding-version source)))})
 
 
+(defn- supplied-native-port?
+  "A type annotation leaves the original argument open. Prove that the
+   single supplied reader still reaches the same physical native slot."
+  [graph owner local physical label event]
+  (when (and (= owner (:fn-id event)) (= local (:slot-id event))
+             (uuid? (:type-override-fn-id event))
+             (= (:type-override-fn-id event) (get-in graph [:slot-map local :type-fn-id]))
+             (false? (:value-present event))
+             (not-any? some? (map event [:value :ref-fn-id :resolver-fn-id :required :terminal :list-append :list-closed])))
+    (let [[reader & others] (:readers (routes/supplied-reader-ownership graph owner label))]
+      (and reader (empty? others)
+           (= [owner local [] [] nil] (mapv reader [:fn-id :slot-id :uses :callbacks :item-id]))
+           (= #{physical} (routes/native-reader-slots graph reader))))))
+
+
 (defn inherited-writer?
   "The child's one local writer already reached the native input when
    the native parent was installed. No independent physical writer exists."
@@ -261,7 +276,8 @@
          (not (pos? (compare (:created-at birth) (:created-at event))))
          (neg? (compare (:created-at event) (:created-at native)))
          (earlier-local-link index parent {local physical})
-         (bound-native-port? (assoc index :birth {child nil}) child local physical label))))
+         (or (bound-native-port? (assoc index :birth {child nil}) child local physical label)
+             (supplied-native-port? graph child local physical label event)))))
 
 
 (defn installed-claims

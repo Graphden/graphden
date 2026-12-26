@@ -4856,7 +4856,8 @@
 (defn- installed-writer-frame
   [{:keys [installed original target stock origins projected] :as ctx} index owner]
   (when (and (installed owner) (migration/same-edn? (installed owner) (original owner)))
-    (when-let [{:keys [input shadow members routes] :as frame} (inherited-writers/proposal ctx index owner)]
+    (when-let [{:keys [input shadow members routes] :as frame} (or (inherited-writers/proposal ctx index owner)
+                                                                   (inherited-writers/annotated-input ctx index owner))]
       (let [events (original-events ctx (installed owner) nil)
             steps (into {} (map (fn [edge] [edge (label-step ctx edge)])) (mapcat :scope-path routes))
             trial (add-frame (update-in target [:members input] #(remove #{shadow} %)) frame)]

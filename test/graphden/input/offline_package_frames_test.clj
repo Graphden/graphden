@@ -28,6 +28,7 @@
     [graphden.input.offline-nested-aliases :as nested-aliases]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
+    [graphden.input.offline-preview-errors :as preview-errors]
     [graphden.input.offline-publication-inputs :as publication]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-paths :as paths]
@@ -5026,3 +5027,17 @@
                       (#'actions/nested-reads {} owner a {} [{:ext-name :options :slot-id source}] {:options port-id})))]
     (is (= [[[edge] [source] [port-id]]] (mapv (juxt :scope-path :target-path :projection-path) (read-rows [edge]))))
     (is (thrown? clojure.lang.ExceptionInfo (read-rows [(random-uuid)])))))
+
+
+(deftest preview-message-shares-only-equivalent-request-ports
+  (let [[owner first-read second-read request other] (repeatedly 5 random-uuid)
+        field {:name "request" :type-fn-id request}
+        t {:fields {first-read field second-read field} :fns {request {} other {}}}
+        port (ids/slot-id owner :request)
+        share (fn [target]
+                (#'preview-errors/shared-port target owner :request
+                                              [{:target-path [first-read]} {:target-path [second-read]}]))]
+    (is (= {:id port :name "request" :type-fn-id request :required true} (share t)))
+    (is (thrown? clojure.lang.ExceptionInfo (share (assoc-in t [:fields second-read :type-fn-id] other))))
+    (is (thrown? clojure.lang.ExceptionInfo (share (assoc-in t [:fields second-read :name] "body"))))
+    (is (thrown? clojure.lang.ExceptionInfo (share (assoc-in t [:fields port] field))))))

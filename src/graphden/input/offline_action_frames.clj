@@ -10,7 +10,7 @@
     [graphden.packages.records.ids :as ids]))
 
 
-(defn- public-reads
+(defn public-reads
   [graph owner analysis uses ports {:keys [captured? ext-name slot-id]}]
   (let [sites (if captured?
                 (routes/captured-readers graph owner ext-name)

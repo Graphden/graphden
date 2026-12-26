@@ -16,6 +16,7 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-http-inputs :as http-inputs]
+    [graphden.input.offline-inspector-actions :as actions]
     [graphden.input.offline-inspector-arguments :as inspector]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
@@ -4904,3 +4905,26 @@
     (is (thrown? clojure.lang.ExceptionInfo (check analysis (conj readers (site (random-uuid))))))
     (is (thrown? clojure.lang.ExceptionInfo
           (check (assoc-in analysis [:public-input :routes [:a :request] :whole-bindable?] false) readers)))))
+
+
+(deftest inspector-actions-preserve-the-selected-request-contract
+  (let [[owner first-edge second-edge field port] (repeatedly 5 random-uuid)
+        site (fn [id] {:slot-id field :uses [id]})
+        node (fn [id]
+               {:kind :input-field :address [[owner [id]] [field]]
+                :name :request :whole-bindable? true})
+        analysis {:public-input {:routes {[:a :request] (node first-edge)
+                                          [:b :request] (node second-edge)}}}
+        check (fn [captured? readers]
+                (with-redefs [routes/captured-readers (constantly readers)
+                              routes/supplied-reader-ownership (constantly {:readers (reverse readers)})]
+                  (#'actions/public-reads {} owner analysis {} port
+                                          {:ext-name :request :slot-id field :captured? captured?})))
+        readers [(site first-edge) (site second-edge)]
+        [selected rows :as result] (check false readers)]
+    (is (= port selected))
+    (is (= result (check true readers)))
+    (is (= #{[port]} (set (map :projection-path rows))))
+    (is (= #{[field]} (set (map :target-path rows))))
+    (is (thrown? clojure.lang.ExceptionInfo (check true (pop readers))))
+    (is (thrown? clojure.lang.ExceptionInfo (check false (conj readers (site (random-uuid))))))))

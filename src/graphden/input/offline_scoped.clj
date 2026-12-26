@@ -1190,6 +1190,20 @@
         (range 1 (count scope-path))))
 
 
+(defn- reader-address
+  [{:keys [fn-id scope-path target-path]}]
+  [[fn-id scope-path] target-path])
+
+
+(defn index-readers
+  "Record generated readers at their own addresses without replacing a prior writer."
+  [origins readers]
+  (reduce (fn [index row]
+            (let [address (reader-address row)]
+              (if (contains? index address) index (assoc index address (:id row)))))
+          origins readers))
+
+
 (defn relay-shared-reads
   "A later pass may have installed an implicit port at a descendant.
    Feed that port once instead of overwriting its generated reader."
@@ -1211,9 +1225,18 @@
                           (if-let [prefix (moves (key row))] (assoc row :scope-path prefix) row)) rows))]
     (if (seq moves)
       (let [updated (rewrite :id rows)
-            counts (frequencies (map key-of updated))]
-        (if (every? #(= 1 (counts (key-of %))) (filter (comp moves :id) updated))
+            moved (filter (comp moves :id) updated)
+            origins (get-in plan [:mapping :binding-origins])
+            counts (frequencies (map key-of updated))
+            available? (fn [row]
+                         (let [old (reader-address (by-id (:id row)))]
+                           (and (= 1 (counts (key-of row)))
+                                (= (:id row) (get origins old (:id row)))
+                                (not (contains? origins (reader-address row))))))]
+        (if (every? available? moved)
           (-> plan
+              (assoc-in [:mapping :binding-origins]
+                        (index-readers (reduce dissoc origins (map (comp reader-address by-id key) moves)) moved))
               (assoc-in [:additions :input-binding] updated)
               (update-in [:additions :input-binding-version] (partial rewrite :input-binding-id)))
           plan))

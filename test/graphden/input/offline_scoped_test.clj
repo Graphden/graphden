@@ -20,13 +20,23 @@
               (project writer parent [edge inner] source)]
         stamp {:change-id (random-uuid) :branch-id (random-uuid) :change-revision 1}
         history (mapv #(merge % stamp {:input-binding-id (:id %) :id (random-uuid)}) rows)
-        plan {:additions {:input-binding rows :input-binding-version history
+        old [[parent [edge inner]] [field]]
+        new [[parent [edge]] [field]]
+        reader (:id (last rows))
+        plan {:mapping {:binding-origins (scoped/index-readers {} (drop 2 rows))}
+              :additions {:input-binding rows :input-binding-version history
                           :fn-slot [{:id (migration/derived-id :implicit-input-member child field)}]}}
         moved (scoped/relay-shared-reads plan)]
     (is (= (assoc-in rows [3 :scope-path] [edge]) (get-in moved [:additions :input-binding])))
     (is (= (assoc-in history [3 :scope-path] [edge]) (get-in moved [:additions :input-binding-version])))
+    (is (= reader (get-in plan [:mapping :binding-origins old])))
+    (is (= reader (get-in moved [:mapping :binding-origins new])))
+    (is (not (contains? (get-in moved [:mapping :binding-origins]) old)))
+    (is (= {old writer} (scoped/index-readers {old writer} [(last rows)])))
     (is (= moved (scoped/relay-shared-reads moved)))
-    (doseq [changed [(assoc-in plan [:additions :input-binding-version 2 :change-revision] 2)
+    (doseq [changed [(assoc-in plan [:mapping :binding-origins new] writer)
+                     (assoc-in plan [:mapping :binding-origins old] writer)
+                     (assoc-in plan [:additions :input-binding-version 2 :change-revision] 2)
                      (assoc-in plan [:additions :input-binding-version 0 :deleted-at] java.time.Instant/EPOCH)
                      (assoc-in plan [:additions :fn-slot] [])
                      (assoc-in plan [:additions :input-binding 3 :id] (random-uuid))

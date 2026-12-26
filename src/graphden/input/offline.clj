@@ -225,7 +225,8 @@
                        #(into {} (map (fn [[[[owner _] _ :as address] id]]
                                         (if-let [[scope path] (addresses id)]
                                           [[[owner scope] path] id]
-                                          [address id]))) %))))
+                                          [address id]))) %))
+            (update-in [:mapping :binding-origins] scoped/index-readers (:input-binding additions))))
       plan)))
 
 

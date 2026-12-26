@@ -2390,15 +2390,15 @@
         view {:bindings (into {} (map (juxt :id identity)) rows)
               :members (group-by :fn-id (:fn-slot additions))
               :fields (into {} (map (juxt :id identity)) (:slot additions))}
-        {shared true [relay & more] false} (group-by #(contains? choices (address %)) labels)
+        {shared true relays false} (group-by #(contains? choices (address %)) labels)
         items (mapv #(callback-storage/encode-public-selector view owner receipt (choices (address %)) %) shared)
         removed (into #{} (mapcat (fn [label]
                                     (let [id (:id (choices (address label)))]
                                       (cons id (map #(callback-storage/operand-id id %) selector-ports))))) shared)]
-    (when (and (seq shared) (empty? more) (every? some? items) (= (count removed) (* 5 (count shared)))
+    (when (and (seq shared) (every? some? items) (= (count removed) (* 5 (count shared)))
                (every? #(= owner (:fn-id %)) labels))
       (assoc proposal
-             :direct-relay relay
+             :direct-relays relays
              :constraint (:constraint (callback-map/pack proposal (vec (sort-by first items))))
              :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
 
@@ -2410,7 +2410,7 @@
       (if prefix
         (when (= public (labels prefix))
           (when-let [initial (share-public-addresses prefix public)]
-            (when (and (= (:direct-relay initial) (:direct-relay final))
+            (when (and (= (:direct-relays initial) (:direct-relays final))
                        (every? (set (:rows final)) (:rows initial)))
               (assoc final :prefix initial))))
         final))))
@@ -2441,7 +2441,7 @@
                               (if published
                                 (when-not (:prefix proposal)
                                   (when-let [layout (share-public-addresses proposal (published (:ref-fn-id row) (:activation proposal)))]
-                                    (when-not (:direct-relay layout)
+                                    (when-not (:direct-relays layout)
                                       (update layout :rows #(filterv (complement :public-root) %)))))
                                 (named-layout proposal labels))))
                           (if published (filter #(published (:ref-fn-id %) nil) handlers) handlers))]

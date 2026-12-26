@@ -4124,3 +4124,35 @@
            (mapv (juxt :scope-path :target-path :projection-path) rows)))
     (is (thrown? clojure.lang.ExceptionInfo (recover (update-in analysis [:public-input :routes] dissoc :query) sites)))
     (is (thrown? clojure.lang.ExceptionInfo (recover analysis (assoc sites :request [(site [] other)]))))))
+
+
+(deftest mounted-request-defaults-cover-all-and-only-the-open-relays
+  (let [[caller owner writer edge a b field x y] (repeatedly 9 random-uuid)
+        event {:created-at #inst "2026-01-02"}
+        relay (fn [id]
+                {:fn-id owner :scope-path [id] :target-path [field]
+                 :projection-path [field] :expression-kind "projection"})
+        proposal {:source {:fn-id caller :ref-fn-id owner :id writer}
+                  :scope [edge] :direct-relays [(relay a) (relay b)] :activation event
+                  :observations {{:name :request :slot-id field} #{{:kind :absent}}}}
+        pin (fn [id path]
+              {:id id :fn-id caller :scope-path [edge writer path] :target-path [field]
+               :expression-kind "value" :value-present true :value nil})
+        pins [(pin x a) (pin y b)]
+        ctx {:stock {:bindings {caller pins}} :target {:by-id {}} :origins {}
+             :installed {owner [] caller []} :original {owner [] caller []}}
+        port (fn [id]
+               {:name :request :kind :input-field :whole-bindable? true :required-now? false
+                :type :any :address [[caller [edge writer id]] [field]]})
+        routes {[:a] (port a) [:b] (port b)}
+        run (fn [c p fields]
+              (with-redefs [surface/surface-names (constantly {:names [] :accepted #{}})
+                            frames/checked-analysis (constantly {:public-input {:routes fields}})]
+                (#'frames/mounted-request-default c {} p)))]
+    (is (= {:owner caller :adapter-stamps {x event y event} :routes pins}
+           (run ctx proposal routes)))
+    (is (nil? (run ctx (assoc proposal :direct-relays [(relay a) (relay a)]) routes)))
+    (is (nil? (run ctx proposal (assoc-in routes [[:b] :required-now?] true))))
+    (is (nil? (run (assoc-in ctx [:stock :bindings caller 1 :value] false) proposal routes)))
+    (is (nil? (run (assoc-in ctx [:stock :bindings caller] [(first pins)]) proposal routes)))
+    (is (nil? (run ctx (assoc proposal :observations {{:name :request :slot-id field} #{{:kind :writer}}}) routes)))))

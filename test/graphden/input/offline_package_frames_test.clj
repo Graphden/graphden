@@ -11,6 +11,7 @@
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-execution-results :as execution-results]
+    [graphden.input.offline-feedback-inputs :as feedback-inputs]
     [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-dispatch :as dispatch]
@@ -4948,3 +4949,36 @@
     (is (not (check (assoc-in ctx [:projected id 0 :ref-fn-id] callee))))
     (is (not (check (assoc-in ctx [:histories :binding id 1 :branch-id] (random-uuid)))))
     (is (not (#'predicates/unchanged-writer? ctx owner writer prior)))))
+
+
+(deftest feedback-reader-keeps-the-mounted-prefix-exactly-once
+  (let [[parent item edge body split field] (repeatedly 6 random-uuid)
+        api (ids/fn-id "app.routes" :api-feedback)
+        handler (ids/fn-id "app.feedback" :feedback-handler)
+        target {:by-id {edge {:fn-id api :ref-fn-id handler :expression-kind "ref" :scope-path [parent item]}
+                        body {:expression-kind "ref"}}}
+        site {:uses [edge body split] :name :limit :slot-id field}
+        ctx {:target target :list-paths (delay {item {:path [parent item]}})}
+        check (fn [c]
+                (with-redefs [routes/ambient-readers (constantly [site])]
+                  (#'feedback-inputs/observations c {} api {} :limit)))]
+    (is (= #{[[api [parent item edge body split]] [field]]} (check ctx)))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in ctx [:target :by-id edge :ref-fn-id] (random-uuid)))))))
+
+
+(deftest feedback-callback-keeps-its-optional-input-in-the-handler
+  (let [api (ids/fn-id "app.routes" :api-feedback)
+        handler (ids/fn-id "app.feedback" :feedback-handler)
+        limit (ids/slot-id (ids/fn-id "core.strings" :str-split) :limit)
+        edge (random-uuid)
+        site {:uses [edge] :name :limit :slot-id limit}
+        ctx {:target {:by-id {edge {:fn-id api :ref-fn-id handler :expression-kind "ref" :scope-path []}}}
+             :list-paths (delay {})}
+        route {:kind :input-field :address [[api [edge]] [limit]] :name :limit :whole-bindable? true}
+        check (fn [node]
+                (with-redefs [routes/ambient-readers (constantly [site])]
+                  (#'feedback-inputs/public-rows ctx {} api {:public-input {:routes {[:limit] node}}} :limit limit)))
+        [row] (check route)]
+    (is (= [[edge] [limit] true "limit"] (mapv row [:scope-path :target-path :public-root :public-name])))
+    (is (not (contains? row :projection-path)))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc route :whole-bindable? false))))))

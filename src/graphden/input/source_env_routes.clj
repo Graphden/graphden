@@ -1004,3 +1004,13 @@
    (when-not (= owner (:owner index)) (reject! :index-owner))
    (let [answer @(get-in index [:legacy-answers nil])]
      (if (instance? clojure.lang.ExceptionInfo answer) (throw answer) answer))))
+
+
+(defn ambient-readers
+  "Trace an extra named argument through the original boundary. An outer
+   binding may hide it from the advertised inputs while nested calls still
+   receive the explicitly supplied value."
+  [graph owner field]
+  (let [marker (Object.)
+        supplied (surface/translate-arguments (surface/surface-entries owner graph) {field marker})]
+    (:readers (reader-ownership* graph owner nil marker supplied))))

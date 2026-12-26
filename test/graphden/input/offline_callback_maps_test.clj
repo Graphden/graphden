@@ -472,3 +472,15 @@
     (is (empty? (index expressions {})))
     (is (empty? (index (assoc expressions source {:op :literal :value nil}) closures)))
     (is (empty? (index (assoc-in expressions [[scope (:preferred paths)] :value] (random-uuid)) closures)))))
+
+
+(deftest callback-activation-copies-only-a-stable-declaration
+  (let [branch (random-uuid)
+        before {:fn-id (random-uuid) :branch-id branch :id (random-uuid)
+                :created-at #inst "2026-02-01" :lambda-params ["default" "request"]}
+        after (assoc before :id (random-uuid) :created-at #inst "2026-03-01" :description "Updated")
+        select #(#'callbacks/callback-definition branch [% before])]
+    (is (= after (select after)))
+    (doseq [patch [{:branch-id (random-uuid)} {:lambda-params ["request"]}
+                   {:created-at (:created-at before)} {:deleted-at #inst "2026-04-01"}]]
+      (is (nil? (select (merge after patch)))))))

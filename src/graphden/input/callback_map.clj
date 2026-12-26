@@ -118,7 +118,12 @@
 
 (defn references
   [row]
-  (map #(nth % 2) (entries row)))
+  ;; A public reader stores its selector inside the packed constraint.
+  ;; The read view must collect its executable before expanding the rows.
+  (cond-> (map #(nth % 2) (entries row))
+    (and (packed? row) (vector? (get-in row [:constraint 2]))
+         (some #(and (vector? %) (= 5 (count %))) (get-in row [:constraint 2])))
+    (conj selector-id)))
 
 
 (defn with-forwarding-claims

@@ -83,6 +83,9 @@
                    (assoc-in [:fns owner] (callback-map/pack row [encoded]))
                    (assoc :bindings {anchor reader}))]
     (is (= (str anchor) (get encoded 4)))
+    (let [ctx (view/collect-frozen owner (assoc stored :bindings {owner [reader]}))]
+      (is (= callback-map/selector-id (get-in ctx [:bindings id :ref-fn-id])))
+      (is (contains? (:fns ctx) callback-map/selector-id)))
     (is (= (assoc-in indexed [:bindings anchor] reader) (callback-storage/expand stored)))
     (is (= anchor (get-in (callback-storage/installed-source stored owner) [:selectors 0 :public-reader])))
     (doseq [changed [(assoc-in stored [:bindings id] selection)

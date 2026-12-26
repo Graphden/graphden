@@ -239,3 +239,27 @@
                      (assoc-in plan [:scopes (scope :then) :root-entry :effects] #{:write})
                      (update plan :expressions dissoc (anchor :validation))]]
       (is (nil? (check invalid nil))))))
+
+
+(deftest update-route-reads-belong-to-the-current-handler
+  (let [owner (ids/fn-id "app.routes" :api-types-record-update)
+        handler (ids/fn-id "web.crud" :types-update-record-handler)
+        process (ids/fn-id "web.crud" :process-update-record-type)
+        frame [owner [:handler]]
+        call [owner [:handler :process]]
+        field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        fallback [[owner [:handler :process :lookup]] [field]]
+        plan {:root-scope [owner []]
+              :scopes {frame {:target-id handler} call {:target-id process}}
+              :closures {:put {:scope frame :raw-envelope-parameters [:default :request]}}
+              :frame-layouts {frame {:scopes [call (first fallback)]}}
+              :expressions {fallback {:op :invoke :target-id (ids/fn-id "core.collections" :_callback-envelope-value)}}}
+        scope (fn [p]
+                (with-redefs [package-identity/known? (constantly true)]
+                  (#'memo/update-scope p {:fn-id owner})))]
+    (is (= [call frame fallback] (scope plan)))
+    (doseq [changed [(assoc-in plan [:closures :put :raw-envelope-parameters] [:request :default])
+                     (assoc-in plan [:expressions fallback :target-id] (random-uuid))
+                     (assoc-in plan [:frame-layouts frame :scopes] [])
+                     (assoc-in plan [:scopes [owner [:second]]] {:target-id process})]]
+      (is (nil? (scope changed))))))

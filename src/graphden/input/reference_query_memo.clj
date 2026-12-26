@@ -1,6 +1,7 @@
 (ns graphden.input.reference-query-memo
   "Share equivalent reads only inside one checked lookup."
   (:require
+    [graphden.input.callback-map :as callback]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.scoped-program-memo :as scoped]
@@ -46,6 +47,9 @@
 
 
 (def ^:private process (crud :process-update-record-type))
+(def ^:private update-handler (crud :types-update-record-handler))
+(def ^:private update-route (ids/fn-id "app.routes" :api-types-record-update))
+(def ^:private update-roots #{process update-handler update-route})
 (def ^:private validation (crud :_update-record-type-validation))
 (def ^:private package-reason (crud :_update-record-type-pkg-reason))
 
@@ -56,7 +60,7 @@
             (let [{:keys [args return] actual :effects} root-entry]
               (or (empty? actual)
                   (and (or (= actual (effects base-fn-id))
-                           (and (#{validation process} (:fn-id analysis)) (= package-reason target-id)
+                           (and (or (= validation (:fn-id analysis)) (update-roots (:fn-id analysis))) (= package-reason target-id)
                                 (= (crud :pkg-write-guard-reason) base-fn-id) (= actual #{:db}))
                            (and (usage-roots (:fn-id analysis))
                                 (= target-id (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners))
@@ -351,15 +355,37 @@
       (zipmap (concat row-calls guard-calls) (repeat anchor)))))
 
 
+(defn- update-scope
+  "Keep the validation memo in the handler for the current request."
+  [{:keys [root-scope scopes expressions closures frame-layouts]} {:keys [fn-id public-input]}]
+  (let [route? (= update-route fn-id)
+        [handler & others] (filter #(= update-handler (get-in scopes [(:scope %) :target-id])) (vals closures))
+        frame (if route? (:scope handler) root-scope)
+        [body & extra] (if (= process fn-id) [root-scope]
+                           (keep (fn [[s row]] (when (= process (:target-id row)) s)) scopes))
+        field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        [fallback & more] (if route?
+                            (keep (fn [[addr v]]
+                                    (when (and (= [field] (second addr)) (= :invoke (:op v))
+                                               (= callback/selector-id (:target-id v))) addr)) expressions)
+                            [(get-in public-input [:routes [:default] :address])])]
+    (when (and body frame fallback (empty? extra) (empty? more)
+               (or (= frame body) (some #{body} (get-in frame-layouts [frame :scopes])))
+               (if route?
+                 (and (empty? others) (= [:default :request] (:raw-envelope-parameters handler))
+                      (package-identity/known? update-handler))
+                 (= :supplied (:op (expressions fallback)))))
+      [body frame fallback])))
+
+
 (defn- process-reads
   "The rejection branch invokes validation again. The row and package
    check belong to each invocation, while the branch chain is common."
-  [{:keys [root-scope expressions scopes frame-layouts] :as plan} analysis]
+  [{:keys [expressions scopes frame-layouts] :as plan} analysis [root-scope frame fallback]]
   (let [row (crud :_update-record-type-fn-row)
         parsed (crud :_update-record-type-parsed)
         key-field (ids/slot-id (crud :_update-record-type-parsed-fn-id) :parsed)
-        fallback (get-in analysis [:public-input :routes [:default] :address])
-        local (set (get-in frame-layouts [root-scope :scopes]))
+        local (set (get-in frame-layouts [frame :scopes]))
         calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
         creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
         uses (fn [id] (keep (fn [[_ {:keys [op target-id scope]}]] (when (and (= :invoke op) (= id target-id)) scope)) calls))
@@ -385,7 +411,7 @@
                (= 8 (count chains)) (every? local (concat chains roots))
                (every? in-check? chains)
                (every? #(= root-scope (ffirst (creators %))) roots)
-               (= :supplied (:op (expressions fallback)))
+               (or (= frame (first fallback)) (local (first fallback)))
                (every? package-identity/known? [(:fn-id analysis) validation row parsed package-reason chain])
                (read-only? analysis (into {} (filter (comp in-check? key)) scopes))
                (same? chains #{}))
@@ -400,6 +426,6 @@
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
-    (= process fn-id) (process-reads plan analysis)
+    (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
     (usage-roots fn-id) (row-reads plan analysis)
     :else (reverse-reads plan analysis)))

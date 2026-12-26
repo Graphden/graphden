@@ -4830,3 +4830,27 @@
                      (assoc-in ctx [:histories :binding edge 0 :created-at] (:created-at old))
                      (assoc ctx :timeline (delay {:graph (constantly {:fn-map {(:ref-fn-id old) old}})}))]]
       (is (thrown? clojure.lang.ExceptionInfo (activation changed))))))
+
+
+(deftest record-route-requires-both-header-lists-at-one-revision
+  (let [root (random-uuid)
+        owner (ids/fn-id "web.errors" :_jer-headers-json)
+        event {:fn-id owner :branch-id root :change-id (random-uuid)
+               :change-revision 42 :created-at #inst "2026-03-01"}
+        pairs (for [k [:keys :vals]
+                    :let [slot (ids/slot-id (ids/fn-id "core.collections" :zipmap) k)
+                          id (ids/binding-id owner slot)]]
+                [id [(assoc event :id (random-uuid) :binding-id id :slot-id slot :list-append true)]])
+        projected (into {} (for [[id [row]] pairs]
+                             [id [(migration/path-binding {} (assoc row :ref-fn-id (random-uuid)) true)]]))
+        ctx {:root root :histories {:binding (into {} pairs)} :projected projected}
+        edge (ffirst pairs)
+        activation #'record-updates/header-activation]
+    (is (= (first (projected edge)) (activation ctx)))
+    (doseq [changed [(update ctx :projected dissoc edge)
+                     (assoc-in ctx [:projected edge 0 :id] (random-uuid))
+                     (assoc-in ctx [:histories :binding edge 0 :list-append] false)
+                     (-> ctx
+                         (assoc-in [:histories :binding edge 0 :change-revision] 43)
+                         (assoc-in [:projected edge 0 :change-revision] 43))]]
+      (is (thrown? clojure.lang.ExceptionInfo (activation changed))))))

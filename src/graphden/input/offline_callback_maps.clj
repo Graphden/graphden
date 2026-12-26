@@ -2317,15 +2317,28 @@
                           [[[fn-id scope-path] target-path] id]) later)))))
 
 
+(defn- callback-definition
+  "Retain every archived version. Copy the most recent description when
+   the callable declaration stayed identical on the root branch."
+  [branch versions]
+  (if (next versions)
+    (let [contract #(apply dissoc % :description :id stamp-keys)]
+      (when (and (every? #(revisions/single-root-event branch [%]) versions)
+                 (= (count versions) (count (set (map :created-at versions))))
+                 (every? #(migration/same-edn? (contract (first versions)) (contract %)) (rest versions)))
+        (last (sort-by :created-at versions))))
+    (first versions)))
+
+
 (defn- install-at-activation
   "Keep the original versions. The envelope and its route become visible
    together with the reference that made the callback callable."
   [plan context {:keys [source activation constraint scope] :as proposal}]
   (let [{target :ref-fn-id writer :id} source
         start (get-in proposal [:prefix :activation] activation)
-        [definition & other] (filter #(= target (:fn-id %)) (get-in plan [:changes :fn-version]))
+        definition (callback-definition (:branch context) (filter #(= target (:fn-id %)) (get-in plan [:changes :fn-version])))
         [binding & extra] (get-in context [:projected writer])]
-    (when (and definition binding (empty? other) (empty? extra)
+    (when (and definition binding (empty? extra)
                (nil? (:constraint definition)) (empty? (:scope-path binding))
                (every? #(neg? (compare (:created-at %) (:created-at start))) [definition binding]))
       (let [version (fn [entity key row]

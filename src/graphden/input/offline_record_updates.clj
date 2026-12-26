@@ -1,8 +1,12 @@
 (ns graphden.input.offline-record-updates
   "Recover the nullable keyword row passed to the package write guard."
   (:require
+    [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback]
+    [graphden.input.callback-storage :as storage-rows]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-public-aliases :as aliases]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-reference-type :as reference-type]
@@ -244,3 +248,100 @@
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
         (throw error)))))
+
+
+(def route (ids/fn-id "app.routes" :api-types-record-update))
+(def ^:private handler (crud :types-update-record-handler))
+(def ^:private headers (ids/fn-id "web.errors" :_jer-headers-json))
+(def ^:private parameters [:default :request])
+
+
+(defn- header-activation
+  "The response stops exposing keys and vals when both header lists
+   are bound. Before then the original callback signature was invalid."
+  [{:keys [histories root projected]}]
+  (let [events (for [key [:keys :vals]
+                     :let [slot (ids/slot-id (ids/fn-id "core.collections" :zipmap) key)
+                           id (ids/binding-id headers slot)
+                           row (revisions/single-root-event root (get-in histories [:binding id]))
+                           event (revisions/single-root-event root (projected id))]]
+                 (do
+                   (prove! (and row event (:list-append row) (= [headers slot] (mapv row [:fn-id :slot-id]))
+                                (= (:id row) (:id event)) (= [slot] (:target-path event))
+                                (= "ref" (:expression-kind event))
+                                (= (mapv row [:created-at :change-id :change-revision])
+                                   (mapv event [:created-at :change-id :change-revision]))))
+                   event))]
+    (prove! (apply = (map (juxt :created-at :change-id :change-revision) events)))
+    (first events)))
+
+
+(defn- method-evidence
+  [graph]
+  (let [writer (one (filter #(= handler (:ref-fn-id %)) (get-in graph [:bindings-by-fn route])))
+        entry (one (filter #(= writer (::bindings/origin (meta %))) (bindings/collect-env-bindings route graph)))
+        abi (routes/callable-writer graph route entry)
+        trace (routes/reference-reader-index graph route writer {})
+        site (:reader (one (filter #(= (:id writer) (get-in % [:origin :binding-id])) (:reads trace))))
+        fallback (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        body (ids/slot-id (crud :_request-body) :request)
+        content (ids/slot-id (crud :_request-content-type) :request)
+        fields (mapv (juxt :ext-name :slot-id) (surface/public-free-entries handler graph))]
+    (prove! (and (= parameters (:parameters abi)) (= writer (:row abi))
+                 (= {:names [] :accepted #{}} (surface/surface-names route graph))
+                 (= [[:default fallback] [:request body]] fields)
+                 (= {fallback :default body :request content :request} (:positional abi))
+                 (:complete? trace) (empty? (:callbacks site)) (nil? (:item-id site))
+                 (= (:slot-id writer) (:slot-id site))))
+    {:writer writer :site site :fields (into {} fields)}))
+
+
+(defn- mounted-input
+  [{:keys [list-paths]} activation rows {:keys [writer site fields]} record]
+  (let [[scope] (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]])
+        selectors (mapv (fn [{:keys [id scope-path target-path public-name]}]
+                          [(str (migration/derived-id :callback-envelope-lookup handler scope-path target-path))
+                           ["keyword" public-name] ["uuid" (str (fields (keyword public-name)))] nil (str id)])
+                        (filter :public-name rows))
+        owned (into (set (map (comp parse-uuid first) selectors))
+                    (for [[selection] selectors slot storage-rows/ports]
+                      (storage-rows/operand-id (parse-uuid selection) slot)))
+        receipt (callback/declaration (:id writer) route record owned {})]
+    (prove! (= parameters (mapv (comp keyword :public-name) (filter :public-name rows))))
+    {:scope scope :activation activation
+     :constraint (:constraint (callback/pack {:constraint receipt} selectors))
+     ;; The handler needs these projections both directly and inside PUT.
+     :rows (mapv #(if (:public-name %) % (dissoc % :public-root)) rows)}))
+
+
+(defn installed-route
+  "Restore the PUT callback only after the header and record readers exist."
+  [{installed-frames :installed :keys [target graph original list-paths] :as ctx} plan
+   {:keys [trusted analyze resolve-plan emit closure]}]
+  (or
+    (when (some #(and (= :cross-reference-input (:code %))
+                      (= route (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))
+      (try
+        (let [nodes (closure route)
+              active (header-activation ctx)
+              cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at active))
+              uses (merge @list-paths (changed-clauses ctx emit))]
+          (prove! (and (= (:created-at active) (first cuts))
+                       (every? #(and (contains? nodes %) (installed-frames %)
+                                     (migration/same-edn? (installed-frames %) (original %))) [route handler headers process])
+                       (= parameters (mapv keyword (get-in target [:fns handler :lambda-params])))))
+          (let [analysis (analyze target handler)
+                rows (mapcat (partial exposed analysis graph uses handler {:default 12 :request 15}) parameters)
+                result (callbacks/install-method ctx plan trusted route handler cuts method-evidence
+                                                 (partial mounted-input ctx active rows))]
+            (when-let [after (and result (:target (resolve-plan result)))]
+              (when (every? (fn [[owner names]]
+                              (let [a (analyze after owner)]
+                                (and (= :checked (:status a))
+                                     (= names (mapv :name (get-in a [:public-input :root :fields]))))))
+                            [[handler parameters] [route []]])
+                result))))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+            (throw error)))))
+    plan))

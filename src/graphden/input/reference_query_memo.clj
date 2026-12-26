@@ -1,5 +1,5 @@
 (ns graphden.input.reference-query-memo
-  "Share equivalent reads only inside one reverse-reference lookup."
+  "Share equivalent reads only inside one checked lookup."
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.package-identity :as package-identity]
@@ -245,9 +245,56 @@
               (into (zipmap (concat global shared) (repeat anchor)) (mapcat :reads) local))))))))
 
 
+(def ^:private execution (partial ids/fn-id "app.execution"))
+(def ^:private service-roots #{(execution :_list-services-data) (execution :_partial-service-popover-services)})
+(def ^:private service-rows (execution :_list-services-rows))
+(def ^:private raw-rows (execution :_list-services-rows-raw))
+(def ^:private decode-service (execution :_list-services-decode-row))
+(def ^:private storage (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
+
+
+(defn- service-program?
+  [{:keys [scopes expressions] :as plan} analysis anchor local]
+  (let [by-target (into {} (map #(vector (:target-id (scopes %)) %)) local)
+        query (by-target raw-rows)
+        decode (by-target decode-service)
+        arg (fn [scope k] [scope (get-in scopes [scope :argument-paths k])])
+        literal? (fn [s k value]
+                   (= {:op :literal :value value} (select-keys (expressions (arg s k)) [:op :value])))]
+    (and (= 3 (count local)) query decode (by-target service-rows)
+         (domain/native? analysis scopes (by-target service-rows) (ids/fn-id "core.hof" :map)
+                         '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
+         (domain/native? analysis scopes query (ids/fn-id "core.system" :call)
+                         '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+         (domain/direct-query? analysis plan anchor (arg query :func))
+         (literal? query :arg {:select [:*] :from :service})
+         (domain/native? analysis scopes decode (ids/fn-id "storage.pg" :decode-row)
+                         {:row [:union :null [:map [:union :keyword :text] :any]] :entity-type :text}
+                         [:union :null [:map :keyword :any]] #{:db})
+         (literal? decode :entity-type "service"))))
+
+
+(defn- service-reads
+  "The result, identity filter and version filter all consume the same
+   decoded rows. Only share the fixed service query on the same input."
+  [{:keys [root-scope expressions] :as plan} analysis]
+  (when (every? package-identity/known? [(:fn-id analysis) service-rows raw-rows decode-service])
+    (let [anchor [root-scope [storage]]
+          calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+          creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+          uses (into [] (keep (fn [[_ {:keys [op target-id scope]}]]
+                                (when (and (= :invoke op) (= service-rows target-id)) scope))) calls)]
+      (when (= 3 (count (set uses)) (count uses))
+        (let [approved? (partial service-program? plan analysis anchor)
+              programs (mapv #(scoped/program analysis plan % #{anchor} creators approved?) uses)]
+          (when (and (first programs) (apply = programs))
+            (zipmap uses (repeat anchor))))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
-  [plan analysis]
-  (if (usage-roots (:fn-id analysis))
-    (row-reads plan analysis)
-    (reverse-reads plan analysis)))
+  [plan {:keys [fn-id] :as analysis}]
+  (cond
+    (service-roots fn-id) (service-reads plan analysis)
+    (usage-roots fn-id) (row-reads plan analysis)
+    :else (reverse-reads plan analysis)))

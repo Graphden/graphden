@@ -312,3 +312,23 @@
              (native-vec? analysis scopes scope)
              (generated-argument-list analysis expressions scopes address 'a expected))
     expected))
+
+
+(defn direct-query?
+  "The caller receives the storage callable as a named input.
+   Follow only checked, identically typed projections to that exact cell."
+  [analysis {:keys [expressions container-obligations value-obligations]} anchor start]
+  (let [domain [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]]
+    (loop [at start seen #{}]
+      (when (and at (not (seen at)) (empty? (container-obligations at))
+                 (every? #{domain} (value-obligations at)))
+        (let [{:keys [op type source] :as node} (expressions at)
+              {:keys [expression reference]} (get-in analysis [:scopes (second (first at)) :bindings at])]
+          (when (= type domain)
+            (if (= at anchor)
+              (= :supplied op)
+              (when (and (= :read op)
+                         (every? #{:op :type :source :binding-id :enclosing-projection} (keys node))
+                         (= [:projection source] ((juxt :mode :source) reference))
+                         (= {:kind :projection :scope (first source) :path (second source)} expression))
+                (recur source (conj seen at))))))))))

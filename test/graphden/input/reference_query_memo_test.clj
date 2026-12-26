@@ -1,6 +1,7 @@
 (ns graphden.input.reference-query-memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.reference-query-memo :as memo]
     [graphden.packages.records.ids :as ids]))
@@ -91,3 +92,24 @@
     (is (nil? (shared (assoc-in groups [reasons 3] (call names first-name)))))
     (is (nil? (shared (assoc-in groups [reasons 1] (call names (scope :names :c))))))
     (is (nil? (shared (update groups @#'memo/row-ids conj (call root (scope :other))))))))
+
+
+(deftest shared-service-reads-require-the-original-query-and-decoder
+  (let [anchor [[:root []] [:storage]]
+        scopes {:map {:target-id @#'memo/service-rows}
+                :call {:target-id @#'memo/raw-rows :argument-paths {:arg [:arg] :func [:func]}}
+                :decode {:target-id @#'memo/decode-service :argument-paths {:entity-type [:entity]}}}
+        plan {:scopes scopes
+              :expressions {[:call [:arg]] {:op :literal :value {:select [:*] :from :service}}
+                            [:decode [:entity]] {:op :literal :value "service"}}}
+        check #(#'memo/service-program? % {} anchor (keys (:scopes %)))]
+    (with-redefs [domain/native? (constantly true)
+                  domain/direct-query? (fn [_ _ source at] (= [anchor [:call [:func]]] [source at]))]
+      (is (check plan))
+      (doseq [changed [(assoc-in plan [:scopes :call :argument-paths :func] [:different])
+                       (assoc-in plan [:expressions [:call [:arg]] :value :from] :fn)
+                       (assoc-in plan [:expressions [:decode [:entity]] :value] "other")
+                       (assoc-in plan [:expressions [:call [:arg]] :op] :read)
+                       (assoc-in plan [:scopes :extra] {:target-id (random-uuid)})
+                       (update plan :scopes dissoc :decode)]]
+        (is (not (check changed)))))))

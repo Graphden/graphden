@@ -1,6 +1,7 @@
 (ns graphden.input.mcp-request-memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.mcp-request-memo :as memo]
     [graphden.input.package-identity :as package]))
 
@@ -19,7 +20,7 @@
                            [first-edge second-edge] {:bindings {call (binding mid)}}}}
         plan {:expressions {anchor {:op :supplied :type domain} mid (read-cell anchor) call (read-cell mid)}
               :value-obligations {mid [domain]} :container-obligations {}}
-        check #(#'memo/direct-query? %1 %2 anchor call)]
+        check #(domain/direct-query? %1 %2 anchor call)]
     (is (check analysis plan))
     (is (not (check (assoc-in analysis [:scopes [first-edge] :bindings mid :reference :source] call) plan)))
     (doseq [changed [(assoc-in plan [:expressions anchor :op] :literal)

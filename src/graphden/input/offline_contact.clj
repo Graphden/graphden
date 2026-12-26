@@ -52,13 +52,12 @@
   (filter #(= :input-field (:kind %)) (vals (get-in (analysis index owner trusted) [:public-input :routes]))))
 
 
-(defn- handler-claims
-  [source index trusted]
+(defn- page-inputs
+  [index trusted birth]
   (let [leaves (group-by :name (operands index handler trusted))
         input (get-in index [:fns handler :input-type-fn-id])
         members (get-in index [:members input])
-        position (inc (reduce max -1 (map :position members)))
-        birth (stamp source handler)]
+        position (inc (reduce max -1 (map :position members)))]
     (prove! (= {:default 8 :event 1} (update-vals leaves count)))
     (mapv
       (fn [name offset]
@@ -130,7 +129,7 @@
                                                          all-targets? component)]
                           (prove! p)
                           p)) plan [:card :form])
-        claims (handler-claims source (ordinary/index-target source typed) trusted)
+        claims (page-inputs (ordinary/index-target source typed) trusted (stamp source handler))
         ;; Install in archived public order, independent of UUID ordering.
         lifted (reduce (fn [current claim]
                          (let [p (ordinary/install-group source current [claim] some?)]
@@ -170,3 +169,119 @@
           (let [type (:type (ex-data error))]
             (if (or (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))
               plan (throw error))))))))
+
+
+(def ^:private page-method (ids/fn-id "app.contact-demo" :_demo-contact-get-data))
+
+
+(defn- unchanged-writer
+  [{:keys [histories root projected origins graph stock target]} {:keys [fn-id id scope-path target-path] :as row}]
+  (let [source (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (projected id))
+        live (get-in graph [:binding-by-fn-slot [fn-id (:slot-id source)]])
+        address {:target-path target-path :scope-path scope-path}]
+    (prove! (and source event (= id (:binding-id source) (origins [[fn-id scope-path] target-path]))
+                 (= id (:id live))
+                 (or (= [[] [(:slot-id source)]] [scope-path target-path])
+                     (= address (select-keys (get-in stock [:by-id id]) (keys address))))
+                 (= (get-in graph [:slot-map (:slot-id source) :name]) (get-in target [:fields (first target-path) :name]))
+                 (migration/same-edn? (merge (migration/path-binding {} source true) address) event)
+                 (migration/same-edn? (merge (migration/path-binding {} live false) address) row)))
+    event))
+
+
+(defn- body-frame
+  [{:keys [target graph timeline list-paths root projected origins] :as ctx} closure row]
+  (let [{owner :fn-id [field] :target-path} row
+        before (unchanged-writer ctx row)
+        read-at (fn [g]
+                  (let [site (only (:readers (routes/supplied-reader-ownership g owner :body)))]
+                    (prove! (and (= field (:slot-id site)) (empty? (:callbacks site))))
+                    (only (:uses site))))
+        item (read-at graph)
+        {:keys [path event]} (get @list-paths item)
+        next-row (assoc row :scope-path path)
+        nodes (closure owner)]
+    (prove! (and nodes (= [] (:scope-path row)) (nil? (:expression-kind row))
+                 (uuid? (:type-override-fn-id row)) (= "body" (get-in target [:fields field :name]))
+                 (= [(:binding-id event) item] path) (= item (:item-id event))
+                 (revisions/single-root-event root [event])
+                 (= (:created-at event) (:created-at (revisions/single-root-event root (projected item))))
+                 (neg? (compare (:created-at before) (:created-at event)))
+                 (nil? (origins [[owner path] [field]]))))
+    (doseq [cut (subseq (revisions/closure-cuts ctx nodes) >= (:created-at event))]
+      (prove! (= item (read-at ((:graph @timeline) cut)))))
+    {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+     :edits {(:id row) {:scope-path path}}
+     :transition (ordinary/projection-version event next-row)}))
+
+
+(defn- method-frame
+  [{:keys [target memberships histories member-events root] :as ctx}]
+  (let [input (get-in target [:fns page-method :input-type-fn-id])
+        parent (only (get-in target [:fns page-method :parent-ids]))
+        member (only (filter #(= "handler" (get-in target [:fields (:slot-id %) :name])) (get-in target [:members input])))
+        origin (memberships (:id member))
+        birth (revisions/single-root-event root (member-events (:id member)))
+        source (revisions/single-root-event root (get-in histories [:fn-slot (:id origin)]))
+        link (only (filter #(= handler (:ref-fn-id %)) (get-in target [:bindings page-method])))
+        event (unchanged-writer ctx link)]
+    (prove! (and source birth (= parent (:fn-id origin) (:fn-id source))
+                 (= (:slot-id member) (:slot-id source))
+                 (= (:created-at birth) (:created-at source))
+                 (neg? (compare (:created-at birth) (:created-at event)))
+                 (= 1 (count (:scope-path link)))
+                 (not-any? #(some #{(:slot-id member)} (concat (:projection-path %) (:target-path %)))
+                           (get-in target [:bindings page-method]))))
+    {:owner page-method :input input :retirement {:member member :stamp event}}))
+
+
+(defn- installed-page
+  [{:keys [target stock graph list-paths timeline member-events projected origins installed original root] :as ctx}
+   plan {:keys [trusted install add-frame closure resolve-plan contract]} writers body issues]
+  (let [nodes (closure route)
+        activation (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))]
+    (prove! (and (seq nodes) (uuid? (:change-id activation)) (revisions/single-root-event root [activation])
+                 (every? #(and (nodes %) (installed %) (migration/same-edn? (installed %) (original %)))
+                         [handler route page-method (:fn-id body)])))
+    (doseq [row (vals writers)] (unchanged-writer ctx row))
+    (let [fix-body (body-frame ctx closure body)
+          method (method-frame ctx)
+          base (add-frame target fix-body)
+          claims (page-inputs base trusted activation)
+          page {:owner handler :input (get-in target [:fns handler :input-type-fn-id])
+                :members (mapv #(assoc (:member %) :position (:position %)) claims)
+                :adapter-stamps (zipmap (map :id (mapcat :reads claims)) (repeat activation))
+                :routes (vec (mapcat :reads claims)) :events [activation]}
+          event (omitted-event graph (add-frame base page) @list-paths (get-in claims [1 :member :slot-id]))
+          mount {:owner route :input (get-in target [:fns route :input-type-fn-id]) :routes [event] :adapter-stamps {(:id event) activation} :events [activation]}]
+      (prove! (and (not-any? (comp member-events :id) (:members page))
+                   (not-any? #(or (projected (:id %)) (origins [[(:fn-id %) (:scope-path %)] (:target-path %)]))
+                             (conj (:routes page) event))))
+      (let [frames [fix-body method page mount]
+            result (install target plan frames issues)
+            after (:target (resolve-plan result))]
+        (prove! (and after (every? #(migration/same-edn? (contract stock (:owner %)) (contract after (:owner %))) frames)))
+        (doseq [g [graph ((:graph @timeline) (:created-at activation))]]
+          (verify! g after trusted (fn [f] (f)) @list-paths writers claims event))
+        result))))
+
+
+(defn installed
+  [{:keys [target] :as ctx} plan {:keys [closure] :as ops}]
+  (let [pending (filterv #(= :cross-reference-input (:code %)) (:exceptions plan))
+        row #(get-in target [:by-id (:id %)])
+        page (filterv #(= handler (:fn-id (row %))) pending)
+        method (filterv #(= [:rename-projection-required page-method] ((juxt :code :id) %)) (:exceptions plan))]
+    (or (when (and (= 4 (count page)) (= 1 (count method)))
+          (try
+            (let [nodes (closure handler)
+                  body (only (filter #(and nodes (nodes (:fn-id (row %))) (:type-override-fn-id (row %))
+                                           (nil? (:expression-kind (row %)))) pending))]
+              (installed-page ctx plan ops (into {} (map (juxt :id row)) page)
+                              (row body) (into (conj page body) method)))
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (or (= ::unproved (:type (ex-data error)))
+                            (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace)))
+                (throw error)))))
+        plan)))

@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-contact :as contact]
     [graphden.input.offline-layout-domains :as layout]
     [graphden.input.source-env-routes :as routes]
@@ -38,3 +39,30 @@
     (is (not (checked? :form public)))
     (is (not (checked? :card (assoc-in public [1 :type] [:list :text]))))
     (is (not (checked? :card (assoc-in public [1 :required-now?] true))))))
+
+
+(deftest body-annotation-moves-only-when-the-operand-exists
+  (let [[owner field writer type root input edge item] (repeatedly 8 random-uuid)
+        start (java.util.Date. 1)
+        added (java.util.Date. 2)
+        live {:fn-id owner :id writer :slot-id field :type-override-fn-id type :value-present false}
+        source (assoc live :binding-id writer :id (random-uuid) :branch-id root :created-at start)
+        annotation (migration/path-binding {} live false)
+        event {:id (random-uuid) :branch-id root :binding-id edge :item-id item :created-at added}
+        graph {:binding-by-fn-slot {[owner field] live} :slot-map {field {:name "body"}}}
+        ctx {:root root :target {:fns {owner {:input-type-fn-id input}} :fields {field {:name "body"}}}
+             :graph graph :timeline (delay {:graph (constantly graph)})
+             :source {:binding-version [source] :binding-list-item-version [event]}
+             :histories {:binding {writer [source]}}
+             :projected {writer [(migration/path-binding {} source true)] item [event]}
+             :list-paths (delay {item {:event event :path [edge item]}})
+             :origins {[[owner []] [field]] writer}}
+        move (fn [c]
+               (with-redefs [routes/supplied-reader-ownership (constantly {:readers [{:slot-id field :uses [item]}]})]
+                 (#'contact/body-frame c (constantly #{owner}) annotation)))
+        {:keys [transition edits]} (move ctx)]
+    (is (= {:scope-path [edge item]} (edits writer)))
+    (is (= [added writer type [edge item]]
+           (mapv transition [:created-at :input-binding-id :type-override-fn-id :scope-path])))
+    (is (thrown? clojure.lang.ExceptionInfo (move (assoc-in ctx [:projected item 0 :created-at] start))))
+    (is (thrown? clojure.lang.ExceptionInfo (move (assoc-in ctx [:origins [[owner [edge item]] [field]]] (random-uuid)))))))

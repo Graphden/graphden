@@ -264,6 +264,18 @@
   (indexed-partitions ctx (reference-index ctx) owner expected))
 
 
+(def ^:private delete-process (ids/fn-id "web.crud" :process-delete-entity))
+(def ^:private reference-total (ids/fn-id "web.crud" :_delete-fn-refs-total))
+
+
+(defn deletion-partitions
+  "Direct calls have no HTTP callback envelope. Bound the five independent
+   reference counts without changing the limit within any occurrence."
+  [ctx owner]
+  (when (and (= owner delete-process) (package/known? owner) (package/known? reference-total))
+    (exact-partitions ctx owner {reference-total 5})))
+
+
 (def ^:private cleanup-paths
   (let [lookup {(secret :_find-fn-usages-li-bindings) 4}
         cleanup (assoc lookup (secret :_delete-secret-apply) 1
@@ -415,6 +427,7 @@
         (crud-partitions ctx owner)
         (when (and (command-roots owner) (package/known? owner) (package/known? single-command))
           (command-partitions ctx owner))
+        (deletion-partitions ctx owner)
         (owned-cleanup-partitions ctx owner)
         (verified-filter-partitions ctx owner)
         (market-partitions ctx owner))))

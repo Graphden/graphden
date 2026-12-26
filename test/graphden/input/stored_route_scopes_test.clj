@@ -291,3 +291,19 @@
       (is (nil? (paths (update ctx :bindings dissoc (:id call)))))
       (is (nil? (paths (assoc-in ctx [:bindings (:id check) :ref-fn-id] process))))
       (is (nil? (paths (assoc-in ctx [:bindings (:id call) :terminal] true)))))))
+
+
+(deftest direct-deletion-bounds-only-the-five-known-counts
+  (let [owner (ids/fn-id "web.crud" :process-delete-entity)
+        total (ids/fn-id "web.crud" :_delete-fn-refs-total)
+        edge (fn [] {:id (random-uuid) :fn-id owner :ref-fn-id total :scope-path [] :expression-kind "ref"})
+        calls (repeatedly 5 edge)
+        extra (edge)
+        ctx {:fns {owner {} total {}} :bindings (into {} (map (juxt :id identity)) calls)}]
+    (with-redefs [package/known? #{owner total}]
+      (is (= (set (map (comp vector :id) calls)) (scopes/partitions ctx owner)))
+      (is (nil? (scopes/partitions (update ctx :bindings dissoc (:id (first calls))) owner)))
+      (is (nil? (scopes/partitions (assoc-in ctx [:bindings (:id extra)] extra) owner)))
+      (is (nil? (scopes/partitions ctx (random-uuid)))))
+    (with-redefs [package/known? #{owner}]
+      (is (nil? (scopes/partitions ctx owner))))))

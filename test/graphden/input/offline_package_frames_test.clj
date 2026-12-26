@@ -43,6 +43,7 @@
     [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-publish :as publish]
     [graphden.input.offline-registry-pull :as pull]
+    [graphden.input.offline-registry-update-inputs :as update-inputs]
     [graphden.input.offline-registry-versions :as versions]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
@@ -5142,3 +5143,20 @@
     (is (= resolver (origins writer)))
     (is (= (:id (second labels)) (origins [[owner []] [requested]])))
     (is (= (set labels) (set (get-in plan [:additions :input-binding]))))))
+
+
+(deftest package-version-alias-must-name-the-original-list-item
+  (let [owner (random-uuid)
+        field (random-uuid)
+        binding (random-uuid)
+        id (random-uuid)
+        site {:fn-id owner :name :pkg-version :uses [(random-uuid)] :slot-id (random-uuid)}
+        reader (assoc site :item-id id :item-owner owner :item-position 0 :list-slot-id field)
+        item {:id id :position 0 :binding-id binding :value {:as :pkg-version}}
+        read-site (fn [value]
+                    (#'update-inputs/supplied-site {:binding-by-fn-slot {[owner field] {:id binding}}
+                                                    :items-by-binding {binding [value]}} reader))]
+    (is (= site (read-site item)))
+    (doseq [changed [(assoc item :id (random-uuid)) (assoc item :position 1)
+                     (assoc item :literal true) (assoc item :value {:as :spec})]]
+      (is (thrown? clojure.lang.ExceptionInfo (read-site changed))))))

@@ -879,3 +879,23 @@
       (is (nil? (check (assoc-in plan [:scopes scope :root-entry :effects] #{:write}))))
       (is (nil? (check (update plan :scopes dissoc scope))))
       (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db})))))))
+
+
+(deftest pin-updates-reuse-only-immutable-package-version-rows
+  (let [registry (partial ids/fn-id "app.registry")
+        root (registry :_update-result)
+        rows (registry :_pvr-rows)
+        query (ids/fn-id "web.crud" :query-entities)
+        scope [root [(random-uuid)]]
+        field [(ids/slot-id query :entity-type)]
+        scopes {[root []] {:base-fn-id (ids/fn-id "core.logic" :cond) :root-entry {:effects #{}}}
+                scope {:target-id rows :base-fn-id query :argument-paths {:entity-type field} :root-entry {:effects #{:db}}}}
+        reads (fn [s value]
+                (with-redefs [package-identity/known? #{root rows}
+                              list-domain/native? (constantly true)]
+                  (#'memo/registry-version-read-scopes
+                   {:scopes s :expressions {[scope field] {:op :literal :value value}}} {:fn-id root})))]
+    (is (= #{scope} (reads scopes "package-version")))
+    (is (empty? (reads scopes "package-install")))
+    (is (empty? (reads (assoc-in scopes [scope :target-id] (registry :_pins-rows)) "package-version")))
+    (is (empty? (reads (assoc-in scopes [scope :base-fn-id] (random-uuid)) "package-version")))))

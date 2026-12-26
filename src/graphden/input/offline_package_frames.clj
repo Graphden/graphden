@@ -1550,7 +1550,8 @@
         latest (into {} (keep #(when-let [id (:input-binding-id %)] [id %])) events)]
     (into {} (map (fn [id]
                     [id (or (latest id) (label-step proof id)
-                            (when additive? (or (current-step proof routes id) (replaced-reader-step proof routes id)))
+                            (when additive? (or (get-in proof [:annotation-steps id])
+                                                (current-step proof routes id) (replaced-reader-step proof routes id)))
                             (when labels-only? (current-label-step proof routes id)))])) references)))
 
 
@@ -6873,6 +6874,24 @@
             (update :adapter-stamps merge (zipmap (map :id labels) (repeat stamp))))))))
 
 
+(defn- replay-dependency-inputs
+  [{:keys [target stock graph] :as ctx} plan trusted]
+  (let [pairs (keep (fn [{:keys [code entity id] :as issue}]
+                      (when (and (= :rename-projection-required code) (= :fn entity))
+                        (when-let [step (dependencies/installed-annotation ctx id)]
+                          (let [writer (:input-binding-id step)
+                                proof (assoc-in ctx [:annotation-steps writer] step)
+                                frame (candidate proof id)]
+                            (when (and frame (= step (get-in frame [:steps writer]))
+                                       (every? #(= writer (first (:scope-path %))) (:routes frame)))
+                              (let [trial (add-frame target frame)]
+                                (when (and (migration/same-edn? (contract stock id) (contract trial id))
+                                           (= :ordered (checked-inputs ctx graph trial trusted id)))
+                                  [frame issue])))))))
+                    (:exceptions plan))]
+    (install-support target plan (map first pairs) (map second pairs))))
+
+
 (defn- replay-install-receipts
   [{:keys [target stock installed original origins] :as ctx} plan trusted]
   (let [owner registry-update/install-step]
@@ -6930,7 +6949,7 @@
         resolve-records (fn [current previous native]
                           (form-resolver/replay-installed current previous native apply-writer-edits
                                                           (partial resolver-contracts? (:stock ctx))))
-        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs replay-menu (partial replay-package-row conditional-requests/replay-storage) replay-inherited-annotation replay-install-receipts]
+        stages (cond->> [replay-selectors replay-branch replay-renderers replay-union replay-nullable-types replay-inherited-writers replay-reordered replay-forwarded replay-headers replay-writers replay-filters replay-inherited-conditions replay-refinements replay-operand-readers replay-inherited-literals replay-journals replay-validations (partial replay-mounted-callbacks false) replay-forwarded-members replay-secret-handlers replay-exports replay-query-parser replay-native-references replay-condition-labels (partial replay-request-readers false) (partial replay-request-readers true) replay-shared-requests replay-representations replay-rendered-literals paired-lists/installed-csv replay-usage usage-rollups/installed-failures replay-version-inputs replay-provenance replay-normalizer replay-html-page replay-html-routes replay-tag-inputs replay-method-readers (partial replay-reference-group :indexes) (partial replay-reference-group :filters) (partial replay-reference-group :getters) replay-closed-aliases replay-reference-ports replay-unary-methods replay-search replay-index-rows replay-equality-captures replay-filtered-collections replay-collection-history replay-declared-aliases replay-constant-readers replay-inherited-targets replay-usage-rows (partial replay-usage-lookup usage-rows/lookup) (partial replay-usage-lookup usage-rows/deletion) replay-resolver-requests replay-inherited-requests replay-form-parser replay-form-dispatch replay-form-validations replay-update-writers replay-update-result (partial replay-write-family "create") (partial replay-write-family "update") replay-entity-processes replay-action-handlers replay-inheritance-parsers replay-inheritance-command replay-command-requests replay-inheritance-presentation replay-inheritance-operations replay-inheritance-intent replay-cdn-script (partial replay-package-row registry-versions/replay-installed) (partial replay-package-row registry-versions/replay-fork) replay-record-renderer replay-form-builder replay-declarations (partial replay-package-row conditional-requests/replay) replay-requests (partial replay-mounted-callbacks true) (partial replay-package-row branch-overrides/replay) (partial replay-package-row marketplace-readers/replay) (partial replay-package-row marketplace-items/replay) replay-view-inputs replay-menu (partial replay-package-row conditional-requests/replay-storage) replay-inherited-annotation replay-dependency-inputs replay-install-receipts]
                  (not (identical? plan records)) (cons resolve-records))]
     (loop [current (installed-context ctx (:source ctx) records)
            previous records

@@ -20,6 +20,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-record-renderer :as record-renderer]
     [graphden.input.offline-refinements :as refinements]
+    [graphden.input.offline-registry-dependencies :as dependencies]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -4216,3 +4217,30 @@
     (is (nil? (check (assoc-in ctx [:projected writer 0 :ref-fn-id] (random-uuid)) entry)))
     (is (nil? (check (assoc-in ctx [:input-events input 0 :created-at] (:created-at source)) entry)))
     (is (nil? (check (update-in ctx [:projected writer] conj event) entry)))))
+
+
+(deftest dependency-projections-start-at-the-verified-annotation
+  (let [root (random-uuid)
+        parent (ids/fn-id "app.registry" :missing-package-dependencies)
+        owner (random-uuid)
+        writer (random-uuid)
+        child (random-uuid)
+        domain (random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2025-01-01"
+               :binding-id writer :fn-id owner :slot-id (ids/slot-id parent :dependencies)
+               :ref-fn-id child :type-override-fn-id (ids/primitive-fn-id :sequence)}
+        stamp {:id (random-uuid) :branch-id root :created-at #inst "2025-01-02"
+               :change-id (random-uuid) :change-revision 7}
+        before (migration/path-binding {} event true)
+        after (#'dependencies/annotation-version before stamp writer domain)
+        ctx {:root root :histories {:binding {writer [event]}}
+             :stock {:by-id {writer {:type-override-fn-id domain}}}
+             :target {:fns {owner {:parent-ids [parent]}
+                            domain {:constraint [:union :null [:list [:union :keyword :text]]]}}
+                      :by-id {writer {:fn-id owner :ref-fn-id child :type-override-fn-id domain}}}}
+        step (fn [versions] (#'dependencies/annotation-step (assoc ctx :projected {writer versions}) writer stamp))]
+    (is (= after (step [after before])))
+    (is (nil? (step [before (assoc after :ref-fn-id (random-uuid))])))
+    (is (nil? (step [before (assoc after :change-revision 8)])))
+    (is (nil? (step [before before after])))
+    (is (nil? (step [after])))))

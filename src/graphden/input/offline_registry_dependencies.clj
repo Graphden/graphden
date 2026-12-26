@@ -431,6 +431,44 @@
       plan (sort-by :id members))))
 
 
+(defn- annotation-version
+  [event stamp writer type-id]
+  (merge event (select-keys stamp stamp-keys)
+         {:id (migration/derived-id :dependency-annotation writer (:id stamp))
+          :type-override-fn-id type-id}))
+
+
+(defn- annotation-step
+  [{:keys [histories root projected target stock]} writer stamp]
+  (let [[prior current & more] (sort-by :created-at (projected writer))
+        binding (revisions/single-root-event root (get-in histories [:binding writer]))
+        row (get-in target [:by-id writer])
+        type-id (:type-override-fn-id row)]
+    (when (and binding current (empty? more) (uuid? type-id)
+               (= writer (:input-binding-id prior)) (= (:fn-id row) (:fn-id prior))
+               (= (:ref-fn-id row) (:ref-fn-id prior)) (uuid? (:ref-fn-id row)) (= "ref" (:expression-kind prior))
+               (= sequence-id (:type-override-fn-id prior)) (= [dependencies] (:target-path prior))
+               (= [owner] (get-in target [:fns (:fn-id row) :parent-ids]))
+               (= type-id (get-in stock [:by-id writer :type-override-fn-id]))
+               (= [:union :null [:list [:union :keyword :text]]] (get-in target [:fns type-id :constraint]))
+               (neg? (compare (:created-at prior) (:created-at stamp)))
+               (migration/same-edn? prior (migration/path-binding {} binding true))
+               (migration/same-edn? current (annotation-version prior stamp writer type-id)))
+      current)))
+
+
+(defn installed-annotation
+  "Recognize only the additional annotation generated at the original
+   dependency installation. A public projection can start at that cut."
+  [{:keys [target] :as ctx} id]
+  (let [[row & more] (get-in target [:bindings id])]
+    (when (and row (empty? more) (get-in ctx [:installed selector]) (= [owner] (get-in target [:fns id :parent-ids])))
+      (try
+        (annotation-step ctx (:id row) (installation ctx [selector]))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))))
+
+
 (defn- inherited-annotation
   [{:keys [target stock projected root]} stamp id]
   (let [row (one (get-in target [:bindings id]))
@@ -446,9 +484,7 @@
                  (uuid? type-id) (= shape (get-in stock [:fns type-id :constraint]))
                  (nil? (get-in target [:fns type-id]))))
     {:edits {writer {:type-override-fn-id type-id}}
-     :transition (merge event (select-keys stamp stamp-keys)
-                        {:id (migration/derived-id :dependency-annotation writer (:id stamp))
-                         :type-override-fn-id type-id})}))
+     :transition (annotation-version event stamp writer type-id)}))
 
 
 (defn- inherited-type

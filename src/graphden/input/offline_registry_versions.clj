@@ -125,12 +125,9 @@
                                    (mapv (partial proposal idx graph uses archived roots) (keys group)))})))
 
 
-(defn- pin-proposal
-  [idx graph uses original trusted]
-  (let [a (:analysis (compile/compile-stored (view/collect-frozen pin idx) pin trusted))
-        leaves (group-by :name (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes]))))
-        _ (original #(check-readers! idx graph uses a pin leaves (labels pin)))
-        input (get-in idx [:fns pin :input-type-fn-id])
+(defn- pin-changes
+  [idx leaves installed?]
+  (let [input (get-in idx [:fns pin :input-type-fn-id])
         name-field (paths/slot idx pin "pkg-name")
         version (paths/slot idx pin "pkg-version")
         requested (ids/slot-id pin :requested-version)
@@ -171,7 +168,9 @@
         forwards (mapv (fn [{[_ row] :move}]
                          (assoc row :id (migration/derived-id :pin-request (:id row)) :target-path [requested])) moves)]
     (prove! (and (= resolved (get-in idx [:by-id resolver :ref-fn-id]))
-                 (= 6 (count pairs)) (= 2 (count redundant) (count moves))
+                 (if installed?
+                   (empty? pairs)
+                   (and (= 6 (count pairs)) (= 2 (count redundant) (count moves))))
                  (nil? (get-in idx [:fields requested]))))
     {:moves moves :drop redundant :callers (set (map first (keys groups)))
      :labels [(label version "resolved-version") (label requested "pkg-version")]
@@ -179,6 +178,14 @@
                 :member {:fn-id input :slot-id requested :id (ids/fn-slot-id input requested) :position 2}
                 :rows [(project :pkg-version requested) (project :pkg-name name-field)]}
                spec {:rows forwards}]}))
+
+
+(defn- pin-proposal
+  [idx graph uses original trusted]
+  (let [a (:analysis (compile/compile-stored (view/collect-frozen pin idx) pin trusted))
+        leaves (group-by :name (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes]))))]
+    (original #(check-readers! idx graph uses a pin leaves (labels pin)))
+    (pin-changes idx leaves false)))
 
 
 (defn replay-pin
@@ -438,6 +445,60 @@
                            (= [[:pkg-name true] [:spec false] [:pkg-version false]]
                               (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields])))))))
           result)
+        (catch clojure.lang.ExceptionInfo e
+          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
+      plan)))
+
+
+(defn- pin-readers?
+  [graph call]
+  (let [parent (registry :package-pin-receipt)
+        readers (fn [id k] (:readers (routes/supplied-reader-ownership graph id k)))]
+    (and (= [parent] (get-in graph [:fn-map pin :parent-ids]))
+         (empty? (get-in graph [:children-by-fn pin]))
+         (= {:names arguments :accepted (set arguments)} (surface/surface-names pin graph))
+         (every? (fn [k]
+                   (let [sites (readers resolved k)
+                         local (when (= k :pkg-name) (readers parent k))]
+                     (and (seq sites) (or (not= k :pkg-name) (= 1 (count local)))
+                          (= (frequencies (readers pin k))
+                             (frequencies (concat local (map #(update % :uses (partial into [call])) sites)))))))
+                 arguments))))
+
+
+(defn replay-installed-pin
+  [{:keys [graph stock target root installed original projected origins timeline member-events] :as ctx}
+   plan {:keys [analyze closure contract install resolve-plan]}]
+  (let [issues (filterv #(and (= pin (:id %)) (= :rename-projection-required (:code %))) (:exceptions plan))]
+    (if (= 1 (count issues))
+      (try
+        (let [nodes (closure pin)
+              stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+              a (analyze target pin)
+              leaves (group-by :name (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes]))))
+              call (:id (one (filter #(= resolved (:ref-fn-id %)) (get-in target [:bindings pin]))))]
+          (prove! (and (seq nodes) (revisions/single-root-event root [stamp])
+                       (installed pin) (migration/same-edn? (installed pin) (original pin))
+                       (= :checked (:status a)) (= (set arguments) (set (keys leaves)))
+                       (every? #(pin-readers? % call) [graph ((:graph @timeline) (:created-at stamp))])))
+          (let [{:keys [changes] names :labels} (pin-changes target leaves true)
+                rows (into names (mapcat :rows changes))
+                members (into [] (keep :member) changes)
+                frame {:owner pin :input (get-in target [:fns pin :input-type-fn-id])
+                       :members members :slots (into {} (map (juxt :id identity)) (keep :slot changes))
+                       :routes (vec (remove :public-name rows)) :labels names
+                       :events [stamp] :adapter-stamps (zipmap (map :id rows) (repeat stamp))}]
+            (prove! (and (= 2 (count members)) (= 5 (count rows))
+                         (not-any? (comp member-events :id) members)
+                         (not-any? #(or (projected (:id %))
+                                        (and (not (:public-name %)) (origins [[pin (:scope-path %)] (:target-path %)]))) rows)))
+            (let [result (install target plan [frame] issues)
+                  after (:target (resolve-plan result))
+                  checked (when after (analyze after pin))]
+              (prove! (and (= :checked (:status checked)) (migration/same-edn? (contract stock pin) (contract after pin))
+                           (= [[:pkg-name true] [:spec false] [:pkg-version false]]
+                              (mapv (juxt :name :required-now?) (get-in checked [:public-input :root :fields])))))
+              result)))
         (catch clojure.lang.ExceptionInfo e
           (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
       plan)))

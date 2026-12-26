@@ -5123,3 +5123,22 @@
     (is (not (check [[(first edges)]])))
     (is (not (check [[(first edges)] [(first edges)]])))
     (is (not (check (conj (mapv vector edges) []))))))
+
+
+(deftest pin-version-label-does-not-replace-the-resolver
+  (let [owner (random-uuid)
+        field (random-uuid)
+        requested (random-uuid)
+        resolver (random-uuid)
+        writer [[owner []] [field]]
+        label (fn [id value]
+                {:id (random-uuid) :fn-id owner :scope-path [] :target-path [id]
+                 :value-present false :public-name value})
+        labels [(label field "resolved-version") (label requested "pkg-version")]
+        stamp {:id (random-uuid) :branch-id (random-uuid) :created-at (java.util.Date.)}
+        plan (#'frames/install {:mapping {:binding-origins {writer resolver}}}
+                               {:labels labels :events [stamp] :adapter-stamps (zipmap (map :id labels) (repeat stamp))})
+        origins (get-in plan [:mapping :binding-origins])]
+    (is (= resolver (origins writer)))
+    (is (= (:id (second labels)) (origins [[owner []] [requested]])))
+    (is (= (set labels) (set (get-in plan [:additions :input-binding]))))))

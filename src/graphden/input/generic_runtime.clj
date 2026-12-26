@@ -71,10 +71,15 @@
       (checked-domain variables expected))))
 
 
+(defn- public-field?
+  [analysis address expected]
+  (some #(and (= address (:address %)) (= :input-field (:kind %))
+              (= expected (:completion-type %))) (vals (get-in analysis [:public-input :routes]))))
+
+
 (defn- supplied-field?
   [analysis address expected]
-  (or (some #(and (= address (:address %)) (= :input-field (:kind %))
-                  (= expected (:completion-type %))) (vals (get-in analysis [:public-input :routes])))
+  (or (public-field? analysis address expected)
       (let [[site & others] (for [{:keys [parameters call-sites]} (vals (:closures analysis))
                                   {:keys [target parameter value-path]} call-sites
                                   :when (= address target)]
@@ -130,12 +135,20 @@
    get on an individual result. Only instantiate that exact fresh binder.
    Preserve the list, nullability and all collection arms of each item."
   [analysis scopes [[_ via] _ :as address] expected]
-  (when (and (= [] via) (vector? expected) (= :union (first expected))
+  (when (and (vector? via) (vector? expected) (= :union (first expected))
              (= :list (get-in expected [2 0]))
-             (seq (value-variables expected)) (supplied-field? analysis address expected))
-    (let [aliases (keep #(when (= address (:source %)) (:from %)) (:projections analysis))]
-      (when (and (seq aliases) (every? #(filter-input? analysis scopes address %) aliases))
-        (some (partial lookup-item-domain analysis scopes address expected) scopes)))))
+             (seq (value-variables expected))
+             ((if (empty? via) supplied-field? public-field?) analysis address expected))
+    (let [aliases (keep #(when (= address (:source %)) (:from %)) (:projections analysis))
+          ;; A named public input can live inside a reference. Both the
+          ;; selecting calls and the fresh lookup must belong to that use.
+          local? (fn [[_ path]]
+                   (or (empty? via) (and (< (count via) (count path)) (= via (subvec path 0 (count via))))))]
+      (when (and (seq aliases)
+                 (or (empty? via)
+                     (every? #(and (= (second address) (second %)) (local? (first %))) aliases))
+                 (every? #(filter-input? analysis scopes address %) aliases))
+        (some (partial lookup-item-domain analysis scopes address expected) (filter (comp local? key) scopes))))))
 
 
 (defn projected-domain

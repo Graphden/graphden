@@ -34,3 +34,35 @@
     (is (nil? (check (assoc-in ctx [:origins [[child [edge]] [field]]] label) row [reader])))
     (is (nil? (check (assoc-in ctx [:projected label 0 :created-at] (java.util.Date. 3000)) row [reader])))
     (is (nil? (check ctx row [(assoc reader :fn-id (random-uuid))])))))
+
+
+(deftest inherited-annotation-needs-the-same-readers-at-the-same-revision
+  (let [[parent child id field input root member edge link] (repeatedly 9 random-uuid)
+        row {:id id :fn-id child :target-path [field] :scope-path [] :value-present false}
+        stamp {:id (random-uuid) :branch-id root :change-id (random-uuid)
+               :change-revision 7 :created-at (java.util.Date. 2000)}
+        event (assoc stamp :binding-id id :slot-id field :fn-id child :value-present false)
+        address [[child []] [field]]
+        site {:slot-id field :uses [edge]}
+        ctx {:root root :timeline (delay {:reader-isolated? #{child parent}})
+             :origins {address id} :histories {:binding {id [event]}}
+             :projected {id [(migration/path-binding {} event true)] link [stamp]}
+             :member-events {member [stamp]}
+             :target {:fns {child {:parent-ids [parent]} parent {:input-type-fn-id input}}
+                      :fields {field {:name "request" :required true}}
+                      :members {input [{:id member :slot-id field}]}
+                      :bindings {parent [{:id link :scope-path [edge] :target-path [field]
+                                          :expression-kind "projection"
+                                          :projection-scope-path [] :projection-path [field]}]}}}
+        analysis {:status :checked :projections [{:source address :from [[child [edge]] [field]]}]
+                  :public-input {:root {:fields [{:name :request :required-now? true}]}
+                                 :routes {[:request] {:whole-bindable? true :address address}}}}
+        check (fn [c sites]
+                (with-redefs [surface/public-free-entries (constantly [{:slot-id field :ext-name :request}])
+                              routes/supplied-reader-ownership (constantly {:readers sites})]
+                  (#'writers/inherited-annotation? c row (constantly analysis))))]
+    (is (check ctx [site]))
+    (is (not (check (assoc-in ctx [:member-events member 0 :change-revision] 8) [site])))
+    (is (not (check (assoc-in ctx [:projected link 0 :change-id] (random-uuid)) [site])))
+    (is (not (check ctx [(assoc site :uses [(random-uuid)])])))
+    (is (not (check ctx [site site])))))

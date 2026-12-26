@@ -149,6 +149,51 @@
           {:owner fn-id :edits {id (select-keys label [:scope-path :public-name :public-root])}})))))
 
 
+(defn- inherited-annotation?
+  "The parent's new input already reaches every original reader. Keep
+   the child's empty annotation at its original inherited address."
+  [{:keys [graph target histories projected root member-events timeline origins]}
+   {:keys [fn-id target-path id] :as row} analyze]
+  (let [parent (only (get-in target [:fns fn-id :parent-ids]))
+        input (get-in target [:fns parent :input-type-fn-id])
+        slot (only target-path)
+        field (get-in target [:fields slot])
+        label (keyword (:name field))
+        member (only (filter #(= slot (:slot-id %)) (get-in target [:members input])))
+        projections (filter #(and (= [] (:projection-scope-path %)) (= target-path (:projection-path %)))
+                            (get-in target [:bindings parent]))
+        address [[fn-id []] target-path]
+        original (revisions/single-root-event root (get-in histories [:binding id]))
+        stamp (revisions/single-root-event root (projected id))
+        batch (juxt :branch-id :change-id :change-revision :created-at)
+        same? (fn [versions]
+                (when-let [event (revisions/single-root-event root versions)]
+                  (= (batch stamp) (batch event))))]
+    (when (and member stamp original (uuid? (:change-id stamp)) (seq projections)
+               (= id (origins address)) (= [] (:scope-path row)) (false? (:value-present row))
+               (not-any? some? (map row [:description :expression-kind :value :ref-fn-id :type-override-fn-id
+                                         :resolver-fn-id :terminal :required :public-name :projection-path]))
+               (migration/same-edn? (migration/path-binding {} original true) stamp)
+               (simple-keyword? label) (true? (:required field))
+               (every? (:reader-isolated? @timeline) [parent fn-id])
+               (same? (member-events (:id member)))
+               (every? #(and (= "projection" (:expression-kind %)) (= target-path (:target-path %))
+                             (same? (projected (:id %)))) projections)
+               (every? #(= [[label slot]] (mapv (juxt :ext-name :slot-id) (surface/public-free-entries % graph)))
+                       [parent fn-id]))
+      (let [sites (:readers (routes/supplied-reader-ownership graph fn-id label))
+            a (analyze target fn-id)
+            port (get-in a [:public-input :routes [label]])
+            paths (set (map :scope-path projections))]
+        (and (= :checked (:status a)) (:whole-bindable? port) (= address (:address port))
+             (= [[label true]] (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields])))
+             (= (count paths) (count projections) (count sites))
+             (every? #(and (= slot (:slot-id %)) (empty? (:callbacks %)) (nil? (:item-id %))) sites)
+             (= paths (set (map :uses sites))
+                (set (for [{:keys [source from]} (:projections a) :when (= address source)]
+                       (second (first from))))))))))
+
+
 (defn installed-labels
   "Keep an empty child annotation on the inherited reader it originally
    exposed. Its identity and original version stay with that reader."
@@ -157,7 +202,7 @@
                   (let [row (get-in target [:by-id id])]
                     (when (and (= :cross-reference-input code) row (nil? (:expression-kind row))
                                (= [row] (get-in target [:bindings (:fn-id row)])))
-                      (when-let [{:keys [owner] :as frame} (inherited-label ctx row)]
+                      (if-let [{:keys [owner] :as frame} (inherited-label ctx row)]
                         (let [a (analyze (add-frame target frame) owner)
                               edit (get-in frame [:edits id])
                               path [(keyword (:public-name edit))]
@@ -165,6 +210,10 @@
                           (when (and (= 1 (count (get-in a [:public-input :root :fields])))
                                      (:whole-bindable? port)
                                      (= [[owner (:scope-path edit)] (:target-path row)] (:address port)))
-                            [issue frame]))))))
-        pairs (keep propose (:exceptions plan))]
-    (if (seq pairs) (install target plan (map second pairs) (map first pairs)) plan)))
+                            [issue frame]))
+                        (when (inherited-annotation? ctx row analyze) [issue nil])))))
+        pairs (keep propose (:exceptions plan))
+        moved (filter second pairs)
+        covered (set (map first (remove second pairs)))
+        result (if (seq moved) (install target plan (map second moved) (map first moved)) plan)]
+    (if (seq covered) (update result :exceptions #(filterv (complement covered) %)) result)))

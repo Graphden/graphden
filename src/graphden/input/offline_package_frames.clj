@@ -5733,7 +5733,7 @@
 
 
 (defn- switched-operand
-  "Recover the path through a list whose operand changed callees.
+  "Recover the path through a list whose operand became a reference or changed callees.
    Keep the final reader stamp separate from single-event list proofs."
   [{:keys [histories root target installed original projected]} [id events]]
   (when (next events)
@@ -5744,13 +5744,16 @@
           item (some #(when (= id (:id %)) %) (nth frame 4 nil))
           builder (get-in target [:by-id edge :ref-fn-id])
           {:keys [fn-id target-path ref-fn-id scope-path]} (get-in target [:by-id id])]
-      (when (and (:list-append binding) (nat-int? position) item (uuid? builder) (= fn-id builder)
+      (when (and (:list-append binding) (nat-int? position) item (uuid? ref-fn-id) (uuid? builder) (= fn-id builder)
                  (= [] scope-path) (= 1 (count target-path)) (uuid? (first target-path))
                  (= [edge position ref-fn-id] (mapv item [:binding-id :position :ref-fn-id]))
                  (migration/same-edn? frame (original owner))
                  (every? #(and (revisions/historical-event root [%])
                                (= [edge id position] (mapv % [:binding-id :item-id :position]))
-                               (uuid? (:ref-fn-id %)) (not-any? % [:value :literal :org-id])) events)
+                               (not-any? % [:literal :org-id])
+                               (if (nil? (:ref-fn-id %))
+                                 (some? (:value %))
+                                 (and (uuid? (:ref-fn-id %)) (nil? (:value %))))) events)
                  (apply = (map (comp class :created-at) events))
                  (= (count events) (count (set (map :created-at events))) (count (set (map :id events))))
                  (migration/same-edn? (sort-by :id (map (partial projected-item-version builder target-path) events))

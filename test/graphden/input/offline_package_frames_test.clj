@@ -3521,6 +3521,12 @@
              :projected {item (mapv (partial #'frames/projected-item-version builder [slot]) [prior latest])}}
         proof #(#'frames/switched-operand % [item [latest prior]])]
     (is (= [item {:path [edge item] :reader-event latest}] (proof ctx)))
+    (let [literal (assoc prior :ref-fn-id nil :value [:div "Hint"])
+          check #(#'frames/switched-operand % [item [literal latest]])
+          replaced (assoc-in ctx [:projected item 0] (#'frames/projected-item-version builder [slot] literal))]
+      (is (= [item {:path [edge item] :reader-event latest}] (check replaced)))
+      (is (nil? (check ctx)))
+      (is (nil? (check (assoc-in replaced [:projected item 0 :value] [:div "Edited"])))))
     (let [ordinary {slot {:path [slot]}}
           paths #(-> % (assoc :list-paths (delay ordinary))
                      (assoc-in [:histories :item item] [latest prior])

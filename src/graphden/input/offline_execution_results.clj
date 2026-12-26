@@ -5,6 +5,7 @@
     [graphden.input.callback-map :as callback]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -198,9 +199,20 @@
     (mapv #(assoc % :events [stamp] :births {} :steps {}) (cons frame children))))
 
 
+(defn- mount-inline
+  [{:keys [target] :as ctx} plan stamp {:keys [closure analyze add-frame install]}]
+  (let [owner (ids/fn-id "app.routes" :partial-execute-result-inline)
+        [issue & others] (filter #(and (= :cross-reference-input (:code %))
+                                       (= owner (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (when (and issue (empty? others))
+      (when-let [frame (methods/installed-default ctx owner (:id issue) inline stamp (closure owner)
+                                                  #(analyze (add-frame target %) owner))]
+        (install target plan [frame] [issue])))))
+
+
 (defn replay-installed
   "Restore the renderer and both callers together at the complete dispatcher revision."
-  [{:keys [target] :as ctx} plan {:keys [candidate install closure resolve-plan ordered?]}]
+  [{:keys [target] :as ctx} plan {:keys [candidate install closure resolve-plan ordered?] :as operations}]
   (let [owners [body inline page]
         issues (filterv #(and (= :rename-projection-required (:code %)) ((set owners) (:id %))) (:exceptions plan))]
     (or (when (= (set owners) (set (map :id issues)))
@@ -212,5 +224,6 @@
                                        (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error))))]
                 (let [result (install target plan frames issues)]
                   (when-let [actual (resolve-plan result)]
-                    (when (every? #(ordered? actual %) owners) result)))))))
+                    (when (every? #(ordered? actual %) owners)
+                      (or (mount-inline actual result (first (:events (first frames))) operations) result))))))))
         plan)))

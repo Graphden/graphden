@@ -135,3 +135,88 @@
                (every? #(literal-reader? (at %) owner id slot path) (subseq cuts >= cutoff)))
       {:owner owner :edits {id {:scope-path path}}
        :transition (ordinary/projection-version activation pinned)})))
+
+
+(defn- same-reader-step?
+  [target archived current]
+  (let [row (get-in target [:by-id archived])
+        destination (get-in target [:by-id current])]
+    (or (= archived current)
+        (and (= "projection" (:expression-kind row)) (= [] (:scope-path row) (:projection-scope-path row))
+             (= "ref" (:expression-kind destination))
+             (= (:projection-path row) (:target-path destination))
+             (some #{(:fn-id row)} (take 64 (tree-seq some? #(get-in target [:fns % :parent-ids]) (:fn-id destination))))))))
+
+
+(defn- captured-default
+  [{:keys [list-paths target]} graph {:keys [fn-id ref-fn-id id]} scope via slot]
+  (let [entries (surface/public-free-entries fn-id graph)
+        sites (routes/captured-readers graph fn-id :default)]
+    (when (and (= scope (method-scope graph @list-paths fn-id id ref-fn-id))
+               (= ["request"] (get-in graph [:fn-map ref-fn-id :lambda-params]))
+               (= [[:default slot ref-fn-id true true]]
+                  (mapv (juxt :ext-name :slot-id :via :captured? :optional?) entries))
+               (seq sites)
+               (every? (fn [site]
+                         (let [[local] (scoped/replay-address @list-paths [(:uses site) [slot]])
+                               path (into scope local)]
+                           (and (= [[fn-id method/method-port ref-fn-id id]] (:callbacks site))
+                                (= slot (:slot-id site)) (<= (count via) (count path))
+                                (every? identity (map (partial same-reader-step? target) path via))))) sites))
+      (set sites))))
+
+
+(defn- default-port
+  [analysis owner scope]
+  (let [[field & more] (get-in analysis [:public-input :root :fields])
+        [[root via] [slot :as path]] (:address field)
+        reference (get-in analysis [:scopes scope :bindings [[owner scope] [method/method-port]] :reference])]
+    (when (and (= :checked (:status analysis)) field (empty? more)
+               (= [:default :input-field true false false]
+                  (mapv field [:name :kind :whole-bindable? :required :required-now?]))
+               (= owner root) (= [(:origin-field-id field)] path)
+               (= :graph-callable (:mode reference)) (:capture-resolved? reference)
+               (= [:request] (keys (second (:callable-type reference)))))
+      [via slot])))
+
+
+(defn installed-default
+  "Keep an optional callback default on its physical reader. Routing it
+   through a factory projection would retain the expired invocation."
+  [{:keys [target graph timeline list-paths origins projected installed root] :as ctx}
+   owner id fragment activation closure analyze]
+  (let [{:keys [ref-fn-id target-path scope-path] :as row} (get-in target [:by-id id])
+        birth (revisions/single-root-event root (projected id))
+        cut (:created-at activation)]
+    (when (and birth cut closure (installed owner) (installed ref-fn-id)
+               (= [owner [] [method/method-port]] [(:fn-id row) scope-path target-path])
+               (= ["request"] (get-in target [:fns ref-fn-id :lambda-params]))
+               (neg? (compare (:created-at birth) cut)))
+      (when-let [scope (method-scope graph @list-paths owner id ref-fn-id)]
+        (let [edit {:scope-path scope}
+              moved {:owner owner :input (get-in target [:fns owner :input-type-fn-id]) :edits {id edit}}]
+          (when-let [[via slot] (let [[leaf & more] (filter #(= :input-field (:kind %))
+                                                            (vals (get-in (analyze moved) [:public-input :routes])))
+                                      [[root path] [field :as fields]] (:address leaf)]
+                                  (when (and (= owner root) (empty? more) (= 1 (count fields)))
+                                    [path field]))]
+            (let [label {:id (migration/derived-id :method-default owner via slot) :fn-id owner
+                         :scope-path via :target-path [slot] :public-name "default" :public-root true :value-present false}
+                  proposal (assoc moved :routes [label] :events [activation] :steps {}
+                                  :transition (ordinary/projection-version
+                                                activation (dissoc (merge row edit) :author-id :author-label :org-id)))
+                  proof (partial captured-default ctx)
+                  observed (proof graph row scope via slot)
+                  cuts (revisions/closure-cuts ctx closure)]
+              (when (and observed (contains? cuts cut)
+                         (= fragment (get-in target [:by-id (peek via) :ref-fn-id]))
+                         (= (conj scope id) (vec (take (inc (count scope)) via)))
+                         (= id (origins [[owner []] target-path])) (not (origins [[owner scope] target-path]))
+                         (not (origins [[owner via] [slot]])) (not (projected (:id label)))
+                         (not (get-in target [:by-id (:id label)]))
+                         (every? (fn [step]
+                                   (when-let [event (stable-step ctx step)]
+                                     (not (pos? (compare (:created-at event) cut))))) via)
+                         (every? #(= observed (proof ((:graph @timeline) %) row scope via slot)) (subseq cuts >= cut))
+                         (= [via slot] (default-port (analyze proposal) owner scope)))
+                proposal))))))))

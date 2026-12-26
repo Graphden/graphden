@@ -65,3 +65,23 @@
     (is (not (proof true [site site])))
     (is (not (proof true [(assoc site :uses [])])))
     (is (not (proof true [(assoc site :callbacks [step])])))))
+
+
+(deftest detached-handler-keeps-its-optional-default-on-the-reader
+  (let [[owner step slot] (repeatedly 3 random-uuid)
+        scope [step]
+        field {:kind :input-field :address [[owner scope] [slot]] :origin-field-id slot
+               :name :default :whole-bindable? true :required false :required-now? false}
+        ref {:mode :graph-callable :capture-resolved? true :callable-type [:fn {:request :any}]}
+        port (fn [fields callback]
+               (#'readers/default-port
+                (assoc-in {:status :checked :public-input {:root {:fields fields}}}
+                          [:scopes scope :bindings [[owner scope] [method/method-port]] :reference] callback)
+                owner scope))]
+    (is (= [scope slot] (port [field] ref)))
+    (is (nil? (port [] ref)))
+    (is (nil? (port [field field] ref)))
+    (is (nil? (port [field] (assoc ref :capture-resolved? false))))
+    (doseq [[k v] [[:name :attrs] [:required true] [:required-now? true]
+                   [:whole-bindable? false] [:origin-field-id (random-uuid)]]]
+      (is (nil? (port [(assoc field k v)] ref))))))

@@ -6458,6 +6458,43 @@
     (install-support target plan frames (mapcat (comp pending :owner) frames))))
 
 
+(defn- preview-defaults
+  [{:keys [graph target stock list-paths projected] :as ctx} trusted {:keys [owner] :as frame}]
+  (let [trial (add-frame target frame)
+        entries (surface/public-free-entries owner graph)]
+    (when (and (= [:pv-title :pv-body :default] (mapv :ext-name entries))
+               (every? :optional? entries) (same-nested-call? stock trial owner))
+      (let [analysis (checked-analysis trial trusted owner)
+            defaults (update-in analysis [:public-input :routes]
+                                #(into {} (filter (fn [[path]] (= :default (peek path)))) %))
+            labels (public/supplied-labels owner [(last entries)] defaults graph @list-paths)
+            steps (route-steps ctx labels [] false false)
+            occupied (set (map (juxt :scope-path :target-path) (get-in target [:bindings owner])))
+            events (mapv #(first (projected (:id %))) (get-in target [:bindings owner]))]
+        (when (and (seq labels) (every? :public-root labels)
+                   (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                  (occupied [(:scope-path %) (:target-path %)])) labels)
+                   (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                   (apply = (map (comp class :created-at) (concat events (vals steps)))))
+          (assoc frame :events events :steps steps :routes labels))))))
+
+
+(defn- replay-preview-options
+  [{:keys [graph source target] :as ctx} plan options trusted]
+  (or (when-let [{:keys [owner] :as frame} (rendered-page/installed-preview ctx options)]
+        (let [ids (set (map :id (get-in target [:bindings owner])))
+              issues (filter #(or (and (= :cross-reference-input (:code %)) (ids (:id %)))
+                                  (and (= :rename-projection-required (:code %)) (= owner (:id %)))) (:exceptions plan))]
+          (when (and (= 5 (count issues)) (isolated-form-closure ctx owner)
+                     (every? (partial restored-option? ctx ctx (set (map :field (vals options)))) ids))
+            (when-let [support (preview-defaults ctx trusted frame)]
+              (let [result (install-support target plan [support] issues)]
+                (when-let [actual (installed-context ctx source result)]
+                  (when (= :ordered (checked-inputs actual graph (:target actual) trusted owner))
+                    result)))))))
+      plan))
+
+
 (defn- replay-html-page
   [{:keys [target root source graph installed original timeline] :as ctx} plan trusted]
   (let [page (ids/fn-id "web.html" :html-page)
@@ -6486,7 +6523,7 @@
                                            (ordered? (get-in target [:by-id id :fn-id])))
                                       false))]
                     (when (and (ordered? page) (ordered? renderer))
-                      (update updated :exceptions #(filterv (complement resolved?) %)))))))))
+                      (replay-preview-options actual (update updated :exceptions #(filterv (complement resolved?) %)) options trusted))))))))
         plan)))
 
 

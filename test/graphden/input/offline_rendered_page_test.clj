@@ -105,3 +105,31 @@
     (is (= #{app} (set (map :namespace-id additions))))
     (is (nil? (replay (update-in target [:fn 0] dissoc :namespace-id))))
     (is (nil? (replay (update target :fn conj {:id (random-uuid) :namespace-id app :name "_private-assets-tag"}))))))
+
+
+(deftest preview-options-preserve-the-original-writer-and-alias
+  (let [[root input member] (repeatedly 3 random-uuid)
+        preview (ids/fn-id "app.editor" :_pv-page-html)
+        field (ids/slot-id (ids/fn-id "web.html" :html-page) :title)
+        alias-id (ids/slot-id preview :pv-title)
+        writer (ids/binding-id preview field)
+        birth {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"
+               :fn-id input :slot-id alias-id :fn-slot-id member}
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-02" :fn-id preview
+               :binding-id writer :slot-id field :value-present false}
+        current (assoc (migration/path-binding {} event true)
+                       :target-path [(migration/derived-id :public-html-field field)])
+        ctx {:root root :histories {:binding {writer [event]}} :member-events {member [birth]}
+             :graph {:slot-map {alias-id {:id alias-id}}} :projected {writer [current]}
+             :target {:fields {alias-id {:name "pv-title" :source-slot-id field}}
+                      :members {input [{:id member :slot-id alias-id}]}}}
+        check #(#'rendered/preview-edit % input :title field)]
+    (is (= [writer {:expression-kind "projection" :projection-scope-path [] :projection-path [alias-id]}]
+           (check ctx)))
+    (doseq [changed [(assoc-in ctx [:member-events member 0 :created-at] #inst "2026-01-03")
+                     (assoc-in ctx [:target :fields alias-id :source-slot-id] (random-uuid))
+                     (assoc-in ctx [:projected writer 0 :target-path] [field])
+                     (assoc-in ctx [:projected writer 0 :author-label] "changed")
+                     (assoc-in ctx [:histories :binding writer 0 :value-present] true)
+                     (update-in ctx [:target :members input] conj {:id (random-uuid) :slot-id alias-id})]]
+      (is (nil? (check changed))))))

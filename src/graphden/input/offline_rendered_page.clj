@@ -734,3 +734,41 @@
             (-> extended
                 (update-in [:additions :fn-slot] into members)
                 (update-in [:additions :fn-slot-version] into versions))))))))
+
+
+(defn- preview-edit
+  [{:keys [graph target projected root histories member-events]} input key field]
+  (let [id (ids/binding-id preview field)
+        slot (ids/slot-id preview (aliases key))
+        port (get-in target [:fields slot])
+        [member & extra] (filter #(= slot (:slot-id %)) (get-in target [:members input]))
+        introduced (revisions/single-root-event root (member-events (:id member)))
+        writer (revisions/single-root-event root (get-in histories [:binding id]))
+        current (revisions/single-root-event root (projected id))
+        path [(migration/derived-id :public-html-field field)]]
+    (when (and writer current introduced (= [preview field false] (mapv writer [:fn-id :slot-id :value-present]))
+               (not-any? writer [:ref-fn-id :resolver-fn-id :type-override-fn-id :list-append :org-id])
+               (empty? extra) (= [input slot (:id member)] (mapv introduced [:fn-id :slot-id :fn-slot-id]))
+               (not (pos? (compare (:created-at introduced) (:created-at writer))))
+               (= (name (aliases key)) (:name port)) (= field (:source-slot-id port))
+               (= slot (get-in graph [:slot-map slot :id]))
+               (migration/same-edn? (assoc (migration/path-binding {} writer true) :target-path path) current))
+      [id {:expression-kind "projection" :projection-scope-path [] :projection-path [slot]}])))
+
+
+(defn installed-preview
+  "Keep the title and body aliases while the original head and script
+   writers continue to supply their options, including for nil arguments."
+  [{:keys [graph target installed original] :as ctx} options]
+  (let [input (get-in target [:fns preview :input-type-fn-id])
+        outer (update-vals options #(update-in % [:reader :uses] (fn [path] (into [via] path))))
+        writers (into {} (for [key [:head :scripts]] [key (ids/binding-id preview (:field (options key)))]))
+        rows (get-in target [:bindings preview])
+        edits (into {} (keep (fn [key] (preview-edit ctx input key (:field (options key))))) (keys aliases))]
+    (when (and input (installed preview) (migration/same-edn? (installed preview) (original preview))
+               (= #{:title :body :head :scripts} (set (keys options)))
+               (= 2 (count edits)) (= 4 (count rows))
+               (= (set (map :id rows)) (into (set (vals writers)) (keys edits)))
+               (every? #(matches-readers? graph preview outer writers %)
+                       [{} (zipmap (vals aliases) (repeat nil)) (zipmap (vals aliases) (repeatedly #(Object.)))]))
+      {:owner preview :input input :edits edits})))

@@ -19,6 +19,7 @@
 (def ^:private outcome (ids/fn-id "app.mcp" :_mcp-upsert-outcome))
 (def ^:private execute-tool (ids/fn-id "app.mcp" :_mcp-tool-execute))
 (def ^:private execute-run (ids/fn-id "app.mcp" :_mcp-exec-run))
+(def ^:private validation (ids/fn-id "app.mcp" :_mcp-exec-validation))
 (def ^:private execute-apply (ids/fn-id "app.execution" :_execute-apply))
 (def ^:private service-conflicts (ids/fn-id "app.execution" :_execute-svc-conflicts-raw))
 (def ^:private call-id (ids/fn-id "core.system" :call))
@@ -122,6 +123,26 @@
         (scoped/program analysis (assoc plan :expressions relative) scope (set (vals anchors)) creators approved?)))))
 
 
+(defn- direct-query?
+  "The standalone tool receives the storage callable as a named input.
+   Follow only checked, identically typed projections to that exact cell."
+  [analysis {:keys [expressions container-obligations value-obligations]} anchor start]
+  (let [domain [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]]
+    (loop [at start seen #{}]
+      (when (and at (not (seen at)) (empty? (container-obligations at))
+                 (every? #{domain} (value-obligations at)))
+        (let [{:keys [op type source] :as node} (expressions at)
+              {:keys [expression reference]} (get-in analysis [:scopes (second (first at)) :bindings at])]
+          (when (= type domain)
+            (if (= at anchor)
+              (= :supplied op)
+              (when (and (= :read op)
+                         (every? #{:op :type :source :binding-id :enclosing-projection} (keys node))
+                         (= [:projection source] ((juxt :mode :source) reference))
+                         (= {:kind :projection :scope (first source) :path (second source)} expression))
+                (recur source (conj seen at))))))))))
+
+
 (defn- service-conflicts-read?
   [analysis {:keys [expressions scopes] :as plan} carrier scope]
   (let [field [(ids/slot-id call-id :func)]
@@ -133,18 +154,22 @@
          (domain/native? analysis scopes scope call-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
          (= :read op) (= [:projection source] ((juxt :mode :source) reference))
          (= {:kind :projection :scope (first source) :path (second source)} expression)
-         (carrier-selector? analysis plan carrier :storage-query (expressions source)))))
+         (if (= execute-tool (:fn-id analysis))
+           (direct-query? analysis plan carrier address)
+           (carrier-selector? analysis plan carrier :storage-query (expressions source))))))
 
 
 (defn- approved-execution-effects?
-  [analysis {:keys [scopes] :as plan} _ carrier local]
+  [analysis {:keys [scopes] :as plan} operation carrier local]
   (let [effects (group-by #(get-in scopes [% :root-entry :effects]) local)
-        database (effects #{:db})]
+        database (effects #{:db})
+        validate? (= operation validation)
+        allowed (if validate? (disj execution-natives execute-apply) execution-natives)]
     (and (every? #{#{} #{:db}} (keys effects))
          (every? #(service-conflicts-read? analysis plan carrier %)
                  (filter #(indirect (get-in scopes [% :base-fn-id])) local))
-         (= execution-natives (into #{} (map #(get-in scopes [% :base-fn-id])) database))
-         (= 1 (count (filter #(= execute-apply (get-in scopes [% :base-fn-id])) database)))
+         (= allowed (into #{} (map #(get-in scopes [% :base-fn-id])) database))
+         (= (if validate? 0 1) (count (filter #(= execute-apply (get-in scopes [% :base-fn-id])) database)))
          (every? (fn [scope]
                    (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])]
                      (and (execution-natives fn-id) (package/known? fn-id)
@@ -236,37 +261,58 @@
     (map (fn [[scope [anchor token]]] [scope [anchor token nil addresses]]) entries)))
 
 
+(defn- direct-execution
+  [plan analysis local-creators groups]
+  (let [inputs (get-in analysis [:public-input :root :fields])
+        ports (into {} (map (juxt :name :address)) inputs)
+        anchor (:request ports)
+        query (:storage-query ports)
+        operations [[execute-run 3 approved-execution-effects?] [validation 6 approved-execution-effects?]]]
+    (when (and (= 2 (count inputs)) anchor query (= [execute-tool []] (first anchor))
+               (= :supplied (get-in plan [:expressions anchor :op]))
+               (direct-query? analysis plan query query)
+               (every? package/known? [execute-run validation]))
+      (let [entries (into {} (mapcat (partial operation-keys plan analysis local-creators anchor query groups)) operations)]
+        (when (= 9 (count entries)) entries)))))
+
+
 (defn operations-for-request
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
-  (when (and (#{tool route} fn-id) (package/known? fn-id))
+  (when (and (#{tool route execute-tool} fn-id) (package/known? fn-id))
     (let [local-calls (calls expressions)
           local-creators (creators local-calls)
           groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) local-calls))
           carrier (request-carrier plan analysis)]
-      (into {}
-            (mapcat (fn [[path node]]
-                      (let [anchor [[fn-id path] [request]]
-                            owner (:fn-id node)
-                            operations (cond
-                                         (and (= tool owner) (every? package/known? [tool branch outcome]))
-                                         [[branch 4 approved-effects?] [outcome 3 approved-effects?]]
+      (if (= execute-tool fn-id)
+        (when (next (groups execute-run))
+          (or (direct-execution plan analysis local-creators groups)
+              (throw (ex-info "Cannot share the standalone MCP execution"
+                              {:type :input/compile-rejected :code :trace-execution-sharing-required
+                               :address [fn-id []]}))))
+        (into {}
+              (mapcat (fn [[path node]]
+                        (let [anchor [[fn-id path] [request]]
+                              owner (:fn-id node)
+                              operations (cond
+                                           (and (= tool owner) (every? package/known? [tool branch outcome]))
+                                           [[branch 4 approved-effects?] [outcome 3 approved-effects?]]
 
-                                         (and (= execute-tool owner) (every? package/known? [execute-tool execute-run])
-                                              (< 1 (count (filter (comp (partial inside? (first anchor)) :scope val)
-                                                                  (groups execute-run)))))
-                                         [[execute-run 3 approved-execution-effects?]])]
-                        (if (and (= route fn-id) (= configure-tool owner) (seq (groups configure)))
-                          (configure-keys plan analysis local-creators carrier groups (first anchor))
-                          (when (seq operations)
-                            (let [entries (when (and (= :supplied (:op (expressions anchor)))
-                                                     (or (nil? carrier) (inside? (first carrier) (first anchor))))
-                                            (into [] (mapcat (partial operation-keys plan analysis local-creators anchor carrier groups))
-                                                  operations))]
-                              (if (= (reduce + (map second operations)) (count entries))
-                                entries
-                                (when (= execute-tool owner)
-                                  (throw (ex-info "Cannot share the stored MCP execution"
-                                                  {:type :input/compile-rejected :code :trace-execution-sharing-required
-                                                   :address anchor}))))))))))
-            scopes))))
+                                           (and (= execute-tool owner) (every? package/known? [execute-tool execute-run])
+                                                (< 1 (count (filter (comp (partial inside? (first anchor)) :scope val)
+                                                                    (groups execute-run)))))
+                                           [[execute-run 3 approved-execution-effects?]])]
+                          (if (and (= route fn-id) (= configure-tool owner) (seq (groups configure)))
+                            (configure-keys plan analysis local-creators carrier groups (first anchor))
+                            (when (seq operations)
+                              (let [entries (when (and (= :supplied (:op (expressions anchor)))
+                                                       (or (nil? carrier) (inside? (first carrier) (first anchor))))
+                                              (into [] (mapcat (partial operation-keys plan analysis local-creators anchor carrier groups))
+                                                    operations))]
+                                (if (= (reduce + (map second operations)) (count entries))
+                                  entries
+                                  (when (= execute-tool owner)
+                                    (throw (ex-info "Cannot share the stored MCP execution"
+                                                    {:type :input/compile-rejected :code :trace-execution-sharing-required
+                                                     :address anchor}))))))))))
+              scopes)))))

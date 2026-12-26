@@ -4280,3 +4280,38 @@
     (is (nil? (check [leader leader])))
     (is (nil? (check [(assoc leader :scope-path [other])])))
     (is (nil? (check [(assoc leader :expression-kind "value")])))))
+
+
+(deftest mcp-fallback-inherits-only-the-proven-return-declaration
+  (let [[root caller child result] (repeatedly 4 random-uuid)
+        run (ids/fn-id "app.mcp" :_mcp-exec-run)
+        parent (ids/fn-id "app.execution" :_execute-fn-row)
+        execute (ids/fn-id "app.execution" :_execute-apply)
+        branch (ids/binding-id run (ids/slot-id (ids/fn-id "core.logic" :if) :else))
+        field (ids/slot-id execute :fn-row)
+        edge (ids/binding-id caller field)
+        fns {child {:id child :parent-ids [parent]} caller {:id caller :parent-ids [execute]}
+             parent {:id parent :return-type-fn-id result} result {:id result}}
+        birth {:branch-id root :created-at #inst "2026-01-01"}
+        versions (update-vals fns #(vector (merge % birth {:id (random-uuid) :fn-id (:id %)})))
+        version (first (versions child))
+        reference (assoc birth :id (random-uuid) :binding-id edge :fn-id caller :slot-id field :ref-fn-id child)
+        ctx {:root root :original fns :installed fns :histories {:fn versions :binding {edge [reference]}}
+             :stock {:fns (assoc-in fns [child :return-type-fn-id] result)}
+             :target {:fns fns :by-id {branch {:ref-fn-id caller}
+                                       edge {:ref-fn-id child :fn-id caller :scope-path [] :target-path [field]
+                                             :expression-kind "ref"}}}}
+        plan {:changes {:fn [(fns child)] :fn-version [version]}}
+        [id target updated] (validation-inputs/inherited-row ctx plan)]
+    (is (= child id))
+    (is (= result (get-in target [:fns child :return-type-fn-id])
+           (get-in updated [:changes :fn 0 :return-type-fn-id])
+           (get-in updated [:changes :fn-version 0 :return-type-fn-id])))
+    (is (= {(:id version) nil} (get-in updated [:mapping :return-type-origins child :source-versions])))
+    (doseq [changed [(assoc-in ctx [:target :fns child :parent-ids] [parent caller])
+                     (assoc-in ctx [:stock :fns child :return-type-fn-id] (random-uuid))
+                     (assoc-in ctx [:histories :binding edge 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:histories :fn result 0 :created-at] #inst "2026-01-02")
+                     (assoc-in ctx [:installed caller :org-id] (random-uuid))]]
+      (is (nil? (validation-inputs/inherited-row changed plan))))
+    (is (nil? (validation-inputs/inherited-row ctx (assoc-in plan [:mapping :return-type-origins child] {}))))))

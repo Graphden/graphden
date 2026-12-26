@@ -166,3 +166,72 @@
                (:public-root leader) (= owner (:fn-id leader))
                (= [writer] (:scope-path leader)) (nil? (:expression-kind leader)))
       (conj (vec other) (projection owner slot [[writer] [slot]])))))
+
+
+(def execute-tool (ids/fn-id "app.mcp" :_mcp-tool-execute))
+
+
+(defn- only
+  [[one & more]]
+  (when (empty? more) one))
+
+
+(defn inherited-row
+  "Resolve the else branch by identity. The fallback's specialization
+   inherits the same nullable row as its single parent. Keep the missing
+   annotation in the return-type origin for the original version."
+  [{:keys [root histories target stock installed original]} plan]
+  (let [run (ids/fn-id "app.mcp" :_mcp-exec-run)
+        parent (ids/fn-id "app.execution" :_execute-fn-row)
+        apply-id (ids/fn-id "app.execution" :_execute-apply)
+        branch (ids/binding-id run (ids/slot-id (ids/fn-id "core.logic" :if) :else))
+        caller (get-in target [:by-id branch :ref-fn-id])
+        field (ids/slot-id apply-id :fn-row)
+        edge (when caller (ids/binding-id caller field))
+        writer (get-in target [:by-id edge])
+        child (:ref-fn-id writer)
+        result (get-in target [:fns parent :return-type-fn-id])
+        version #(revisions/single-root-event root (get-in histories [:fn %]))
+        event (revisions/single-root-event root (get-in histories [:binding edge]))
+        stable? (fn [id]
+                  (let [birth (version id)]
+                    (and birth (= id (:fn-id birth)) (installed id)
+                         (migration/same-edn? (installed id) (original id))
+                         (not (pos? (compare (:created-at birth) (:created-at event)))))))
+        definition (only (filter #(= child (:id %)) (get-in plan [:changes :fn])))
+        current (only (filter #(= child (:fn-id %)) (get-in plan [:changes :fn-version])))]
+    (when (and event (uuid? child) (uuid? result) (every? stable? [caller parent child result])
+               (= [apply-id] (get-in target [:fns caller :parent-ids]))
+               (= [parent] (get-in target [:fns child :parent-ids]))
+               (= [edge caller field child] (mapv event [:binding-id :fn-id :slot-id :ref-fn-id]))
+               (= [caller [] [field] "ref"] (mapv writer [:fn-id :scope-path :target-path :expression-kind]))
+               (= result (:return-type-fn-id (version parent)) (get-in stock [:fns child :return-type-fn-id]))
+               definition current (= (:id current) (:id (version child)))
+               (not-any? :return-type-fn-id [definition current (version child) (get-in target [:fns child])])
+               (not (get-in plan [:mapping :return-type-origins child])))
+      (let [attach (fn [id rows] (mapv #(cond-> % (= id (:id %)) (assoc :return-type-fn-id result)) rows))]
+        [child (assoc-in target [:fns child :return-type-fn-id] result)
+         (-> plan
+             (update-in [:changes :fn] (partial attach child))
+             (update-in [:changes :fn-version] (partial attach (:id current)))
+             (assoc-in [:mapping :return-type-origins child]
+                       {:source-type-fn-id nil :target-type-fn-id result :source-versions {(:id current) nil}}))]))))
+
+
+(defn tool-activation
+  "The trace reader previously exposed extra condition arguments. Date
+   its callers' shared public labels at the first uninterrupted agreement
+   of both the names and the physical reads of the full group."
+  [{:keys [timeline graph root] :as ctx} closure owners]
+  (let [events (revisions/closure-events ctx closure)
+        cuts (into (sorted-set) (map :created-at) events)
+        ordered (sort owners)
+        graph-at (:graph @timeline)
+        snapshot (fn [g] (mapv #(public/observed-reads g % {}) ordered))
+        current (snapshot graph)
+        matches? #(= current (snapshot (graph-at %)))
+        start (last (take-while matches? (rseq (vec cuts))))
+        batch (filter #(= start (:created-at %)) events)]
+    (when (and (seq batch) (every? #(revisions/single-root-event root [%]) batch)
+               (apply = (map (juxt :change-id :change-revision :author-id :author-label) batch)))
+      (first (sort-by :id batch)))))

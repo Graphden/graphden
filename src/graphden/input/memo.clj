@@ -341,24 +341,42 @@
                  (vals scopes)))))
 
 
-(defn- update-version-reads?
+(defn- update-version-scope?
   "Updating a pin can change project refs and installs, but cannot publish
    a package version. Only share immutable version rows within this call."
-  [analysis scopes root]
+  [analysis scopes scope target]
   (let [registry (partial ids/fn-id "app.registry")
         allowed #{(ids/fn-id "web.crud" :query-entities)
                   (ids/fn-id "storage.branches" :current-branch-id)
                   (registry :materialize-package-receipt) (registry :rewrite-refs-to-version)
                   (registry :_package-materialization-facts) (registry :_registry-dependency-rows)}]
-    (and (contains? #{(registry :_update-result) (registry :_pkg-update-do)} root)
-         (package-identity/known? root) (package-identity/known? (registry :_pvr-rows))
-         (list-domain/native? analysis scopes [root []] (ids/fn-id "core.logic" :cond)
+    (and (contains? #{(registry :_update-result) (registry :_pkg-update-do)} target)
+         (package-identity/known? target) (package-identity/known? (registry :_pvr-rows))
+         (list-domain/native? analysis scopes scope (ids/fn-id "core.logic" :cond)
                               {:clauses [:list :any]} :any #{})
          (every? (fn [{:keys [base-fn-id root-entry]}]
                    (let [effects (:effects root-entry)]
                      (or (= #{} effects) (and (= #{:db} effects) (allowed base-fn-id))
                          (and (= #{:db :time} effects) (= (registry :_package-pin-row) base-fn-id)))))
                  (vals scopes)))))
+
+
+(defn- update-version-reads
+  [analysis scopes root]
+  (let [registry (partial ids/fn-id "app.registry")
+        entry [root []]
+        target ({(registry :api-packages-update) (registry :_update-result)
+                 (registry :update-package-handler) (registry :_update-result)
+                 (registry :_pkg-update-panel-handler) (registry :_pkg-update-do)
+                 (registry :api-packages-panel-update) (registry :_pkg-update-do)} root)]
+    (cond
+      (update-version-scope? analysis scopes entry root) #{entry}
+      (and target (package-identity/known? root))
+      ;; Rendering the panel after the write has its own reads.
+      (let [[scope & others] (keep (fn [[at row]] (when (= target (:target-id row)) at)) scopes)]
+        (when (and scope (empty? others)
+                   (update-version-scope? analysis (into {} (filter (comp (partial inside? scope) key)) scopes) scope target))
+          #{scope})))))
 
 
 (defn- registry-version-read-scopes
@@ -372,7 +390,7 @@
         branch (ids/fn-id "core.logic" :if)
         query (ids/fn-id "web.crud" :query-entities)
         direct? (and (= root (registry :_inst-write-then-continue)) (install-step-reads? analysis scopes root))
-        updating? (update-version-reads? analysis scopes root)
+        updates (update-version-reads analysis scopes root)
         fork? (fork-reads? analysis scopes root)
         mounted-publish? (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
         direct-check (when (and (= branch (get-in scopes [[root []] :base-fn-id]))
@@ -384,9 +402,10 @@
                              child (list-domain/value-scope analysis expressions address)]
                          (when (= compatibility (get-in scopes [child :target-id])) child)))
         handlers
-        (when (or direct? updating? fork? direct-check (owned/owned-fn-id? root))
+        (when (or direct? updates fork? direct-check (owned/owned-fn-id? root))
           (cond
-            (or direct? updating? fork?) #{[root []]}
+            updates updates
+            (or direct? fork?) #{[root []]}
 
             (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
                  (owned/owned-fn-id? fix))
@@ -408,7 +427,7 @@
       (into #{}
             (keep (fn [[scope {:keys [argument-paths]}]]
                     (when (and (some #(inside? % scope) handlers)
-                               (or (not (or direct? updating?)) (= (registry :_pvr-rows) (get-in scopes [scope :target-id])))
+                               (or (not (or direct? updates)) (= (registry :_pvr-rows) (get-in scopes [scope :target-id])))
                                (= {:op :literal :value "package-version"}
                                   (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
                                (list-domain/native? analysis scopes scope query

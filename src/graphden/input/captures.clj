@@ -289,11 +289,15 @@
     (when (and (= to scope) (= [] value-path) (= [field] path)
                (false? (:required node)) (true? (:terminal node))
                (not-any? #(contains? node %) [:default :default-source :fields]))
-      (let [owner (:fn-id (bindings binding-id))
+      (let [{owner :fn-id via :scope-path} (bindings binding-id)
+            local (conj (vec via) binding-id)
+            actual (second to)
             id (migration/derived-id :omitted-callback-input owner binding-id field)
             row (bindings id)]
         (and owner (= id (:id row)) (= owner (:fn-id row))
-             (= [binding-id] (:scope-path row)) (= path (:target-path row))
+             (= local (:scope-path row)) (= path (:target-path row))
+             (<= (count local) (count actual))
+             (= local (subvec actual (- (count actual) (count local))))
              (false? (:required row)) (true? (:terminal row))
              (not-any? row [:expression-kind :value-present :projection-path :type-override-fn-id]))))))
 

@@ -3851,3 +3851,22 @@
     (is (empty? (accepted analysis (update expressions to dissoc :public-projection?) reads)))
     (is (empty? (accepted analysis expressions (update reads from conj (:address b)))))
     (is (empty? (accepted (assoc-in analysis [:closures (:address b) :captures] [{}]) expressions reads)))))
+
+
+(deftest method-omission-matches-the-whole-local-binding-path
+  (let [[owner parent edge field other] (repeatedly 5 random-uuid)
+        id (migration/derived-id :omitted-callback-input owner edge field)
+        path [parent edge]
+        marker {:id id :fn-id owner :scope-path path :target-path [field]
+                :required false :terminal true :value-present false}
+        check (fn [via actual local]
+                (let [scope [owner actual]]
+                  (#'captures/omitted-capture?
+                   {:bindings {edge {:fn-id owner :scope-path via} id (assoc marker :scope-path local)}}
+                   {:scopes {actual {:configured-contract {:fields [{:id field :required false :terminal true}]}}}}
+                   {:to scope :binding-id edge} {:target [scope [field]] :value-path []})))]
+    (is (check [parent] path path))
+    (is (check [parent] [other parent edge] path))
+    (is (not (check [parent] [other edge] path)))
+    (is (not (check [parent] path [edge])))
+    (is (not (check [other] path path)))))

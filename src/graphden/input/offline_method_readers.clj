@@ -220,3 +220,23 @@
                          (every? #(= observed (proof ((:graph @timeline) %) row scope via slot)) (subseq cuts >= cut))
                          (= [via slot] (default-port (analyze proposal) owner scope)))
                 proposal))))))))
+
+
+(defn omit-argument
+  "Keep a direct handler input absent when the route supplies only the request."
+  [{:keys [target projected origins list-paths] :as ctx} graphs row field stamp]
+  (let [{:keys [fn-id ref-fn-id id]} row
+        scope (method-scope (first graphs) @list-paths fn-id id ref-fn-id)
+        path (conj scope id)
+        key (migration/derived-id :omitted-callback-input fn-id id field)
+        marker {:id key :fn-id fn-id :scope-path path :target-path [field]
+                :required false :terminal true :value-present false}]
+    (when (and (seq scope) (= ["request"] (get-in target [:fns ref-fn-id :lambda-params]))
+               (not (projected key)) (not (origins [[fn-id path] [field]]))
+               (every? #(and (= scope (method-scope % @list-paths fn-id id ref-fn-id))
+                             (= {:names [] :accepted #{}} (surface/surface-names fn-id %)))
+                       graphs))
+      (when-let [placement-plan (placement ctx row scope [])]
+        (when (not (pos? (compare (:created-at (first (:events placement-plan))) (:created-at stamp))))
+          (assoc placement-plan :input (get-in target [:fns fn-id :input-type-fn-id])
+                 :routes [marker] :adapter-stamps {key stamp} :expected []))))))

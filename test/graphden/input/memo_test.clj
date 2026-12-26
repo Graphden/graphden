@@ -899,3 +899,20 @@
     (is (empty? (reads scopes "package-install")))
     (is (empty? (reads (assoc-in scopes [scope :target-id] (registry :_pins-rows)) "package-version")))
     (is (empty? (reads (assoc-in scopes [scope :base-fn-id] (random-uuid)) "package-version")))))
+
+
+(deftest package-panel-render-is-outside-the-update-read-cache
+  (let [registry (partial ids/fn-id "app.registry")
+        root (registry :api-packages-panel-update)
+        apply-scope [root [(random-uuid)]]
+        render [root [(random-uuid)]]
+        operation (registry :_pkg-update-do)
+        scopes {apply-scope {:target-id operation :root-entry {:effects #{}}}
+                render {:base-fn-id (random-uuid) :root-entry {:effects #{:db}}}}
+        reads (fn [s]
+                (with-redefs [package-identity/known? #{root operation (registry :_pvr-rows)}
+                              list-domain/native? (constantly true)]
+                  (#'memo/update-version-reads {} s root)))]
+    (is (= #{apply-scope} (reads scopes)))
+    (is (empty? (reads (assoc-in scopes [render :target-id] operation))))
+    (is (empty? (reads (assoc scopes [root (conj (second apply-scope) (random-uuid))] (scopes render)))))))

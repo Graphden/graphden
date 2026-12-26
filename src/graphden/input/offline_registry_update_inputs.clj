@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-action-frames :as actions]
+    [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -158,6 +159,44 @@
                    (= (set (map :id issues)) (into #{} (mapcat #(map :id (get-in target [:bindings %]))) requests)))
           (try
             (restore ctx plan ops issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))
+
+
+(defn- handler-frame
+  [{:keys [target] :as ctx} {:keys [closure]} handler request]
+  (let [[stamp graphs] (activation ctx closure handler)
+        call (one (filter #(= request (:ref-fn-id %)) (get-in target [:bindings handler])))
+        keys* [:spec :request]
+        fields (mapv #(paths/slot target request (name %)) keys*)
+        rows (mapv #(paths/project handler % [[(:id call)] [%]]) fields)]
+    (doseq [graph graphs
+            k keys*]
+      (let [readers (fn [id] (:readers (routes/supplied-reader-ownership graph id k)))
+            sites (readers request)]
+        (prove! (and (seq sites) (= keys* (:names (surface/surface-names handler graph)))
+                     (= (frequencies (readers handler))
+                        (frequencies (map #(update % :uses (partial into [(:id call)])) sites)))))))
+    (assoc (checked-frame ctx target handler stamp fields rows) :expected [[:spec false] [:request false]])))
+
+
+(defn replay-json-handler
+  [{:keys [target] :as ctx} plan {:keys [closure] :as ops}]
+  (let [owner (registry :api-packages-update)
+        handler (registry :update-package-handler)
+        issues (filterv #(and (= :cross-reference-input (:code %))
+                              (= owner (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (= 1 (count issues))
+          (try
+            (let [request (last requests)
+                  row (get-in target [:by-id (:id (first issues))])
+                  _ (prove! (= handler (:ref-fn-id row)))
+                  frame (handler-frame ctx ops handler request)
+                  [stamp graphs] (activation ctx closure owner)
+                  mount (methods/omit-argument ctx graphs row (paths/slot target request "spec") stamp)]
+              (when mount (actions/checked-plan target plan ops [frame mount] issues)))
             (catch clojure.lang.ExceptionInfo error
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))

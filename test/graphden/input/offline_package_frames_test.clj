@@ -4672,3 +4672,14 @@
     (is (thrown? clojure.lang.ExceptionInfo (verify (dissoc routes path))))
     (is (thrown? clojure.lang.ExceptionInfo (verify (assoc-in routes [path :address 0 1] [(random-uuid)]))))
     (is (thrown? clojure.lang.ExceptionInfo (verify (assoc routes [(random-uuid) :fn-id] route))))))
+
+
+(deftest service-captures-keep-omitted-identifiers-and-reject-incomplete-traces
+  (let [input (random-uuid)
+        slot (random-uuid)
+        read-input #(get (#'service-popover/optional-member input % slot 2) :input-default)]
+    (is (= {:value nil} (read-input :current-branch-id) (read-input :fn-id)))
+    (is (nil? (read-input :branches)))
+    (is (nil? (read-input :enriched-services)))
+    (with-redefs [routes/forwarding-origin-index (constantly {:complete? false :reads []})]
+      (is (thrown? clojure.lang.ExceptionInfo (#'service-popover/label-sites {}))))))

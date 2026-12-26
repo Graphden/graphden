@@ -380,19 +380,31 @@
 (def ^:private instance-args [:enriched-services :current-branch-id :fn-id])
 
 
+(defn- argument-sites
+  [owner args graph]
+  (let [markers (zipmap args (repeatedly #(Object.)))
+        labels (set/map-invert markers)
+        trace (routes/forwarding-origin-index graph owner markers)]
+    (prove! (:complete? trace))
+    (frequencies (for [{:keys [reader origin]} (:reads trace)
+                       :let [k (labels (:value origin))]
+                       :when k]
+                   [k reader]))))
+
+
+(defn- optional-member
+  [input key slot position]
+  (cond-> (member input slot position)
+    (#{:fn-id :current-branch-id} key) (assoc :input-default {:value nil})))
+
+
 (defn- instance-sites
   [graph owner]
-  (let [markers (zipmap instance-args (repeatedly #(Object.)))
-        labels (set/map-invert markers)
-        trace (routes/forwarding-origin-index graph owner markers)
-        entries (surface/public-free-entries owner graph)
-        sites (for [{:keys [reader origin]} (:reads trace)
-                    :let [k (labels (:value origin))]
-                    :when k]
-                [k reader])]
-    (prove! (and (:complete? trace) (= instance-args (mapv :ext-name entries))
-                 (= {:enriched-services 3 :current-branch-id 1 :fn-id 3} (frequencies (map first sites)))))
-    [(mapv :slot-id entries) (frequencies sites)]))
+  (let [entries (surface/public-free-entries owner graph)
+        sites (argument-sites owner instance-args graph)]
+    (prove! (and (= instance-args (mapv :ext-name entries))
+                 (= {:enriched-services 3 :current-branch-id 1 :fn-id 3} (frequencies (map first (keys sites))))))
+    [(mapv :slot-id entries) sites]))
 
 
 (defn- instance-links
@@ -440,8 +452,9 @@
                  (every? #(= sites (instance-sites ((:graph @timeline) %) owner)) (subseq cuts >= birth))))
     (let [analysis (analyze (add-frame target frame) owner)
           rows (instance-links owner @list-paths analysis sites)
-          args (mapv #(member input %1 %2) fields (range 3 6))]
-      (prove! (not-any? #(origins (address %)) rows))
+          args (mapv (partial optional-member input) instance-args fields (range 3 6))]
+      (prove! (and (not-any? #(origins (address %)) rows)
+                   (every? #(false? (get-in target [:fields % :required])) fields)))
       (-> frame
           (update :members into args)
           (update :routes into rows)
@@ -469,3 +482,85 @@
             (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
               (throw error)))))
       plan))
+
+
+(def ^:private labels-owner (execution :_sp-sibling-labels))
+(def ^:private label-args [:enriched-services :branches :fn-id :current-branch-id])
+
+
+(def ^:private label-sites (partial argument-sites labels-owner label-args))
+
+
+(defn- label-frame
+  [{:keys [target graph projected installed list-paths root timeline] :as ctx} nodes annotation]
+  (let [inputs (surface/public-free-entries labels-owner graph)
+        ports (into {} (map (juxt :ext-name :slot-id)) inputs)
+        input (get-in target [:fns labels-owner :input-type-fn-id])
+        coll (:id (direct target labels-owner :coll))
+        step #(revisions/single-root-event root (projected %))
+        event (step annotation)
+        sites (label-sites graph)
+        branch (only (filter #(= :branches (ffirst %)) sites))
+        reader (second (key branch))
+        [via path] (scoped/replay-address @list-paths [(:uses reader) [(:slot-id reader)]])
+        steps (mapv step via)
+        activation (last (sort-by (juxt :created-at :id) steps))
+        cuts (revisions/closure-cuts ctx nodes)
+        prior (update (installed labels-owner) 3 (fn [xs] (filterv #(not= annotation (:id %)) xs)))]
+    (prove! (and event (seq nodes) (every? some? steps)
+                 (= label-args (mapv :ext-name inputs))
+                 (= [0 1] (sort (map :position (get-in target [:members input]))))
+                 (= annotation (:id (direct target labels-owner :branches)))
+                 (nil? (get-in target [:by-id annotation :expression-kind]))
+                 (= [(:branches ports)] path)
+                 (= (:created-at event) (:created-at (step coll)))
+                 (migration/same-edn? prior ((:original ctx) labels-owner))
+                 (every? #(migration/same-edn? (installed %) ((:original ctx) %)) (disj nodes labels-owner))
+                 (every? #(false? (get-in target [:fields % :required])) (vals ports))
+                 (= {:branches 1 :enriched-services 4 :fn-id 4 :current-branch-id 1}
+                    (frequencies (map first (keys sites))))
+                 (every? (fn [[[k r] n]]
+                           (and (= 1 n) (= (ports k) (:slot-id r))
+                                (or (= k :branches) (= coll (first (:uses r)))))) sites)
+                 (every? #(contains? cuts (:created-at %)) [event activation])))
+    ;; The list item reading branches appeared after the other three reads.
+    (doseq [cut (subseq cuts >= (:created-at event))]
+      (prove! (= (if (neg? (compare cut (:created-at activation))) (dissoc sites (key branch)) sites)
+                 (label-sites ((:graph @timeline) cut)))))
+    (let [nested (fn [k] (paths/project labels-owner (ports k) [[coll] [(ports k)]]))
+          public (-> (nested :enriched-services)
+                     (dissoc :expression-kind :projection-path :projection-scope-path)
+                     (assoc :public-root true :public-name "enriched-services"))
+          link (paths/project labels-owner (:branches ports) [via path])
+          rows [public (nested :fn-id) (nested :current-branch-id) link]]
+      {:owner labels-owner :input input :events [event] :steps {}
+       :members (mapv (partial optional-member input) (rest label-args) (map ports (rest label-args)) (range 2 5))
+       :routes rows :adapter-stamps (assoc (zipmap (map :id rows) (repeat event)) (:id link) activation)})))
+
+
+(defn installed-labels
+  "Keep the branch list on its existing annotation and expose the nested service list."
+  [{:keys [target graph list-paths] :as ctx} plan {:keys [closure analyze resolve-plan] :as ops}]
+  (let [issues (filterv #(and (= :cross-reference-input (:code %))
+                              (= labels-owner (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (= 1 (count issues))
+          (when-let [nodes (closure labels-owner)]
+            (try
+              (let [frame (label-frame ctx nodes (:id (first issues)))
+                    result ((:install ops) target plan [frame] issues)
+                    after (:target (resolve-plan result))
+                    a (when after (analyze after labels-owner))
+                    fields (get-in a [:public-input :root :fields])
+                    links (into {} (map (juxt :from :source)) (:projections a))]
+                (when (and (= :checked (:status a)) (= 4 (count fields))
+                           (= (set label-args) (set (map :name fields)))
+                           (not-any? :required-now? fields)
+                           (every? (fn [[[k r] _]]
+                                     (= (get-in a [:public-input :routes [k] :address])
+                                        (paths/terminal links @list-paths labels-owner r)))
+                                   (label-sites graph)))
+                  result))
+              (catch clojure.lang.ExceptionInfo error
+                (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                  (throw error))))))
+        plan)))

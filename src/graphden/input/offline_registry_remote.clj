@@ -2,10 +2,15 @@
   "Share the remote version selector's package, source and version constraint."
   (:refer-clojure :exclude [selector])
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback]
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-action-frames :as actions]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-registry-update-inputs :as updates]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -89,3 +94,114 @@
                   {:operations {pick true} :companions {remote true}
                    :labels {pick [:versions :spec] remote [:spec :source :pkg-name]}
                    :observe-at proposal :version-kind :remote-version-input}))
+
+
+(def ^:private interfaces
+  {pick [[:spec false] [:pkg-name true] [:source true]]
+   remote [[:spec false] [:source true] [:pkg-name true]]
+   install [[:input false] [:source true] [:default false]]})
+
+
+(defn- reader-addresses
+  [idx graph uses a owner {:keys [ext-name captured?]}]
+  (let [readers (if captured?
+                  (routes/captured-readers graph owner ext-name)
+                  (:readers (routes/supplied-reader-ownership graph owner ext-name)))
+        links (into {} (map (juxt :from :source)) (:projections a))
+        terminal (partial paths/terminal links uses owner)
+        ;; The concrete-version branch projects :spec. Its original
+        ;; nested reads are the same reads as the local :spec writer.
+        normalize (fn [{:keys [uses] :as r}]
+                    (if (and (= install owner) (#{:input :default} ext-name)
+                             (= (first uses) (:id (paths/local-row idx remote (paths/slot idx remote "then")))))
+                      (let [spec (paths/slot idx remote "spec")
+                            row (paths/local-row idx install spec)]
+                        (prove! (= [spec] (:projection-path (get-in idx [:by-id (first uses)]))))
+                        (assoc-in r [:uses 0] (:id row)))
+                      r))]
+    (prove! (seq readers))
+    (set (map (comp terminal normalize) readers))))
+
+
+(defn- remote-frame
+  [{:keys [list-paths] :as ctx} {:keys [closure analyze add-frame trusted]} idx owner]
+  (let [[stamp graphs] (updates/activation ctx closure owner)
+        a (analyze idx owner)
+        _ (prove! (= :checked (:status a)))
+        entries (mapv #(surface/public-free-entries owner %) graphs)
+        _ (prove! (= (first entries) (last entries)))
+        args (first entries)
+        _ (prove! (= (mapv first (interfaces owner)) (mapv :ext-name args)))
+        _ (prove! (= (cond (= remote owner) #{:spec} (= install owner) #{:default} :else #{})
+                     (into #{} (map :ext-name) (filter :optional? args))))
+        fields (into {} (map (juxt :ext-name :slot-id)) args)
+        spec (paths/slot idx remote "spec")
+        added (cond
+                (= pick owner) [:pkg-name :source]
+                (= remote owner) [:source :pkg-name]
+                :else [:input :default])
+        routes-for
+        (fn [graph]
+          (let [sites (partial reader-addresses idx graph @list-paths a owner)
+                nested (fn [k]
+                         (let [slot (fields k)]
+                           (for [[[_ via] path] (sort (sites (one (filter #(= k (:ext-name %)) args))))
+                                 :when (seq via)]
+                             (paths/project owner slot [via path]))))
+                shared (if (= remote owner)
+                         (let [reads (:reads (selection idx graph @list-paths (fn [f] (f)) trusted))
+                               port (paths/slot idx pick "source")]
+                           (prove! (= (fields :source) port))
+                           (mapv #(paths/project remote spec %) (sort reads)))
+                         [])]
+            (into shared (mapcat nested added))))
+        rows (routes-for (first graphs))
+        _ (prove! (= rows (routes-for (last graphs))))
+        frame (updates/checked-frame ctx idx owner stamp (mapv fields added) rows)
+        trial (add-frame idx frame)
+        checked (analyze trial owner)]
+    (prove! (= :checked (:status checked)))
+    (doseq [g graphs e args :let [k (:ext-name e)] :when (not= :spec k)]
+      (prove! (= #{[[owner []] [(fields k)]]} (reader-addresses trial g @list-paths checked owner e))))
+    (assoc frame :expected (interfaces owner))))
+
+
+(defn- optional-spec
+  [{:keys [member-events target]} stamp plan owner]
+  (let [slot (paths/slot target remote "spec")
+        input (get-in target [:fns owner :input-type-fn-id])
+        member (one (filter #(= slot (:slot-id %)) (get-in target [:members input])))
+        prior (member-events (:id member))
+        updated (assoc member :input-default {:value nil})
+        version (merge updated (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+                       {:id (migration/derived-id :remote-spec-version (:id member) (:id stamp)) :fn-slot-id (:id member)})]
+    (prove! (and (seq prior) (nil? (:input-default member)) (false? (get-in target [:fields slot :required]))
+                 (every? #(and (= slot (:slot-id %)) (nil? (:input-default %)) (nil? (:deleted-at %))
+                               (neg? (compare (:created-at %) (:created-at stamp)))) prior)))
+    (-> plan
+        (update-in [:additions :fn-slot] changes/revise :id (:id member) (constantly updated))
+        (update-in [:additions :fn-slot-version] conj version))))
+
+
+(defn installed
+  [{:keys [target] :as ctx} plan {:keys [add-frame] :as ops}]
+  (let [issues (filterv #(or (and (= :rename-projection-required (:code %)) (= pick (:id %)))
+                             (and (= :cross-reference-input (:code %)) (= install (get-in target [:by-id (:id %) :fn-id]))))
+                        (:exceptions plan))]
+    (or (when (and (= 3 (count issues))
+                   (= [pick] (mapv :id (filter #(= :rename-projection-required (:code %)) issues)))
+                   (= #{"pkg-name" "source"}
+                      (set (for [{:keys [code id]} issues :when (= :cross-reference-input code)]
+                             (get-in target [:fields (first (get-in target [:by-id id :target-path])) :name])))))
+          (try
+            (let [[_ frames] (reduce (fn [[idx fs] owner]
+                                       (let [frame (remote-frame ctx ops idx owner)]
+                                         [(add-frame idx frame) (conj fs frame)]))
+                                     [target []] [pick remote install])
+                  stamp (one (set (mapcat :events frames)))
+                  base (reduce (partial optional-spec ctx stamp) plan [remote install])]
+              (actions/checked-plan target base ops frames issues))
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

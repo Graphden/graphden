@@ -144,6 +144,29 @@
           (get-in scopes [[] :declaration-order]))))
 
 
+(defn- local-lookup-order
+  "When a child reads one input through multiple local lookups, put that
+   input before the inherited argument. Keep the optional fallback last."
+  [{:keys [fn-id scopes projections]} fields]
+  (when (and (= 3 (count fields)) (= [:input :default] (mapv :name (rest fields)))
+             (= [true false false] (mapv :required-now? fields))
+             (every? #(and (= :input-field (:kind %)) (= [fn-id []] (first (:address %)))) fields))
+    (let [[parent argument fallback] fields
+          origins (into {} (map (juxt :binding-id :origin-fn-id)) (vals (get-in scopes [[] :bindings])))
+          reads (group-by :source projections)
+          paths (fn [field] (mapv (comp second first :from) (reads (:address field))))
+          local (paths argument)
+          defaults (paths fallback)
+          inherited (paths parent)]
+      (when (and (seq inherited)
+                 (every? #(let [owner (origins (first %))] (and owner (not= owner fn-id))) inherited)
+                 (< 1 (count (set (map first local))))
+                 (every? (set defaults) local)
+                 (every? #(and (= fn-id (origins (first %)))
+                               (= :get (get-in scopes [% :signature-source :root-entry :name]))) defaults))
+        [argument parent fallback]))))
+
+
 (defn- forwarded-inputs?
   "Nested uses of the same declared names do not establish aliases.
    Preserve independent declarations, including a required argument
@@ -407,13 +430,13 @@
             root (if (seq @exports)
                    (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
-                   (if-let [fields (when-not (or (record-inputs? ctx graph (:fields root))
-                                                 (forwarded-inputs? ctx graph (:fields root))
-                                                 (shared-capture? ctx graph (:fields root)))
-                                     (or (paired-input-order ctx graph (:fields root))
-                                         (direct-argument-order ctx graph (:fields root))
-                                         (alias-default-order ctx graph (:fields root))
-                                         (declared-input-order graph (:fields root))))]
+                   (if-let [fields (or (local-lookup-order graph (:fields root)) (when-not (or (record-inputs? ctx graph (:fields root))
+                                                                                               (forwarded-inputs? ctx graph (:fields root))
+                                                                                               (shared-capture? ctx graph (:fields root)))
+                                                                                   (or (paired-input-order ctx graph (:fields root))
+                                                                                       (direct-argument-order ctx graph (:fields root))
+                                                                                       (alias-default-order ctx graph (:fields root))
+                                                                                       (declared-input-order graph (:fields root)))))]
                      (assoc root :fields fields)
                      root))]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root

@@ -20,7 +20,8 @@
 (def ^:private arguments [:pkg-name :spec :pkg-version])
 
 
-(defn- activation
+(defn activation
+  "Find the installed closure cutoff and its original reader graph."
   [{:keys [installed original root timeline graph] :as ctx} closure owner]
   (let [nodes (closure owner)
         stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))]
@@ -29,7 +30,8 @@
     [stamp [graph ((:graph @timeline) (:created-at stamp))]]))
 
 
-(defn- checked-frame
+(defn checked-frame
+  "Append only new field memberships and unused physical reader addresses."
   [{:keys [member-events projected origins]} target owner stamp fields rows]
   (let [input (get-in target [:fns owner :input-type-fn-id])
         existing (get-in target [:members input])

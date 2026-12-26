@@ -167,6 +167,15 @@
         (is (= [source] (get-in (hof-memo/profiles plan checked) [body :external])))
         (is (empty? (hof-memo/profiles (assoc-in plan [:expressions method :value] "post") checked)))
         (is (empty? (hof-memo/profiles (assoc-in plan [:scopes try-scope :target-id] other) checked)))))
+    (doseq [name [:_anon-3ca3d6de1abba2be :resolve-remote-version :_inst-remote-version]]
+      (let [resolver-id (ids/fn-id "app.registry" name)
+            response (ids/fn-id "app.registry" :_rrv-list-response)
+            request (assoc-in plan [:scopes try-scope :target-id] response)
+            checked (assoc analysis :fn-id resolver-id)]
+        (with-redefs [owned/owned-fn-id? #{resolver-id response download}]
+          (is (= [source] (get-in (hof-memo/profiles request checked) [body :external])))
+          (is (empty? (hof-memo/profiles plan checked)))
+          (is (empty? (hof-memo/profiles (assoc-in request [:expressions method :value] "post") checked))))))
     (doseq [[verb response-name names] [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-applied :_sync-pull-handler :api-sync-pull]]
                                         ["post" :_hub-push-response [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]]]
             name names

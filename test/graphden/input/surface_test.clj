@@ -480,3 +480,24 @@
     (is (nil? (order (assoc-in graph [:projections 0 :from 0 1] [inherited]))))
     (is (nil? (order (assoc-in graph [:projections 1 :from 1] [source]))))
     (is (nil? (order (update graph :projections conj (first (:projections graph))))))))
+
+
+(deftest shared-local-lookup-input-precedes-an-inherited-call
+  (let [[owner parent inherited left right] (repeatedly 5 random-uuid)
+        field (fn [k required] {:name k :kind :input-field :address [[owner []] [(random-uuid)]] :required-now? required})
+        source (field :source true)
+        argument (field :input false)
+        fallback (field :default false)
+        route (fn [f edge] {:source (:address f) :from [[owner [edge]] [(random-uuid)]]})
+        lookup {:signature-source {:root-entry {:name :get}}}
+        graph {:fn-id owner
+               :scopes {[] {:bindings (zipmap (range) (map (fn [edge origin] {:binding-id edge :origin-fn-id origin})
+                                                           [inherited left right] [parent owner owner]))}
+                        [left] lookup [right] lookup}
+               :projections [(route source inherited) (route argument left) (route argument right)
+                             (route fallback left) (route fallback right)]}
+        order #(#'surface/local-lookup-order % [source argument fallback])]
+    (is (= [argument source fallback] (order graph)))
+    (is (nil? (order (update graph :projections pop))))
+    (is (nil? (order (assoc-in graph [:scopes [left]] {}))))
+    (is (nil? (order (assoc-in graph [:scopes [] :bindings 0 :origin-fn-id] owner))))))

@@ -15,6 +15,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
+    [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-query :as query]
@@ -4329,3 +4330,27 @@
                                                   [{:entity :binding :id edge} {:entity :fn :id pending}]))]
     (is (= #{owner unverified} @calls))
     (is (= [{:owner owner}] writers))))
+
+
+(deftest namespace-walk-keeps-one-declared-cursor
+  (let [[walk initial slot cursor] (repeatedly 4 random-uuid)
+        owner (ids/fn-id "app.lookups" :fn-ns-path)
+        target {:by-id {walk {:ref-fn-id (ids/fn-id "app.lookups" :_nsp-run)}
+                        initial {:ref-fn-id (ids/fn-id "app.lookups" :_nsp-initial)}}
+                :fields {slot {:name "ns-id" :required true}}}
+        declared {:kind :input-field :address [[owner [walk]] [slot]] :type [:union :null :uuid] :required true}
+        reader {:kind :input-field :address [[owner [walk initial]] [cursor]] :type :any :required false}
+        check (fn [target fields]
+                (namespace-path/installed-argument {:target target}
+                                                   {:status :checked :public-input {:routes fields}}))]
+    (with-redefs [surface/surface-names (fn [_ _] {:names [:ns-id] :accepted #{:ns-id}})
+                  routes/supplied-reader-ownership
+                  (fn [_ _ _] {:readers [{:slot-id cursor :uses [walk initial]}]})]
+      (let [[label projection] (check target {:walk declared :cursor reader})]
+        (is (= ["ns-id" [slot]] ((juxt :public-name :target-path) label)))
+        (is (= [[walk] [slot] [walk initial] [cursor]]
+               ((juxt :projection-scope-path :projection-path :scope-path :target-path) projection))))
+      (is (nil? (check target {:walk declared})))
+      (is (nil? (check target {:walk (assoc declared :type :any) :cursor reader})))
+      (is (nil? (check (assoc-in target [:fields slot :required] false) {:walk declared :cursor reader})))
+      (is (nil? (check (assoc-in target [:by-id walk :ref-fn-id] (random-uuid)) {:walk declared :cursor reader}))))))

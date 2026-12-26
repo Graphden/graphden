@@ -27,6 +27,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-record-renderer :as record-renderer]
+    [graphden.input.offline-record-updates :as record-updates]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-dependencies :as dependencies]
     [graphden.input.offline-registry-forks :as forks]
@@ -4786,3 +4787,26 @@
       (is (not (valid? [required (assoc optional :required-now? true)])))
       (is (not (valid? [optional required])))
       (is (not (valid? [required]))))))
+
+
+(deftest record-validation-guards-replace-the-original-final-literals
+  (let [root (random-uuid)
+        builder (random-uuid)
+        clauses @#'record-updates/clauses
+        target [(random-uuid)]
+        pairs (for [[position former name] [[6 true :_update-record-type-pkg-blocked?] [7 nil :_update-record-type-err-pkg]]
+                    :let [id (ids/binding-list-item-id clauses position)
+                          prior {:id (random-uuid) :branch-id root :binding-id clauses :position position
+                                 :item-id id :created-at #inst "2026-01-01" :value former}]]
+                [id [prior (assoc prior :id (random-uuid) :created-at #inst "2026-01-02" :value nil
+                                  :ref-fn-id (ids/fn-id "web.crud" name))]])
+        emit #'frames/projected-item-version
+        ctx {:root root :histories {:item (into {} pairs)}
+             :target {:by-id (into {clauses {:ref-fn-id builder}} (for [[id] pairs] [id {:target-path target}]))}
+             :projected (into {} (for [[id events] pairs] [id (mapv (partial emit builder target) events)]))}
+        changed #(#'record-updates/changed-clauses % emit)
+        first-id (ffirst pairs)]
+    (is (= [clauses first-id] (get-in (changed ctx) [first-id :path])))
+    (doseq [patch [{:position 7} {:value false} {:branch-id (random-uuid)} {:ref-fn-id (random-uuid)}]]
+      (is (thrown? clojure.lang.ExceptionInfo (changed (update-in ctx [:histories :item first-id 0] merge patch)))))
+    (is (thrown? clojure.lang.ExceptionInfo (changed (update-in ctx [:projected first-id] pop))))))

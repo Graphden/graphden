@@ -45,12 +45,18 @@
         [:_resolve-binding-versions-raw :_resolve-binding-list-item-versions-raw :_resolve-fn-versions-raw]))
 
 
+(def ^:private validation (crud :_update-record-type-validation))
+(def ^:private package-reason (crud :_update-record-type-pkg-reason))
+
+
 (defn- read-only?
   [analysis scopes]
   (every? (fn [[scope {:keys [target-id base-fn-id root-entry]}]]
             (let [{:keys [args return] actual :effects} root-entry]
               (or (empty? actual)
                   (and (or (= actual (effects base-fn-id))
+                           (and (= validation (:fn-id analysis)) (= package-reason target-id)
+                                (= (crud :pkg-write-guard-reason) base-fn-id) (= actual #{:db}))
                            (and (usage-roots (:fn-id analysis))
                                 (= target-id (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners))
                                 (= base-fn-id (crud :query-ref-many-owners)) (= actual #{:db})))
@@ -317,10 +323,38 @@
               (zipmap uses (repeat anchor)))))))))
 
 
+(defn- validation-reads
+  "The existence check, package guard and record check use the same
+   resolved row. Share only identical programs in one validation call."
+  [{:keys [root-scope expressions scopes frame-layouts] :as plan} analysis]
+  (let [row (crud :_update-record-type-fn-row)
+        parsed (crud :_update-record-type-parsed)
+        anchor [root-scope [(ids/slot-id (crud :_update-record-type-parsed-fn-id) :parsed)]]
+        fallback (get-in analysis [:public-input :routes [:default] :address])
+        local (set (get-in frame-layouts [root-scope :scopes]))
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        uses (fn [id] (keep (fn [[_ {:keys [op target-id scope]}]] (when (and (= :invoke op) (= id target-id)) scope)) calls))
+        row-calls (uses row)
+        guard-calls (uses package-reason)
+        program #(scoped/program analysis plan % #{anchor fallback} creators (constantly true))]
+    (when (and (= 4 (count row-calls)) (= 2 (count guard-calls))
+               (every? local (concat row-calls guard-calls))
+               (= [:invoke parsed] ((juxt :op :target-id) (expressions anchor)))
+               (= :supplied (:op (expressions fallback)))
+               (every? package-identity/known? [(:fn-id analysis) row parsed package-reason])
+               (read-only? analysis scopes)
+               (every? (fn [group]
+                         (let [programs (mapv program group)]
+                           (and (first programs) (apply = programs)))) [row-calls guard-calls]))
+      (zipmap (concat row-calls guard-calls) (repeat anchor)))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
+    (= validation fn-id) (validation-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis)
     :else (reverse-reads plan analysis)))

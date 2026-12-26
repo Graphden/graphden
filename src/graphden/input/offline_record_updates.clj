@@ -1,7 +1,14 @@
 (ns graphden.input.offline-record-updates
   "Recover the nullable keyword row passed to the package write guard."
   (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-public-aliases :as aliases]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-reference-type :as reference-type]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -52,3 +59,113 @@
                               :valid-type? #(contains? (:fns %) result-type)
                               :matches? same-query?})
       plan)))
+
+
+(def validation (crud :_update-record-type-validation))
+(def ^:private parsed (ids/slot-id (crud :_update-record-type-parsed-fn-id) :parsed))
+(def ^:private writer-id (ids/binding-id validation parsed))
+(def ^:private guard-id (ids/binding-id reader port))
+(def ^:private clauses (ids/binding-id validation (ids/slot-id (ids/fn-id "core.logic" :cond) :clauses)))
+
+
+(defn- parsed-reads
+  [graph paths-index]
+  (let [row (get-in graph [:binding-by-fn-slot [validation parsed]])
+        trace (routes/reference-reader-index graph validation row {})
+        sites (mapcat val (:readers-by-origin trace))]
+    (prove! (and (= writer-id (:id row)) (= (crud :_update-record-type-parsed) (:ref-fn-id row))
+                 (:complete? trace) (every? #(= writer-id (:binding-id %)) (keys (:readers-by-origin trace)))))
+    (mapv (fn [{:keys [slot-id callbacks item-id name uses]}]
+            (prove! (and (= :parsed name) (empty? callbacks) (nil? item-id)))
+            (paths/project validation parsed (scoped/replay-address paths-index [uses [slot-id]])))
+          (sort-by :uses sites))))
+
+
+(defn- exposed
+  [analysis graph uses label]
+  (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        sites (:readers (routes/supplied-reader-ownership graph validation label))
+        ;; The branch walker has its own generated defaults. Only the
+        ;; record lookups read the fallback of the parsed request.
+        external (if (= label :default)
+                   (filter #(#{(crud :_update-record-type-parsed-fn-id) (crud :_update-record-type-parsed-fields)}
+                             (:fn-id %)) sites)
+                   sites)
+        terminals (set (map (partial aliases/terminal links uses validation) external))
+        fields (sort-by key (filter (fn [[path node]] (and (= label (peek path)) (= :input-field (:kind node))))
+                                    (get-in analysis [:public-input :routes])))
+        addresses (mapv (comp :address val) fields)
+        [[_ source] path] (first addresses)]
+    (prove! (and (= (if (= label :default) 6 5) (count fields) (count terminals))
+                 (= terminals (set addresses)) (every? (comp :whole-bindable? val) fields)
+                 (every? #(= path (second %)) addresses)))
+    (cons {:id (migration/derived-id :public-root validation source path)
+           :fn-id validation :scope-path source :target-path path :public-root true
+           :public-name (name label) :value-present false}
+          (for [[[_ via] target] (rest addresses)]
+            {:id (migration/derived-id :public-reader validation via target)
+             :fn-id validation :scope-path via :target-path target :value-present false
+             :expression-kind "projection" :public-root true :projection-scope-path source :projection-path path}))))
+
+
+(defn- changed-clauses
+  [{:keys [target root histories projected]} emit]
+  (let [builder (get-in target [:by-id clauses :ref-fn-id])]
+    (into {}
+          (for [[position former callee] [[6 true :_update-record-type-pkg-blocked?] [7 nil :_update-record-type-err-pkg]]
+                :let [id (ids/binding-list-item-id clauses position)
+                      [before after :as events] (sort-by :created-at (get-in histories [:item id]))
+                      path (get-in target [:by-id id :target-path])]]
+            (do
+              (prove! (and (uuid? builder) (= 1 (count path)) (uuid? (first path))))
+              (prove! (and (= 2 (count events)) (= former (:value before)) (nil? (:ref-fn-id before))
+                           (= (crud callee) (:ref-fn-id after))
+                           (every? #(and (= [id clauses position] (mapv % [:item-id :binding-id :position]))
+                                         (revisions/single-root-event root [%])) events)
+                           (migration/same-edn? (sort-by :id (map (partial emit builder path) events))
+                                                (sort-by :id (projected id)))))
+              [id {:path [clauses id] :reader-event after}])))))
+
+
+(defn- verify-history
+  [{:keys [timeline projected root]} uses reads steps cuts]
+  (let [activation (revisions/single-root-event root (projected guard-id))
+        active? (fn [ts row] (every? #(not (pos? (compare (:created-at (steps %)) ts))) (:scope-path row)))]
+    (prove! activation)
+    (doseq [ts cuts :let [g ((:graph @timeline) ts)]]
+      (prove! (= (set (filter (partial active? ts) reads)) (set (parsed-reads g uses))))
+      (when-not (neg? (compare ts (:created-at activation)))
+        (prove! (same-query? g (:ref-fn-id activation)))))))
+
+
+(defn installed
+  "Replay the record guard's parser and its successive conditional
+   readers, including the two original literals replaced by package checks."
+  [{:keys [target graph stock root projected origins list-paths member-events] :as ctx}
+   {:keys [analyze add-frame steps emit cuts]}]
+  (try
+    (let [birth (revisions/single-root-event root (projected writer-id))
+          changed (changed-clauses ctx emit)
+          uses (merge @list-paths changed)
+          reads (parsed-reads graph uses)
+          input (get-in target [:fns validation :input-type-fn-id])
+          member (one (filter #(= parsed (:slot-id %)) (get-in stock [:members input])))
+          edits {guard-id {:type-override-fn-id result-type}}
+          frame {:owner validation :input input :members [member] :events [birth] :routes reads}
+          trial (add-frame (assoc-in target [:by-id guard-id :type-override-fn-id] result-type) frame)
+          trial (update-in trial [:bindings reader] (partial mapv #(merge % (edits (:id %)))))
+          analysis (analyze trial validation)]
+      (prove! (and birth (= 7 (count reads)) (= :checked (:status analysis))
+                   (= [:default :request] (mapv :ext-name (surface/public-free-entries validation graph)))
+                   (not (member-events (:id member))) (= 1 (:position member) (count (get-in target [:members input])))
+                   (= parsed (get-in target [:by-id writer-id :target-path 0]))
+                   (= [reader [] [port] "ref" nil] (mapv (get-in target [:by-id guard-id] {}) [:fn-id :scope-path :target-path :expression-kind :type-override-fn-id]))))
+      (let [all (into reads (mapcat (partial exposed analysis graph uses)) [:default :request])
+            paths (merge (steps all) (update-vals changed :reader-event))]
+        (prove! (and (every? some? (vals paths))
+                     (not-any? #(or (projected (:id %)) (origins [[validation (:scope-path %)] (:target-path %)])) all)))
+        (verify-history ctx uses reads paths (subseq cuts >= (:created-at birth)))
+        (assoc frame :routes all :steps paths :edits edits)))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+        (throw error)))))

@@ -165,3 +165,37 @@
     (is (not (check (assoc-in plan [:expressions [:lookup [:key]] :value] :request))))
     (is (not (check (assoc-in plan [:expressions anchor :binding-id] (random-uuid)))))
     (is (not (check (assoc-in plan [:value-obligations anchor] [:any]))))))
+
+
+(deftest record-validation-shares-only-equivalent-row-and-guard-reads
+  (let [crud (partial ids/fn-id "web.crud")
+        owner (crud :_update-record-type-validation)
+        root [owner []]
+        anchor [root [(ids/slot-id (crud :_update-record-type-parsed-fn-id) :parsed)]]
+        fallback [root [(random-uuid)]]
+        row (crud :_update-record-type-fn-row)
+        guard (crud :_update-record-type-pkg-reason)
+        targets [row row row row guard guard]
+        scopes (mapv (fn [_] [owner [(random-uuid)]]) targets)
+        edges (mapv (fn [_] [root [(random-uuid)]]) targets)
+        analysis {:fn-id owner :public-input {:routes {[:default] {:address fallback}}}}
+        calls (mapv (fn [id scope] {:op :invoke :target-id id :scope scope}) targets scopes)
+        plan {:root-scope root :frame-layouts {root {:scopes scopes}}
+              :expressions (assoc (zipmap edges calls)
+                                  anchor {:op :invoke :target-id (crud :_update-record-type-parsed)}
+                                  fallback {:op :supplied})}
+        test-plan (fn [p different]
+                    (with-redefs [package-identity/known? (constantly true)
+                                  scoped/program (fn [_ _ scope inputs _ _]
+                                                   (when (= #{anchor fallback} inputs)
+                                                     (if (= different scope) :changed :same)))]
+                      (memo/reads p analysis)))]
+    (is (= (zipmap scopes (repeat anchor)) (test-plan plan nil)))
+    (doseq [scope [(first scopes) (last scopes)]]
+      (is (nil? (test-plan plan scope))))
+    (doseq [invalid [(update plan :expressions dissoc (first edges))
+                     (assoc-in plan [:expressions anchor :target-id] (random-uuid))
+                     (assoc-in plan [:expressions fallback :op] :read)
+                     (assoc-in plan [:frame-layouts root :scopes] (pop scopes))
+                     (assoc-in plan [:scopes root :root-entry :effects] #{:db :write})]]
+      (is (nil? (test-plan invalid nil))))))

@@ -501,3 +501,21 @@
     (is (nil? (order (update graph :projections pop))))
     (is (nil? (order (assoc-in graph [:scopes [left]] {}))))
     (is (nil? (order (assoc-in graph [:scopes [] :bindings 0 :origin-fn-id] owner))))))
+
+
+(deftest direct-handler-and-argument-precede-shared-optional-reads
+  (let [[owner handler request fallback call other] (repeatedly 6 random-uuid)
+        field (fn [id label] {:kind :input-field :address [[owner []] [id]] :name label})
+        fields [(assoc (field handler :handler) :type [:fn {:request :text} :text])
+                (field request :request) (assoc (field fallback :fallback) :required-now? false)]
+        ctx {:fields {handler {:name "handler" :source-slot-id (random-uuid)}
+                      request {:name "request" :source-slot-id (random-uuid)}
+                      fallback {:name "fallback"}}}
+        relay (fn [via id] {:from [[owner via] [id]] :source [[owner []] [id]]})
+        routes [(relay [other] fallback) (relay [other] request) (relay [call] handler) (relay [call] request)]
+        check #(#'surface/forwarded-inputs? ctx {:fn-id owner :projections %1} %2)]
+    (is (check routes fields))
+    (is (not (check (pop routes) fields)))
+    (is (not (check (conj routes (relay [other] handler)) fields)))
+    (is (not (check routes (assoc-in fields [0 :type] :text))))
+    (is (not (check routes (assoc-in fields [2 :required-now?] true))))))

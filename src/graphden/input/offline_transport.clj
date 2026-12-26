@@ -437,3 +437,73 @@
   (let [moved (reduce (fn [candidate declarations] (replay-group source candidate history trusted declarations))
                       plan [encoder-declarations cache-declarations store-declarations wrap-declarations])]
     (headers/replay source moved history trusted)))
+
+
+(defn- fallback-ports
+  "A reference can already relay the lookup fallback. In that case the
+   exposed port is an ancestor of the physical read in the original call."
+  [analysis slot paths]
+  (let [ports (for [[_ {[[owner via] path] :address :as port}] (get-in analysis [:public-input :routes])
+                    :when (= path [slot])]
+                (when (and (= owner wrapper) (seq via) (= :input-field (:kind port)) (:whole-bindable? port)
+                           (some #(and (<= (count via) (count %)) (= via (subvec % 0 (count via)))) paths))
+                  via))]
+    (when (and (seq ports) (every? some? ports) (= (count ports) (count (set ports))))
+      (mapv (fn [via]
+              {:id (migration/derived-id :transport-default wrapper via [slot])
+               :fn-id wrapper :scope-path via :target-path [slot] :expression-kind "projection"
+               :projection-scope-path [] :projection-path [slot] :value-present false})
+            (sort ports)))))
+
+
+(defn- wrapper-frame
+  [{:keys [graph target projected origins list-paths]} {:keys [analyze add-frame route-steps]}
+   {:keys [members input events] :as frame}]
+  (let [slot (:slot-id (last (surface/public-free-entries wrapper graph)))
+        field (get-in target [:fields slot])
+        reads (:readers (routes/supplied-reader-ownership graph wrapper :default))
+        paths (mapv #(first (scoped/replay-address @list-paths [(:uses %) [slot]])) reads)
+        position {"base-handler" 1 "request" 2 "response" 3}
+        ordered (mapv #(assoc % :position (position (get-in target [:fields (:slot-id %) :name]))) members)]
+    (when (and (= 3 (count ordered)) (= #{1 2 3} (set (map :position ordered)))
+               (= "default" (:name field)) (false? (:required field))
+               (nil? (:source-slot-id field)) (not-any? #(= slot (:slot-id %)) members)
+               (every? #(and (= slot (:slot-id %)) (empty? (:callbacks %)) (nil? (:item-id %))) reads))
+      (when-let [ports (fallback-ports (analyze (add-frame target frame) wrapper) slot paths)]
+        (let [routes (into (:routes frame) ports)
+              steps (route-steps routes events false false)]
+          (when (and (not-any? #(or (projected (:id %)) (origins [[wrapper (:scope-path %)] [slot]])) ports)
+                     (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                     (apply = (map (comp class :created-at) (concat events (vals steps)))))
+            (assoc frame :routes routes :steps steps
+                   :members (conj ordered {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position 4}))))))))
+
+
+(defn installed-wrapper
+  "Restore the installed wrapper after the parent encoder has independently
+   acquired its own input routes. Check the inherited handler annotation too."
+  [{:keys [graph target installed original timeline] :as ctx} plan
+   {:keys [candidate install add-frame analyze] :as ops}]
+  (let [owners [wrapper fresh]
+        rows (mapcat #(get-in target [:bindings %]) owners)
+        issues (mapv #(hash-map :code :cross-reference-input :entity :binding :id (:id %)) rows)
+        [annotation] (get-in target [:bindings fresh])
+        signature [[:base-handler false] [:request false] [:default true]]]
+    (or (when (and (= 3 (count issues)) (every? (set (:exceptions plan)) issues)
+                   (= [wrapper] (get-in target [:fns fresh :parent-ids]))
+                   (= [call-handler-slot] (:target-path annotation)) (= [] (:scope-path annotation))
+                   (not-any? annotation [:expression-kind :resolver-fn-id :type-override-fn-id :required :terminal])
+                   (installed wrapper) (migration/same-edn? (installed wrapper) (original wrapper))
+                   (every? (fn [owner]
+                             (and ((:reader-isolated? @timeline) owner)
+                                  (= signature (mapv (juxt :ext-name :optional?)
+                                                     (surface/public-free-entries owner graph))))) owners))
+          (when-let [base (candidate wrapper)]
+            (when-let [frame (wrapper-frame ctx ops base)]
+              (let [trial (add-frame target frame)]
+                (when (every? (fn [owner]
+                                (= [[:base-handler true] [:request true] [:default false]]
+                                   (mapv (juxt :name :required-now?)
+                                         (get-in (analyze trial owner) [:public-input :root :fields])))) owners)
+                  (install target plan [frame] issues))))))
+        plan)))

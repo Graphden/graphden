@@ -281,3 +281,19 @@
       (testing "A stale membership cannot authorize the handler alias"
         (rejected (update-in plan [:additions :fn-slot-version]
                              #(filterv (fn [row] (not= handler (:slot-id row))) %)))))))
+
+
+(deftest shared-lookup-requires-an-original-reader-under-each-port
+  (let [slot (random-uuid)
+        [a b c] (repeatedly 3 random-uuid)
+        port (fn [via]
+               {:address [[(id :encode-stringify-wrap) via] [slot]]
+                :kind :input-field :whole-bindable? true})
+        ports {[:a] (port [a]) [:b] (port [b c])}
+        check #(#'transport/fallback-ports {:public-input {:routes %1}} slot %2)
+        paths [[a c] [b c]]]
+    (is (= #{[a] [b c]} (set (map :scope-path (check ports paths)))))
+    (is (nil? (check ports [[a c] [b]])))
+    (is (nil? (check (assoc-in ports [[:a] :whole-bindable?] false) paths)))
+    (is (nil? (check (assoc ports [:duplicate] (port [a])) paths)))
+    (is (nil? (check {} paths)))))

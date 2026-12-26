@@ -167,6 +167,19 @@
         [argument parent fallback]))))
 
 
+(defn- forwarded-call?
+  "Keep a callable and its argument together when the same direct call
+   receives both. Deeper reads of the argument can precede that call."
+  [reads [handler argument & more]]
+  (let [[edge & others] (reads (:address handler))
+        [[_ via :as scope] target] (:from edge)]
+    (and edge (empty? others) (= 1 (count via)) (= target (second (:address handler)))
+         (types/callable-signature (:type handler))
+         (not (types/callable-signature (:type argument)))
+         (some #(= scope (first (:from %))) (reads (:address argument)))
+         (every? #(false? (:required-now? %)) more))))
+
+
 (defn- forwarded-inputs?
   "Nested uses of the same declared names do not establish aliases.
    Preserve independent declarations, including a required argument
@@ -177,6 +190,7 @@
           slots (mapv (comp first second :address) fields)
           sources (mapv #(get-in ctx [:fields % :source-slot-id]) slots)
           independent? (or (every? nil? sources)
+                           (forwarded-call? reads fields)
                            (and (= [true false] (mapv :required fields))
                                 (nil? (second sources))
                                 (not (some #{(first sources)} slots))))]

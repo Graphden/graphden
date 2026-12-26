@@ -420,11 +420,67 @@
           (apply merge (zipmap chains (repeat fallback)) groups))))))
 
 
+(def ^:private editor (partial ids/fn-id "app.editor"))
+(def ^:private inspector (editor :_insp-arg-rows))
+(def ^:private diagnostics (editor :_tdl-flat))
+(def ^:private seals (editor :_insp-seals))
+(def ^:private seal-facts (ids/fn-id "app.layout" :_fn-slot-seal-facts))
+
+
+(def ^:private inspector-inputs
+  {(editor :_insp-entry) [(crud :rich-type-of-id) {:fn-id nullable-uuid} [:union :null [:map :keyword :any]] #{}]
+   (editor :_insp-visible?) [(crud :fn-impl-visible?) {:fn-id nullable-uuid} :bool #{:db}]
+   seal-facts [seal-facts {:fn-id nullable-uuid} [:list :any] #{:db}]
+   diagnostics [(editor :branch-diagnostics-flat) {} [:list [:map :keyword :any]] #{:db}]})
+
+
+(defn- request-relays
+  [{:keys [expressions value-obligations container-obligations]} anchor]
+  (let [domain (:type (expressions anchor))]
+    (loop [seen #{anchor}]
+      (let [found (into seen (for [[address {:keys [source op type] :as expr}] expressions
+                                   :when (and (= :read op) (seen source) (= domain type)
+                                              (= #{:op :source :type} (set (keys expr)))
+                                              (= [domain] (get value-obligations address))
+                                              (empty? (get container-obligations address)))]
+                               address))]
+        (if (= found seen) seen (recur found))))))
+
+
+(defn- inspector-reads
+  "Row rendering shares the enclosing request, never the current map item.
+   Verify the entire seal lookup including the private function ID."
+  [{:keys [expressions scopes] :as plan} analysis]
+  (let [anchor (get-in analysis [:public-input :routes [:request] :address])
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) calls))
+        read? (fn [[scope {:keys [target-id root-entry]}]]
+                (if-let [[id args ret expected-effects] (inspector-inputs target-id)]
+                  (domain/native? analysis scopes scope id args ret expected-effects)
+                  (empty? (:effects root-entry))))
+        expected {(editor :_insp-entry) 4 (editor :_insp-visible?) 4 seals 2 diagnostics 1}]
+    (when (and (= :supplied (:op (expressions anchor))) (= 2 (count (groups seal-facts)))
+               (every? package-identity/known? (conj (keys expected) inspector seal-facts))
+               (every? read? scopes))
+      (let [checked (scoped/canonical-plan plan (request-relays plan anchor) anchor)
+            verified (fn [[id n]]
+                       (let [uses (mapv (comp :scope val) (groups id))
+                             inputs (if (= diagnostics id) #{} #{anchor})
+                             programs (mapv #(scoped/program analysis checked % inputs creators (constantly true)) uses)]
+                         (when (and (= n (count uses) (count (set uses))) (first programs) (apply = programs))
+                           uses)))
+            reads (mapv verified expected)]
+        (when (every? some? reads)
+          (zipmap (mapcat identity reads) (repeat anchor)))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
+    (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
     (usage-roots fn-id) (row-reads plan analysis)

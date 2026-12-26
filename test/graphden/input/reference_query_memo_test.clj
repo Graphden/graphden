@@ -263,3 +263,46 @@
                      (assoc-in plan [:frame-layouts frame :scopes] [])
                      (assoc-in plan [:scopes [owner [:second]]] {:target-id process})]]
       (is (nil? (scope changed))))))
+
+
+(deftest inspector-reads-share-only-the-enclosing-request
+  (let [editor (partial ids/fn-id "app.editor")
+        owner (editor :_insp-arg-rows)
+        root [owner []]
+        anchor [root [:request]]
+        analysis {:fn-id owner :public-input {:routes {[:request] {:address anchor}}}}
+        calls (concat (repeat 4 (editor :_insp-entry)) (repeat 4 (editor :_insp-visible?))
+                      (repeat 2 (editor :_insp-seals)) [(editor :_tdl-flat)]
+                      (repeat 2 (ids/fn-id "app.layout" :_fn-slot-seal-facts)))
+        addresses (mapv (fn [n] [root [n]]) (range (count calls)))
+        scopes (mapv (fn [n] [owner [n]]) (range (count calls)))
+        plan {:expressions (assoc (zipmap addresses (map (fn [id s] {:op :invoke :scope s :target-id id}) calls scopes))
+                                  anchor {:op :supplied :type :request})
+              :scopes (zipmap scopes (map (fn [id] {:target-id id}) calls))}
+        check (fn [p different]
+                (with-redefs [domain/native? (constantly true)
+                              package-identity/known? (constantly true)
+                              scoped/program (fn [_ _ s inputs _ _]
+                                               (when (= inputs (if (= s (nth scopes 10)) #{} #{anchor}))
+                                                 (if (= s different) :item :request)))]
+                  (memo/reads p analysis)))]
+    (is (= (zipmap (take 11 scopes) (repeat anchor)) (check plan nil)))
+    (doseq [n [0 5 9]]
+      (is (nil? (check plan (nth scopes n)))))
+    (doseq [changed [(update plan :expressions dissoc (first addresses))
+                     (assoc-in plan [:expressions anchor :op] :invoke)
+                     (assoc-in plan [:scopes root :root-entry :effects] #{:write})]]
+      (is (nil? (check changed nil))))))
+
+
+(deftest inspector-relays-keep-validation-and-presence-semantics
+  (let [anchor [:root [:request]]
+        child [:child [:request]]
+        plan {:expressions {anchor {:op :supplied :type :request}
+                            child {:op :read :source anchor :type :request}}
+              :value-obligations {child [:request]}}]
+    (is (= #{anchor child} (#'memo/request-relays plan anchor)))
+    (doseq [changed [(assoc-in plan [:expressions child :nil-when-absent?] true)
+                     (assoc-in plan [:value-obligations child] [:request :text])
+                     (assoc-in plan [:container-obligations child] [:other])]]
+      (is (= #{anchor} (#'memo/request-relays changed anchor))))))

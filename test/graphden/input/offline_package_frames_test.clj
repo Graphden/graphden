@@ -16,6 +16,7 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-http-inputs :as http-inputs]
+    [graphden.input.offline-inspector-arguments :as inspector]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-namespace-path :as namespace-path]
@@ -4877,3 +4878,23 @@
     (is (not (check graph (assoc trace :complete? false))))
     (doseq [sites [#{} #{(assoc site :uses [id])} #{(assoc site :slot-id source)} #{site (assoc site :fn-id id)}]]
       (is (not (check graph (assoc-in trace [:readers-by-origin {:binding-id id}] sites)))))))
+
+
+(deftest inspector-requests-cover-every-physical-reader
+  (let [[owner first-edge second-edge field] (repeatedly 4 random-uuid)
+        site (fn [id] {:slot-id field :uses [id]})
+        node (fn [id]
+               {:kind :input-field :address [[owner [id]] [field]]
+                :name :request :whole-bindable? true})
+        analysis {:status :checked :public-input {:routes {[:a :request] (node first-edge)
+                                                           [:b :request] (node second-edge)}}}
+        check (fn [a readers]
+                (with-redefs [surface/public-free-entries (constantly [{:ext-name :request}])
+                              routes/supplied-reader-ownership (constantly {:readers readers})]
+                  (#'inspector/request-reads {} owner a {})))
+        readers [(site first-edge) (site second-edge)]]
+    (is (= #{[first-edge] [second-edge]} (set (map :scope-path (check analysis readers)))))
+    (is (thrown? clojure.lang.ExceptionInfo (check analysis (pop readers))))
+    (is (thrown? clojure.lang.ExceptionInfo (check analysis (conj readers (site (random-uuid))))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (check (assoc-in analysis [:public-input :routes [:a :request] :whole-bindable?] false) readers)))))

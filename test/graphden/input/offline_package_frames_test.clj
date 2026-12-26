@@ -4244,3 +4244,39 @@
     (is (nil? (step [before (assoc after :change-revision 8)])))
     (is (nil? (step [before before after])))
     (is (nil? (step [after])))))
+
+
+(deftest promoted-list-reader-needs-the-original-literal-and-final-reference
+  (let [[root edge id builder field target] (repeatedly 6 random-uuid)
+        binding {:id (random-uuid) :branch-id root :binding-id edge :list-append true :created-at #inst "2026-01-01"}
+        start {:id (random-uuid) :branch-id root :item-id id :binding-id edge :position 4
+               :created-at #inst "2026-01-01" :value false}
+        end (assoc start :id (random-uuid) :created-at #inst "2026-02-01" :ref-fn-id target :value nil)
+        history (mapv (partial @#'frames/projected-item-version builder [field]) [start end])
+        ctx {:root root :histories {:binding {edge [binding]}} :projected {id history}
+             :target {:by-id {edge {:ref-fn-id builder} id {:fn-id builder :target-path [field] :scope-path [] :ref-fn-id target}}}
+             :stock {:by-id {id {:ref-fn-id target}}}}
+        check #(#'frames/promoted-operand %1 [id %2])]
+    (is (= [id {:path [edge id] :reader-event (last history)}] (check ctx [end start])))
+    (is (nil? (check ctx [start])))
+    (is (nil? (check ctx [start end end])))
+    (doseq [changed [(assoc-in ctx [:projected id 0 :value] true)
+                     (assoc-in ctx [:projected id 1 :created-at] (:created-at start))
+                     (assoc-in ctx [:stock :by-id id :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:target :by-id id :target-path] [(random-uuid)])
+                     (assoc-in ctx [:histories :binding edge 0 :list-append] false)]]
+      (is (nil? (check changed [start end]))))))
+
+
+(deftest nested-validator-keeps-the-public-request-on-its-own-port
+  (let [[slot via other] (repeatedly 3 random-uuid)
+        leader {:fn-id validation-inputs/owner :scope-path [via] :target-path [slot]
+                :public-root true :public-name "request"}
+        check #(validation-inputs/shared-request % slot via)
+        rows (check [leader])]
+    (is (= [[via]] (mapv :scope-path rows)))
+    (is (every? #(= [[] [slot] nil] (mapv % [:projection-scope-path :projection-path :public-root])) rows))
+    (is (nil? (check [])))
+    (is (nil? (check [leader leader])))
+    (is (nil? (check [(assoc leader :scope-path [other])])))
+    (is (nil? (check [(assoc leader :expression-kind "value")])))))

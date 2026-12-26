@@ -360,11 +360,11 @@
       (first (sort-by :id batch)))))
 
 
-(defn record-projections
+(defn- project-record
   "A reference can already feed some reads through inherited slots.
    Route only the remaining, exposed fields, after accounting for every read."
-  [analysis uses owner slot label sites]
-  (when (and (seq sites) (every? #(and (= label (:name %)) (nil? (:item-id %)) (empty? (:callbacks %))) sites))
+  [analysis uses owner slot label sites accepts?]
+  (when (and (seq sites) (every? #(and (= label (:name %)) (nil? (:item-id %))) sites))
     (try
       (let [routes (fields analysis)
             matching (filter #(= label (peek (:path %))) routes)
@@ -374,7 +374,7 @@
             writer [[owner []] [slot]]]
         (when (and (seq visible) (= (count matching) (count visible))
                    (= addresses (conj visible writer))
-                   (every? #(and (:whole-bindable? %) (= :any (:type %)) (false? (:required %))) matching))
+                   (every? #(and (:whole-bindable? %) (accepts? %)) matching))
           (mapv (fn [[[root via] path]]
                   (paths/prove! (and (= owner root) (seq via) (= 1 (count path))))
                   {:id (migration/derived-id :archived-reference-reader owner via path)
@@ -383,6 +383,27 @@
                 (sort visible))))
       (catch clojure.lang.ExceptionInfo error
         (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error))))))
+
+
+(defn- optional-any?
+  [{:keys [type required]}]
+  (and (= :any type) (false? required)))
+
+
+(defn record-projections
+  [analysis uses owner slot label sites]
+  (when (every? #(empty? (:callbacks %)) sites)
+    (project-record analysis uses owner slot label sites optional-any?)))
+
+
+(defn captured-record-projections
+  "Only a resolved lexical capture may reuse the outer record inside a
+   callback. The final compilation checks the writer against every field."
+  [analysis uses owner slot label sites]
+  (when (and (= :checked (:status analysis)) (some (comp seq :callbacks) sites)
+             (supplied-sites? analysis owner sites uses))
+    (project-record analysis uses owner slot label sites
+                    #(or (optional-any? %) (and (map? (:type %)) (true? (:required %)))))))
 
 
 (defn unary-request

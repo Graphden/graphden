@@ -741,3 +741,26 @@
     (is (nil? (project route [direct nested (assoc nested :slot-id (random-uuid))])))
     (is (nil? (project (assoc route :required true) [direct nested])))
     (is (nil? (project route [direct (assoc nested :callbacks [[:unknown]])])))))
+
+
+(deftest captured-record-must-reach-the-whole-typed-field
+  (let [[owner caller port target edge slot field] (repeatedly 7 random-uuid)
+        call [[owner []] [port]]
+        binding {:origin-fn-id caller :binding-id edge :expression {:kind :ref :fn-id target}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        sites [{:uses [] :slot-id slot :name :parsed}
+               {:uses [edge] :slot-id field :name :parsed :callbacks [[caller port target edge]]}]
+        path [:call :parsed]
+        route {:kind :input-field :address [[owner [edge]] [field]]
+               :whole-bindable? true :type {:args :jsonb} :required true}
+        analysis {:status :checked :scopes {[] {:bindings {call binding}} [edge] {:fn-id target}}
+                  :public-input {:routes {path route}}}
+        check #(inputs/captured-record-projections %1 {} owner slot :parsed %2)]
+    (is (= [[edge] [field] [] [slot]]
+           (mapv (first (check analysis sites)) [:scope-path :target-path :projection-scope-path :projection-path])))
+    (is (nil? (check analysis (rest sites))))
+    (is (nil? (check analysis (assoc-in sites [1 :slot-id] (random-uuid)))))
+    (doseq [changed [(assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false)
+                     (assoc-in analysis [:public-input :routes path :type] :text)
+                     (assoc-in analysis [:public-input :routes path :whole-bindable?] false)]]
+      (is (nil? (check changed sites))))))

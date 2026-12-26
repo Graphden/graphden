@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -110,3 +111,58 @@
           (when (and (= [:default :request] (mapv :ext-name entries)) (:optional? fallback) (not (:optional? request)))
             (when-let [events (history ctx bindings)]
               (proposal ctx owner input members extra (:slot-id fallback) events))))))))
+
+
+(def owner (ids/fn-id "app.mcp" :_mcp-exec-validation))
+(def producer (ids/fn-id "app.mcp" :_mcp-exec-parsed))
+
+
+(defn- observations
+  [graph writer closure]
+  (let [binding (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])]
+    (when (= writer binding)
+      (let [trace (routes/reference-reader-index graph owner binding {})
+            [[origin readers] & more] (seq (:readers-by-origin trace))]
+        (when (and (:complete? trace) (every? closure (:frame-fn-ids trace))
+                   (empty? more) (seq readers) (= (:id writer) (:binding-id origin))
+                   (= producer (:ref-fn-id binding)) (empty? (:uses origin)))
+          (assoc (public/observed-reads graph owner {}) :parsed (set readers)))))))
+
+
+(defn- activation
+  "Only publish at an actual operand edit. The current public and lexical
+   reads must agree at every subsequent change in the reachable graph."
+  [{:keys [timeline root] :as ctx} closure writer expected switched]
+  (let [events (revisions/closure-events ctx closure)
+        graph (:graph @timeline)
+        matches? (fn [cut]
+                   (try
+                     (= expected (observations (graph cut) writer closure))
+                     (catch clojure.lang.ExceptionInfo error
+                       (when-not (= ::routes/unsupported (:type (ex-data error))) (throw error)))))
+        start (last (take-while matches? (sort #(compare %2 %1) (distinct (map :created-at events)))))
+        [event & extra] (filter #(= start (:created-at %)) events)]
+    (when (and event (empty? extra) (:item-id event) (revisions/historical-event root [event])
+               (= event (get-in switched [(:item-id event) :reader-event])))
+      event)))
+
+
+(defn projections
+  [{:keys [graph list-paths] :as ctx} closure writer analysis switched]
+  (when-let [{:keys [names parsed] :as observed} (observations graph writer closure)]
+    (when (= [:storage-query :request] (mapv second names))
+      (when-let [rows (public/captured-record-projections analysis @list-paths owner (:slot-id writer) :parsed parsed)]
+        (when-let [stamp (activation ctx closure writer observed switched)]
+          [rows stamp])))))
+
+
+(defn shared-request
+  "The validator is also called through a stored reference. Expose one
+   ordinary request port at the root for both direct and nested callers."
+  [labels slot writer]
+  (let [{requests true other false} (group-by #(= [slot] (:target-path %)) labels)
+        [leader & extra] requests]
+    (when (and leader (empty? extra) (= "request" (:public-name leader))
+               (:public-root leader) (= owner (:fn-id leader))
+               (= [writer] (:scope-path leader)) (nil? (:expression-kind leader)))
+      (conj (vec other) (projection owner slot [[writer] [slot]])))))

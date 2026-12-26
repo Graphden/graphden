@@ -4192,10 +4192,10 @@
                                                   (or (every? #(= [] (:value-path %)) call-sites)
                                                       record-parameter?)
                                                   (lookup-abi/positional-collection-callback? analysis scopes address)))
-                       recursive? (and recursive-parameters?
-                                       (= recursion/parameters parameters)
-                                       (recursion/step? (get-in analysis [:scopes (second owner) :signature-source :root-entry])
-                                                        address analysis))
+                       fix-step? (and (= recursion/parameters parameters)
+                                      (recursion/step? (get-in analysis [:scopes (second owner) :signature-source :root-entry])
+                                                       address analysis))
+                       recursive? (and recursive-parameters? fix-step?)
                        detachable-frame? (and detached-closures? (not recursive?) (empty? captures)
                                               (not (contains? root-dependent scope)))]
                    (when-not (and (:capture-resolved? reference)
@@ -4270,6 +4270,9 @@
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 (seq omitted) (assoc :omitted omitted)
                                 (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)
+                                ;; Direct state fields need the same opaque memo cell as
+                                ;; inferred nested readers, without changing type inference.
+                                fix-step? (assoc :fix-step? true)
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (or (seq external) (seq retained)) (assoc :external-addresses (into retained external))

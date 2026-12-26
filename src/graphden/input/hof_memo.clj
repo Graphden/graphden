@@ -24,7 +24,10 @@
 
 
 (def ^:private install-routes
-  #{(ids/fn-id "app.registry" :api-packages-install)
+  #{(ids/fn-id "app.registry" :install-package)
+    (ids/fn-id "app.registry" :_install-result)
+    (ids/fn-id "app.registry" :_pkg-install-do)
+    (ids/fn-id "app.registry" :api-packages-install)
     (ids/fn-id "app.registry" :api-packages-panel-install)})
 
 
@@ -40,7 +43,7 @@
 
 (defn- mirror-request?
   [root target]
-  (and (= root (ids/fn-id "app.registry" :_anon-21d22df29cd226fd))
+  (and (or (= root (ids/fn-id "app.registry" :_anon-21d22df29cd226fd)) (install-routes root))
        (registry-downloads target)))
 
 
@@ -260,8 +263,7 @@
         method (when (and (= try-id id) (package-identity/known? root) (package-identity/known? target)
                           (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
                  (or (registry-hub-methods [root target])
-                     (when (or (mirror-request? root target) (= mirror-download [root target])
-                               (and (install-routes root) (registry-downloads target))) "get")))
+                     (when (or (mirror-request? root target) (= mirror-download [root target])) "get")))
         operator (if method {:path path :args try-arguments :result '[:union a b]} (operators id))
         expression (expressions address)
         layout (frame-layouts scope)

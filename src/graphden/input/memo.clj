@@ -416,17 +416,19 @@
                        (let [address [[root []] (get-in scopes [[root []] :argument-paths :else])]
                              child (list-domain/value-scope analysis expressions address)]
                          (when (= compatibility (get-in scopes [child :target-id])) child)))
+        install? (and (contains? #{(registry :install-package) (registry :_install-result) (registry :_pkg-install-do)} root)
+                      (package-identity/known? root) (package-identity/known? fix))
         handlers
-        (when (or direct? expansion updates fork? direct-check (owned/owned-fn-id? root))
+        (when (or install? direct? expansion updates fork? direct-check (owned/owned-fn-id? root))
           (cond
             expansion #{expansion}
             updates updates
             (or direct? fork?) #{[root []]}
 
-            (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
-                 (owned/owned-fn-id? fix))
-            (into #{} (keep (fn [[address {:keys [scope recursive-parameters?]}]]
-                              (when (and recursive-parameters? (= fix (:target-id (expressions address)))) scope))) closures)
+            (or install? (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
+                              (owned/owned-fn-id? fix)))
+            (into #{} (keep (fn [[address {:keys [scope fix-step?]}]]
+                              (when (and fix-step? (= fix (:target-id (expressions address)))) scope))) closures)
 
             (or direct-check (and mounted-publish? (owned/owned-fn-id? compatibility)))
             ;; The compatibility check reads immutable versions before publish.
@@ -549,18 +551,18 @@
           (into {} (filter (comp repeated val)) (zipmap (map key readers) sources)))))))
 
 
-(defn- mirror-writes
+(defn- mirror-writes-at
   "The install card's timestamp belongs to one external writer. Repeated
    reads of that same cell are not fresh clock calls inside the storage code."
-  [{:keys [scopes expressions]} {:keys [fn-id] :as analysis}]
+  [{:keys [scopes expressions]} analysis base]
   (let [registry (partial ids/fn-id "app.registry")
         fetch (registry :_anon-21d22df29cd226fd)
         card (registry :_anon-4f72e7ea4c897008)
         store (registry :_mrp-store)
         write (registry :_mirror-store-outcome)]
-    (when (and (= fetch fn-id) (every? package-identity/known? [fetch card store write]))
+    (when (every? package-identity/known? [fetch card store write])
       (let [origin (ids/slot-id (registry :mirror-store-package-version!) :origin)
-            address [[fetch []] [origin]]
+            address [base [origin]]
             producer (list-domain/value-scope analysis expressions address)
             clocks (keep (fn [[at node]] (when (contains? (get-in node [:root-entry :effects]) :time) at)) scopes)
             stores (into #{} (keep (fn [[at node]] (when (= store (:target-id node)) at))) scopes)
@@ -581,6 +583,22 @@
                                     (stores (first source)) (= [origin] (second source)) (inside? (first source) at))))
                            writes))
           (into stores writes))))))
+
+
+(defn- mirror-writes
+  [{:keys [scopes] :as plan} {:keys [fn-id] :as analysis}]
+  (let [registry (partial ids/fn-id "app.registry")
+        fetch (registry :_anon-21d22df29cd226fd)]
+    (cond
+      (= fetch fn-id) (mirror-writes-at plan analysis [fetch []])
+      (and (contains? #{(registry :install-package) (registry :_install-result) (registry :_pkg-install-do)
+                        (registry :api-packages-install) (registry :api-packages-panel-install)} fn-id)
+           (package-identity/known? fn-id))
+      (into #{} (mapcat (fn [[at node]]
+                          (when (= fetch (:target-id node))
+                            (let [local (into {} (filter (comp (partial inside? at) key)) scopes)]
+                              (mirror-writes-at (assoc plan :scopes local) analysis at)))))
+            scopes))))
 
 
 (defn with-query-read-keys

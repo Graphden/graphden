@@ -33,7 +33,7 @@
                 :root-entry {:fn-id query :namespace "web.crud" :name :query-entities :args args
                              :return [:list [:map :keyword :any]] :effects #{:db}}}
         plan {:scopes {eligible native other native}
-              :closures {callback {:scope frame :recursive-parameters? true}}
+              :closures {callback {:scope frame :fix-step? true}}
               :expressions {callback {:target-id step}
                             [eligible (:entity-type paths)] {:op :literal :value "package-version"}
                             [other (:entity-type paths)] {:op :literal :value "package-version"}}}
@@ -42,7 +42,7 @@
         selected (fn [body] (::memo/registry-reads (memo/with-query-read-keys body analysis)))]
     (with-redefs [owned/owned-fn-id? #{root step}]
       (is (= #{eligible} (selected plan)))
-      (is (nil? (selected (assoc-in plan [:closures callback :recursive-parameters?] false))))
+      (is (nil? (selected (assoc-in plan [:closures callback :fix-step?] false))))
       (is (nil? (selected (assoc-in plan [:expressions [eligible (:entity-type paths)] :value] "package-install")))))
     (with-redefs [owned/owned-fn-id? #{root}]
       (is (nil? (selected plan))))))

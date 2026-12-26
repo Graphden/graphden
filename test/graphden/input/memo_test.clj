@@ -991,7 +991,24 @@
                                list-domain/native? (constantly true)]
                    (#'memo/mirror-writes ir {:fn-id fetch})))]
     (is (= #{parent child} (shared plan)))
+    (let [install (registry :install-package)
+          nested (assoc-in plan [:scopes [fetch []]] {:target-id fetch})]
+      (with-redefs [package-identity/known? #{install fetch card store write}
+                    list-domain/value-scope (constantly producer)
+                    list-domain/native? (constantly true)]
+        (is (= #{parent child} (#'memo/mirror-writes nested {:fn-id install})))
+        (is (empty? (#'memo/mirror-writes nested {:fn-id (random-uuid)})))))
     (is (empty? (shared (assoc-in plan [:scopes [fetch [:store :time]]] {:root-entry {:effects #{:time}}}))))
     (is (empty? (shared (assoc-in plan [:expressions address :source] [producer [origin]]))))
     (is (empty? (shared (assoc-in plan [:scopes producer :target-id] (random-uuid)))))
     (is (empty? (shared (assoc-in plan [:scopes child :root-entry :effects] #{:time :db}))))))
+
+
+(deftest direct-fix-input-preserves-state-identity-without-realizing-it
+  (let [a [[:step] [:input]]
+        b [[:step] [:other]]
+        state {:pending (lazy-seq (throw (Exception. "deferred state")))}
+        supplied {a state b state}
+        plan {:fix-step? true :call-sites [{:address a :name :input} {:address b :name :other}]}]
+    (is (= #{a} (set (keys (#'frames/opaque-callback-cells plan supplied)))))
+    (is (nil? (#'frames/opaque-callback-cells (dissoc plan :fix-step?) supplied)))))

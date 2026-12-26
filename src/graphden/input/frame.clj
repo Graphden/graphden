@@ -118,8 +118,8 @@
 
 
 (defn- opaque-callback-cells
-  [{:keys [recursive-parameters? raw-ring-method? call-sites]} supplied]
-  (let [state (when recursive-parameters?
+  [{:keys [fix-step? raw-ring-method? call-sites]} supplied]
+  (let [state (when fix-step?
                 (into #{} (keep #(when (= :input (:name %)) (:address %))) call-sites))
         opaque (filter (fn [[address value]]
                          (or (contains? state address) (fn? value) (instance? Exception value)
@@ -184,7 +184,7 @@
               ;; The native fix state can contain deferred values. Capture its
               ;; identity for this callback without inspecting its fields.
               input-sources (merge (opaque-callback-cells plan supplied) input-sources)
-              parent (when active? active-parent)
+              parent (when active? (cond-> active-parent (:fix-step? plan) (dissoc :root-request-key)))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               worker (when (and (not active?) (:worker-inputs plan))
                        (worker-parent frame (:worker-inputs plan) ctx))

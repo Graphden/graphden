@@ -110,8 +110,25 @@
        (every? (fn [{:keys [uses callbacks]}]
                  (or (empty? callbacks)
                      (let [[path] (scoped/replay-address list-paths [uses []])]
-                       (and (seq path) (every? (partial captured-edge? analysis owner path) callbacks)))))
+                       (and (seq path) (every? #(and (vector? %) (= 4 (count %))) callbacks)
+                            (every? (partial captured-edge? analysis owner path) callbacks)))))
                sites)))
+
+
+(defn captured-writer?
+  "Trace direct and captured uses of one archived writer through the
+   checked projections. Several uses may now read one declared port."
+  [analysis owner sites uses expected]
+  (when (and (= :checked (:status analysis)) (some (comp seq :callbacks) sites)
+             (supplied-sites? analysis owner sites uses))
+    (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+          addresses (into #{} (map (fn [[via target]] [[owner via] target])) expected)]
+      (and (= (count links) (count (:projections analysis)))
+           (try
+             (= addresses (into #{} (map (partial paths/terminal links uses owner)) sites))
+             (catch clojure.lang.ExceptionInfo error
+               (when-not (= ::paths/unsupported (:type (ex-data error)))
+                 (throw error))))))))
 
 
 (defn- alias-peer

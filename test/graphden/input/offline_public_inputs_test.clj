@@ -625,3 +625,26 @@
                        (assoc-in after [:projections 0 :required?] true)
                        (assoc-in after [:public-input :routes [:root] :type] :text)]]
         (is (nil? (recover changed)))))))
+
+
+(deftest shared-writer-needs-every-callback-and-terminal
+  (let [[owner caller port target edge slot shared direct] (repeatedly 8 random-uuid)
+        call [[owner []] [port]]
+        binding {:origin-fn-id caller :binding-id edge :expression {:kind :ref :fn-id target}
+                 :reference {:mode :graph-callable :capture-resolved? true}}
+        sites [{:uses [direct] :slot-id slot}
+               {:uses [edge] :slot-id slot :callbacks [[caller port target edge]]}]
+        projection {:from [[owner [edge]] [slot]] :source [[owner [edge]] [shared]]}
+        analysis {:status :checked :scopes {[] {:bindings {call binding}} [edge] {:fn-id target}}
+                  :projections [projection]}
+        expected #{[[direct] [slot]] [[edge] [shared]]}
+        check #(inputs/captured-writer? %1 owner %2 {} %3)]
+    (is (check analysis sites expected))
+    (is (not (check analysis (rest sites) expected)))
+    (is (not (check analysis sites (disj expected [[direct] [slot]]))))
+    (doseq [changed [(assoc-in analysis [:scopes [] :bindings call :reference :capture-resolved?] false)
+                     (assoc-in analysis [:scopes [edge] :fn-id] (random-uuid))
+                     (assoc-in analysis [:projections 0 :source] (:from projection))
+                     (update analysis :projections conj projection)
+                     (assoc analysis :projections [])]]
+      (is (not (check changed sites expected))))))

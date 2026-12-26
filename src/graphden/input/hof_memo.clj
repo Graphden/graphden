@@ -155,7 +155,8 @@
 
 
 (def ^:private version-roots
-  #{(branches :list-fn-versions) (branches :_lfv-versions-json) (ids/fn-id "app.editor" :_partial-fn-versions-data)})
+  #{(branches :list-fn-versions) (branches :_lfv-versions-json) (branches :_list-fn-versions-data)
+    (ids/fn-id "app.editor" :_partial-fn-versions-data)})
 
 
 (def ^:private version-reads

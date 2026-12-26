@@ -667,7 +667,7 @@
                                                  (and (= :cell (first source-key))
                                                       (#{:invoke :read} (get-in ir [:expressions source :op]))
                                                       (= type (second source-key) (get-in ir [:expressions source :type]))
-                                                      (#{:text :int :bool :keyword :uuid} type)
+                                                      (#{:text :int :bool :keyword :uuid [:union :null :uuid]} type)
                                                       (not (:nil-when-absent? expression))
                                                       (not (seq (get-in ir [:value-obligations address])))
                                                       (not (seq (get-in ir [:container-obligations address]))))

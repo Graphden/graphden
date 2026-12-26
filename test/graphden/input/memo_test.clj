@@ -516,6 +516,11 @@
                 (let [field-keys (memo/scope-keys model)]
                   (= (field-keys left) (field-keys right))))]
     (is (same? f))
+    (let [nullable (update-in f [:ir :expressions] update-vals #(assoc % :type [:union :null :uuid]))]
+      (is (same? nullable))
+      (is (not (same? (assoc-in nullable [:ir :expressions via :source] other))))
+      (is (not (same? (assoc-in nullable [:ir :expressions via :nil-when-absent?] true))))
+      (is (not (same? (assoc-in nullable [:ir :value-obligations via] [[:union :null :uuid]])))))
     (check-query-count f left right)
     (doseq [changed [(assoc-in f [:ir :expressions via :source] other)
                      (assoc-in f [:ir :expressions via :type] :any)

@@ -697,9 +697,12 @@
                       (let [at (scoped/replay-address @list-paths [(:uses reader) [(:slot-id reader)]])]
                         (get reader-relays at at)))]
         (and (:complete? trace) (seq readers)
-             (every? #(and (empty? (:callbacks %)) (or (nil? (:item-id %)) (original-item? ctx %))) readers)
+             (every? #(or (nil? (:item-id %)) (original-item? ctx %)) readers)
              (= (count nested) (count expected))
-             (= expected (into #{} (map address) readers)))))))
+             (if (some (comp seq :callbacks) readers)
+               (when-let [analysis (::writer-analysis ctx)]
+                 (public/captured-writer? analysis fn-id readers @list-paths expected))
+               (= expected (into #{} (map address) readers))))))))
 
 
 (defn- traced-ports?
@@ -2314,7 +2317,7 @@
                  (let [current (current-reader-paths ctx missing)
                        origin {:fn-id owner :binding-id (:id writer) :slot-id slot}
                        paths (concat reads missing)]
-                   (or (matching-ports? current origin paths)
+                   (or (matching-ports? (cond-> current (seq reads) (assoc ::writer-analysis analysis)) origin paths)
                        (when-let [relays (not-empty (reader-relays ctx owner analysis))]
                          (matching-ports? (assoc current :reader-relays relays) origin paths))
                        (when (::installed-readers ctx)

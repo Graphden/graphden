@@ -3306,8 +3306,20 @@
       (into #{} (comp (mapcat (comp :fields val)) (map second)) defaults))))
 
 
+(defn- row-alias-default?
+  "An untyped item can supply an untyped row when its existing readers
+   already check the item as a nullable keyword map. Never force it here."
+  [expressions address source]
+  (let [readers (fn [at]
+                  (into #{} (keep (fn [{:keys [op type source]}]
+                                    (when (and (= :read op) (= at source)) type)))
+                        (vals expressions)))]
+    (and (= #{[:union :null [:map :keyword :any]]} (readers source))
+         (= #{:any} (readers address)))))
+
+
 (defn- sibling-default?
-  "Allow a supplied UUID or an identically typed nullable keyword map as a fallback.
+  "Allow a supplied UUID or a checked row as a fallback.
    The source cannot itself have a fallback or point outside that frame."
   [expressions [scope path :as address] [owner fields :as source]]
   (let [cell (expressions source)
@@ -3317,7 +3329,8 @@
          (not (contains? cell :default)) (nil? (:default-source cell))
          (or (and (contains? #{:uuid [:union :null :uuid]} (:type cell))
                   (contains? #{:any [:union :null :uuid]} (:type target)))
-             (= [:union :null [:map :keyword :any]] (:type cell) (:type target))))))
+             (= [:union :null [:map :keyword :any]] (:type cell) (:type target))
+             (and (= :any (:type cell) (:type target)) (row-alias-default? expressions address source))))))
 
 
 (defn- references!

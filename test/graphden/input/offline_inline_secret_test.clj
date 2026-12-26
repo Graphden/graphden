@@ -88,9 +88,13 @@
                :slot-map {item {:source-slot-id @#'secret/alias-field}}}
         analysis {:public-input {:root {:fields (mapv (fn [k f] {:name k :address [[id []] [f]]})
                                                       [:item :fn-row :storage-query] [item row @#'secret/backend])}}}]
-    (is (#'secret/list-shape? graph analysis))
-    (is (not (#'secret/list-shape? graph (assoc-in analysis [:public-input :root :fields 1 :address] [[id []] [item]]))))
-    (is (not (#'secret/list-shape? (assoc-in graph [:slot-map item :source-slot-id] row) analysis)))))
+    (is (#'secret/list-shape? graph analysis []))
+    (let [field (random-uuid)
+          extended (update-in analysis [:public-input :root :fields] conj {:name :default :address [[id []] [field]]})]
+      (is (#'secret/list-shape? graph extended [[:default [field]]]))
+      (is (not (#'secret/list-shape? graph extended [[:default [row]]]))))
+    (is (not (#'secret/list-shape? graph (assoc-in analysis [:public-input :root :fields 1 :address] [[id []] [item]]) [])))
+    (is (not (#'secret/list-shape? (assoc-in graph [:slot-map item :source-slot-id] row) analysis [])))))
 
 
 (deftest receipt-restoration-needs-the-complete-original-call-and-all-steps

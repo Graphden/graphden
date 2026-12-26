@@ -2789,6 +2789,15 @@
       (is (= :invalid-default-source (check (assoc-in maps [source :default-source] target)))))
     (is (= :invalid-default-source (check (assoc-in expressions [source :default] nil))))
     (is (= :invalid-default-source (check (assoc-in expressions [source :type] :any))))
+    (let [source-use [scope [(random-uuid)]]
+          target-use [scope [(random-uuid)]]
+          rows (assoc (assoc-in expressions [source :type] :any)
+                      source-use {:op :read :type [:union :null [:map :keyword :any]] :source source}
+                      target-use {:op :read :type :any :source target})]
+      (is (= :valid (check rows)))
+      (is (= :invalid-default-source (check (dissoc rows target-use))))
+      (is (= :invalid-default-source (check (assoc-in rows [source-use :type] :any))))
+      (is (= :invalid-default-source (check (assoc-in rows [target-use :type] :text)))))
     (is (= :invalid-default-source (check (assoc-in expressions [target :type] :text))))
     (let [foreign [[(random-uuid) []] (second source)]]
       (is (= :invalid-default-source

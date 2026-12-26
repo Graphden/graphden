@@ -4,8 +4,10 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths]
+    [graphden.input.offline-registry-update-inputs :as updates]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-try-captures :as captures]
@@ -529,12 +531,12 @@
 
 
 (defn- list-shape?
-  [graph analysis]
+  [graph analysis extra]
   (let [aliases (filter #(get-in graph [:slot-map (:slot-id %) :source-slot-id])
                         (get-in graph [:fn-slots-by-fn shape]))]
     (and (= [item] (mapv :slot-id aliases))
          (= alias-field (get-in graph [:slot-map item :source-slot-id]))
-         (= [[:item [item]] [:fn-row [row-field]] [:storage-query [backend]]]
+         (= (into [[:item [item]] [:fn-row [row-field]] [:storage-query [backend]]] extra)
             (mapv (juxt :name (comp second :address)) (get-in analysis [:public-input :root :fields]))))))
 
 
@@ -579,7 +581,7 @@
           (doseq [id [shape predicate route]]
             (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id target) id trusted))]
               (prove! (= :checked (:status analysis)))
-              (when (= id shape) (prove! (list-shape? original analysis)))
+              (when (= id shape) (prove! (list-shape? original analysis [])))
               (if (= id route)
                 (prove! (= {[:storage-query backend true] 1}
                            (frequencies (for [[_ r] (get-in analysis [:public-input :routes]) :when (= :input-field (:kind r))]
@@ -908,3 +910,106 @@
             plan
             (throw error))))
       plan)))
+
+
+(defn- shape-writer
+  "The path writer was regenerated with a new alias. Keep the archived
+   identity and require the same declaration and non-null lookup."
+  [{:keys [installed original target stock]}]
+  (let [local (installed shape)
+        approved (original shape)
+        writer (fn [definition]
+                 (paths/one (filter :ref-fn-id (get definition 3))))
+        a (writer local)
+        b (writer approved)
+        field (fn [idx row] (select-keys (get-in idx [:fields (:slot-id row)]) [:name :required :type-fn-id]))
+        normalize (fn [definition]
+                    (update definition 3 #(mapv (fn [r] (if (:ref-fn-id r) (dissoc r :id :slot-id) r)) %)))
+        row (get-in target [:by-id (:id a)])]
+    (prove! (and (= (secret :_list-secrets-path-slot-id-sure) (:ref-fn-id a) (:ref-fn-id row))
+                 (= {:name "path-slot-id" :required false :type-fn-id (ids/primitive-fn-id :uuid)}
+                    (field target a) (field stock b))
+                 (= (:id a) (ids/binding-id shape (:slot-id a)))
+                 (= [shape [] [(:slot-id a)] "ref"] (mapv row [:fn-id :scope-path :target-path :expression-kind]))
+                 (migration/same-edn? (normalize local) (normalize approved))))
+    row))
+
+
+(defn- shape-inputs
+  [lists graph]
+  (let [rows (filterv #(= shape (:fn-id %)) (list-reads graph lists))
+        addresses (fn [k]
+                    (set (for [{:keys [uses slot-id]} (:readers (routes/supplied-reader-ownership graph shape k))]
+                           (scoped/replay-address lists [uses [slot-id]]))))
+        observed (set (for [r rows :when (not= [backend] (:projection-path r))]
+                        [(:scope-path r) (:target-path r)]))]
+    (prove! (= observed (addresses :item) (addresses :fn-row)))
+    rows))
+
+
+(defn- branch-default
+  "Keep the optional argument accepted by the direct caller. Its only
+   readers use :get on :cur or :chain, present in both worklist states."
+  [{:keys [installed original]} graph]
+  (let [branch (partial ids/fn-id "storage.branches")
+        readers (routes/captured-readers graph shape :default)
+        fields (surface/public-free-entries shape graph)
+        field (last fields)
+        owners (set (map :fn-id readers))
+        states (map branch [:_branch-chain-initial-state :_branch-chain-next-state])]
+    (prove! (and (= [:item :fn-row :storage-query :default] (mapv :ext-name fields))
+                 (:captured? field) (:optional? field)
+                 (= #{(:slot-id field)} (set (map :slot-id readers)))
+                 (= owners (set (map branch [:_branch-chain-cur-id :_branch-chain-result :_branch-chain-cur-chain])))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) (into owners states))))
+    (:slot-id field)))
+
+
+(defn- shape-plan
+  [{:keys [target root timeline graph projected list-paths] :as ctx} plan
+   {:keys [analyze closure add-frame] :as ops} issues]
+  (let [writer (shape-writer ctx)
+        path (paths/one (:target-path writer))
+        nodes (closure shape)
+        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+        before (revisions/single-root-event root (projected item-writer))
+        row (get-in target [:by-id item-writer])]
+    (prove! (and (seq nodes) (revisions/single-root-event root [stamp]) before
+                 (neg? (compare (:created-at before) (:created-at stamp)))
+                 (= [shape [] [alias-field] nil false] (mapv row [:fn-id :scope-path :target-path :expression-kind :value-present]))
+                 (= #{item-writer (:id writer)} (set (map :id (get-in target [:bindings shape]))))))
+    (let [graphs [graph ((:graph @timeline) (:created-at stamp))]
+          inputs (paths/one (set (map (partial shape-inputs @list-paths) graphs)))
+          slots [path row-field backend (paths/one (set (map (partial branch-default ctx) graphs)))]
+          edit {:target-path [item]}
+          base (assoc (updates/checked-frame ctx target shape stamp slots inputs) :edits {item-writer edit})
+          a (analyze (add-frame target base) shape)
+          _ (prove! (= :checked (:status a)))
+          links (into {} (map (juxt :from :source)) (:projections a))
+          targets (fn [g] (set (map (partial paths/terminal links @list-paths shape) (paths/original-reads g writer))))
+          reads (paths/one (set (map targets graphs)))
+          paths (mapv (fn [[[_ via] p]] (paths/project shape path [via p])) (sort reads))
+          fallback {:id (migration/derived-id :secret-row-default shape) :fn-id shape
+                    :scope-path [] :target-path [row-field] :value-present false
+                    :projection-scope-path [] :projection-path [item]}
+          frame (assoc (updates/checked-frame ctx target shape stamp slots (conj (into inputs paths) fallback))
+                       :edits (:edits base)
+                       :transition (ordinary/projection-version stamp (merge (dissoc row :author-id :author-label :org-id) edit))
+                       :expected [[:item true] [:fn-row false] [:storage-query true] [:default false]])]
+      (let [checked (analyze (add-frame target frame) shape)]
+        (prove! (and (seq reads) (every? #(list-shape? % checked [[:default [(last slots)]]]) graphs))))
+      (actions/checked-plan target plan ops [frame] issues))))
+
+
+(defn installed-shape
+  [{:keys [target] :as ctx} plan ops]
+  (let [issues (filterv #(or (= [:rename-projection-required :fn shape] ((juxt :code :entity :id) %))
+                             (and (= :cross-reference-input (:code %))
+                                  (= shape (get-in target [:by-id (:id %) :fn-id])))) (:exceptions plan))]
+    (or (when (= {:rename-projection-required 1 :cross-reference-input 2} (frequencies (map :code issues)))
+          (try
+            (shape-plan ctx plan ops issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

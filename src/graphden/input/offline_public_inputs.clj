@@ -326,6 +326,65 @@
             links (:input-routes analysis))))
 
 
+(defn- writer-reads
+  [graph owner writer]
+  (let [binding (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])
+        trace (env/reference-reader-index graph owner binding {})
+        [[origin readers] & more] (seq (:readers-by-origin trace))]
+    (when (and (:complete? trace) (empty? more) (= (:id writer) (:id binding) (:binding-id origin))
+               (= (:ref-fn-id writer) (:ref-fn-id binding)) (empty? (:uses origin))
+               (seq readers) (every? #(empty? (:callbacks %)) readers))
+      (set readers))))
+
+
+(defn observed-reads
+  "Collect the exact public and lexical reads of an installed function."
+  [graph owner writers]
+  (let [entries (surface/public-free-entries owner graph)]
+    {:names (mapv (juxt :slot-id :ext-name :optional?) entries)
+     :supplied (into {} (map (fn [{:keys [ext-name]}]
+                               [ext-name (set (:readers (env/supplied-reader-ownership graph owner ext-name)))]) entries))
+     :references (into {} (map (fn [[name writer]] [name (writer-reads graph owner writer)]) writers))}))
+
+
+(defn reader-stamp
+  "Only the last uninterrupted run of matching reader sets may share
+   the current projections and public names."
+  [{:keys [timeline] :as ctx} closure owner writers expected]
+  (let [events (revisions/closure-events ctx closure)
+        cuts (sort #(compare %2 %1) (distinct (map :created-at events)))
+        original (:graph @timeline)
+        start (last (take-while #(= expected (observed-reads (original %) owner writers)) cuts))
+        batch (filter #(= start (:created-at %)) events)]
+    (when (and start (apply = (map (juxt :change-id :change-revision :author-id :author-label) batch)))
+      (first (sort-by :id batch)))))
+
+
+(defn record-projections
+  "A reference can already feed some reads through inherited slots.
+   Route only the remaining, exposed fields, after accounting for every read."
+  [analysis uses owner slot label sites]
+  (when (and (seq sites) (every? #(and (= label (:name %)) (nil? (:item-id %)) (empty? (:callbacks %))) sites))
+    (try
+      (let [routes (fields analysis)
+            matching (filter #(= label (peek (:path %))) routes)
+            links (supplied-field-links owner analysis routes)
+            addresses (set (map (partial aliases/terminal links uses owner) sites))
+            visible (set (map :address matching))
+            writer [[owner []] [slot]]]
+        (when (and (seq visible) (= (count matching) (count visible))
+                   (= addresses (conj visible writer))
+                   (every? #(and (:whole-bindable? %) (= :any (:type %)) (false? (:required %))) matching))
+          (mapv (fn [[[root via] path]]
+                  (paths/prove! (and (= owner root) (seq via) (= 1 (count path))))
+                  {:id (migration/derived-id :archived-reference-reader owner via path)
+                   :fn-id owner :scope-path via :target-path path :expression-kind "projection"
+                   :projection-scope-path [] :projection-path [slot] :value-present false})
+                (sort visible))))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error))))))
+
+
 (defn unary-request
   "An optional Ring argument may feed both required nullable readers
    and optional ones. Keep one public input and prove all its uses."

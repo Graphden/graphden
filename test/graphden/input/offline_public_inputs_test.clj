@@ -721,3 +721,23 @@
     (is (thrown? clojure.lang.ExceptionInfo (check {address root} proof)))
     (is (thrown? clojure.lang.ExceptionInfo
           (check {address producer-address} (assoc proof :fn-id (random-uuid)))))))
+
+
+(deftest parsed-record-routes-require-agreement-with-inherited-reads
+  (let [[owner slot edge field] (repeatedly 4 random-uuid)
+        direct {:slot-id slot :name :parsed :uses []}
+        nested {:slot-id field :name :parsed :uses [edge]}
+        route {:kind :input-field :address [[owner [edge]] [field]]
+               :whole-bindable? true :type :any :required false}
+        project (fn [leaf sites]
+                  (inputs/record-projections {:public-input {:routes {[:call :parsed] leaf}}}
+                                             {} owner slot :parsed sites))
+        [row & more] (project route [direct nested])]
+    (is (empty? more))
+    (is (= [[edge] [field] [] [slot]]
+           (mapv row [:scope-path :target-path :projection-scope-path :projection-path])))
+    (is (nil? (project route [nested])))
+    (is (nil? (project route [direct])))
+    (is (nil? (project route [direct nested (assoc nested :slot-id (random-uuid))])))
+    (is (nil? (project (assoc route :required true) [direct nested])))
+    (is (nil? (project route [direct (assoc nested :callbacks [[:unknown]])])))))

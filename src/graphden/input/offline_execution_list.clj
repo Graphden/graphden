@@ -1,10 +1,8 @@
 (ns graphden.input.offline-execution-list
   "Replay a resolved version and a rebuilt filter record in the execution list."
   (:require
-    [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-revisions :as revisions]
-    [graphden.input.source-env-routes :as routes]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -12,17 +10,6 @@
 (def owner (execution :_list-exec-apply-by-fn))
 (def ^:private rebuilt (execution :_list-exec-by-fn-synth-parsed))
 (def ^:private getter (ids/fn-id "core.collections" :get))
-
-
-(defn- writer-reads
-  [graph writer]
-  (let [binding (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])
-        trace (routes/reference-reader-index graph owner binding {})
-        [[origin readers] & more] (seq (:readers-by-origin trace))]
-    (when (and (:complete? trace) (empty? more) (= (:id writer) (:id binding) (:binding-id origin))
-               (= (:ref-fn-id writer) (:ref-fn-id binding)) (empty? (:uses origin))
-               (seq readers) (every? #(empty? (:callbacks %)) readers))
-      (set readers))))
 
 
 (defn- lookup-key
@@ -51,26 +38,6 @@
       (zipmap names (map :as values)))))
 
 
-(defn- observed
-  [graph writers]
-  (let [entries (surface/public-free-entries owner graph)]
-    {:names (mapv (juxt :slot-id :ext-name :optional?) entries)
-     :supplied (into {} (map (fn [{:keys [ext-name]}]
-                               [ext-name (set (:readers (routes/supplied-reader-ownership graph owner ext-name)))]) entries))
-     :references (into {} (map (fn [[name writer]] [name (writer-reads graph writer)]) writers))}))
-
-
-(defn- stamp
-  [{:keys [timeline] :as ctx} closure writers expected]
-  (let [events (revisions/closure-events ctx closure)
-        cuts (sort #(compare %2 %1) (distinct (map :created-at events)))
-        original (:graph @timeline)
-        start (last (take-while #(= expected (observed (original %) writers)) cuts))
-        batch (filter #(= start (:created-at %)) events)]
-    (when (and start (apply = (map (juxt :change-id :change-revision :author-id :author-label) batch)))
-      (first (sort-by :id batch)))))
-
-
 (defn proposal
   "Match the outer getters to the key and value columns of the inner
    zipmap. The version comes from a distinct resolver, never the caller."
@@ -79,7 +46,7 @@
         writers (into {} (keep (fn [{:keys [slot-id] :as row}]
                                  (when (slots slot-id) [(keyword (get-in target [:fields slot-id :name])) row])))
                       (nth (installed owner) 3))
-        {:keys [names supplied references] :as current} (observed graph writers)
+        {:keys [names supplied references] :as current} (public/observed-reads graph owner writers)
         [reader & more] (filter #(= rebuilt (:fn-id %)) (:version-id references))
         via (:uses reader)
         path [(:slot-id reader)]
@@ -105,7 +72,7 @@
                (= #{:fn-id :limit :graph-hash :secrets?} (set (keys fields)))
                (= (set (keys fields)) (set (map first (keys reads)))) (= 4 (count reads)) (seq through) (every? paired? reads)
                (every? #(or (nil? (installed %)) (migration/same-edn? (installed %) (original %))) closure))
-      (when-let [event (stamp ctx closure writers current)]
+      (when-let [event (public/reader-stamp ctx closure owner writers current)]
         {:stamp event :writers (set (map :id (vals writers))) :forwarded {:sites through :via (pop via) :fn-id rebuilt}
          :route {:id (migration/derived-id :archived-reference-reader owner via path)
                  :fn-id owner :scope-path via :target-path path :expression-kind "projection"

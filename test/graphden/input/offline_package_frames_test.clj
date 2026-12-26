@@ -20,6 +20,7 @@
     [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
+    [graphden.input.offline-nested-aliases :as nested-aliases]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-publication-inputs :as publication]
@@ -4736,3 +4737,24 @@
                   [route [mount writer html content] "default"]]
                  (mapv (juxt :fn-id :scope-path :public-name) (rest rows))))
           (is (thrown? clojure.lang.ExceptionInfo (build #{request}))))))))
+
+
+(deftest inherited-callback-requires-the-actual-readers-of-both-ports
+  (let [[parent edge callee captured item sibling] (repeatedly 6 random-uuid)
+        call {:id edge :ref-fn-id callee :expression-kind "ref" :scope-path []}
+        port (fn [id label] {:public-root true :public-name label :scope-path [edge] :target-path [id]})
+        rows [call (port captured "allowed") (port item "candidate")]
+        graph {:bindings-by-fn {parent [call]}}
+        evidence (fn [label]
+                   {:fn-id callee :slot-id ({:allowed captured :candidate item} label)
+                    :uses [edge] :name label})
+        read-ports (fn [bindings update-reader]
+                     (with-redefs [routes/supplied-reader-ownership
+                                   (fn [_ _ label] {:readers [(update-reader (evidence label))]})]
+                       (#'nested-aliases/inherited-ports graph {:bindings {parent bindings}} parent)))]
+    (is (= (rest rows) (read-ports rows identity)))
+    (doseq [patch [{:slot-id sibling} {:uses [sibling]} {:fn-id sibling}
+                   {:callbacks [sibling]} {:item-id sibling}]]
+      (is (thrown? clojure.lang.ExceptionInfo (read-ports rows #(merge % patch)))))
+    (is (thrown? clojure.lang.ExceptionInfo (read-ports (assoc-in rows [2 :target-path] [captured]) identity)))
+    (is (thrown? clojure.lang.ExceptionInfo (read-ports (conj rows call) identity)))))

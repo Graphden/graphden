@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -167,3 +168,89 @@
                                  (some-> error ex-data :type namespace))
               (throw error)))))
       plan)))
+
+
+(defn- inherited-ports
+  [graph target parent]
+  (let [rows (get-in target [:bindings parent])
+        [edge] (remove :public-root rows)
+        ports (filter :public-root rows)]
+    (prove! (and (= 3 (count rows)) (= 2 (count ports))
+                 (= "ref" (:expression-kind edge)) (= [] (:scope-path edge))
+                 (= (:id edge) (:id (one (get-in graph [:bindings-by-fn parent]))))
+                 (= (:ref-fn-id edge) (:ref-fn-id (one (get-in graph [:bindings-by-fn parent]))))))
+    (doseq [{:keys [scope-path target-path public-name]} ports]
+      (let [field (one target-path)
+            label (keyword public-name)
+            reader (one (:readers (routes/supplied-reader-ownership graph parent label)))]
+        (prove! (and (= scope-path [(:id edge)] (:uses reader))
+                     (= (:fn-id reader) (:ref-fn-id edge))
+                     (= field (:slot-id reader)) (= label (:name reader))
+                     (empty? (:callbacks reader)) (nil? (:item-id reader))))))
+    ports))
+
+
+(defn- callback-claim
+  [{:keys [graph target projected root histories timeline]} {:keys [id]}]
+  (let [{:keys [fn-id target-path] :as row} (get-in target [:by-id id])
+        params (get-in target [:fns fn-id :lambda-params])]
+    (when (and (= 1 (count params)) (= "ref" (:expression-kind row))
+               (= [] (:scope-path row)) (= [row] (get-in target [:bindings fn-id]))
+               (empty? (get-in graph [:children-by-fn fn-id])))
+      (let [parent (one (get-in target [:fns fn-id :parent-ids]))
+            original (one (get-in graph [:bindings-by-fn fn-id]))
+            field (one target-path)
+            event (fn [key] (revisions/single-root-event root (projected key)))
+            stamp (event id)
+            signature (juxt :change-id :change-revision :created-at)
+            single (fn [owner] (revisions/single-root-event root (get-in histories [:fn owner])))
+            ports (inherited-ports graph target parent)
+            bound (one (filter #(= target-path (:target-path %)) ports))
+            free (one (remove #{bound} ports))
+            via (:scope-path bound)
+            argument (:target-path free)
+            label (keyword (one params))
+            entry (one (surface/public-free-entries fn-id graph))]
+        (prove! (and (= [parent] (get-in graph [:fn-map fn-id :parent-ids]))
+                     (= params (get-in graph [:fn-map fn-id :lambda-params])
+                        (get-in graph [:fn-map parent :lambda-params]) (get-in target [:fns parent :lambda-params]))
+                     (= id (:id original)) (= field (:slot-id original))
+                     (= (signature stamp) (signature (revisions/single-root-event root (get-in histories [:binding id]))))
+                     (not-any? row [:public-root :terminal :resolver-fn-id :type-override-fn-id])
+                     (or (= (:ref-fn-id original) (:ref-fn-id row))
+                         (and (:list-append original) (nil? (:ref-fn-id original))))
+                     (= label (:ext-name entry) (keyword (:public-name free)))
+                     (= [(:slot-id entry)] argument)
+                     (every? (:reader-isolated? @timeline) [fn-id parent])
+                     stamp (:change-id stamp)
+                     (every? #(= (signature stamp) (signature (event %))) (into via (map :id ports)))
+                     (every? #(= (:change-id stamp) (:change-id (single %))) [fn-id parent])))
+        {:owner fn-id :stamp stamp :public #{label}
+         :moves [(assoc row :scope-path via)]
+         :extra [{:id (migration/derived-id :public-root fn-id via argument) :fn-id fn-id
+                  :public-root true :public-name (name label) :scope-path via :target-path argument :value-present false}]}))))
+
+
+(defn callbacks
+  "Bind the captured input of a unary callback at its inherited reader.
+   Retain the other input as the callback's sole named argument."
+  [{:keys [target] :as ctx} plan {:keys [resolve-plan trusted]}]
+  (let [unsupported? #(contains? #{::paths/unsupported ::routes/unsupported} (:type (ex-data %)))
+        proposal (fn [issue]
+                   (when (= :cross-reference-input (:code issue))
+                     (try (callback-claim ctx issue)
+                          (catch clojure.lang.ExceptionInfo e (when-not (unsupported? e) (throw e))))))
+        claims (keep proposal (:exceptions plan))]
+    (or (when (seq claims)
+          (try
+            (let [candidate (install plan target claims)
+                  after (:target (resolve-plan candidate))
+                  ids (set (map (comp :id first :moves) claims))]
+              (prove! after)
+              (doseq [proof claims] (verify! after trusted proof))
+              (update candidate :exceptions
+                      #(filterv (fn [{:keys [code id]}] (not (and (= :cross-reference-input code) (ids id)))) %)))
+            (catch clojure.lang.ExceptionInfo e
+              (when-not (or (unsupported? e) (#{"input" "types" "compile"} (some-> e ex-data :type namespace)))
+                (throw e)))))
+        plan)))

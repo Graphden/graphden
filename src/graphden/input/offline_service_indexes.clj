@@ -194,10 +194,10 @@
 
 
 (defn- stamped
-  [plan {:keys [origins] :as rows}]
+  [plan {:keys [origins] :as rows} activation]
   (let [row-versions (group-by :fn-id (concat (get-in plan [:changes :fn-version]) (get-in plan [:additions :fn-version])))
         bindings (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
-        event (fn [id] (only (row-versions (get origins id id))))
+        event (fn [id] (or activation (only (row-versions (get origins id id)))))
         version (fn [type row stamp]
                   (prove! (and (nil? (:deleted-at stamp)) (:change-id stamp)))
                   (assoc (merge (select-keys stamp stamps) row)
@@ -212,22 +212,20 @@
         (assoc :fn-version (mapv #(version :fn-id (dissoc % :namespace-id :org-id :parent-ids :branch-local?) (event (:id %))) (:fn rows))
                :fn-slot-version (mapv #(version :fn-slot-id (dissoc % :org-id) (event (:fn-id %))) (:fn-slot rows))
                :input-binding-version (mapv #(ordinary/projection-version
-                                               (or (input (:id %)) (event (:fn-id %)))
+                                               (or activation (input (:id %)) (event (:fn-id %)))
                                                (dissoc % :org-id)) (:input-binding rows))))))
 
 
-(defn- install
-  [source plan index paths spec]
-  (let [lists (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-                                (get-in source [:branch 0 :id]))
-        running-edges (mapv (fn [p]
+(defn- install-indexes
+  [source plan index paths spec lists activation]
+  (let [running-edges (mapv (fn [p]
                               (let [[via target] (scoped/replay-address lists p)]
-                                (projection running via target service-id))) (sort (paths running)))
+                                (projection running via target service-id))) (when-not activation (sort (paths running))))
         rows (merge-with into (private-query index spec)
                          (service-inputs index lists paths spec data)
                          (service-inputs index lists paths spec services)
                          {:input-binding running-edges})
-        additions (stamped plan rows)
+        additions (stamped plan rows activation)
         ids (map :id (mapcat val additions))
         added (set ids)
         names (set (keep #(when (:name %) [(:namespace-id %) (:name %)]) (:fn additions)))
@@ -235,6 +233,7 @@
         redirect (into {} (for [owner [data services] key [:names :nss]
                                 :let [edge (direct index owner key)]]
                             [(:id edge) (local (:ref-fn-id edge))]))
+        redirected (fn [row] (assoc row :ref-fn-id (redirect (:id row))))
         rewrite (fn [foreign records]
                   (prove! (= 4 (count (filter #(redirect (foreign %)) records))))
                   (mapv #(if-let [id (redirect (foreign %))] (assoc % :ref-fn-id id) %) records))]
@@ -247,7 +246,12 @@
                            (mapcat #(concat (source %) (get-in plan [:additions %])) (keys additions)))))
     (-> plan
         (update-in [:additions :input-binding] #(rewrite :id %))
-        (update-in [:additions :input-binding-version] #(rewrite :input-binding-id %))
+        (update-in [:additions :input-binding-version]
+                   (fn [records]
+                     (if activation
+                       (into records (map #(ordinary/projection-version activation (redirected (dissoc (get-in index [:by-id %]) :author-id :author-label))))
+                             (sort (keys redirect)))
+                       (rewrite :input-binding-id records))))
         (update :additions #(merge-with into % additions))
         (update-in [:mapping :binding-origins] into (map (juxt address :id)) (:input-binding additions)))))
 
@@ -292,7 +296,9 @@
                  (every? (comp empty? :heirs) claims)
                  (= {data #{"rows" "names" "nss"} services #{"names" "nss"}}
                     (update-vals (group-by :owner claims) #(set (map :name %))))))
-    (let [candidate (install source claimed index paths spec)
+    (let [lists (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                  (get-in source [:branch 0 :id]))
+          candidate (install-indexes source claimed index paths spec lists nil)
           after (revisions/structured-target-at source candidate)
           owners (into family (map :id)
                        (drop (count (get-in plan [:additions :fn])) (get-in candidate [:additions :fn])))]
@@ -324,6 +330,56 @@
                  plan
                  (throw error)))))
       plan)))
+
+
+(def consumers [data services])
+
+
+(defn- filter-activation
+  "The filtered query first exists when both of its list operands
+   are present. Reject later changes to the participating readers."
+  [{:keys [histories root] :as ctx} closure {:keys [first-item second-item vals-edge version]}]
+  (let [events (revisions/closure-events ctx closure)
+        item-event (fn [item]
+                     (let [e (revisions/single-root-event root (get-in histories [:item (:id item)]))]
+                       (when (and e (= (:binding-id e) (:id vals-edge)) (= (:ref-fn-id e) (:ref-fn-id item)))
+                         e)))
+        first-use (item-event first-item)
+        stamp (item-event second-item)
+        writer (revisions/single-root-event root (get-in histories [:binding (:id version)]))]
+    (when (and stamp first-use writer (pos-int? (:change-revision stamp)) (seq events)
+               (= [0 1] (mapv :position [first-use stamp]))
+               (= (:created-at first-use) (:created-at stamp))
+               (= (:ref-fn-id writer) versions)
+               (apply = (map (juxt :change-id :change-revision :author-id :author-label) [writer first-use stamp]))
+               (every? #(not (pos? (compare (:created-at %) (:created-at stamp)))) events))
+      stamp)))
+
+
+(defn installed-indexes
+  "Restore the installed service filter without changing any prior
+   resolver, writer or input version."
+  [{:keys [target stock graph list-paths installed original source] :as ctx} plan closure precision]
+  (try
+    (let [spec (shape target)
+          owner (get-in target [:fns resolver])
+          input (:input-type-fn-id owner)
+          constraint (precision ctx owner (get-in target [:fns input]) (get-in stock [:fns input]))
+          stamp (filter-activation ctx closure spec)]
+      (when (and stamp constraint
+                 (every? (fn [id] (and (installed id) (migration/same-edn? (installed id) (original id))))
+                         (concat consumers (:nodes spec) [parent base]))
+                 (every? #(empty? (get-in graph [:children-by-fn %])) consumers))
+        (let [paths (archived graph)
+              version (merge (select-keys stamp stamps)
+                             {:fn-id input :constraint constraint
+                              :id (migration/derived-id :service-filter-type input (:id stamp))})]
+          (-> (install-indexes source plan target paths spec @list-paths stamp)
+              (update-in [:additions :fn] changes/revise :id input #(assoc % :constraint constraint))
+              (update-in [:additions :fn-version] conj version)))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (= ::unproved (:type (ex-data error)))
+        (throw error)))))
 
 
 (defn verified-parent

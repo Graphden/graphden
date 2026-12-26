@@ -146,28 +146,36 @@
   (restore-inputs ctx plan operations nil))
 
 
+(defn- branch-handler?
+  [handler]
+  (or (= handler (ids/fn-id "app.branches" :merge-branch-handler))
+      (contains? callbacks/comparison-handlers handler)))
+
+
 (defn- mount
   [{:keys [graph target list-paths installed original root] :as ctx} plan
    {:keys [trusted install closure resolve-plan analyze] :as ops} owner issues]
   (let [writer (get-in graph [:binding-by-fn-slot [owner method/method-port]])
         handler (:ref-fn-id writer)
         labels (filter :public-name (get-in target [:bindings handler]))
-        merge? (= handler (ids/fn-id "app.branches" :merge-branch-handler))
+        branch? (branch-handler? handler)
+        params (if (callbacks/comparison-handlers handler) ["branch-row" "request" "default"] ["request" "default"])
+        arguments (mapv keyword (conj params "limit"))
         [literal-issue & others] (remove #(= (:id writer) (:id %)) issues)]
-    (when (and writer (some #(= (:id writer) (:id %)) issues) (= merge? (nil? literal-issue)) (empty? others)
-               (= ["request" "default"] (get-in target [:fns handler :lambda-params]))
-               (= 3 (count labels)) (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner handler]))
+    (when (and writer (some #(= (:id writer) (:id %)) issues) (= branch? (nil? literal-issue)) (empty? others)
+               (= params (get-in target [:fns handler :lambda-params]))
+               (= (count arguments) (count labels)) (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner handler]))
       (when-let [scope (methods/method-scope graph @list-paths owner (:id writer) handler)]
         (when-let [nodes (not-empty (closure owner))]
           (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
                 cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))
                 literal (when literal-issue (methods/literal-frame ctx owner (:id literal-issue) {:scope scope :activation stamp}))
-                source-of (when merge?
+                source-of (when branch?
                             (let [links (into {} (map (juxt :from :source)) (:projections (analyze target handler)))]
                               (fn [id [via path]]
                                 (when-let [[[root route] field] (source-address links [[id via] path])]
                                   (when (= id root) [route field])))))]
-            (when (and (revisions/single-root-event root [stamp]) (or merge? literal))
+            (when (and (revisions/single-root-event root [stamp]) (or branch? literal))
               (when-let [mounted (callbacks/install-anchored-request
                                    ctx (if literal (install target plan [literal] [literal-issue]) plan)
                                    trusted writer scope stamp cuts (mapv #(dissoc % :author-id :author-label) labels) source-of)]
@@ -179,7 +187,7 @@
                               b (analyze after handler)]
                           (when (and (= :checked (:status a) (:status b))
                                      (= [:limit] (mapv :name (get-in a [:public-input :root :fields])))
-                                     (= [:request :default :limit] (mapv :name (get-in b [:public-input :root :fields]))))
+                                     (= arguments (mapv :name (get-in b [:public-input :root :fields]))))
                             result))))))))))))))
 
 
@@ -188,8 +196,9 @@
   (let [row (get-in target [:by-id id])
         handler (:ref-fn-id row)]
     (and (= [method/method-port] (:target-path row))
-         (= ["request" "default"] (get-in target [:fns handler :lambda-params]))
-         (= 3 (count (filter :public-name (get-in target [:bindings handler])))))))
+         (or (branch-handler? handler)
+             (and (= ["request" "default"] (get-in target [:fns handler :lambda-params]))
+                  (= 3 (count (filter :public-name (get-in target [:bindings handler])))))))))
 
 
 (defn mount-requests
@@ -200,8 +209,7 @@
         eligible? (fn [[_ issues]]
                     (and (or (= 2 (count issues))
                              (and (= 1 (count issues))
-                                  (= (ids/fn-id "app.branches" :merge-branch-handler)
-                                     (get-in target [:by-id (:id (first issues)) :ref-fn-id]))))
+                                  (branch-handler? (get-in target [:by-id (:id (first issues)) :ref-fn-id]))))
                          (some (partial anchored-handler? target) issues)))]
     (first
       (reduce (fn [[current state :as prior] [owner issues]]

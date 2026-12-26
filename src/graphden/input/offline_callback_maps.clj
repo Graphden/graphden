@@ -2629,18 +2629,85 @@
               (install-at-activation plan context (assoc proposal :source writer :relocated {} :additions additions)))))))))
 
 
+(def comparison-handlers
+  (into #{} (map (partial ids/fn-id "app.branches"))
+        [:diff-branches-handler :diff-view-handler :preview-conflicts-handler]))
+
+
+(defn- comparison-paths
+  "A changed clause may have moved below a tail constructor. The current
+   operand and both projected events must agree with the archived path."
+  [{:keys [original-items list-uses rows projected branch] :as context} reads activation]
+  (let [missing (into #{} (comp (mapcat #(get-in % [:reader :uses]))
+                                (filter original-items) (remove list-uses)) reads)
+        expand (fn [id]
+                 (let [{:keys [binding-id ref-fn-id]} (original-items id)
+                       edge (rows binding-id)
+                       item (rows id)
+                       live? (fn [r]
+                               (let [e (last (sort-by :created-at (projected (:id r))))
+                                     shape (juxt :scope-path :target-path :expression-kind :ref-fn-id)]
+                                 (and e (= branch (:branch-id e)) (nil? (:deleted-at e))
+                                      (not (pos? (compare (:created-at e) (:created-at activation))))
+                                      (= (shape r) (shape e)))))]
+                   (when (and (uuid? ref-fn-id) (= ref-fn-id (:ref-fn-id item))
+                              (= "ref" (:expression-kind item) (:expression-kind edge))
+                              (= [] (:scope-path item)) (= (:fn-id item) (:ref-fn-id edge))
+                              (live? edge) (live? item))
+                     [id {:path (conj (:scope-path edge) binding-id id)}])))
+        extra (into {} (keep expand) missing)]
+    (when (= (count missing) (count extra)) (update context :list-uses merge extra))))
+
+
+(defn- comparison-query
+  "The parser already forwards request, limit and default. Keep the
+   physical split-string override inside its nonblank branch."
+  [{:keys [rows] :as context} writer owner envelope reads routes]
+  (let [query (ids/fn-id "app.branches" :_query-params)
+        parser (ids/fn-id "core.strings" :parse-query-string)
+        split (ids/slot-id (ids/fn-id "core.strings" :str-split) :string)
+        coalesce (ids/fn-id "core.logic" :coalesce)
+        value (ids/slot-id coalesce :value)
+        keyed (filter :keys reads)
+        [entry & more] (filter #(= [split] (:keys %)) keyed)
+        scope (first (when entry (reader-address context writer owner (:reader entry))))
+        prefix (vec (take-while #(not= query (:ref-fn-id (rows %))) scope))
+        depth (inc (count prefix))]
+    (when (and entry (empty? more) (= 4 (count keyed)) (= (+ depth 3) (count scope))
+               (= :writer (get-in entry [:fallback :kind]))
+               (= query (get-in entry [:fallback :fn-id])))
+      (let [via (subvec scope 0 depth)
+            path (subvec scope depth)
+            step (migration/derived-id :archived-query-parser-input parser path split)
+            projection (migration/derived-id :archived-query-parser-input parser (conj path step) value)
+            source (callback-map/forwarding-source (rows projection))
+            address (juxt :scope-path :target-path)
+            bindings (into {} (map (juxt :id identity)) (:rows routes))
+            picks (set (for [r (:rows routes) :when (= selector (:ref-fn-id r))]
+                         (mapv #(get-in bindings [(callback-storage/operand-id (:id r) %) :value]) [:preferred :secondary])))]
+        (when (and (= coalesce (:ref-fn-id (rows step)))
+                   (= source [(migration/derived-id :archived-parser-string (ids/slot-id parser :string))])
+                   (= [[] source] (address (rows (get-in entry [:fallback :binding-id]))))
+                   (every? #(and (= :absent (get-in % [:fallback :kind])) (picks (:keys %)))
+                           (remove #{entry} keyed)))
+          (preview-selection owner envelope [(conj scope step) [value]] [split]
+                             {:expression-kind "projection" :value-present false
+                              :projection-scope-path via :projection-path source} projection))))))
+
+
 (defn- request-layout
   [graph {:keys [fn-id ref-fn-id] :as writer}]
   (let [entry (original-handler-entry graph fn-id writer)
         abi (when entry (routes/callable-writer graph fn-id entry))
         fields (surface/public-free-entries ref-fn-id graph)
-        captures (surface/public-free-entries fn-id graph)]
-    (when (and (= writer (:row abi)) (= [:request :default] (:parameters abi))
-               (= [:request :default :limit] (mapv :ext-name fields))
+        captures (surface/public-free-entries fn-id graph)
+        parameters (if (comparison-handlers ref-fn-id) [:branch-row :request :default] [:request :default])]
+    (when (and (= writer (:row abi)) (= parameters (:parameters abi))
+               (= (conj parameters :limit) (mapv :ext-name fields))
                (= [[:limit true true ref-fn-id]] (mapv (juxt :ext-name :captured? :optional? :via) captures)))
       (when-let [absent (observed graph fn-id entry abi #{})]
         (when-let [reads (map-reads graph fn-id entry abi absent)]
-          {:reads (sort-by (comp (juxt :uses :slot-id :item-id) :reader) reads) :request (:slot-id (first fields)) :positions (:positional abi)})))))
+          {:reads (sort-by (comp (juxt :uses :slot-id :item-id) :reader) reads) :request (:slot-id (first (filter #(= :request (:ext-name %)) fields))) :positions (:positional abi)})))))
 
 
 (defn- branch-selections
@@ -2655,18 +2722,23 @@
           (let [[[via id] & more] steps
                 reader (rows id)
                 target (second physical)
-                origin ((juxt :projection-scope-path :projection-path) fallback)]
+                origin ((juxt :projection-scope-path :projection-path) fallback)
+                comparison? (and (comparison-handlers owner) (= "branch-row" label))]
             (when (and (= physical via) (empty? more) (not (protected physical))
-                       (= target (:target-path reader) [(first ks)])
-                       (= ks [(first target) (keyword label)])
+                       (= target (:target-path reader))
+                       (or (= ks [(first target) (keyword label)])
+                           (and comparison? (= ks [:branch-row (first target)])))
                        (= path (callback-map/forwarding-source reader))
-                       (= origin (source-of owner address))
+                       (if comparison?
+                         (callback-map/branch-fallback-matches? rows scope reader fallback)
+                         (= origin (source-of owner address)))
                        (or (and (= "branch-row" label) (callback-map/branch-reader? reader))
                            (and (= "m" label) (= origin address)
                                 (callback-map/ordinary-lexical-reader? rows reader))))
               (preview-selection owner envelope physical ks
-                                 {:expression-kind "projection" :value-present false
-                                  :projection-scope-path scope :projection-path path} id))))
+                                 (if comparison? fallback
+                                     {:expression-kind "projection" :value-present false
+                                      :projection-scope-path scope :projection-path path}) id))))
         parts (mapv selection group)]
     (when (and (seq parts) (every? some? parts)
                (= (count parts) (count (set (map :physical group)))))
@@ -2678,16 +2750,24 @@
   (let [{id :id owner :ref-fn-id} writer
         {:keys [field record additions]} (private-input owner id)
         group (when source-of (partial branch-selections context owner field source-of))
-        generated (forwarded-dictionary-projections context id owner field reads group)
+        comparison? (comparison-handlers owner)
+        query (ids/fn-id "app.branches" :_query-params)
+        {ordinary false params true} (group-by #(boolean (and comparison?
+                                                              (some (fn [edge] (= query (get-in context [:rows edge :ref-fn-id])))
+                                                                    (get-in % [:reader :uses])))) reads)
+        routes (forwarded-dictionary-projections context id owner field ordinary group)
+        special (when (and comparison? routes) (comparison-query context id owner field params routes))
+        generated (if comparison? (when special (merge-with into routes special)) routes)
         fixed (fixed-projections context id owner reads)
-        anchor (first (filter #(= "request" (:public-name %)) labels))
+        names (cond-> #{"request" "default" "limit"} comparison? (conj "branch-row"))
+        anchor (first (filter #(= (if comparison? "branch-row" "request") (:public-name %)) labels))
         address ((juxt :scope-path :target-path) anchor)
-        direct (ordered-lookup owner field address [:request request]
+        direct (ordered-lookup owner field address (if comparison? [:branch-row] [:request request])
                                {:expression-kind "value" :value-present true :value nil})]
     ;; Each physical request keeps its own UUID lookup. The shared input
     ;; also needs the named selection when invoked through the method.
     (when (and (seq (:forwarded generated)) (if source-of (seq fixed) (= [] fixed))
-               (= 3 (count labels)) (= #{"request" "default" "limit"} (set (map :public-name labels)))
+               (= (count names) (count labels)) (= names (set (map :public-name labels)))
                (every? #(= owner (:fn-id %)) labels) (uuid? request)
                (some #(= [:request request] (:keys %)) reads)
                (not-any? #(= address ((juxt :scope-path :target-path) %)) (:rows generated)))
@@ -2699,7 +2779,7 @@
 
 
 (defn install-anchored-request
-  "Reuse the three installed public labels. Recheck the callback key order,
+  "Reuse the installed public labels. Recheck the callback key order,
    including the physical fallbacks, at every active reader revision."
   [{:keys [origins] :as ctx} plan trusted writer scope activation cuts labels source-of]
   (when-let [{:keys [graph functions installed-history callers source-rows rows] :as context}
@@ -2716,7 +2796,10 @@
           (when (every? (fn [cut]
                           (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
                             (= layout (request-layout g writer)))) cuts)
-            (when-let [proposal (anchored-request context writer scope activation labels layout source-of)]
-              (when-not (some (fn [{:keys [id fn-id scope-path target-path]}]
-                                (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
-                (install-at-activation plan context proposal)))))))))
+            (when-let [index (if (comparison-handlers target)
+                               (comparison-paths context (:reads layout) activation)
+                               context)]
+              (when-let [proposal (anchored-request index writer scope activation labels layout source-of)]
+                (when-not (some (fn [{:keys [id fn-id scope-path target-path]}]
+                                  (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
+                  (install-at-activation plan context proposal))))))))))

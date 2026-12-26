@@ -135,11 +135,15 @@
   [analysis expressions scopes read-sites carriers reader-scope field-key]
   (let [coll (argument scopes reader-scope :coll)
         request (call analysis scopes (expressions coll) request-id const-id)
-        value (argument scopes request :value)]
-    (when (and request (native? analysis scopes reader-scope get-id)
+        direct? (and (= :query-string field-key) (= :read (:op (expressions coll)))
+                     (seq (second reader-scope))
+                     (= (ids/fn-id "app.branches" :_query-params)
+                        (get-in analysis [:scopes (pop (second reader-scope)) :fn-id])))
+        value (if request (argument scopes request :value) coll)]
+    (when (and (or request direct?) (native? analysis scopes reader-scope get-id)
                (literal? (expressions (argument scopes reader-scope :key)) field-key)
                (empty? (read-sites coll)) (empty? (read-sites value)))
-      (loop [current value trail #{coll} remaining 65]
+      (loop [current value trail (if request #{coll} #{}) remaining 65]
         (when (and (pos? remaining) (not (trail current)))
           (let [{:keys [op source] :as expression} (expressions current)
                 trail (conj trail current)]
@@ -206,6 +210,10 @@
         reads
         (keep (fn [[scope {:keys [fn-id declaration-order]}]]
                 (when-let [field-key (or (ring-reader-keys fn-id)
+                                         (when (and (= get-id fn-id) (seq scope)
+                                                    (= (ids/fn-id "app.branches" :_query-params)
+                                                       (get-in analysis [:scopes (pop scope) :fn-id])))
+                                           :query-string)
                                          (when (= fn-id (last declaration-order))
                                            (ring-reader-keys (last (butlast declaration-order)))))]
                   (ring-reader-chain analysis expressions scopes reads carriers

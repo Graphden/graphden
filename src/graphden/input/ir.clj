@@ -763,8 +763,13 @@
               expected)
 
             :invoke
-            (when (and (seq seen) (= domain expected))
-              (stored-record-literal-read-type analysis expressions scopes at expected))
+            (when (seq seen)
+              (cond
+                (and record (= record domain type) (contains? (::raw-ring/dictionary-selections analysis) at))
+                expected
+
+                (= domain expected)
+                (stored-record-literal-read-type analysis expressions scopes at expected)))
 
             nil))))))
 

@@ -527,3 +527,37 @@
     (is (nil? (select [claim claim] #{})))
     (is (nil? (select [(assoc claim :keys [:branch-row field])] #{})))
     (is (nil? (select [(assoc-in claim [:fallback :projection-path] [(random-uuid)])] #{})))))
+
+
+(deftest comparison-selection-keeps-the-renderers-own-branch
+  (let [[parent edge shaped use-id field source other operand] (repeatedly 8 random-uuid)
+        renderer (ids/fn-id "app.branches" :as-json-branch)
+        port (ids/slot-id renderer :branch-row)
+        getter (ids/fn-id "core.collections" :get)
+        path [(random-uuid)]
+        target [(ids/slot-id getter :default)]
+        link (ids/binding-id shaped port)
+        call (migration/derived-id :branch-override parent [use-id] path)
+        scope [use-id call]
+        donor (migration/derived-id :branch-override parent scope target)
+        reader {:id (migration/derived-id :branch-row-reader renderer [operand] field)
+                :fn-id renderer :scope-path [operand] :target-path [field]
+                :expression-kind "projection" :value-present false
+                :projection-scope-path [] :projection-path [port]}
+        fallback {:expression-kind "projection" :value-present false
+                  :projection-scope-path [edge] :projection-path [source]}
+        rows {edge {:id edge :fn-id other :ref-fn-id parent :expression-kind "ref" :scope-path [] :target-path path}
+              use-id {:id use-id :fn-id parent :ref-fn-id shaped :expression-kind "ref" :scope-path [] :target-path path}
+              link {:id link :fn-id shaped :value-present false :scope-path [] :target-path [port]
+                    :projection-scope-path [] :projection-path path}
+              call {:id call :fn-id parent :scope-path [use-id] :target-path path
+                    :expression-kind "ref" :ref-fn-id getter}
+              donor {:id donor :fn-id parent :scope-path scope :target-path target
+                     :expression-kind "projection" :value-present false
+                     :projection-scope-path [] :projection-path [source]}}
+        matches? #(callback-map/branch-fallback-matches? %1 [edge use-id] reader %2)]
+    (is (matches? rows fallback))
+    (is (not (matches? rows (assoc fallback :projection-path [other]))))
+    (is (not (matches? (dissoc rows donor) fallback)))
+    (is (not (matches? (assoc-in rows [call :ref-fn-id] other) fallback)))
+    (is (not (matches? (assoc-in rows [link :projection-path] [other]) fallback)))))

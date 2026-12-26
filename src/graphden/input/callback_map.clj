@@ -330,6 +330,36 @@
           [(pop relative-scope) (:projection-path link)])))))
 
 
+(defn- branch-override-default?
+  "A comparison callback can override each JSON field separately. On
+   omission it must read the same branch as the renderer's default."
+  [bindings via stored fallback]
+  (when (and (branch-row-reader? stored) (> (count via) 1) (uuid? (:ref-fn-id (get bindings (peek via))))
+             (= [(first via)] (:projection-scope-path fallback)))
+    (let [row #(some-> (get bindings %) rows/normalize)
+          parent (:ref-fn-id (row (first via)))
+          shaped (:ref-fn-id (row (peek via)))
+          port (first (:projection-path stored))
+          source (row (ids/binding-id shaped port))
+          path (:projection-path source)
+          relative (subvec via 1)
+          lookup (fn [scope target]
+                   (row (migration/derived-id :branch-override parent scope target)))
+          call (lookup relative path)
+          getter (ids/fn-id "core.collections" :get)
+          target [(ids/slot-id getter :default)]
+          scope (conj relative (:id call))
+          default (lookup scope target)]
+      (and source call default (uuid? parent) (uuid? shaped)
+           (rows/default-source? source)
+           (= [shaped [] [port] []] (mapv source [:fn-id :scope-path :target-path :projection-scope-path]))
+           (= 1 (count path))
+           (= [parent relative path "ref" getter]
+              (mapv call [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+           (= [parent scope target] (mapv default [:fn-id :scope-path :target-path]))
+           (= (:projection-path fallback) (forwarding-source default))))))
+
+
 (defn branch-fallback-matches?
   "Match the original nil or lexical source at this exact branch read."
   [bindings relative-scope stored fallback]
@@ -342,7 +372,8 @@
                                           :terminal :public-name :ref-fn-id :resolver-fn-id :value]))
            (let [source ((juxt :projection-scope-path :projection-path) fallback)]
              (or (= source [relative-scope (:projection-path stored)])
-                 (= source (version-resolver-source bindings relative-scope stored))))))))
+                 (= source (version-resolver-source bindings relative-scope stored))
+                 (branch-override-default? bindings relative-scope stored fallback)))))))
 
 
 (def ^:private execution-relay-fields
@@ -634,13 +665,22 @@
               (forwarded id))))))))
 
 
+(defn- parser-string-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (let [field (ids/slot-id (ids/fn-id "core.logic" :coalesce) :value)]
+    (and (= fn-id (ids/fn-id "core.strings" :parse-query-string)) (seq scope-path)
+         (= [field] target-path)
+         (= (forwarding-source row) [(migration/derived-id :archived-parser-string (ids/slot-id fn-id :string))])
+         (= id (migration/derived-id :archived-query-parser-input fn-id scope-path field)))))
+
+
 (defn- archived-fallback?
   [ctx replacement old stored]
   (let [bindings (:bindings ctx)
         branch? (branch-reader? stored)
         command? (branch-command-reader? stored)
         lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored)
-                     (execution-input-reader? stored) (generated-forwarding? stored))]
+                     (execution-input-reader? stored) (parser-string-reader? stored) (generated-forwarding? stored))]
     (when (or branch? command? lexical?)
       (let [id (:id replacement)
             reader (some-> (get bindings id) rows/normalize)

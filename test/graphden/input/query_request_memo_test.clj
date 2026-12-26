@@ -585,3 +585,31 @@
     (is (empty? (selected (assoc-in plan [:scopes [root [(random-uuid)]]]
                                     {:base-fn-id (random-uuid) :root-entry {:effects #{:db}}}))))
     (is (empty? (select-for #{} plan)))))
+
+
+(deftest ^:serial fork-reads-require-a-package-owned-definition-only-writer
+  (let [registry (partial ids/fn-id "app.registry")
+        root (registry :_fork-result)
+        branch (ids/fn-id "core.logic" :cond)
+        writer (registry :fork-package-fns)
+        read-id (ids/fn-id "web.crud" :query-entities)
+        entry (fn [id module name args result effects]
+                {:base-fn-id id :root-entry {:fn-id id :namespace module :name name
+                                             :args args :return result :effects effects}
+                 :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))})
+        read-entry (entry read-id "web.crud" :query-entities {:entity-type :text :where [:map :keyword :any]}
+                          [:list [:map :keyword :any]] #{:db})
+        parent (entry branch "core.logic" :cond {:clauses [:list :any]} :any #{})
+        lookup [root [(random-uuid)]]
+        write [root [(random-uuid)]]
+        analysis {:fn-id root :scopes {[] {:signature-source parent} (second lookup) {:signature-source read-entry}}}
+        entity [lookup (get-in read-entry [:argument-paths :entity-type])]
+        plan {:scopes {[root []] parent lookup read-entry write {:base-fn-id writer :root-entry {:effects #{:db}}}}
+              :expressions {entity {:op :literal :value "package-version"}}}
+        reads #(::memo/registry-reads (memo/with-query-read-keys % analysis))]
+    (with-redefs [package-identity/known? #{root}]
+      (is (= #{lookup} (reads plan)))
+      (is (nil? (reads (assoc-in plan [:scopes write :base-fn-id] (registry :publish-package-apply)))))
+      (is (nil? (reads (assoc-in plan [:expressions entity :value] "other")))))
+    (with-redefs [package-identity/known? #{}]
+      (is (nil? (reads plan))))))

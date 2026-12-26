@@ -319,6 +319,23 @@
                  (vals scopes)))))
 
 
+(defn- fork-reads?
+  "Forking materializes definitions. It cannot change the published rows
+   used to resolve the requested package within this invocation."
+  [analysis scopes root]
+  (let [registry (partial ids/fn-id "app.registry")
+        allowed #{(ids/fn-id "web.crud" :query-entities)
+                  (registry :fork-package-fns) (registry :_registry-dependency-rows)}]
+    (and (contains? #{(registry :fork-package) (registry :_fork-result) (registry :_pkg-fork-result)} root)
+         (package-identity/known? root)
+         (list-domain/native? analysis scopes [root []] (ids/fn-id "core.logic" :cond)
+                              {:clauses [:list :any]} :any #{})
+         (every? (fn [{:keys [base-fn-id root-entry]}]
+                   (let [effects (:effects root-entry)]
+                     (or (= #{} effects) (and (= #{:db} effects) (allowed base-fn-id)))))
+                 (vals scopes)))))
+
+
 (defn- registry-version-read-scopes
   ;; The owned install loop resolves within one frame. A remote mirror
   ;; steps into a new frame before it can read the newly published version.
@@ -330,6 +347,7 @@
         branch (ids/fn-id "core.logic" :if)
         query (ids/fn-id "web.crud" :query-entities)
         direct? (and (= root (registry :_inst-write-then-continue)) (install-step-reads? analysis scopes root))
+        fork? (fork-reads? analysis scopes root)
         mounted-publish? (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
         direct-check (when (and (= branch (get-in scopes [[root []] :base-fn-id]))
                                 (package-identity/known? root)
@@ -340,9 +358,9 @@
                              child (list-domain/value-scope analysis expressions address)]
                          (when (= compatibility (get-in scopes [child :target-id])) child)))
         handlers
-        (when (or direct? direct-check (owned/owned-fn-id? root))
+        (when (or direct? fork? direct-check (owned/owned-fn-id? root))
           (cond
-            direct? #{[root []]}
+            (or direct? fork?) #{[root []]}
 
             (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
                  (owned/owned-fn-id? fix))

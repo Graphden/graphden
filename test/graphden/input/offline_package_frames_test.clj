@@ -4,11 +4,13 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.list-builder :as builder]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-bound-predicates :as predicates]
     [graphden.input.offline-branch-overrides :as overrides]
     [graphden.input.offline-branch-popover :as popover]
     [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
+    [graphden.input.offline-delete-guards :as delete-guards]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-execution-results :as execution-results]
     [graphden.input.offline-feedback-inputs :as feedback-inputs]
@@ -18,7 +20,6 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-http-inputs :as http-inputs]
-    [graphden.input.offline-inspector-actions :as actions]
     [graphden.input.offline-inspector-arguments :as inspector]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
@@ -4920,7 +4921,7 @@
         check (fn [captured? readers]
                 (with-redefs [routes/captured-readers (constantly readers)
                               routes/supplied-reader-ownership (constantly {:readers (reverse readers)})]
-                  (#'actions/public-reads {} owner analysis {} port
+                  (#'actions/public-reads {} owner analysis {} {:request port}
                                           {:ext-name :request :slot-id field :captured? captured?})))
         readers [(site first-edge) (site second-edge)]
         [selected rows :as result] (check false readers)]
@@ -4982,3 +4983,21 @@
     (is (= [[edge] [limit] true "limit"] (mapv row [:scope-path :target-path :public-root :public-name])))
     (is (not (contains? row :projection-path)))
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc route :whole-bindable? false))))))
+
+
+(deftest delete-annotation-requires-validation-before-storage
+  (let [crud (partial ids/fn-id "web.crud")
+        process (crud :process-delete-entity)
+        parent (ids/fn-id "core.logic" :cond)
+        port (ids/slot-id parent :clauses)
+        writer (ids/binding-id process port)
+        items [{:position 0 :ref-fn-id (crud :_delete-request-invalid?)}
+               {:position 1 :ref-fn-id (crud :_delete-err-invalid-request)}
+               {:position 2 :ref-fn-id (crud :_delete-apply)}]
+        check (fn [xs]
+                (#'delete-guards/validated? {:fn-map {process {:parent-ids [parent]}}
+                                             :binding-by-fn-slot {[process port] {:id writer}}
+                                             :items-by-binding {writer xs}}))]
+    (is (check items))
+    (is (not (check (reverse items))))
+    (is (not (check (assoc-in items [1 :ref-fn-id] (crud :_delete-apply)))))))

@@ -1,9 +1,8 @@
 (ns graphden.input.offline-inspector-actions
   "Restore captured and public inputs of the inspector's lint and test views."
   (:require
-    [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-public-aliases :as aliases]
+    [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -58,21 +57,6 @@
      :routes (mapv (partial suppression-route target @list-paths owner) (sort-by :uses sites))}))
 
 
-(defn- public-reads
-  [graph owner analysis uses request-port {:keys [captured? ext-name slot-id]}]
-  (let [sites (if captured?
-                (routes/captured-readers graph owner ext-name)
-                (:readers (routes/supplied-reader-ownership graph owner ext-name)))
-        links (into {} (map (juxt :from :source)) (:projections analysis))
-        terminals (set (map (partial aliases/terminal links uses owner) sites))
-        routes (filter #(and (= :input-field (:kind %)) (= ext-name (:name %)))
-                       (vals (get-in analysis [:public-input :routes])))
-        port (if (= :request ext-name) request-port slot-id)]
-    (prove! (and (seq terminals) (= (count routes) (count terminals)) (every? :whole-bindable? routes)
-                 (= terminals (set (map :address routes)))))
-    [port (mapv (fn [[[_ via] path]] (paths/project owner port [via path])) (sort terminals))]))
-
-
 (def ^:private test-api (partial ids/fn-id "app.test-api"))
 (def ^:private status-join (test-api :_tests-status-apply))
 (def ^:private status-request (ids/slot-id (test-api :_tests-status-facts) :request))
@@ -109,46 +93,6 @@
                    (sort-by :uses sites))}))
 
 
-(defn- frame
-  [{:keys [timeline installed original graph target root member-events projected origins list-paths] :as ctx}
-   {:keys [closure analyze add-frame]} id capture request-port expected]
-  (let [owner (get-in target [:by-id id :fn-id])
-        nodes (closure owner)
-        stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))]
-    (prove! (and (installed owner) (migration/same-edn? (installed owner) (original owner))
-                 (seq nodes) (uuid? (:change-id stamp)) (revisions/single-root-event root [stamp])))
-    (let [before ((:graph @timeline) (:created-at stamp))
-          {:keys [input] :as base} (capture ctx before id)
-          a (analyze (add-frame target base) owner)
-          entries (surface/public-free-entries owner before)
-          reads (mapv (partial public-reads before owner a @list-paths request-port) entries)
-          members (into (:members base)
-                        (map-indexed (fn [n [port]]
-                                       {:id (ids/fn-slot-id input port) :fn-id input :slot-id port :position (+ 1 (:position (first (:members base))) n)}) reads))
-          rows (into (:routes base) (mapcat second) reads)
-          names (mapv (juxt :ext-name (comp not :optional?)) entries)]
-      (prove! (and (= :checked (:status a)) (= entries (surface/public-free-entries owner graph))
-                   (= (set (map first names)) expected)
-                   (= (count members) (count (set (map :id members))))
-                   (= (count rows) (count (set (map :id rows))))
-                   (not-any? (comp member-events :id) members)
-                   (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) rows)))
-      (assoc base :members members :routes rows :events [stamp] :expected names
-             :adapter-stamps (zipmap (map :id rows) (repeat stamp))))))
-
-
-(defn- checked-plan
-  [target plan {:keys [install analyze resolve-plan]} frames issues]
-  (let [result (install target plan frames issues)
-        after (:target (resolve-plan result))]
-    (when (and after (every? (fn [{:keys [owner expected]}]
-                               (let [a (analyze after owner)]
-                                 (and (= :checked (:status a))
-                                      (= expected (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields]))))))
-                             frames))
-      result)))
-
-
 (defn replay
   [{:keys [target] :as ctx} plan ops]
   (let [issues (filterv (fn [{:keys [code id]}]
@@ -159,10 +103,10 @@
     (or
       (when (and (= 3 (count issues)) (= producers (set (map #(get-in target [:by-id (:id %) :ref-fn-id]) issues))))
         (try
-          (let [frames (mapv #(frame ctx ops (:id %) suppression-frame request
-                                     (if (= (editor :_plint-suppressed) (get-in target [:by-id (:id %) :ref-fn-id]))
-                                       #{:request :trigger} #{:request :trigger :limit})) issues)]
-            (checked-plan target plan ops frames issues))
+          (let [frames (mapv #(actions/frame ctx ops (:id %) suppression-frame request
+                                             (if (= (editor :_plint-suppressed) (get-in target [:by-id (:id %) :ref-fn-id]))
+                                               #{:request :trigger} #{:request :trigger :limit})) issues)]
+            (actions/checked-plan target plan ops frames issues))
           (catch clojure.lang.ExceptionInfo error
             (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
               (throw error)))))
@@ -183,11 +127,11 @@
       (when (= 2 (count issues))
         (try
           (let [join? #(= status-join (get-in target [:by-id (:id %) :fn-id]))
-                join (frame ctx ops (:id (one (filter join? issues))) status-frame status-request #{:request})
+                join (actions/frame ctx ops (:id (one (filter join? issues))) status-frame {:request status-request} #{:request})
                 next-target ((:add-frame ops) target join)
-                view (frame (assoc ctx :target next-target) ops (:id (one (remove join? issues)))
-                            status-frame status-request #{:request :trigger})]
-            (checked-plan target plan ops [join view] issues))
+                view (actions/frame (assoc ctx :target next-target) ops (:id (one (remove join? issues)))
+                                    status-frame {:request status-request} #{:request :trigger})]
+            (actions/checked-plan target plan ops [join view] issues))
           (catch clojure.lang.ExceptionInfo error
             (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
               (throw error)))))

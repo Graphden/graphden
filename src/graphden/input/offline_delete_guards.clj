@@ -2,9 +2,14 @@
   "Keep the checked arguments of packaged delete and revive actions."
   (:require
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -130,3 +135,80 @@
                 (ordinary/install-group source candidate claims (partial verified-revive? base claims trusted))))
             plan))
       plan)))
+
+
+(def ^:private apply-delete (ids/fn-id "web.crud" :_delete-apply))
+(def ^:private existing (ids/fn-id "web.crud" :_delete-apply-existing))
+(def ^:private parsed (ids/slot-id apply-delete :parsed))
+
+
+(defn- validated?
+  [graph]
+  (let [parent (ids/fn-id "core.logic" :cond)
+        clauses (ids/slot-id parent :clauses)
+        writer (get-in graph [:binding-by-fn-slot [process-delete clauses]])]
+    (and (= [parent] (get-in graph [:fn-map process-delete :parent-ids]))
+         (= [[0 invalid-request nil] [1 invalid-response nil]]
+            (mapv (juxt :position :ref-fn-id :value) (take 2 (get-in graph [:items-by-binding (:id writer)])))))))
+
+
+(defn- unchanged
+  [{:keys [histories root target origins projected]} graph owner port producer]
+  (let [id (ids/binding-id owner port)
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        birth (revisions/single-root-event root (projected id))
+        writer (get-in graph [:binding-by-fn-slot [owner port]])
+        row (get-in target [:by-id id])]
+    (prove! (and source birth (= id (:id writer) (origins [[owner []] [port]]))
+                 (= [owner [] [port] "ref" producer nil false]
+                    ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id :value-present) row))
+                 (= producer (:ref-fn-id writer) (:ref-fn-id source))
+                 (nil? (:type-override-fn-id source))
+                 (migration/same-edn? (migration/path-binding {} source true) birth)))
+    birth))
+
+
+(defn- existing-frame
+  [{:keys [target list-paths] :as ctx} graph id]
+  (let [owner apply-delete
+        [port] (:target-path (get-in target [:by-id id]))
+        input (get-in target [:fns owner :input-type-fn-id])
+        birth (unchanged ctx graph owner port existing)
+        site (one (paths/original-reads graph (get-in target [:by-id id])))]
+    (prove! (and (= [(ids/fn-id "core.logic" :if)] (get-in graph [:fn-map owner :parent-ids]))
+                 (= "existing" (get-in target [:fields port :name]))
+                 (= :existing (:name site)) (empty? (:callbacks site)) (nil? (:item-id site))
+                 (= [0 1 2] (sort (map :position (get-in target [:members input]))))))
+    {:owner owner :input input :births {port birth}
+     :members [{:id (ids/fn-slot-id input port) :fn-id input :slot-id port :position 3}]
+     :routes [(paths/project owner port (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]]))]}))
+
+
+(defn- restore-delete
+  [{:keys [graph target timeline] :as ctx} plan {:keys [add-frame closure] :as ops} issue]
+  (prove! (and ((:reader-isolated? @timeline) process-delete) (validated? graph)))
+  (let [annotations (mapv (fn [[owner parent port producer type]]
+                            (prove! (and (seq (closure owner)) (= [parent] (get-in graph [:fn-map owner :parent-ids]))))
+                            (unchanged ctx graph owner port producer)
+                            {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+                             :edits {(ids/binding-id owner port) {:type-override-fn-id type}}}) consumers)
+        updated (reduce add-frame target annotations)
+        frame (actions/frame (assoc ctx :target updated) ops (:id issue) existing-frame {:parsed parsed} #{:parsed})]
+    (prove! (nil? (get-in target [:fields parsed])))
+    (actions/checked-plan target plan ops [(assoc frame :slots {parsed {:id parsed :name "parsed" :required true :type-fn-id (ids/primitive-fn-id :any)}}
+                                                  :edits (into {} (mapcat :edits) annotations))] [issue])))
+
+
+(defn installed
+  [{:keys [target] :as ctx} plan ops]
+  (or (when-let [issue (some (fn [{:keys [code id] :as issue}]
+                               (let [row (get-in target [:by-id id])]
+                                 (when (and (= :cross-reference-input code)
+                                            (= apply-delete (:fn-id row)) (= existing (:ref-fn-id row))) issue)))
+                             (:exceptions plan))]
+        (try
+          (restore-delete ctx plan ops issue)
+          (catch clojure.lang.ExceptionInfo error
+            (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+              (throw error)))))
+      plan))

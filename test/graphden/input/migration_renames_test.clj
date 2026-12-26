@@ -422,3 +422,32 @@
                      (assoc snapshot :branch-merge [{:source-branch-id fork :target-branch-id root}])
                      (update snapshot :binding-version conj (assoc writer :id (random-uuid)))]]
       (is (some #(= :rename-projection-required (:code %)) (:exceptions (migration/plan changed)))))))
+
+
+(deftest branch-local-record-lookup-keeps-the-pin-on-each-version
+  (let [[parent fork owner slot port base narrow] (repeatedly 7 random-uuid)
+        event (fn [instant] {:id (random-uuid) :branch-id fork :created-at instant :fn-id owner})
+        membership {:id (random-uuid) :fn-id owner :slot-id port}
+        member (assoc (event #inst "2026-10-02") :fn-slot-id (:id membership) :slot-id port)
+        binding {:id (random-uuid) :fn-id owner :slot-id slot :type-override-fn-id base :value-present false}
+        pin (fn [instant type]
+              (assoc (event instant) :binding-id (:id binding) :slot-id slot
+                     :type-override-fn-id type :value-present false))
+        topology {:branches {parent nil fork parent} :merge-branches #{}
+                  :fn-versions {owner [(event #inst "2026-10-01")]} :by-owner {owner [membership]}}
+        shapes {base {:field :any} narrow {:field :text}}
+        versions [(pin #inst "2026-10-03" base) (pin #inst "2026-10-04" narrow) (pin #inst "2026-10-05" base)]
+        prove (fn [ctx types rows]
+                (#'renames/refined-record-pins ctx types membership binding [member] rows))
+        proof (prove topology shapes versions)
+        result (#'migration/alias-pin (assoc proof :alias-id port))
+        pins (:versions result)]
+    (is (= [base narrow base] (mapv :type-override-fn-id pins)))
+    (is (= (mapv :created-at versions) (mapv :created-at pins)))
+    (is (= 3 (count (set (map :id pins)))))
+    (is (every? #(= [fork [port] (:id (:row result))] (mapv % [:branch-id :target-path :input-binding-id])) pins))
+    (is (nil? (prove (assoc topology :merge-branches #{fork}) shapes versions)))
+    (is (nil? (prove topology (assoc shapes base {:field :int}) versions)))
+    (doseq [mutation [{:branch-id parent} {:slot-id (random-uuid)} {:value-present true}
+                      {:created-at #inst "2026-10-03"} {:created-at #inst "2026-09-11"} {:change-revision 1}]]
+      (is (nil? (prove topology shapes (update versions 1 merge mutation)))))))

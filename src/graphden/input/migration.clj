@@ -338,6 +338,20 @@
                       memberships)})
 
 
+(defn- alias-pin
+  [{:keys [pin-source pin-history alias-id]}]
+  (when pin-history
+    (let [id (derived-id :alias-pin (:id pin-source) alias-id)
+          row {:id id :fn-id (:fn-id pin-source) :scope-path [] :target-path [alias-id]
+               :value-present false :type-override-fn-id (:type-override-fn-id pin-source)}]
+      {:row row
+       :versions (mapv (fn [version]
+                         (merge row (select-keys version [:branch-id :change-id :change-revision :created-at
+                                                          :author-id :author-label :type-override-fn-id])
+                                {:id (derived-id :alias-pin-version id (:id version)) :input-binding-id id}))
+                       pin-history)})))
+
+
 (defn plan
   "Prepare an additive artifact from RAW identity and version rows. Inherited
    memberships retain each original branch/revision; no latest-only rewrite.
@@ -360,6 +374,7 @@
         renamed (renames/evidence snapshot fns by-owner erased-aliases)
         proved-renames (into (into (set (keys dormant)) (map :membership) forwards)
                              (keep :membership-id) (vals renamed))
+        forwards (into (vec forwards) (keep (comp alias-pin val)) (sort-by key renamed))
         problems (vec (sort-by stable-edn
                                (into (exceptions snapshot fns executable-ids memberships proved-renames native-replacements)
                                      (keep :exception) (vals renamed))))

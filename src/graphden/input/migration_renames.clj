@@ -384,6 +384,52 @@
         {:projection-birth member}))))
 
 
+(defn- refined-record-pins
+  "A branch-local lookup can repeatedly narrow the same record input.
+   The public alias and the native argument must carry the same pin at
+   every cut, including edits that restore the original record."
+  [{:keys [branches merge-branches fn-versions by-owner]} nominal-data
+   membership binding members versions]
+  (let [owner (:fn-id binding)
+        field-id (:slot-id membership)
+        base (:type-override-fn-id binding)
+        shape (nominal-data base)
+        [birth & more] (fn-versions owner)
+        [member & others] members
+        branch (:branch-id member)
+        valid? (fn [row]
+                 (and (= branch (:branch-id row)) (uuid? (:id row)) (inst? (:created-at row))
+                      (not-any? row [:change-id :change-revision :deleted-at :merge-edge-id
+                                     :merge-source-version-id :merge-selected-version-id])))
+        fits? (fn [{:keys [type-override-fn-id] :as row}]
+                (let [narrow (nominal-data type-override-fn-id)]
+                  (and (valid? row) (= owner (:fn-id row)) (= (:slot-id binding) (:slot-id row))
+                       (= (:id binding) (:binding-id row)) (rename-binding? type-override-fn-id row)
+                       (map? narrow) (= (set (keys shape)) (set (keys narrow)))
+                       (types/subtype? narrow shape)
+                       (not (neg? (compare (:created-at row) (:created-at member)))))))]
+    (when (and (map? shape) (seq shape) (branches branch) (not (merge-branches branch))
+               birth (empty? more) (valid? birth) member (empty? others) (valid? member)
+               (= owner (:fn-id member)) (= field-id (:slot-id member))
+               (= [membership] (by-owner owner))
+               (not (pos? (compare (:created-at birth) (:created-at member))))
+               (< 1 (count (set (map :type-override-fn-id versions))))
+               (= (count versions) (count (set (map :created-at versions))))
+               (every? fits? versions)
+               (= base (:type-override-fn-id (first (sort-by :created-at versions)))))
+      {:pin-history versions :pin-source binding})))
+
+
+(defn- lookup-pins
+  [{:keys [bindings versions-by-slot]} topology nominal-data membership origin members versions]
+  (let [owner (:fn-id origin)
+        field (:slot-id membership)
+        lookup (ids/fn-id "core.collections" :get)]
+    (when (and (= (:slot-id origin) (ids/slot-id lookup :coll))
+               (not (bindings [owner field])) (not (versions-by-slot [owner field])))
+      (refined-record-pins topology nominal-data membership origin members versions))))
+
+
 (defn evidence
   "Certify expression-free renames with stable native-field history. A rename
    can continue a checked alias or its nominal refinement, pin an erased
@@ -470,9 +516,15 @@
                                  (uuid? (:id origin)) (empty? duplicate)
                                  (rename-binding? pin-type origin))
                         [(:id origin)
-                         (if-let [code (when-not editor
-                                         (history-issue pin-type membership origin membership-versions binding-versions topology))]
-                           {:exception {:code code :entity :binding :id (:id origin)}}
-                           (assoc editor :alias-id alias-id :membership-id member-id
-                                  :predecessor (when-let [prior (or refined-predecessor predecessor)] [prior destination])))]))))
+                         (let [code (when-not editor
+                                      (history-issue pin-type membership origin membership-versions binding-versions topology))
+                               pins (when (and (= :rename-binding-history-changed code)
+                                               (= parent (ids/fn-id "core.collections" :get))
+                                               (= type-id pin-type (:type-override-fn-id origin)))
+                                      (lookup-pins lineage topology nominal-data membership origin
+                                                   (membership-versions member-id) (binding-versions (:id origin))))]
+                           (if (and code (not pins))
+                             {:exception {:code code :entity :binding :id (:id origin)}}
+                             (assoc (or pins editor) :alias-id alias-id :membership-id member-id
+                                    :predecessor (when-let [prior (or refined-predecessor predecessor)] [prior destination]))))]))))
             fn-slot))))

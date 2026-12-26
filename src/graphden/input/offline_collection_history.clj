@@ -6,7 +6,11 @@
     [graphden.input.offline-equality-captures :as equality]
     [graphden.input.offline-filtered-collections :as filtered]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -121,3 +125,110 @@
         (update-in [:additions :input-binding] into rows)
         (update-in [:mapping :binding-origins] into
                    (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) rows))))
+
+
+(defn- reader-links
+  [owner {:keys [input-routes projections hidden-input-addresses]}]
+  (into {} (map (juxt :from :source))
+        (concat projections (filter (partial public/hidden-dependency? owner hidden-input-addresses) input-routes))))
+
+
+(defn- missing-reader
+  [target owner paths links [[root source] field] k reader]
+  (let [[via path] (scoped/replay-address paths [(:uses reader) [(:slot-id reader)]])
+        [[caller port callback edge] :as callbacks] (:callbacks reader)]
+    (when-not (or (= [[root source] field] [[owner via] path]) (links [[owner via] path]))
+      (paths/prove! (and (= owner root caller) (seq source) (= 1 (count field)) (= 1 (count callbacks))
+                         (= edge (first via)) (= callback (get-in target [:by-id edge :ref-fn-id]))
+                         (= [port] (get-in target [:by-id edge :target-path]))
+                         (= "func" (get-in target [:fields port :name]))
+                         (= (name k) (get-in target [:fields (first path) :name]))
+                         (= path [(:slot-id reader)])))
+      {:id (migration/derived-id :public-reader owner via path) :fn-id owner
+       :scope-path via :target-path path :expression-kind "projection" :public-root true
+       :projection-scope-path source :projection-path field :value-present false})))
+
+
+(defn- version-observation
+  [analyze paths target graph {:keys [fn-id target-path id ref-fn-id]}]
+  (let [slot (first target-path)
+        writer (get-in graph [:binding-by-fn-slot [fn-id slot]])
+        inputs [:fn-id :storage-query]
+        entries (surface/public-free-entries fn-id graph)
+        before (analyze target fn-id)
+        links (reader-links fn-id before)
+        readers (into {} (for [k inputs] [k (:readers (routes/supplied-reader-ownership graph fn-id k))]))
+        source #(get-in %1 [:public-input :routes [%2] :address])]
+    (paths/prove! (and before (= id (:id writer)) (= ref-fn-id (:ref-fn-id writer))
+                       (= inputs (mapv :ext-name entries)) (every? (comp false? :optional?) entries)
+                       (every? seq (vals readers))))
+    (let [rows (->> (for [[k sites] readers r sites]
+                      (missing-reader target fn-id paths links (source before k) k r))
+                    (remove nil?) distinct (sort-by :id) vec)
+          trial (-> target (update-in [:bindings fn-id] into rows)
+                    (update :by-id into (map (juxt :id identity) rows)))
+          after (if (seq rows) (analyze trial fn-id) before)
+          resolved (reader-links fn-id after)
+          trace (routes/reference-reader-index graph fn-id writer {})
+          local [[fn-id []] target-path]]
+      (paths/prove!
+        (and (= (mapv #(vector % true) inputs)
+                (mapv (juxt :name :required) (get-in after [:public-input :root :fields])))
+             (= id (get-in after [:scopes [] :bindings local :binding-id]))
+             (:complete? trace)
+             (every? (fn [{:keys [origin reader]}]
+                       (and (= id (:binding-id origin)) (= slot (:slot-id reader))
+                            (= local (paths/terminal resolved paths fn-id reader)))) (:reads trace))
+             (every? true? (for [[k sites] readers r sites]
+                             (and (some? (source before k))
+                                  (= (source before k) (source after k) (paths/terminal resolved paths fn-id r)))))))
+      rows)))
+
+
+(defn- version-start
+  [{:keys [target root projected origins member-events histories]} {:keys [fn-id target-path id scope-path ref-fn-id] :as row}]
+  (let [input (get-in target [:fns fn-id :input-type-fn-id])
+        member (paths/one (filter #(= target-path [(:slot-id %)]) (get-in target [:members input])))
+        events (mapv (partial revisions/single-root-event root)
+                     [(projected id) (member-events (:id member)) (get-in histories [:binding id])])]
+    (paths/prove! (and (= [] scope-path) (= "ref" (:expression-kind row))
+                       (= (ids/fn-id "app.branches" :_lfv-current-restore-state) ref-fn-id)
+                       (= "current-restore-state" (get-in target [:fields (first target-path) :name]))
+                       (= id (origins [[fn-id []] target-path]))
+                       (every? some? events)
+                       (apply = (map (juxt :created-at :author-id :author-label :change-id :change-revision) events))))
+    (:created-at (first events))))
+
+
+(defn installed-version-readers
+  "The map writer and its new callback can arrive in separate saves. Replay
+   each public read until the callback supplies its own routes. A hidden
+   dependency on the writer already carries the current restore state."
+  [{:keys [source root target timeline list-paths] :as ctx} plan {:keys [analyze closure]}]
+  (let [owner (ids/fn-id "app.branches" :_lfv-versions-json)
+        issues (filter #(= owner (if (= :fn (:entity %)) (:id %) (get-in target [:by-id (:id %) :fn-id])))
+                       (:exceptions plan))
+        {:keys [id] :as issue} (first issues)]
+    (if (and (= 1 (count issues)) (= :binding (:entity issue)) (= :cross-reference-input (:code issue)))
+      (try
+        (let [writer (get-in target [:by-id id])
+              start (version-start ctx writer)
+              nodes (closure owner)
+              snapshot (revisions/structured-root-at source plan root)
+              _ (paths/prove! (and snapshot (seq nodes)))
+              events (group-by :created-at (revisions/closure-events ctx nodes))
+              cuts (sort (filter #(not (neg? (compare % start))) (keys events)))
+              attribution (juxt :author-id :author-label :change-id :change-revision)
+              _ (paths/prove! (and (= start (first cuts)) (every? #(apply = (map attribution (events %))) cuts)))
+              observations (mapv (fn [cut]
+                                   [cut (version-observation analyze @list-paths (ordinary/index-target (snapshot cut) {})
+                                                             ((:graph @timeline) cut) writer)]) cuts)
+              {:keys [rows versions active]} (ordinary/projection-history (update-vals events #(first (sort-by :id %))) observations)]
+          (paths/prove! (and (seq rows) (empty? active) (available? ctx owner [] (vals rows))))
+          (-> plan
+              (append-rows {:history rows})
+              (update-in [:additions :input-binding-version] into (sort-by :id versions))
+              (update :exceptions #(filterv (partial not= issue) %))))
+        (catch clojure.lang.ExceptionInfo e
+          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
+      plan)))

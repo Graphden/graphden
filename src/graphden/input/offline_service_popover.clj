@@ -564,3 +564,140 @@
                 (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                   (throw error))))))
         plan)))
+
+
+(defn- consumer
+  "Stop at the input already exposed by a nested projection. Never
+   install a second writer at the physical leaf behind it."
+  [target start]
+  (loop [[scope field :as at] start seen #{}]
+    (prove! (not (seen at)))
+    (let [claims (for [n (range 1 (inc (count scope)))
+                       :let [owner (get-in target [:by-id (nth scope (dec n)) :ref-fn-id])]
+                       row (get-in target [:bindings owner])
+                       :when (and (= field (:target-path row)) (= (subvec scope n) (:scope-path row))
+                                  (= "projection" (:expression-kind row)))]
+                   [(into (subvec scope 0 n) (:projection-scope-path row)) (:projection-path row)])]
+      (if (seq claims)
+        (let [next-site (only claims)]
+          (prove! (<= (count (first next-site)) (count scope)))
+          (recur next-site (conj seen at)))
+        at))))
+
+
+(defn- body-readers
+  [graph target lists writers]
+  (let [observations (for [writer writers
+                           reader (paths/original-reads graph writer)
+                           :let [site (scoped/replay-address lists [(:uses reader) [(:slot-id reader)]])]]
+                       [(consumer target site) (only (:target-path writer))])
+        groups (group-by first observations)]
+    (prove! (and (= 277 (count observations)) (= 217 (count groups))
+                 (= [1 2 40 117 117] (sort (vals (frequencies (map second observations)))))))
+    (mapv (fn [[at reads]]
+            (paths/project body (only (set (map second reads))) at))
+          (sort-by key groups))))
+
+
+(defn- status-lists
+  "One clause originally held true. Only its later reference can
+   contribute readers to the service menu."
+  [{:keys [graph histories root target projected list-paths]} version]
+  (let [line (execution :_sp-status-line)
+        edge (:id (direct target line :clauses))
+        row (only (filter #(= (execution :_sp-state-elsewhere?) (:ref-fn-id %))
+                          (get-in graph [:items-by-binding edge])))
+        id (:id row)
+        events (sort-by :created-at (get-in histories [:item id]))
+        [before after] events
+        builder (get-in target [:by-id edge :ref-fn-id])
+        item (get-in target [:by-id id])]
+    (prove! (and (= 2 (count events)) (= true (:value before)) (nil? (:ref-fn-id before))
+                 (= (:ref-fn-id row) (:ref-fn-id after) (:ref-fn-id item))
+                 (= builder (:fn-id item)) (= [] (:scope-path item))
+                 (neg? (compare (:created-at before) (:created-at after)))
+                 (every? #(and (revisions/single-root-event root [%])
+                               (= [edge id (:position row)] (mapv % [:binding-id :item-id :position]))) events)
+                 (migration/same-edn? (sort-by :id (map (partial version builder (:target-path item)) events))
+                                      (sort-by :id (projected id)))))
+    (assoc @list-paths id {:path [edge id]})))
+
+
+(defn- body-frame
+  [{:keys [graph target projected root origins] :as ctx} writers nodes version]
+  (let [input (get-in target [:fns body :input-type-fn-id])
+        field #(only (:target-path (direct target body %)))
+        locals (mapv field [:branches :fn-name :current-branch-id :fn-id :enriched-services])
+        members (mapv #(member input %1 %2) locals (range 3 8))
+        shared (body-inputs (update-in target [:members input] into members))
+        entries (surface/public-free-entries body graph)
+        fallback (:slot-id (last entries))
+        via [(:id (direct target body :fn-id))]
+        request (paths/slot target (execution :_partial-service-popover-fn-id) "request")
+        label {:id (migration/derived-id :popover-request body via request) :fn-id body
+               :scope-path via :target-path [request] :public-name "request" :public-root true :value-present false}
+        locals-at (revisions/single-root-event root (projected (:id (direct target services :function-rows))))
+        lists (status-lists ctx version)
+        reads (body-readers graph target lists writers)
+        rows (into (conj reads label) (map #(dissoc % :author-id :author-label :org-id)) (:input-binding shared))
+        moves (:moves shared)]
+    (prove! (and locals-at (= (set locals) (set (map (comp first :target-path) writers)))
+                 (= [[:storage-query false] [:request false] [:default true]] (mapv (juxt :ext-name :optional?) entries))
+                 (= storage-port (:slot-id (first entries)))
+                 (= (ids/slot-id (ids/fn-id "core.collections" :get) :default) fallback)
+                 (= false (get-in target [:fields fallback :required]))
+                 (every? #(revisions/single-root-event root (projected (:id %))) writers)
+                 (not-any? #(or (origins (address %)) (projected (:id %))) rows)
+                 (= (count rows) (count (set (map address rows))))
+                 (= [(:created-at locals-at)]
+                    (vec (subseq (revisions/closure-cuts ctx nodes) >= (:created-at locals-at))))))
+    ;; Both references change when the private filter first becomes
+    ;; available. Preserve the earlier versions of each writer.
+    (mapv (fn [n row]
+            (let [id (:id row)]
+              (merge {:owner body :input input :events [locals-at] :steps {}
+                      :edits {id (select-keys row [:ref-fn-id :type-override-fn-id])}
+                      :transition (ordinary/projection-version locals-at (dissoc row :author-id :author-label :org-id))}
+                     (when (zero? n)
+                       {:members (conj (into members (:fn-slot shared)) (member input fallback 13))
+                        :routes rows :adapter-stamps (zipmap (map :id rows) (repeat locals-at))}))))
+          (range) moves)))
+
+
+(defn- service-node?
+  "The installed private resolver receives storage through the owning
+   menu. Its only difference from the packaged resolver is that port."
+  [{:keys [target stock graph timeline]} contract id]
+  (if (get-in graph [:fn-map id])
+    ((:reader-isolated? @timeline) id)
+    (when (get-in stock [:fns id])
+      (let [resolver (migration/derived-id :service-index-instance (execution :_list-services-fn-rows))
+            input (get-in target [:fns id :input-type-fn-id])
+            checked (if (= id resolver)
+                      (update-in target [:members input] conj (member input storage-port 5))
+                      target)]
+        (migration/same-edn? (contract stock id) (contract checked id))))))
+
+
+(defn installed-body
+  "Share the verified service indexes between the title and service rows."
+  [{:keys [target] :as ctx} plan {:keys [contract matched version resolve-plan analyze] :as ops}]
+  (let [issues (filterv #(and (= :cross-reference-input (:code %))
+                              (= body (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (= 5 (count issues))
+          (when-let [nodes (matched target (partial service-node? ctx contract) body)]
+            (try
+              (let [writers (mapv #(get-in target [:by-id (:id %)]) issues)
+                    frames (body-frame ctx writers nodes version)
+                    result ((:install ops) target plan frames issues)
+                    after (:target (resolve-plan result))
+                    a (when after (analyze after body))
+                    fields (get-in a [:public-input :root :fields])]
+                (when (and (= :checked (:status a)) (= 3 (count fields))
+                           (= {:request true :storage-query true :default false}
+                              (into {} (map (juxt :name :required-now?)) fields)))
+                  result))
+              (catch clojure.lang.ExceptionInfo error
+                (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                  (throw error))))))
+        plan)))

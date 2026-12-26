@@ -4689,3 +4689,18 @@
     (is (nil? (read-input :enriched-services)))
     (with-redefs [routes/forwarding-origin-index (constantly {:complete? false :reads []})]
       (is (thrown? clojure.lang.ExceptionInfo (#'service-popover/label-sites {}))))))
+
+
+(deftest service-reader-stops-before-already-bound-fields
+  (let [[edge child leaf field exposed] (repeatedly 5 random-uuid)
+        row {:scope-path [leaf] :target-path [field] :expression-kind "projection"
+             :projection-scope-path [] :projection-path [exposed]}
+        target {:by-id {edge {:ref-fn-id child}} :bindings {child [row]}}
+        physical [[edge leaf] [field]]
+        follow #(#'service-popover/consumer % physical)]
+    (is (= [[edge] [exposed]] (follow target)))
+    (is (= physical (follow (assoc-in target [:bindings child 0 :expression-kind] "ref"))))
+    (is (thrown? clojure.lang.ExceptionInfo (follow (update-in target [:bindings child] conj row))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (follow (update-in target [:bindings child 0] assoc
+                             :projection-scope-path [leaf] :projection-path [field]))))))

@@ -3707,3 +3707,30 @@
                                           :record-addresses #{}}}]
     (is (empty? (:dependent (#'ir/projection-lifetimes analysis reads))))
     (is (= #{root scope} (set (keys (#'ir/frame-layouts root {root {} scope {}} reads closures [] #{} nil)))))))
+
+
+(deftest projected-root-sequences-keep-the-json-element-validator
+  (let [[owner field input-alias port] (repeatedly 4 random-uuid)
+        root [owner []]
+        source [root [field]]
+        via [root [input-alias]]
+        reader [root [port]]
+        domain [:list :jsonb]
+        expressions {source {:op :supplied :type :sequence}
+                     via {:op :read :type domain :source source}
+                     reader {:op :read :type domain :source via}}
+        projection (fn [from actual]
+                     {:expected-type domain
+                      :expression {:kind :projection :scope root :path (second from)}
+                      :reference {:mode :projection :source from :actual-type actual}})
+        model {:scopes {[] {:declared-contract {:fields [{:id field :type :sequence}]}
+                            :bindings {via (projection source [:list :any])
+                                       reader (projection via domain)}}}}
+        check #(#'ir/projected-stored-list-read %1 %2 {} reader domain)
+        guard (validator/build (check model expressions))]
+    (is (= [{:rule "unused"}] (guard [{:rule "unused"}])))
+    (is (thrown? clojure.lang.ExceptionInfo (doall (guard [:unused]))))
+    (is (nil? (check (assoc-in model [:scopes [] :declared-contract :fields 0 :type] :any) expressions)))
+    (is (nil? (check (assoc-in model [:scopes [] :bindings reader :reference :actual-type] [:list :string]) expressions)))
+    (is (nil? (check model (assoc-in expressions [via :nil-when-absent?] true))))
+    (is (nil? (check model (assoc-in expressions [source :type] :any))))))

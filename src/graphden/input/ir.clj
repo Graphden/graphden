@@ -1374,6 +1374,18 @@
                               '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{}))))
 
 
+(defn- supplied-json-list?
+  "Keep the consumer's element check when a root sequence is forwarded
+   through a declared JSON list. The outer sequence alone is insufficient."
+  [analysis expressions [scope _ :as address] source expected]
+  (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
+    (and (= [:list :jsonb] expected (:expected-type binding) (get-in expressions [address :type]))
+         (= {:op :supplied :type :sequence} (expressions source))
+         (= :sequence (:type (descriptor/find-node (get-in analysis [:scopes [] :declared-contract]) (second source))))
+         (contains? #{[:list :any] [:list :jsonb]} (get-in binding [:reference :actual-type]))
+         (validatable-type? expected))))
+
+
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
@@ -1410,7 +1422,8 @@
                       expected))
                   :supplied (when (or (supplied-read-type expression domain)
                                       (supplied-read-type expression expected)
-                                      (supplied-selection-keys? analysis expressions scopes address source expected))
+                                      (supplied-selection-keys? analysis expressions scopes address source expected)
+                                      (supplied-json-list? analysis expressions address source expected))
                               expected)
                   nil))))))))
 

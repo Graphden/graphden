@@ -399,6 +399,21 @@
                history)))
 
 
+(defn- published-aliases
+  "A copied component may introduce a second spelling of a local type.
+   Require both published identities and an unambiguous module-qualified
+   declaration. The encoded references must still agree with these IDs."
+  [aliases module row]
+  (fn [leaf]
+    (let [matches (aliases leaf)]
+      (if (and (next matches) (simple-keyword? leaf) (string? module) (string? (:name row))
+               (nil? (:org-id row)) (= (:id row) (ids/fn-id module (keyword (:name row)))))
+        (let [local (ids/fn-id module leaf)]
+          (when (and (matches local) (= #{local} (aliases (keyword module (name leaf)))))
+            #{local}))
+        matches))))
+
+
 (defn canonical-nominals
   "Resolve published legacy structural types and callable fields to
    exact stored type IDs. Require an authored body or its published host predecessor."
@@ -423,7 +438,7 @@
                               body (:constraint encoded)
                               references (persisted/references encoded)]
                           (when (and (not (migration/same-edn? (:constraint row) body))
-                                     (= (attest-nominals aliases (:constraint original)) references)
+                                     (= (attest-nominals (published-aliases aliases ns-label row) (:constraint original)) references)
                                      (every? fns references))
                             (if (unchanged-nominal? branch original row shape history)
                               [(assoc row :constraint body)

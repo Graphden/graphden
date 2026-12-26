@@ -344,3 +344,24 @@
                     [(assoc before :constraint :int) message after]
                     [before message (assoc after :deleted-at (java.util.Date. 4))]]]
       (is (empty? (:fn-version (apply rewrite events)))))))
+
+
+(deftest copied-types-do-not-obscure-a-verified-package-local-result
+  (let [module "menu"
+        declarations [{:namespace module :name :state :union [:null :text]}
+                      {:namespace module :name :initial :fn-type [{} :state]}]
+        source (original declarations)
+        owner (ids/fn-id module :initial)
+        result (ids/fn-id module :state)
+        ns-id (:namespace-id (some #(when (= owner (:id %)) %) (:fn source)))
+        other (random-uuid)
+        source (assoc source :ns [{:id ns-id :name module} {:id other :name "copy"}])
+        domains (offline-types/package-fields {:base-fn-defs {} :fn-defs declarations} source)
+        rewrite (fn [ns-id]
+                  (offline-types/canonical-nominals
+                    domains (update source :fn conj {:id (random-uuid) :namespace-id ns-id :name "state"})))
+        changed (rewrite other)]
+    (is (= [[:fn {} [nominal/tag (str result)] :any]]
+           (mapv :constraint (:fn changed)) (mapv :constraint (:fn-version changed))))
+    (is (= [owner] (mapv :id (:fn changed))))
+    (is (empty? (:fn (rewrite ns-id))))))

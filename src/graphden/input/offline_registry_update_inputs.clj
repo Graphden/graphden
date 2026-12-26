@@ -201,3 +201,85 @@
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))
         plan)))
+
+
+(def ^:private expand (registry :_inst-expand-recurse))
+
+
+(defn- worklist-ports
+  [target a]
+  (let [leaves (group-by :name (filter #(and (= :input-field (:kind %)) (seq (second (first (:address %)))))
+                                       (vals (get-in a [:public-input :routes]))))]
+    (prove! (= #{:input :default} (set (keys leaves))))
+    (mapv (fn [k]
+            (let [fields (map (comp one second :address) (leaves k))
+                  definitions (map #(get-in target [:fields %]) fields)]
+              (prove! (and (every? :whole-bindable? (leaves k))
+                           (every? #(and (= (name k) (:name %)) (false? (:required %))) definitions)
+                           (= 1 (count (set (map :type-fn-id definitions))))))
+              (first (sort fields))))
+          [:input :default])))
+
+
+(defn- worklist-routes
+  [uses owner a fields graph]
+  (let [links (into {} (map (juxt :from :source)) (:projections a))
+        names (if (= expand owner) [:self :input :default] [:input :default])]
+    (prove! (= names (:names (surface/surface-names owner graph))))
+    (vec (mapcat (fn [k field]
+                   (let [sites (:readers (routes/supplied-reader-ownership graph owner k))
+                         addresses (set (map (partial paths/terminal links uses owner) sites))]
+                     (prove! (seq addresses))
+                     (mapv (fn [[[_ via] path]] (paths/project owner field [via path])) (sort addresses))))
+                 [:input :default] fields))))
+
+
+(defn- worklist-frame
+  [{:keys [list-paths] :as ctx} {:keys [analyze closure add-frame candidate]} target id]
+  (let [[stamp graphs] (activation ctx closure id)
+        support (candidate id)
+        _ (prove! (and support (not-any? seq (map support [:members :slots :routes :defaults :request :retirement]))
+                       (if (= expand id)
+                         (let [row (paths/local-row target id (paths/slot target id "func"))]
+                           (= {(:id row) {:expression-kind "projection" :projection-scope-path []
+                                          :projection-path [(paths/slot target id "self")]}}
+                              (:edits support)))
+                         (and (:constraint support) (empty? (:edits support))))))
+        base (add-frame target support)
+        a (analyze base id)
+        _ (prove! (= :checked (:status a)))
+        fields (worklist-ports base a)
+        ;; Multiple occurrences of :default may share a public name while
+        ;; still having separate physical reads under the operation lookup.
+        reads (partial worklist-routes @list-paths id a fields)
+        rows (reads (first graphs))
+        _ (prove! (= rows (reads (last graphs))))
+        expected (into (if (= expand id) [[:self true]] []) [[:input false] [:default false]])
+        frame (merge (select-keys support [:edits :constraint])
+                     (checked-frame ctx base id stamp fields rows) {:expected expected})
+        trial (add-frame target frame)
+        checked (analyze trial id)
+        links (into {} (map (juxt :from :source)) (:projections checked))]
+    (prove! (= :checked (:status checked)))
+    (doseq [graph graphs [k _] expected]
+      (let [sites (:readers (routes/supplied-reader-ownership graph id k))]
+        (prove! (= #{[[id []] [(paths/slot trial id (name k))]]}
+                   (set (map (partial paths/terminal links @list-paths id) sites))))))
+    frame))
+
+
+(defn replay-expansion
+  [{:keys [target] :as ctx} plan {:keys [add-frame] :as ops}]
+  (let [issues (filterv #(and (= :rename-projection-required (:code %)) (= expand (:id %))) (:exceptions plan))]
+    (or (when (= 1 (count issues))
+          (try
+            (let [owners [(registry :_inst-visiting?) (registry :_inst-visited-marked) expand]
+                  [_ frames] (reduce (fn [[t fs] id]
+                                       (let [frame (worklist-frame ctx ops t id)]
+                                         [(add-frame t frame) (conj fs frame)]))
+                                     [target []] owners)]
+              (actions/checked-plan target plan ops frames issues))
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

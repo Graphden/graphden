@@ -390,6 +390,21 @@
         branch (ids/fn-id "core.logic" :if)
         query (ids/fn-id "web.crud" :query-entities)
         direct? (and (= root (registry :_inst-write-then-continue)) (install-step-reads? analysis scopes root))
+        expansion (when (and (= root (registry :_inst-expand-recurse))
+                             (package-identity/known? root) (package-identity/known? (registry :_inst-expand-state))
+                             (package-identity/known? (registry :_pvr-rows))
+                             (list-domain/native? analysis scopes [root []] (ids/fn-id "core.system" :invoke)
+                                                  '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{}))
+                    (let [arg (get-in scopes [[root []] :argument-paths :arg])
+                          state (list-domain/value-scope analysis expressions [[root []] arg])]
+                      ;; Share only the read-only worklist argument. The supplied
+                      ;; continuation starts a separate step, possibly after writes.
+                      (when (and state (= (registry :_inst-expand-state) (get-in scopes [state :target-id]))
+                                 (every? (fn [[at {:keys [root-entry base-fn-id]}]]
+                                           (or (not (inside? state at)) (= #{} (:effects root-entry))
+                                               (and (= query base-fn-id) (= #{:db} (:effects root-entry)))))
+                                         scopes))
+                        state)))
         updates (update-version-reads analysis scopes root)
         fork? (fork-reads? analysis scopes root)
         mounted-publish? (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
@@ -402,8 +417,9 @@
                              child (list-domain/value-scope analysis expressions address)]
                          (when (= compatibility (get-in scopes [child :target-id])) child)))
         handlers
-        (when (or direct? updates fork? direct-check (owned/owned-fn-id? root))
+        (when (or direct? expansion updates fork? direct-check (owned/owned-fn-id? root))
           (cond
+            expansion #{expansion}
             updates updates
             (or direct? fork?) #{[root []]}
 

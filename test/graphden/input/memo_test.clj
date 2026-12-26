@@ -916,3 +916,51 @@
     (is (= #{apply-scope} (reads scopes)))
     (is (empty? (reads (assoc-in scopes [render :target-id] operation))))
     (is (empty? (reads (assoc scopes [root (conj (second apply-scope) (random-uuid))] (scopes render)))))))
+
+
+(deftest worklist-step-shares-version-reads-only-in-its-read-only-argument
+  (let [registry (partial ids/fn-id "app.registry")
+        root (registry :_inst-expand-recurse)
+        state (registry :_inst-expand-state)
+        arg [root [(random-uuid)]]
+        query (ids/fn-id "web.crud" :query-entities)
+        read-at [root (conj (second arg) (random-uuid))]
+        outside [root [(random-uuid)]]
+        field [(ids/slot-id query :entity-type)]
+        row {:root-entry {:effects #{:db}} :base-fn-id query :argument-paths {:entity-type field}}
+        scopes {arg {:target-id state :root-entry {:effects #{}}} read-at row outside row}
+        reads (fn [s]
+                (with-redefs [package-identity/known? #{root state (registry :_pvr-rows)}
+                              list-domain/native? (constantly true)
+                              list-domain/value-scope (constantly arg)]
+                  (#'memo/registry-version-read-scopes
+                   {:scopes s :expressions (zipmap [[read-at field] [outside field]]
+                                                   (repeat {:op :literal :value "package-version"}))}
+                   {:fn-id root})))]
+    (is (= #{read-at} (reads scopes)))
+    (is (empty? (reads (assoc-in scopes [arg :target-id] (random-uuid)))))
+    (is (empty? (reads (assoc-in scopes [arg :root-entry :effects] #{:db}))))))
+
+
+(deftest visited-map-keys-finish-their-two-elements-within-the-invocation
+  (let [registry (partial ids/fn-id "app.registry")
+        mark (registry :_inst-visited-marked)
+        visit (registry :_inst-visit-key)
+        key-scope [mark [(random-uuid)]]
+        items [mark (conj (second key-scope) (random-uuid))]
+        calls (atom [])
+        tail [(random-uuid)]
+        scopes {[mark []] {:target-id mark :argument-paths {:key [:key]}}
+                key-scope {:target-id visit :argument-paths {:items [:items]}
+                           :impl (fn [_ _] (map #(do (swap! calls conj %) %) '("pkg" "1")))}
+                items {:generated-list {:operands [:item-0 :item-1]} :argument-paths {:tail tail}}}
+        prepare (fn [s t]
+                  (with-redefs [package-identity/known? #{mark visit}
+                                list-domain/native? (constantly true)
+                                list-domain/value-scope (fn [_ _ [_ path]] ({[:key] key-scope [:items] items} path))]
+                    (#'frames/visit-keys {:scopes s :expressions {[items tail] t}} {})))]
+    (is (nil? (get-in (prepare scopes {:op :read}) [:scopes key-scope ::frames/visit-key])))
+    (is (nil? (get-in (prepare (assoc-in scopes [key-scope :target-id] (random-uuid)) {:op :literal})
+                      [:scopes key-scope ::frames/visit-key])))
+    (frames/invoke-scope {:ir (prepare scopes {:op :literal :value []}) :present {} :cells {}} key-scope {})
+    (is (= ["pkg" "1"] @calls))))

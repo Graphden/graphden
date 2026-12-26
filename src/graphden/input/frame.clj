@@ -8,7 +8,9 @@
     [graphden.input.callback-input :as callback-input]
     [graphden.input.ir :as ir]
     [graphden.input.keyword-lookup :as keyword-lookup]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.memo :as memo]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
@@ -65,6 +67,9 @@
                             (assoc ::executor/layout-bodies (:layout-bodies frame))
                             (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
                             (assoc ::executor/registry-version-reads (:registry-version-reads frame))))]
+    ;; A small array map can retain its lazy key without hashing it.
+    ;; Finish the two worklist fields before the callback lifetime ends.
+    (when (::visit-key descriptor) (dorun 2 result))
     (when (::form-vector descriptor) (realize-form! result))
     result))
 
@@ -380,11 +385,36 @@
       plan)))
 
 
+(defn- visit-keys
+  [{:keys [scopes expressions] :as plan} analysis]
+  (let [mark (ids/fn-id "app.registry" :_inst-visited-marked)
+        visit (ids/fn-id "app.registry" :_inst-visit-key)
+        child (fn [s k] (list-domain/value-scope analysis expressions [s (get-in scopes [s :argument-paths k])]))]
+    (reduce-kv
+      (fn [ir scope {:keys [target-id]}]
+        (if (and (= mark target-id) (package-identity/known? mark) (package-identity/known? visit))
+          (let [key-scope (child scope :key)
+                items (when key-scope (child key-scope :items))
+                producer (scopes items)
+                tail (expressions [items (get-in producer [:argument-paths :tail])])]
+            (if (and (= visit (get-in scopes [key-scope :target-id]))
+                     (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :assoc)
+                                          '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+                     (list-domain/native? analysis scopes key-scope (ids/fn-id "core.collections" :list)
+                                          {:items [:list :any]} [:list :any] #{})
+                     (= [:item-0 :item-1] (get-in producer [:generated-list :operands]))
+                     (= :literal (:op tail)) (or (nil? (:value tail)) (= [] (:value tail))))
+              (assoc-in ir [:scopes key-scope ::visit-key] true)
+              ir))
+          ir))
+      plan scopes)))
+
+
 (defn with-ui-boundaries
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
   (let [{:keys [fn-id signature]} (get-in analysis [:scopes []])]
-    (cond-> (mapped-nodes plan analysis)
+    (cond-> (mapped-nodes (visit-keys plan analysis) analysis)
       (some #(= layout-reader (:base-fn-id %)) (vals (:scopes plan)))
       (assoc ::layout-reads true)
       (and (form-renderers fn-id) (= hiccup (:return signature)))

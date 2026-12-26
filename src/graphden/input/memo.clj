@@ -330,8 +330,17 @@
         branch (ids/fn-id "core.logic" :if)
         query (ids/fn-id "web.crud" :query-entities)
         direct? (and (= root (registry :_inst-write-then-continue)) (install-step-reads? analysis scopes root))
+        mounted-publish? (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
+        direct-check (when (and (= branch (get-in scopes [[root []] :base-fn-id]))
+                                (package-identity/known? root)
+                                (package-identity/known? compatibility)
+                                (list-domain/native? analysis scopes [root []] branch '{:test :any :then a :else b}
+                                                     '[:union a b] #{}))
+                       (let [address [[root []] (get-in scopes [[root []] :argument-paths :else])]
+                             child (list-domain/value-scope analysis expressions address)]
+                         (when (= compatibility (get-in scopes [child :target-id])) child)))
         handlers
-        (when (or direct? (owned/owned-fn-id? root))
+        (when (or direct? direct-check (owned/owned-fn-id? root))
           (cond
             direct? #{[root []]}
 
@@ -340,12 +349,11 @@
             (into #{} (keep (fn [[address {:keys [scope recursive-parameters?]}]]
                               (when (and recursive-parameters? (= fix (:target-id (expressions address)))) scope))) closures)
 
-            (and (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
-                 (owned/owned-fn-id? compatibility))
+            (or direct-check (and mounted-publish? (owned/owned-fn-id? compatibility)))
             ;; The compatibility check reads immutable versions before publish.
             ;; The write branch and the panel rendered after it remain outside the read cache.
             (set (for [[scope {:keys [target-id argument-paths]}] scopes
-                       :when (and (= compatibility target-id)
+                       :when (and (or mounted-publish? (= scope direct-check)) (= compatibility target-id)
                                   (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b}
                                                        '[:union a b] #{}))
                        key [:test :then]

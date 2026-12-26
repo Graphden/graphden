@@ -459,3 +459,21 @@
                    [back (assoc-in forward [:from 0 1] [right]) {:from [[owner [right]] [x]] :source (:address a)}]]]
       (is (nil? (order (assoc graph :projections links)))))
     (is (nil? (order (assoc-in graph [:scopes [left] :remaining-contract :fields] [{:id x} {:id y}]))))))
+
+
+(deftest direct-field-precedes-a-nested-inherited-capture
+  (let [[owner parent source captured field call inherited inner] (repeatedly 8 random-uuid)
+        root [owner []]
+        capture {:kind :input-field :address [root [captured]]}
+        argument {:kind :input-field :address [root [field]]}
+        ctx {:fields {captured {:source-slot-id source} field {}}}
+        graph {:fn-id owner :scopes {[] {:bindings {:local {:binding-id call :origin-fn-id owner}
+                                                    :base {:binding-id inherited :origin-fn-id parent}}}}
+               :projections [{:source (:address capture) :from [[owner [inherited inner]] [source]]}
+                             {:source (:address argument) :from [[owner [call]] [field]]}]}
+        order #(#'surface/direct-argument-order ctx % [capture argument])]
+    (is (= [argument capture] (order graph)))
+    (is (nil? (order (assoc-in graph [:scopes [] :bindings :base :origin-fn-id] owner))))
+    (is (nil? (order (assoc-in graph [:projections 0 :from 0 1] [inherited]))))
+    (is (nil? (order (assoc-in graph [:projections 1 :from 1] [source]))))
+    (is (nil? (order (update graph :projections conj (first (:projections graph))))))))

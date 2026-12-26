@@ -409,7 +409,7 @@
     [entities target histories]))
 
 
-(defn structured-root
+(defn structured-root-at
   "Resolve projected rows on the unmerged root already checked by live-root.
    Reject ambiguous projected events even if the original history was unique."
   [source plan root]
@@ -419,9 +419,17 @@
                     (let [times (map :created-at (filter visible? events))]
                       (and (every? inst? times) (= (count times) (count (set times))))))
                   (mapcat vals (vals histories)))
-      (reduce (fn [resolved kind]
-                (assoc resolved kind (visible-rows target kind (histories kind) visible?)))
-              (select-keys target [:slot]) entities))))
+      (fn [cut]
+        (let [included? (if cut #(and (visible? %) (not (pos? (compare (:created-at %) cut)))) visible?)]
+          (reduce (fn [resolved kind]
+                    (assoc resolved kind (visible-rows target kind (histories kind) included?)))
+                  (select-keys target [:slot]) entities))))))
+
+
+(defn structured-root
+  [source plan root]
+  (when-let [at (structured-root-at source plan root)]
+    (at nil)))
 
 
 (defn structured-target-at

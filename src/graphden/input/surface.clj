@@ -233,6 +233,33 @@
             (get-in scopes [[] :remaining-contract :fields])))))
 
 
+(defn- direct-argument-order
+  "A local call forwarding its own field precedes a capture inside an
+   inherited call. Leave shared inputs and multiple readers in use order."
+  [ctx {:keys [fn-id scopes projections]} fields]
+  (when (and (next fields) (seq projections) (every? #(= :input-field (:kind %)) fields))
+    (let [scope [fn-id []]
+          reads (group-by :source projections)
+          [prefix tail] (split-with #(not (reads (:address %))) fields)
+          [capture argument & more] tail
+          [direct & others] (reads (:address argument))
+          [nested & extra] (reads (:address capture))
+          [[_ via] path] (:from direct)
+          [[root chain]] (:from nested)
+          origins (into {} (map (juxt :binding-id :origin-fn-id)) (vals (get-in scopes [[] :bindings])))
+          parent (origins (first chain))
+          inherited (first (second (:address capture)))]
+      (when (and direct nested (empty? more) (empty? others) (empty? extra)
+                 (= scope (first (:address capture)) (first (:address argument)))
+                 (= 1 (count path) (count via) (count (second (:address capture))))
+                 (= path (second (:address argument)))
+                 (= fn-id root (ffirst (:from direct)) (origins (first via)))
+                 (< 1 (count chain)) parent (not= parent fn-id)
+                 (uuid? (get-in ctx [:fields inherited :source-slot-id]))
+                 (nil? (get-in ctx [:fields (first path) :source-slot-id])))
+        (into (vec prefix) [argument capture])))))
+
+
 (defn- declared-input-order
   "Order declared and exported fields by their first use. Follow aliases
    to the supplied input. A projection of a computed result does not move
@@ -381,6 +408,7 @@
                                                  (forwarded-inputs? ctx graph (:fields root))
                                                  (shared-capture? ctx graph (:fields root)))
                                      (or (paired-input-order ctx graph (:fields root))
+                                         (direct-argument-order ctx graph (:fields root))
                                          (alias-default-order ctx graph (:fields root))
                                          (declared-input-order graph (:fields root))))]
                      (assoc root :fields fields)

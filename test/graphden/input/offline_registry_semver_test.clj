@@ -4,6 +4,7 @@
     [graphden.input.archived-alias-reads :as aliases]
     [graphden.input.offline-registry-import :as registry-import]
     [graphden.input.offline-registry-semver :as replay]
+    [graphden.input.offline-registry-semver-replay :as selector]
     [graphden.input.offline-registry-versions :as versions]
     [graphden.input.surface :as surface]))
 
@@ -94,3 +95,29 @@
     (is (not (matches? (dissoc history edge))))
     (is (not (matches? (assoc-in history [lookup 0 :created-at] #inst "2026-01-02"))))
     (is (not (matches? (update history lookup conj stamp))))))
+
+
+(deftest historical-callback-failure-requires-the-same-function-and-reason
+  (let [id (random-uuid)
+        before {:type :compile/invalid-lambda-params :fn-id id :unknown [:item] :declared [:item]}
+        after {:type :input/unresolved-contract :code :invalid-lambda-params :fn-id id}
+        same? #'selector/same-invalid-callback?]
+    (is (same? before after))
+    (is (not (same? before (assoc after :fn-id (random-uuid)))))
+    (is (not (same? before (assoc after :code :missing-stored-input-dependency))))
+    (is (not (same? (assoc before :unknown []) after)))
+    (is (not (same? (dissoc before :fn-id) (dissoc after :fn-id))))))
+
+
+(deftest a-version-argument-cannot-be-forwarded-to-a-sibling
+  (let [[field edge other] (repeatedly 3 random-uuid)
+        owner @#'selector/previous
+        root [[owner []] [field]]
+        site {:uses [edge] :slot-id field}
+        result {:public-input {:routes {[:version] {:address root}}}
+                :projections [{:source root :from [[owner [edge]] [field]]}]}
+        matches? #(#'selector/same-argument? % :version site)]
+    (is (matches? result))
+    (is (not (matches? (assoc-in result [:projections 0 :from 0 1] [other]))))
+    (is (not (matches? (update result :projections into (:projections result)))))
+    (is (not (matches? (assoc-in result [:projections 0 :from 1] [other]))))))

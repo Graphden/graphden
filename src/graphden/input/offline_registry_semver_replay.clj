@@ -417,3 +417,54 @@
             (if (or (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))
               plan
               (throw error))))))))
+
+
+(defn- same-invalid-callback?
+  [original projected]
+  (and (= :compile/invalid-lambda-params (:type original))
+       (uuid? (:fn-id original)) (= (:fn-id original) (:fn-id projected))
+       (seq (:unknown original)) (= (:declared original) (:unknown original))
+       (= :input/unresolved-contract (:type projected))
+       (= :invalid-lambda-params (:code projected))))
+
+
+(defn- same-argument?
+  [result key {:keys [uses slot-id]}]
+  (let [port (get-in result [:public-input :routes [key] :address])
+        [link & extra] (filter #(= port (:source %)) (:projections result))
+        [[owner path] target] (:from link)
+        getter (ids/fn-id "core.collections" :get)]
+    (and (= [[previous []] [slot-id]] port)
+         (empty? extra) (= previous owner)
+         (or (and (= uses path) (= [slot-id] target))
+             (and (= :pkg-name key) (seq path) (= uses (pop path))
+                  (= getter (get-in result [:scopes path :fn-id]))
+                  (= [(ids/slot-id getter :default)] target)
+                  (= (peek path) (get-in result [:scopes uses :bindings [[previous uses] [slot-id]] :binding-id])))))))
+
+
+(defn- previous-cut?
+  [graph target trusted]
+  (let [sites (try (into {} (for [k (keys (readers previous))]
+                              [k (first (archived-sites graph previous k 1))]))
+                   (catch clojure.lang.ExceptionInfo e (ex-data e)))
+        result (try (analysis target trusted previous)
+                    (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+    (if (:type sites)
+      (same-invalid-callback? sites result)
+      (and (= :checked (:status result))
+           (= (:names (surface/surface-names previous graph))
+              (mapv :name (get-in result [:public-input :root :fields])))
+           (every? (fn [[k site]] (same-argument? result k site)) sites)))))
+
+
+(defn verified-previous?
+  "Check the inherited package name and local version at each change.
+   A broken historical callback must fail at the same function in both graphs."
+  [{:keys [source root timeline] :as ctx} plan trusted owner closure start]
+  (when (= previous owner)
+    (let [cuts (subseq (revisions/closure-cuts ctx closure) >= start)]
+      (when-let [at (and (= start (first cuts)) (revisions/structured-root-at source plan root))]
+        (every? (fn [cut]
+                  (previous-cut? ((:graph @timeline) cut) (ordinary/index-target (at cut) {}) trusted))
+                cuts)))))

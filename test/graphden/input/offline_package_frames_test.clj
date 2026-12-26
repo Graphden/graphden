@@ -8,6 +8,7 @@
     [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-execution-results :as execution-results]
     [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-dispatch :as dispatch]
@@ -4614,3 +4615,12 @@
     (is (= before (first rows)))
     (is (= [before (merge stamp {:id version-id :fn-slot-id id :slot-id optional :position 2 :input-default {:value nil}})]
            rows))))
+
+
+(deftest result-pane-keeps-its-local-execution-field
+  (let [field {:name "exec" :id (random-uuid) :required true
+               :type-fn-id (random-uuid) :source-slot-id (random-uuid)}
+        local (assoc field :required false :id (random-uuid))]
+    (is (= (:id local) (#'execution-results/local-exec field local)))
+    (doseq [[k v] [[:name "value"] [:type-fn-id (random-uuid)] [:source-slot-id (random-uuid)] [:required true]]]
+      (is (thrown? clojure.lang.ExceptionInfo (#'execution-results/local-exec field (assoc local k v)))))))

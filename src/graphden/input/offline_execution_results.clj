@@ -1,10 +1,13 @@
 (ns graphden.input.offline-execution-results
   "Restore execution and request inputs across the result pane and its inline view."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.source-env-routes :as routes]
@@ -116,3 +119,98 @@
                         {:operations labels :labels labels :observe-at proposal :verify-analysis verify-analysis
                          :version-kind :execution-result-input}))
       plan)))
+
+
+(defn- local-exec
+  [source destination]
+  (prove! (and (= "exec" (:name source) (:name destination))
+               (uuid? (:source-slot-id source)) (uuid? (:type-fn-id source))
+               (= (select-keys source [:type-fn-id :source-slot-id])
+                  (select-keys destination [:type-fn-id :source-slot-id]))
+               (true? (:required source)) (false? (:required destination))))
+  (:id destination))
+
+
+(defn- body-frame
+  [{:keys [stock target origins]}]
+  (let [input (get-in target [:fns body :input-type-fn-id])
+        exec (paths/slot target body "exec")
+        local (local-exec (get-in target [:fields exec]) (get-in target [:fields (paths/slot target pane "exec")]))
+        fallback (paths/slot stock body "default")
+        current (get-in target [:members input])
+        additional (one (remove (comp (set (map :id current)) :id) (get-in stock [:members input])))
+        rows (get-in stock [:bindings body])
+        prior (one (get-in target [:bindings body]))
+        projections (remove #(= (:id prior) (:id %)) rows)
+        routes (mapv (fn [{:keys [scope-path target-path] :as row}]
+                       (if (= pane (get-in target [:by-id (peek scope-path) :ref-fn-id]))
+                         (do (prove! (= [exec] target-path)) (assoc row :target-path [local]))
+                         row))
+                     projections)]
+    (prove! (and (= fallback (:slot-id additional))
+                 (= exec (paths/slot stock pane "exec"))
+                 (= (select-keys prior [:fn-id :target-path :expression-kind :ref-fn-id])
+                    (select-keys (get-in stock [:by-id (:id prior)]) [:fn-id :target-path :expression-kind :ref-fn-id]))
+                 (= 2 (count (filter #(= [local] (:target-path %)) routes)))
+                 (every? (fn [{:keys [id scope-path target-path projection-path] :as row}]
+                           (and (seq scope-path) (not (get-in target [:by-id id]))
+                                (not (origins [[body scope-path] target-path]))
+                                (callback/exact-projection-fallback? [] projection-path row))) routes)))
+    {:owner body :input input :members [additional] :routes routes}))
+
+
+(defn- verify-installed
+  [{:keys [target list-paths]} graph frame]
+  (let [layout (into {} (for [{:keys [scope-path target-path projection-path]} (:routes frame)]
+                          [[scope-path target-path] (keyword (get-in target [:fields (first projection-path) :name]))]))]
+    (prove! (and (= (count layout) (count (:routes frame))) (= {:exec 43 :default 2} (frequencies (vals layout)))))
+    (doseq [[owner labels] [[body [:exec :default]] [page [:default :request]] [inline [:default :request]]]]
+      (prove! (= labels (mapv :ext-name (surface/public-free-entries owner graph)))))
+    (doseq [label [:exec :default]]
+      (let [sites (:readers (routes/supplied-reader-ownership graph body label))]
+        (prove! (= (set (keep (fn [[address k]] (when (= label k) address)) layout))
+                   (set (map (partial paths/reader-port @list-paths layout label) sites))))))))
+
+
+(defn- installed-frames
+  [{:keys [root graph timeline installed original target projected] :as ctx} closure children]
+  (let [frame (body-frame ctx)
+        events (group-by :created-at (revisions/closure-events ctx closure))
+        cut (last (sort (keys events)))
+        batch (events cut)
+        stamp (first (sort-by :id batch))
+        link (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id)]
+    ;; The representation dispatcher is itself a list of callbacks. Its
+    ;; final item batch completes the renderer after the methods exist.
+    (prove! (and (seq batch) (apply = (map (juxt :change-id :change-revision) batch))
+                 (every? #(and (:binding-id %) (:ref-fn-id %) (revisions/single-root-event root [%])) batch)
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [body page inline])
+                 (every? #(and (empty? (:edits %)) (empty? (:defaults %)) (not (:request %))
+                               (not (:constraint %)) (not (:retirement %)) (= 1 (count (:routes %)))) children)))
+    (doseq [id (set (mapcat :scope-path (:routes frame)))
+            :let [versions (projected id)
+                  latest (last (sort-by :created-at versions))]]
+      (prove! (and (seq versions) (every? #(revisions/single-root-event root [%]) versions)
+                   (not (pos? (compare (:created-at latest) cut)))
+                   (= (link latest) (link (get-in target [:by-id id])) (link (get-in ctx [:stock :by-id id]))))))
+    (verify-installed ctx graph frame)
+    (verify-installed ctx ((:graph @timeline) cut) frame)
+    (mapv #(assoc % :events [stamp] :births {} :steps {}) (cons frame children))))
+
+
+(defn replay-installed
+  "Restore the renderer and both callers together at the complete dispatcher revision."
+  [{:keys [target] :as ctx} plan {:keys [candidate install closure resolve-plan ordered?]}]
+  (let [owners [body inline page]
+        issues (filterv #(and (= :rename-projection-required (:code %)) ((set owners) (:id %))) (:exceptions plan))]
+    (or (when (= (set owners) (set (map :id issues)))
+          (let [closures (mapv closure owners)
+                children (mapv candidate [inline page])]
+            (when (and (every? seq closures) (every? some? children))
+              (when-let [frames (try (installed-frames ctx (first closures) children)
+                                     (catch clojure.lang.ExceptionInfo error
+                                       (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error))))]
+                (let [result (install target plan frames issues)]
+                  (when-let [actual (resolve-plan result)]
+                    (when (every? #(ordered? actual %) owners) result)))))))
+        plan)))

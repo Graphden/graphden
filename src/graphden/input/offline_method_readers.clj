@@ -240,3 +240,24 @@
         (when (not (pos? (compare (:created-at (first (:events placement-plan))) (:created-at stamp))))
           (assoc placement-plan :input (get-in target [:fns fn-id :input-type-fn-id])
                  :routes [marker] :adapter-stamps {key stamp} :expected []))))))
+
+
+(defn omit-lexical-argument
+  "Keep an existing lexical writer at its declaration. The method reads
+   that cell through a projection, so the omission belongs to the writer."
+  [{:keys [target origins] :as ctx} graphs {:keys [fn-id id target-path scope-path] :as row} field stamp]
+  (when-let [{:keys [edits routes] :as placed} (omit-argument ctx graphs row field stamp)]
+    (let [scope (get-in edits [id :scope-path])
+          address [[fn-id scope] [method/method-port]]
+          [link & others] (filter #(and (= scope (:scope-path %)) (= [method/method-port] (:target-path %)))
+                                  (get-in target [:bindings fn-id]))
+          path [id]]
+      (when (and (= [] scope-path) (empty? others) (uuid? (:id link))
+                 (or (not (origins address)) (= (:id link) (origins address)))
+                 (= (str "$lexical-" id) (get-in target [:fields (first target-path) :name]))
+                 (= [fn-id scope [method/method-port] "projection" [] target-path]
+                    ((juxt :fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path) link))
+                 (not (origins [[fn-id path] [field]])))
+        (-> placed
+            (dissoc :edits :transition)
+            (assoc :routes [(assoc (first routes) :scope-path path)]))))))

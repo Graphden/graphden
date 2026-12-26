@@ -85,3 +85,20 @@
     (doseq [[k v] [[:name :attrs] [:required true] [:required-now? true]
                    [:whole-bindable? false] [:origin-field-id (random-uuid)]]]
       (is (nil? (port [(assoc field k v)] ref))))))
+
+
+(deftest lexical-omission-stays-at-the-initializer
+  (let [[owner id slot scope field] (repeatedly 5 random-uuid)
+        row {:id id :fn-id owner :scope-path [] :target-path [slot]}
+        link {:id (random-uuid) :fn-id owner :scope-path [scope] :target-path [method/method-port]
+              :expression-kind "projection" :projection-scope-path [] :projection-path [slot]}
+        placement {:edits {id {:scope-path [scope]}} :transition {:id id}
+                   :routes [{:scope-path [scope id] :target-path [field]}]}
+        ctx {:origins {} :target {:bindings {owner [row link]} :fields {slot {:name (str "$lexical-" id)}}}}
+        omit #(readers/omit-lexical-argument % [] row field {})]
+    (with-redefs [readers/omit-argument (constantly placement)]
+      (is (= {:routes [{:scope-path [id] :target-path [field]}]} (omit ctx)))
+      (is (nil? (omit (assoc-in ctx [:origins [[owner [id]] [field]]] (random-uuid)))))
+      (is (nil? (omit (assoc-in ctx [:target :fields slot :name] "other"))))
+      (is (nil? (omit (update-in ctx [:target :bindings owner] conj (assoc link :id (random-uuid))))))
+      (is (nil? (omit (assoc-in ctx [:target :bindings owner 1 :projection-path] [(random-uuid)])))))))

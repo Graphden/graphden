@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.offline-action-frames :as actions]
+    [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-registry-update-inputs :as updates]
     [graphden.input.offline-scoped :as scoped]
@@ -139,6 +140,48 @@
                                                 (get-in target [:by-id (:id %) :target-path]))) issues))
           (try
             (migrate ctx plan ops issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))
+
+
+(defn- json-endpoint
+  [ctx plan {:keys [closure analyze] :as ops}]
+  (let [handler (registry :install-package-handler)
+        owner (registry :api-packages-install)
+        t (:target ctx)
+        [stamp graphs] (updates/activation ctx closure handler)
+        call (one (filter #(= json (:ref-fn-id %)) (get-in t [:bindings handler])))
+        fields [(paths/slot t json "request") (paths/slot t install "default")]
+        rows (mapv #(paths/project handler % [[(:id call)] [%]]) fields)
+        adapter (assoc (updates/checked-frame ctx t handler stamp fields rows)
+                       :expected [[:request false] [:default false]])
+        [cut snapshots] (updates/activation ctx closure owner)
+        writer (one (filter #(= handler (:ref-fn-id %)) (get-in t [:bindings owner])))
+        mount (methods/omit-lexical-argument ctx snapshots writer (last fields) cut)]
+    (prove! (and mount (= (:created-at stamp) (:created-at cut))
+                 (every? #(= [[:request (first fields)] [:default (last fields)]]
+                             (mapv (juxt :ext-name :slot-id) (surface/public-free-entries handler %))) graphs)))
+    (let [verify (fn [target i]
+                   (let [a (analyze target i)]
+                     (prove! (= :checked (:status a)))
+                     (when (= i handler)
+                       (doseq [graph graphs]
+                         (prove! (verified? (assoc ctx :graph graph) target a))))
+                     a))]
+      (actions/checked-plan t plan (assoc ops :analyze verify) [adapter mount] []))))
+
+
+(defn installed-json
+  [{:keys [target] :as ctx} plan ops]
+  (let [handler (registry :install-package-handler)]
+    (or (when (and (= [install] (get-in target [:fns json :parent-ids]))
+                   (= 1 (count (get-in target [:bindings handler])))
+                   (some #(= "request" (get-in target [:fields (:slot-id %) :name]))
+                         (get-in target [:members (get-in target [:fns json :input-type-fn-id])])))
+          (try
+            (json-endpoint ctx plan ops)
             (catch clojure.lang.ExceptionInfo error
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))

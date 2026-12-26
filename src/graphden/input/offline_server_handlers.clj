@@ -6,7 +6,9 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-inherited-writers :as inherited]
     [graphden.input.offline-middleware-inputs :as middleware-inputs]
+    [graphden.input.offline-native-links :as links]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
@@ -254,3 +256,75 @@
                        [realize-body (partial wrapper-ports realize-body realized realize-body)]])
               middleware)
       plan)))
+
+
+(def ^:private chain
+  (mapv app [:_app-error-bounded :_app-cached :_app-encoded :_app-realized :_app-secured
+             :_branch-routed-handler :_app-ring-response]))
+
+
+(defn- handler-input?
+  [analysis owner slot]
+  (let [routes (get-in analysis [:public-input :routes])
+        [handler & others] (filter #(= [[owner []] [slot]] (:address %)) (vals routes))
+        request (routes [:request])
+        fields (get-in analysis [:public-input :root :fields])]
+    (and (= :checked (:status analysis)) handler (empty? others)
+         (= :input-field (:kind handler)) (:whole-bindable? handler) (handler-type? (:type handler))
+         (or (nil? request)
+             (and (= :input-field (:kind request)) (:whole-bindable? request)
+                  (= (:type request) (:request (types/fn-args (:type handler))))))
+         (every? #(or (= (:address handler) (:address %)) (= :request (:name %))
+                      (and (= :default (:name %)) (false? (:required-now? %)))) fields))))
+
+
+(defn- installed-segment
+  [{:keys [graph stock target installed original origins projected histories timeline root]} analyze [owner child]]
+  (let [[edge & others] (get-in target [:bindings owner])
+        [expected & more] (get-in stock [:bindings owner])
+        [slot] (:target-path edge)
+        id (:id edge)
+        version (revisions/historical-event root (projected id))
+        before (revisions/historical-event root (get-in histories [:binding id]))
+        input (get-in target [:fns owner :input-type-fn-id])
+        aliases (filter #(get-in target [:fields (:slot-id %) :source-slot-id]) (get-in target [:members input]))]
+    (when (and edge expected (empty? others) (empty? more) (uuid? slot) before version
+               (= [owner [] [slot] "ref" child] (mapv edge [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (not-any? some? (map edge [:type-override-fn-id :public-name :resolver-fn-id :required :terminal]))
+               (= id (ids/binding-id owner slot) (origins [[owner []] [slot]])
+                  (get-in graph [:binding-by-fn-slot [owner slot] :id]))
+               (every? (fn [[key value]] (= value (edge key))) expected)
+               (migration/same-edn? (migration/path-binding {} before true) version)
+               (installed owner) (migration/same-edn? (installed owner) (original owner))
+               ((:reader-isolated? @timeline) owner)
+               (handler-input? (analyze (-> target (assoc-in [:bindings owner] []) (update :by-id dissoc id)) owner)
+                               owner slot))
+      (cond
+        (= [slot] (mapv :slot-id aliases)) {:entity :fn :code :rename-projection-required :id owner}
+        (and (empty? aliases) (not-any? #(= slot (:slot-id %)) (get-in target [:members input])))
+        {:entity :binding :code :cross-reference-input :id id}))))
+
+
+(defn installed-chain
+  "The HTTP listener compiles each wrapper with its one handler edge
+   detached. Check those exact stored edges and the input exposed by
+   each segment before accepting the installed chain."
+  [{:keys [source root target] :as ctx} plan {:keys [analyze]}]
+  (let [owner (first chain)
+        input (get-in target [:fns owner :input-type-fn-id])
+        [parent] (get-in target [:fns owner :parent-ids])
+        members (get-in target [:members input])
+        [local-slot] (get-in target [:bindings owner 0 :target-path])
+        physical (get-in target [:fields local-slot :source-slot-id])
+        [shadow & more] (filter #(= physical (:slot-id %)) members)
+        pending (set (:exceptions plan))]
+    (or (when (and (pending {:entity :fn :code :rename-projection-required :id owner})
+                   shadow (empty? more)
+                   (inherited/shadowed-copy? ctx (delay (links/child-index source root)) owner parent members shadow))
+          (let [trial (update-in target [:members input] #(filterv (complement #{shadow}) %))
+                issues (mapv (partial installed-segment (assoc ctx :target trial) analyze) (partition 2 1 chain))]
+            (when (every? pending issues)
+              (-> plan
+                  (inherited/remove-copies [{:shadow shadow}])
+                  (update :exceptions #(filterv (complement (set issues)) %))))))
+        plan)))

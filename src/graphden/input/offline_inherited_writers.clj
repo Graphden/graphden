@@ -37,7 +37,7 @@
        :edits {edge {:target-path [port]}}})))
 
 
-(defn- shadowed-copy?
+(defn shadowed-copy?
   "The native membership is younger than the alias. Only the unused
    generated copy is redundant. Keep the physical membership on its owner."
   [{:keys [target memberships]} index owner parent members row]

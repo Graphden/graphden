@@ -3960,10 +3960,38 @@
          (#{:update :view} (:value (get expressions key-address)))
          (= [(ids/slot-id (ids/fn-id "core.collections" :get) :default)] path)
          (= :default (:name field)) (false? (:required field))
-         (= :supplied (:op expression))
+         (or (= :supplied (:op expression)) (and (= :read (:op expression)) (:public-projection? expression)))
          (not-any? #(contains? expression %) [:default :default-source])
          (every? #(and (ancestor-scope? at (first %))
                        (native-argument? analysis % "core.collections" :get :default)) readers))))
+
+
+(defn- shared-component-defaults
+  "Two returned callbacks can share one supplied fallback. Validate both
+   sets of getters before retaining the source in the second callback."
+  [analysis expressions reads]
+  (let [callbacks (::callback-scopes analysis)
+        by-scope (into {} (map (fn [[at plan]] [(:scope (expressions at)) [at plan]])) (:closures analysis))
+        frame (partial enclosing-callback callbacks)
+        eligible? (fn [target sites]
+                    (let [scope (frame (first target))
+                          [at {:keys [parameters call-sites callable-type captures]}] (by-scope scope)]
+                      (and at (empty? captures)
+                           (declared-record-parameter? analysis scope parameters call-sites callable-type)
+                           (component-lookup-default? analysis expressions {target sites} at scope [target]))))]
+    (reduce-kv
+      (fn [result to {:keys [source public-projection?]}]
+        (if (and public-projection? (= (second source) (second to))
+                 (= :supplied (:op (expressions source)))
+                 (not-any? #(contains? (expressions source) %) [:default :default-source])
+                 (not= (frame (first to)) (frame (first source)))
+                 (= [source] (mapv :target (:external-captures (second (by-scope (frame (first source)))))))
+                 (empty? (:external-captures (second (by-scope (frame (first to))))))
+                 (eligible? source (remove #{to} (reads source)))
+                 (eligible? to (reads to)))
+          (assoc result to source)
+          result))
+      {} expressions)))
 
 
 (defn- returned-route-handler?
@@ -4119,8 +4147,16 @@
   [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
         addresses (into #{} (keep (fn [[address expr]] (when (= :closure (:op expr)) address))) expressions)
+        reads (delay (reduce-kv (fn [by-source at {:keys [op source]}]
+                                  (if (= :read op) (update by-source source (fnil conj []) at) by-source))
+                                {} expressions))
+        shared (when (and detached-closures? (seq plans) (some :public-projection? (vals expressions)))
+                 (shared-component-defaults analysis expressions @reads))
+        shared-by-frame (reduce-kv (fn [m to source]
+                                     (update m (enclosing-callback (::callback-scopes analysis) (first to)) (fnil conj #{}) source))
+                                   {} shared)
         lifetimes (when (and detached-closures? (seq plans))
-                    (projection-lifetimes analysis expressions))
+                    (projection-lifetimes analysis (reduce dissoc expressions (keys shared))))
         root-dependent (when lifetimes (into (:dependent lifetimes) (enclosing-value-callbacks expressions)))
         parameter-owners (reduce-kv (fn [owners address {:keys [call-sites]}]
                                       (let [frame (get-in expressions [address :scope])]
@@ -4131,9 +4167,6 @@
                                     {} plans)
         initializers (into {} (keep (fn [[_ {:keys [scope lexical-value-owner]}]]
                                       (when lexical-value-owner [scope lexical-value-owner]))) expressions)
-        reads (delay (reduce-kv (fn [by-source at {:keys [op source]}]
-                                  (if (= :read op) (update by-source source (fnil conj []) at) by-source))
-                                {} expressions))
         route-keys [:from :source :role :via :required?]
         by-address (group-by (fn [[_ route]] (or (:address route) (:result-address route)))
                              (get-in analysis [:public-input :routes]))]
@@ -4210,13 +4243,17 @@
                                                 (let [[reader & others] (get @reads address)]
                                                   (and reader (empty? others) (ancestor-scope? owner (first reader))
                                                        (returned-route-handler? analysis expressions scopes reader parameters []))))))
+                         retained (get shared-by-frame scope #{})
+                         lookup-default? (and detachable-frame? record-parameter? (seq external)
+                                              (component-lookup-default? analysis expressions
+                                                                         (update @reads (first external) (partial remove #(contains? shared %)))
+                                                                         address scope external))
                          detachable? (and detachable-frame?
                                           (or (empty? external-captures)
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
                                                        record-parameter?)
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
-                                              (and record-parameter? (seq external)
-                                                   (component-lookup-default? analysis expressions @reads address scope external))
+                                              lookup-default?
                                               returned-method?))
                          worker (when (and detached-closures? (not recursive?) (empty? parameters)
                                            (empty? captures) (empty? external-captures))
@@ -4235,7 +4272,7 @@
                                 (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
-                                (seq external) (assoc :external-addresses external)
+                                (or (seq external) (seq retained)) (assoc :external-addresses (into retained external))
                                 (seq enclosing-inputs) (assoc :enclosing-inputs enclosing-inputs)
                                 (seq enclosing-requests) (assoc :enclosing-requests enclosing-requests)
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
@@ -4368,7 +4405,9 @@
                                        (ancestor-scope? (address-owner source) local)
                                        (not (:detachable? callback)))))
                         (and (not= local (if (external source) (owner (first source)) (address-owner source)))
-                             (or (and (:detachable? callback) (not detached-literal?))
+                             (or (and (:detachable? callback) (not detached-literal?)
+                                      (not (and (:public-projection? (expressions address))
+                                                (contains? (:external-addresses callback) source))))
                                  (and (not= root (first source))
                                       (not (and (:public-projection? (get expressions address))
                                                 (= root (address-owner source))

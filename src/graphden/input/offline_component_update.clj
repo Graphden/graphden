@@ -145,3 +145,57 @@
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))
         plan)))
+
+
+(defn- component-default
+  [{:keys [graph timeline target projected origins] :as ctx} {:keys [analyze closure]} id]
+  (let [stamp (activation ctx closure id)
+        entry (one (surface/public-free-entries id graph))
+        slot (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        a (analyze target id)
+        leaves (for [[_ route] (get-in a [:public-input :routes]) :when (= :input-field (:kind route))] route)
+        readers (mapcat :external-captures (vals (:closures a)))
+        destinations (set (map :target readers))
+        paths (mapv (comp second first :address) leaves)
+        destination #(get-in target [:by-id (peek %) :ref-fn-id])
+        source (one (filter #(= owner (destination %)) paths))
+        route (fn [via]
+                (let [leader? (= source via)]
+                  (merge {:id (migration/derived-id (if leader? :public-root :public-reader) id via [slot])
+                          :fn-id id :scope-path via :target-path [slot] :public-root true :value-present false}
+                         (if leader?
+                           {:public-name "default"}
+                           {:expression-kind "projection" :projection-scope-path source :projection-path [slot]}))))
+        rows (mapv route (sort paths))]
+    (prove! (and (= :checked (:status a))
+                 (= {:ext-name :default :slot-id slot :optional? true :captured? true :via owner} entry)
+                 (= [entry] (surface/public-free-entries id ((:graph @timeline) (:created-at stamp))))
+                 (= (if (= id (menu :_root-update-field)) #{owner} #{owner (menu :_root-base-view)})
+                    (set (map destination paths)))
+                 (= (count readers) (count destinations) (count leaves) (count (set (map destination paths))))
+                 (= destinations (set (map :address leaves)))
+                 (every? #(= (if (= source (second (first (:target %)))) [] [:default]) (:value-path %)) readers)
+                 (every? (fn [{:keys [address required-now? whole-bindable? completion-type name]}]
+                           (and (= id (ffirst address)) (= [slot] (second address))
+                                (false? required-now?) whole-bindable? (= :any completion-type) (= :default name))) leaves)
+                 (not-any? #(or (projected (:id %)) (origins [[id (:scope-path %)] [slot]])) rows)))
+    {:owner id :input (get-in target [:fns id :input-type-fn-id]) :routes rows :events [stamp]
+     :adapter-stamps (zipmap (map :id rows) (repeat stamp))}))
+
+
+(defn component-defaults
+  [{:keys [target] :as ctx} plan {:keys [install analyze resolve-plan] :as ops}]
+  (let [ids (mapv menu [:_root-update-field :_root-view-field :account-menu-component])]
+    (if (every? #(and (get-in target [:fns %]) (not-any? :public-root (get-in target [:bindings %]))) ids)
+      (try
+        (let [frames (mapv (partial component-default ctx ops) ids)
+              result (install target plan frames [])
+              after (:target (resolve-plan result))]
+          (doseq [id ids]
+            (let [a (analyze after id)]
+              (prove! (and (= :checked (:status a))
+                           (= [[:default false]] (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields])))))))
+          result)
+        (catch clojure.lang.ExceptionInfo error
+          (if (= ::paths/unsupported (:type (ex-data error))) plan (throw error))))
+      plan)))

@@ -3805,3 +3805,49 @@
     (is (not (accepts? a expressions [reader address] [source])))
     (is (not (accepts? a expressions [reader] [source reader])))
     (is (not (accepts? (assoc-in a [:scopes child :signature-source] assoc-op) expressions [reader] [source])))))
+
+
+(deftest shared-component-fallback-needs-two-checked-record-callbacks
+  (let [root (random-uuid)
+        signature (fn [name arg]
+                    (let [id (ids/fn-id "core.collections" name)]
+                      {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name name}
+                       :argument-paths {arg [(ids/slot-id id arg)]}}))
+        association (signature :assoc :value)
+        getter (signature :get :default)
+        fallback (get-in getter [:argument-paths :default])
+        side (fn [key]
+               (let [id (random-uuid)
+                     via [(random-uuid)]
+                     body (conj via (random-uuid))
+                     child (conj body (random-uuid))
+                     scope [root body]
+                     target [scope fallback]
+                     reader [[root child] fallback]
+                     address [[root via] (get-in association [:argument-paths :value])]
+                     key-port [[root via] [(ids/slot-id (:base-fn-id association) :key)]]]
+                 {:id id :scope scope :target target :reader reader :address address
+                  :nodes {via {:signature-source association}
+                          body {:fn-id id :signature {:lambda-params ["input"]}
+                                :configured-contract {:fields [{:id (first fallback) :name :default :required false}]}}
+                          child {:signature-source getter}}
+                  :expressions {key-port {:op :literal :value key} address {:op :closure :scope scope}}}))
+        a (side :update)
+        b (side :view)
+        from (:target a)
+        to (:target b)
+        plan {:parameters [:input] :call-sites [{:value-path [:state]}]
+              :callable-type [:fn {:input {:state :text}} :any :any #{}]}
+        analysis {::ir/callback-scopes #{(:scope a) (:scope b)}
+                  ::ir/declarations (into {} (map (fn [{:keys [id]}] [id {:id id :lambda-params ["input"]}])) [a b])
+                  :scopes (merge (:nodes a) (:nodes b))
+                  :closures {(:address a) (assoc plan :external-captures [{:target from}]) (:address b) plan}}
+        expressions (merge (:expressions a) (:expressions b)
+                           {from {:op :supplied} to {:op :read :source from :public-projection? true}})
+        reads {from [(:reader a) to] to [(:reader b)]}
+        accepted #'ir/shared-component-defaults]
+    (is (= {to from} (accepted analysis expressions reads)))
+    (is (empty? (accepted analysis (assoc-in expressions [from :default] nil) reads)))
+    (is (empty? (accepted analysis (update expressions to dissoc :public-projection?) reads)))
+    (is (empty? (accepted analysis expressions (update reads from conj (:address b)))))
+    (is (empty? (accepted (assoc-in analysis [:closures (:address b) :captures] [{}]) expressions reads)))))

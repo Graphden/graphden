@@ -23,6 +23,7 @@
     [graphden.input.offline-record-renderer :as record-renderer]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-dependencies :as dependencies]
+    [graphden.input.offline-registry-hub :as hub]
     [graphden.input.offline-registry-pull :as pull]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
@@ -4454,3 +4455,24 @@
     (is (not (accept pull/upload named body)))
     (is (not (accept pull/upload early complete)))
     (is (not (accept pull/pull named complete)))))
+
+
+(deftest hub-reader-ownership-stops-at-the-response
+  (let [response (ids/fn-id "app.registry" :_hub-push-response)
+        [slot edge operand tail writer source] (repeatedly 6 random-uuid)
+        roots (vec (repeatedly 6 random-uuid))
+        site (fn [id] {:uses [id operand tail] :slot-id slot :callbacks (if (= id (first roots)) [edge] [])})
+        sites (mapv site roots)
+        prefixes (set (map #(vector % edge operand) roots))
+        ctx {:target {:by-id {operand {:ref-fn-id response} tail {:ref-fn-id response}}}
+             :list-paths (delay {operand {:path [edge operand]}})}
+        graph {:binding-by-fn-slot {[hub/push slot] {:id writer :ref-fn-id source}}}
+        event {:binding-id writer :slot-id slot :ref-fn-id source}
+        check (fn [readers stamp]
+                (with-redefs [routes/supplied-reader-ownership (fn [_ _ _] {:readers readers})]
+                  (#'hub/push-sites? ctx graph prefixes [:target stamp])))]
+    (is (check sites event))
+    (is (not (check (pop sites) event)))
+    (is (not (check (assoc sites 1 (last sites)) event)))
+    (is (not (check (assoc-in sites [0 :callbacks] []) event)))
+    (is (not (check sites (assoc event :ref-fn-id (random-uuid)))))))

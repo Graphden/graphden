@@ -465,3 +465,128 @@
   (-> plan
       (update-in [:additions :input-binding] (partial normalize-header id))
       (update-in [:additions :input-binding-version] (partial normalize-header id))))
+
+
+(def push (registry :_sync-push-sent))
+(def push-bundle (registry :hub-push-bundle!))
+(def ^:private push-target (registry :_sync-push-target))
+(def ^:private push-inputs [:hub-url :target :bundle])
+
+
+(defn- reader-prefix
+  [target lists site]
+  (let [[via] (scoped/replay-address lists [(:uses site) [(:slot-id site)]])]
+    (first (keep-indexed (fn [n id]
+                           (when (= push-response (get-in target [:by-id id :ref-fn-id]))
+                             (subvec via 0 (inc n))))
+                         via))))
+
+
+(defn- push-sites?
+  "Follow the bundle argument down to each HTTP occurrence. The three
+   child writers occupy these same arguments without changing the parent."
+  [{:keys [target list-paths]} graph prefixes [name event]]
+  (let [writer (get-in graph [:binding-by-fn-slot [push (:slot-id event)]])
+        supplied (:readers (routes/supplied-reader-ownership graph push-bundle name))]
+    (and (= (:binding-id event) (:id writer)) (= (:ref-fn-id event) (:ref-fn-id writer))
+         (= 6 (count supplied))
+         (= [0 0 0 0 0 1] (sort (map (comp count :callbacks) supplied)))
+         (= prefixes (set (map (partial reader-prefix target @list-paths) supplied))))))
+
+
+(defn- push-arguments?
+  "Trace the request only in the target reader. The sibling export traverses
+   unrelated callbacks that were not yet callable in some installations."
+  [graph writers active?]
+  (let [names (fn [id] (:names (surface/surface-names id graph)))
+        bundle (names (get-in writers [:bundle :ref-fn-id]))
+        target (names push-target)]
+    (and (= push-inputs (names push-bundle))
+         (empty? (names (get-in writers [:hub-url :ref-fn-id])))
+         (if active?
+           (let [sites (:readers (routes/supplied-reader-ownership graph push-target :request))]
+             (and (empty? bundle) (= [:request] target (names push))
+                  (= 6 (count sites)) (every? #(empty? (:callbacks %)) sites)))
+           (and (not-any? #{:request} (concat bundle target (names push)))
+                (empty? (:readers (routes/supplied-reader-ownership graph push-target :request))))))))
+
+
+(defn- push-activation
+  [{:keys [root projected target timeline] :as ctx} closure writers prefixes request]
+  (let [edges (mapv #(revisions/single-root-event root (projected %)) (set (mapcat identity prefixes)))
+        stamp (last (sort-by (juxt :created-at :id) edges))
+        start (:created-at stamp)
+        at (:graph @timeline)]
+    (when (and (every? some? edges) stamp request
+               (every? #(= push-response (get-in target [:by-id (peek %) :ref-fn-id])) prefixes)
+               (every? #(neg? (compare (:created-at %) start)) (vals writers))
+               (neg? (compare start (:created-at request))))
+      (let [cuts (subseq (revisions/closure-cuts ctx closure) >= start)]
+        (when (and (= start (first cuts)) (some #{(:created-at request)} cuts)
+                   (every? (fn [cut]
+                             (let [g (at cut)]
+                               (and (push-arguments? g writers (not (neg? (compare cut (:created-at request)))))
+                                    (every? (partial push-sites? ctx g prefixes) writers))))
+                           cuts))
+          stamp)))))
+
+
+(defn- push-writer
+  [{:keys [histories root target projected]} {:keys [id]}]
+  (let [event (revisions/single-root-event root (get-in histories [:binding id]))
+        field (:slot-id event)
+        key (keyword (get-in target [:fields field :name]))
+        child ({:bundle (registry :_sync-push-bundle) :target push-target
+                :hub-url (ids/fn-id "core.system" :deploy-hub-url)} key)]
+    (when (and event child (= child (:ref-fn-id event)) (= push (:fn-id event))
+               (= [push [] [field] "ref" child] (mapv (get-in target [:by-id id]) [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (migration/same-edn? (migration/path-binding {} event true)
+                                    (revisions/single-root-event root (projected id))))
+      [key event])))
+
+
+(defn- push-request
+  [{:keys [target root member-events]} writer]
+  (let [input (get-in target [:fns push :input-type-fn-id])
+        port (get-in target [:fns push-target :input-type-fn-id])
+        member (only (filter #(= "request" (get-in target [:fields (:slot-id %) :name])) (get-in target [:members port])))
+        field (get-in target [:fields (:slot-id member)])
+        stamp (revisions/single-root-event root (member-events (:id member)))
+        request (ids/slot-id push :request)
+        edge (:binding-id writer)]
+    (when (and field edge stamp (:required field) (= (:id field) (:slot-id stamp))
+               (= (ids/fn-id "web.ring-adapter" :ring-request-shape) (:type-fn-id field))
+               (not (get-in target [:fields request])))
+      {:owner push :input input :events [stamp] :steps {edge writer}
+       :members [{:id (ids/fn-slot-id input request) :fn-id input :slot-id request :position 1}]
+       :slots {request (assoc field :id request :source-slot-id nil)}
+       :routes [(projection edge push [edge] [(:id field)] request)]})))
+
+
+(defn installed-export
+  "Restore the shared push arguments once on their declaring function.
+   The child exposes its request only after the query implementation arrives."
+  [{:keys [stock target origins projected member-events] :as ctx} closure issues]
+  (let [writers (into {} (keep (partial push-writer ctx)) issues)
+        input (get-in target [:fns push-bundle :input-type-fn-id])
+        existing (get-in target [:members input])
+        members (remove (comp (set (map :id existing)) :id) (get-in stock [:members input]))
+        readers (remove (comp (:by-id target) :id) (get-in stock [:bindings push-bundle]))
+        prefixes (set (map :scope-path readers))
+        slots (set (map :slot-id members))
+        child (push-request ctx (:target writers))
+        available? (fn [{:keys [id fn-id scope-path target-path]}]
+                     (not (or (projected id) (get-in target [:by-id id]) (origins [[fn-id scope-path] target-path]))))]
+    (when (and child (= [push-bundle] (get-in target [:fns push :parent-ids]))
+               (= (set push-inputs) (set (keys writers))) (= slots (set (map :slot-id (vals writers))))
+               (= 1 (count existing) (count (get-in target [:members (:input child)])))
+               (= 3 (count members)) (= 6 (count prefixes)) (= 18 (count readers))
+               (not-any? (comp member-events :id) (concat members (:members child)))
+               (every? #(migration/same-edn? (get-in target [:fields %]) (get-in stock [:fields %])) slots)
+               (every? available? (concat readers (:routes child)))
+               (= (set (for [via prefixes slot slots] [via [[slot] [slot]]]))
+                  (set (map (juxt :scope-path projection-shape) readers))))
+      (when-let [event (push-activation ctx closure writers prefixes (first (:events child)))]
+        [{:owner push-bundle :input input :events [event] :members (vec (sort-by :id members)) :routes (vec (sort-by :id readers))
+          :adapter-stamps (zipmap (map :id readers) (repeat event))}
+         child]))))

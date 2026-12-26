@@ -109,7 +109,7 @@
     (assoc frame :events [stamp] :adapter-stamps (zipmap (map :id rows) (repeat stamp)))))
 
 
-(defn installed
+(defn- install-readers
   [{:keys [target] :as ctx} plan {:keys [resolve-plan analyze install contract] :as ops}]
   (let [issues (filterv #(and (= :rename-projection-required (:code %)) (#{page recent} (:id %))) (:exceptions plan))]
     (or (when (= #{page recent} (set (map :id issues)))
@@ -127,3 +127,54 @@
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))
         plan)))
+
+
+(defn- literal-reader?
+  [analysis owner {:keys [id slot-id value value-present]} terminals]
+  (let [address [[owner []] [slot-id]]
+        binding (get-in analysis [:scopes [] :bindings address])]
+    (and binding value-present (integer? value)
+         (= #{address} (set terminals))
+         (= [owner id {:kind :value :value value}] (mapv binding [:origin-fn-id :binding-id :expression])))))
+
+
+(defn- closed-page?
+  [{:keys [graph timeline target installed original list-paths root] :as ctx} {:keys [analyze closure]} owner]
+  (when (and (= [recent] (get-in target [:fns owner :parent-ids]))
+             (installed owner) (migration/same-edn? (installed owner) (original owner)))
+    (when-let [nodes (not-empty (closure owner))]
+      (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+            a (analyze target owner)
+            links (into {} (map (juxt :from :source)) (:projections a))]
+        (when (and (revisions/single-root-event root [stamp]) (= :checked (:status a))
+                   (empty? (get-in a [:public-input :root :fields])))
+          (check-readers! ctx recent (analyze target recent) stamp)
+          (doseq [g [graph ((:graph @timeline) (:created-at stamp))]
+                  :let [rows (get-in g [:bindings-by-fn owner])]]
+            (prove! (and (= [recent] (get-in g [:fn-map owner :parent-ids]))
+                         (= 2 (count rows)) (empty? (surface/public-free-entries owner g))
+                         (= #{"limit" "days"} (set (map #(get-in g [:slot-map (:slot-id %) :name]) rows)))))
+            (doseq [row rows
+                    :let [k (keyword (get-in g [:slot-map (:slot-id row) :name]))
+                          sites (:readers (routes/supplied-reader-ownership g recent k))]]
+              (prove! (literal-reader? a owner row (map (partial paths/terminal links @list-paths owner) sites)))))
+          true)))))
+
+
+(defn installed
+  "Check inherited constant calls against the restored page and its storage readers."
+  [ctx plan {:keys [resolve-plan operations] :as ops}]
+  (let [result (install-readers ctx plan ops)
+        current (if (identical? plan result) ctx (resolve-plan result))
+        pending (set (map :id (:exceptions result)))]
+    (if (or (not current) (pending recent) (pending page))
+      result
+      (let [checked (if (identical? ctx current) ops (operations current))
+            proved? (fn [{:keys [id code]}]
+                      (when (= :rename-projection-required code)
+                        (try
+                          (closed-page? current checked id)
+                          (catch clojure.lang.ExceptionInfo error
+                            (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                              (throw error))))))]
+        (update result :exceptions #(filterv (complement proved?) %))))))

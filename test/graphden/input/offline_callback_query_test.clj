@@ -7,6 +7,7 @@
     [graphden.input.offline-callback-maps :as maps]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-key :as query-key]
+    [graphden.input.offline-recent-failures :as recent]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]))
@@ -346,3 +347,17 @@
       (is (not (callback-map/local-query-reader? changed [parent [edge caller via]] (at (assoc redirect :scope-path []) [edge]))))
       (is (not (single? changed)))
       (is (= [3 2] (read-counts changed))))))
+
+
+(deftest inherited-limit-requires-both-reads-to-reach-the-original-literal
+  (let [[owner field id other] (repeatedly 4 random-uuid)
+        row {:id id :slot-id field :value 12 :value-present true}
+        at [[owner []] [field]]
+        analysis (assoc-in {} [:scopes [] :bindings at]
+                           {:origin-fn-id owner :binding-id id :expression {:kind :value :value 12}})
+        matches? (partial #'recent/literal-reader? analysis owner)]
+    (is (matches? row [at at]))
+    (is (not (matches? row [])))
+    (is (not (matches? row [at [[owner []] [other]]])))
+    (is (not (matches? (assoc row :id other) [at at])))
+    (is (not (matches? (assoc row :value 7) [at at])))))

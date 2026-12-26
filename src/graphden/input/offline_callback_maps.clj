@@ -2053,7 +2053,11 @@
         (cond-> (seq extra) (update :additions #(apply merge-with into % extra)))
         (update-in [:mapping :binding-origins]
                    #(into {} (map (fn [[[[owner _] _ :as prior] id]]
-                                    [(if-let [[scope path] (address id)] [[owner scope] path] prior) id])) %)))))
+                                    [(if-let [[scope path] (address id)] [[owner scope] path] prior) id])) %))
+        (cond-> (seq extra)
+          (update-in [:mapping :binding-origins] into
+                     (for [{:keys [fn-id scope-path target-path id]} (mapcat :input-binding extra)]
+                       [[[fn-id scope-path] target-path] id]))))))
 
 
 (defn replay-positional

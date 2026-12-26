@@ -69,6 +69,11 @@
         delay-read #(#'callbacks/delayed-handler % stamp target {:fn-id reader :uses [item]} {:fn-id owner} [edge item])
         {:keys [address additions]} (delay-read context)
         [projection] (:input-binding additions)]
+    (let [initial {:mapping {:binding-origins {[[owner []] [field]] writer}}}
+          routed (#'callbacks/install-positional initial {writer {:shared (delay-read context)}} #{})]
+      (is (= {[[owner []] (:projection-path projection)] writer
+              [[owner [edge item]] [field]] (:id projection)}
+             (get-in routed [:mapping :binding-origins]))))
     (is (= [[] (:projection-path projection)] address))
     (is (= [edge item] (:scope-path projection)))
     (is (= [field] (:target-path projection)))

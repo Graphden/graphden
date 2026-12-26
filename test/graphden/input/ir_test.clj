@@ -3748,3 +3748,29 @@
     (is (nil? (check (assoc-in model [:scopes [] :bindings reader :reference :actual-type] [:list :string]) expressions)))
     (is (nil? (check model (assoc-in expressions [via :nil-when-absent?] true))))
     (is (nil? (check model (assoc-in expressions [source :type] :any))))))
+
+
+(deftest dynamic-filter-keeps-null-and-validates-each-suppression-record
+  (let [[owner target edge] (repeatedly 3 random-uuid)
+        id (ids/fn-id "core.hof" :filter)
+        scope [owner []]
+        port [scope [(ids/slot-id id :coll)]]
+        native {:base-fn-id id :argument-paths {:pred [(ids/slot-id id :pred)] :coll (second port)}
+                :root-entry {:fn-id id :namespace "core.hof" :name :filter :effects #{}
+                             :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                             :return '[:list a]}}
+        domain [:union :null [:list {:rule :any :fn-ids [:list :text]}]]
+        cell {:op :invoke :type domain :scope [owner [edge]] :target-id target :binding-id edge}
+        binding {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type domain
+                 :reference {:mode :value :actual-type :any}}
+        model {:scopes {[] {:bindings {port binding} :signature-source native}
+                        [edge] {:fn-id target :signature {:return :any}}}}
+        proof #(#'ir/typed-filter-input %1 {port %2} {scope native} port domain)
+        guard (mapped/build-check (proof model cell))
+        row {:rule "unused" :fn-ids ["id"]}
+        rows (guard (lazy-seq (cons row (list (assoc row :fn-ids [1])))))]
+    (is (nil? (guard nil)))
+    (is (= row (first rows)))
+    (is (thrown? clojure.lang.ExceptionInfo (second rows)))
+    (is (nil? (proof model (assoc cell :target-id (random-uuid)))))
+    (is (nil? (proof (assoc-in model [:scopes [edge] :signature :return] :text) cell)))))

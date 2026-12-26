@@ -306,3 +306,31 @@
                      (assoc-in plan [:value-obligations child] [:request :text])
                      (assoc-in plan [:container-obligations child] [:other])]]
       (is (= #{anchor} (#'memo/request-relays changed anchor))))))
+
+
+(deftest lint-guard-shares-only-the-same-read-only-program
+  (let [editor (partial ids/fn-id "app.editor")
+        owner (random-uuid)
+        root [owner []]
+        anchor [root [(ids/slot-id (editor :_lint-suppression-keys) :suppressed)]]
+        raw (editor :branch-lint-raw-findings)
+        warnings (editor :branch-lint-warnings)
+        analysis {:fn-id owner :scopes {[] {:declaration-order [(editor :_insp-lint-opt) owner]}
+                                        [1] {:declaration-order [warnings]} [2] {:declaration-order [warnings]}}}
+        read-scope {:target-id warnings :base-fn-id raw :root-entry {:fn-id raw :effects #{:db}}}
+        plan {:scopes {[owner [1]] read-scope [owner [2]] read-scope}
+              :expressions {anchor {:op :invoke}
+                            [root [1]] {:op :invoke :scope [owner [1]]}
+                            [root [2]] {:op :invoke :scope [owner [2]]}}}
+        check (fn [p different?]
+                (with-redefs [domain/native? (constantly true)
+                              package-identity/known? (constantly true)
+                              scoped/program (fn [_ _ s inputs _ allowed?]
+                                               (when (and (= inputs #{anchor}) (allowed? [s]))
+                                                 (if different? s :same)))]
+                  (memo/reads p analysis)))]
+    (is (= {[owner [1]] anchor [owner [2]] anchor} (check plan false)))
+    (is (nil? (check plan true)))
+    (is (nil? (check (update plan :expressions dissoc anchor) false)))
+    (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db}) false)))
+    (is (nil? (check (assoc-in plan [:scopes [owner [2]] :target-id] (random-uuid)) false)))))

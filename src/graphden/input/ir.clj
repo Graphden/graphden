@@ -321,6 +321,13 @@
            (validatable-record? expected)))))
 
 
+(defn- text-list-record?
+  [element]
+  (and (validatable-record? element)
+       (some #{[:list :text]} (vals element))
+       (every? #{:any :text [:list :text]} (vals element))))
+
+
 (defn- shallow-invocation-read
   [analysis expressions scopes [scope path :as address] expected]
   (when (= :invoke (get-in expressions [address :op]))
@@ -356,6 +363,15 @@
           (cond-> (mapped-records/->ComputedElements optional-element)
             (or (= expected actual) (collection-results/empty-map-sequence-result? analysis scopes source))
             (assoc :nullable? true))
+
+          (and (= expected actual (:expected-type binding)) (text-list-record? expected)
+               (native-argument? analysis address "core.logic" :equal? :b))
+          expected
+
+          (and (= expected actual (:expected-type binding)) (types/list-type? expected)
+               (text-list-record? (types/list-elem expected))
+               (native-argument? analysis address "core.collections" :vec :coll))
+          (mapped-records/->ComputedElements (types/list-elem expected))
 
           (and (= [:list :jsonb] expected (:expected-type binding))
                (types/list-type? actual) (types/subtype? actual expected))
@@ -1313,7 +1329,7 @@
                (= :invoke (:op expression))
                (= result (:actual-type reference))
                (or (= domain result (get-in reader [:reference :actual-type]))
-                   (and (= :sequence expected-type declared) (= :any result)
+                   (and (= :sequence expected-type declared) (contains? #{:any [:list :any]} result)
                         (contains? #{[:list :any] [:list :jsonb]} (get-in reader [:reference :actual-type]))
                         (= [:list :jsonb] domain (:expected-type reader) (get-in expressions [address :type]))))
                (validatable-type? domain)
@@ -1324,8 +1340,8 @@
 
 
 (defn- typed-filter-input
-  "Keep a filter's concrete item check when a supplied sequence or a
-   polymorphic sort loses the element type before the consuming read."
+  "Keep a filter's concrete item check when a supplied sequence,
+   dynamic call or polymorphic sort loses the element type before the consuming read."
   [analysis expressions scopes [scope path :as address] expected]
   (let [filter-id (ids/fn-id "core.hof" :filter)
         binding (get-in analysis [:scopes (second scope) :bindings address])
@@ -1356,12 +1372,14 @@
               (mapped-records/->ComputedElements (types/list-elem expected)))))
         :invoke
         (when-let [producer (list-domain/value-scope analysis expressions address)]
-          (when (and (= expected [:union :null [:list :text]]) (types/list-type? actual)
-                     (types/type-var? (types/list-elem actual))
-                     (= actual (get-in analysis [:scopes (second producer) :signature :return]))
-                     (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :sort)
-                                          '{:coll [:union [:list a] [:set a]]} '[:list a] #{}))
-            (assoc (mapped-records/->ComputedElements :text) :nullable? true)))
+          (when (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+            (let [element (some-> expected nullable-list-domain types/list-elem)]
+              (when (or (and (= :any actual) (text-list-record? element))
+                        (and (= :text element) (types/list-type? actual)
+                             (types/type-var? (types/list-elem actual))
+                             (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :sort)
+                                                  '{:coll [:union [:list a] [:set a]]} '[:list a] #{})))
+                (assoc (mapped-records/->ComputedElements element) :nullable? true)))))
         nil))))
 
 

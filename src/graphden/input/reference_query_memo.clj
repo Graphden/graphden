@@ -475,11 +475,47 @@
           (zipmap (mapcat identity reads) (repeat anchor)))))))
 
 
+(def ^:private lint-section (editor :_insp-lint-opt))
+(def ^:private lint-warnings (editor :branch-lint-warnings))
+(def ^:private suppression-field (ids/slot-id (editor :_lint-suppression-keys) :suppressed))
+
+
+(defn- lint-reads
+  "The visibility guard and the section render the same warnings. Only
+   share identical checked calls reading one enclosing suppression list."
+  [{:keys [expressions scopes] :as plan} {:keys [fn-id] :as analysis}]
+  (let [anchor [[fn-id []] [suppression-field]]
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        uses (filterv #(some #{lint-warnings} (get-in analysis [:scopes (second %) :declaration-order])) (keys scopes))
+        warning-ids (set (map #(get-in scopes [% :target-id]) uses))
+        allowed? (fn [local]
+                   (let [reads (filter #(seq (get-in scopes [% :root-entry :effects])) local)]
+                     (and (= 1 (count reads))
+                          (domain/native? analysis scopes (first reads) (editor :branch-lint-raw-findings)
+                                          {:suppression-keys [:list [:list :any]]}
+                                          [:list {:rule :keyword :message :text :weight :numeric :fn-ids [:list :uuid]
+                                                  :fns [:list [:list [:union :keyword :null :text]]]}] #{:db}))))]
+    (when (and (= :invoke (:op (expressions anchor))) (= 2 (count uses)) (= 1 (count warning-ids))
+               (every? package-identity/known? (conj warning-ids fn-id lint-section lint-warnings))
+               (every? #(= :invoke (:op (expressions (first (creators %))))) uses)
+               (every? (fn [{:keys [base-fn-id root-entry]}]
+                         (or (empty? (:effects root-entry))
+                             (and (= #{:db} (:effects root-entry))
+                                  (= base-fn-id (:fn-id root-entry))
+                                  (contains? #{(editor :branch-lint-raw-findings) (crud :query-entities) (crud :get-entity)}
+                                             base-fn-id)))) (vals scopes)))
+      (let [[left right] (mapv #(scoped/program analysis plan % #{anchor} creators allowed?) uses)]
+        (when (and left (= left right))
+          (zipmap uses (repeat anchor)))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
+    (some #{lint-section} (get-in analysis [:scopes [] :declaration-order])) (lint-reads plan analysis)
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))

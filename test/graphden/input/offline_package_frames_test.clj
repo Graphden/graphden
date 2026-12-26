@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.list-builder :as builder]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-bound-predicates :as predicates]
     [graphden.input.offline-branch-overrides :as overrides]
     [graphden.input.offline-branch-popover :as popover]
     [graphden.input.offline-conditional-requests :as conditional-requests]
@@ -4928,3 +4929,22 @@
     (is (= #{[field]} (set (map :target-path rows))))
     (is (thrown? clojure.lang.ExceptionInfo (check true (pop readers))))
     (is (thrown? clojure.lang.ExceptionInfo (check false (conj readers (site (random-uuid))))))))
+
+
+(deftest inherited-predicate-keeps-each-version-of-its-bound-input
+  (let [[owner root callee] (repeatedly 3 random-uuid)
+        field (ids/slot-id (ids/fn-id "core.strings" :non-blank?) :string)
+        id (ids/binding-id owner field)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-01-02"
+               :binding-id id :slot-id field :fn-id owner :ref-fn-id callee :value-present false}
+        prior (assoc event :id (random-uuid) :created-at #inst "2026-01-01" :ref-fn-id (random-uuid))
+        writer {:id id :ref-fn-id callee}
+        ctx {:root root :origins {[[owner []] [field]] id}
+             :histories {:binding {id [event prior]}}
+             :projected {id (mapv #(migration/path-binding {} % true) [prior event])}}
+        check #(#'predicates/unchanged-writer? % owner writer event)]
+    (is (check ctx))
+    (is (not (check (update-in ctx [:projected id] rest))))
+    (is (not (check (assoc-in ctx [:projected id 0 :ref-fn-id] callee))))
+    (is (not (check (assoc-in ctx [:histories :binding id 1 :branch-id] (random-uuid)))))
+    (is (not (#'predicates/unchanged-writer? ctx owner writer prior)))))

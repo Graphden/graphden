@@ -489,6 +489,20 @@
       (is (nil? (read-vector graph (assoc-in cells [source :binding-id] (random-uuid)))))
       (is (nil? (read-vector (assoc-in graph [:scopes [writer] :signature :return] [:list :int]) cells)))
       (is (nil? (read-vector (assoc-in graph [:scopes [writer] :signature-source :root-entry :effects] #{:db}) cells))))
+    (let [domain [:list :jsonb]
+          model (-> analysis
+                    (assoc-in [:scopes [] :declared-contract :fields 0 :type] :sequence)
+                    (assoc-in [:scopes [] :bindings source :expected-type] :sequence)
+                    (assoc-in [:scopes [] :bindings source :reference :actual-type] :any)
+                    (assoc-in [:scopes [writer] :signature :return] :any)
+                    (assoc-in [:scopes [] :bindings reader :expected-type] domain)
+                    (assoc-in [:scopes [] :bindings reader :reference :actual-type] [:list :any]))
+          cells (-> expressions (assoc-in [source :type] :sequence) (assoc-in [reader :type] domain))
+          proof #(#'ir/projected-sequence-result %1 %2 reader source domain)]
+      (is (= :jsonb (:type (proof model cells))))
+      (is (nil? (proof (assoc-in model [:scopes [writer] :signature :return] :text) cells)))
+      (is (nil? (proof model (assoc-in cells [reader :type] :any))))
+      (is (nil? (proof (assoc-in model [:scopes [] :bindings reader :reference :actual-type] [:list :text]) cells))))
     (doseq [input-alias [:sequence optional-list]]
       (let [model (-> analysis
                       (assoc-in [:scopes [] :bindings reader :reference :actual-type] list-type)

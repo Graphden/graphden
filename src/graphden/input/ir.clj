@@ -1294,8 +1294,8 @@
 
 
 (defn- projected-sequence-result
-  "An archived sequence alias can erase the list element type. Keep the
-   producer's exact result check at the reader without realizing its value."
+  "An archived sequence alias can erase the list element type. Validate
+   computed elements at the reader without realizing the producer early."
   [analysis expressions address source domain]
   (let [[scope field] source
         node (get-in analysis [:scopes (second scope)])
@@ -1304,14 +1304,18 @@
         expression (expressions source)
         producer (list-domain/value-scope analysis expressions source)
         result (get-in analysis [:scopes (second producer) :signature :return])
+        reader (get-in analysis [:scopes (second (first address)) :bindings address])
         declared (:type (descriptor/find-node (:declared-contract node) field))]
     (when (and producer (= expected-type (:type expression))
                (or (= declared expected-type)
                    (some-> declared nullable-list-domain types/list-elem types/type-var?))
                (or (= :sequence expected-type) (= domain (nullable-list-domain expected-type)))
                (= :invoke (:op expression))
-               (= domain result (:actual-type reference)
-                  (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type]))
+               (= result (:actual-type reference))
+               (or (= domain result (get-in reader [:reference :actual-type]))
+                   (and (= :sequence expected-type declared) (= :any result)
+                        (contains? #{[:list :any] [:list :jsonb]} (get-in reader [:reference :actual-type]))
+                        (= [:list :jsonb] domain (:expected-type reader) (get-in expressions [address :type]))))
                (validatable-type? domain)
                (uuid? binding-id) (= binding-id (:id row) (:binding-id expression))
                (= origin-fn-id (:fn-id row)) (= field (:target-path row))

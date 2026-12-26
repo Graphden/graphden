@@ -252,7 +252,8 @@
                   ;; Independent resolver bindings must run their own effects.
                   (invoke-scope frame scope ctx)
                   (eager/invoke-compiled
-                    {:target-id target-id :name name :invocation-local-memo? local-memo? :effects effects
+                    {:target-id target-id :name name :invocation-local-memo? local-memo?
+                     :effects (cond-> effects (contains? (get-in frame [:ir ::memo/mirror-writes]) scope) (disj :time))
                      :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
                      :input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))}
                     #(invoke-scope frame scope %) ctx))))))

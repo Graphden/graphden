@@ -38,6 +38,12 @@
     (ids/fn-id "app.marketplace" :_rpc-response)})
 
 
+(defn- mirror-request?
+  [root target]
+  (and (= root (ids/fn-id "app.registry" :_anon-21d22df29cd226fd))
+       (registry-downloads target)))
+
+
 (def ^:private registry-hub-methods
   (let [registry (partial ids/fn-id "app.registry")]
     (into {}
@@ -254,7 +260,7 @@
         method (when (and (= try-id id) (package-identity/known? root) (package-identity/known? target)
                           (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
                  (or (registry-hub-methods [root target])
-                     (when (or (= mirror-download [root target])
+                     (when (or (mirror-request? root target) (= mirror-download [root target])
                                (and (install-routes root) (registry-downloads target))) "get")))
         operator (if method {:path path :args try-arguments :result '[:union a b]} (operators id))
         expression (expressions address)
@@ -278,7 +284,7 @@
       (when-let [program (callback-program plan closure expression local (:required-addresses layout) allowed-effects method)]
         [address (cond-> program
                    record (update :body conj [record (:required-parameters closure)])
-                   (registry-hub-methods [root target]) (assoc :hub-request? true))]))))
+                   (or (mirror-request? root target) (registry-hub-methods [root target])) (assoc :hub-request? true))]))))
 
 
 (defn profiles

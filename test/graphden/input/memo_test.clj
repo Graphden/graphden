@@ -516,11 +516,12 @@
                 (let [field-keys (memo/scope-keys model)]
                   (= (field-keys left) (field-keys right))))]
     (is (same? f))
-    (let [nullable (update-in f [:ir :expressions] update-vals #(assoc % :type [:union :null :uuid]))]
+    (doseq [kind [:uuid :text]
+            :let [nullable (update-in f [:ir :expressions] update-vals #(assoc % :type [:union :null kind]))]]
       (is (same? nullable))
       (is (not (same? (assoc-in nullable [:ir :expressions via :source] other))))
       (is (not (same? (assoc-in nullable [:ir :expressions via :nil-when-absent?] true))))
-      (is (not (same? (assoc-in nullable [:ir :value-obligations via] [[:union :null :uuid]])))))
+      (is (not (same? (assoc-in nullable [:ir :value-obligations via] [[:union :null kind]])))))
     (check-query-count f left right)
     (doseq [changed [(assoc-in f [:ir :expressions via :source] other)
                      (assoc-in f [:ir :expressions via :type] :any)
@@ -964,3 +965,33 @@
                       [:scopes key-scope ::frames/visit-key])))
     (frames/invoke-scope {:ir (prepare scopes {:op :literal :value []}) :present {} :cells {}} key-scope {})
     (is (= ["pkg" "1"] @calls))))
+
+
+(deftest mirror-shares-writes-only-for-the-same-external-card-clock
+  (let [registry (partial ids/fn-id "app.registry")
+        fetch (registry :_anon-21d22df29cd226fd)
+        card (registry :_anon-4f72e7ea4c897008)
+        store (registry :_mrp-store)
+        write (registry :_mirror-store-outcome)
+        origin (ids/slot-id (registry :mirror-store-package-version!) :origin)
+        parent [fetch [:store]]
+        child [fetch [:store :write]]
+        producer [fetch [:card]]
+        clock [fetch [:card :now]]
+        address [child [(ids/slot-id write :origin)]]
+        plan {:scopes {parent {:target-id store}
+                       child {:target-id write :base-fn-id write :root-entry {:effects #{:db}}}
+                       producer {:target-id card}
+                       clock {:root-entry {:effects #{:time}}}}
+              :expressions {address {:op :read :source [parent [origin]]}
+                            [parent [origin]] {:op :read :source [[fetch []] [origin]]}}}
+        shared (fn [ir]
+                 (with-redefs [package-identity/known? #{fetch card store write}
+                               list-domain/value-scope (constantly producer)
+                               list-domain/native? (constantly true)]
+                   (#'memo/mirror-writes ir {:fn-id fetch})))]
+    (is (= #{parent child} (shared plan)))
+    (is (empty? (shared (assoc-in plan [:scopes [fetch [:store :time]]] {:root-entry {:effects #{:time}}}))))
+    (is (empty? (shared (assoc-in plan [:expressions address :source] [producer [origin]]))))
+    (is (empty? (shared (assoc-in plan [:scopes producer :target-id] (random-uuid)))))
+    (is (empty? (shared (assoc-in plan [:scopes child :root-entry :effects] #{:time :db}))))))

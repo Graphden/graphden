@@ -205,3 +205,85 @@
               (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))
         plan)))
+
+
+(def ^:private mirror (registry :mirror-remote-package!))
+(def ^:private fetch (registry :_anon-21d22df29cd226fd))
+
+
+(defn- mirror-writers
+  [{:keys [target list-paths]} a graph]
+  (let [args (surface/public-free-entries mirror graph)
+        rows (get-in target [:bindings fetch])
+        ports (into {} (map (fn [r]
+                              (let [id (one (:target-path r))]
+                                [(keyword (get-in target [:fields id :name])) id]))) rows)]
+    (prove! (and (= [mirror] (get-in target [:fns fetch :parent-ids]))
+                 (= 4 (count rows) (count args) (count ports))
+                 (= [:version :pkg-name :source :origin] (mapv :ext-name args))
+                 (= [:source :input :default] (:names (surface/surface-names fetch graph)))
+                 (= install (:ref-fn-id (paths/local-row target fetch (:version ports))))))
+    (doseq [{:keys [ext-name slot-id]} args
+            :let [slot (ports ext-name)]]
+      (prove! (and (= (:type-fn-id (get-in target [:fields slot])) (:type-fn-id (get-in target [:fields slot-id])))
+                   (= slot-id (if (= ext-name :origin) (get-in target [:fields slot :source-slot-id]) slot)))))
+    (let [reads (mapv (partial actions/public-reads graph mirror a @list-paths ports) args)]
+      [(mapv first reads)
+       (mapv (fn [{:keys [projection-path scope-path target-path]}]
+               (paths/project fetch (one projection-path) [scope-path target-path]))
+             (mapcat second reads))])))
+
+
+(defn- mirror-inputs
+  [{:keys [list-paths]} idx a graph]
+  (let [spec (paths/local-row idx install (paths/slot idx remote "spec"))
+        forwarder (paths/local-row idx remote (paths/slot idx remote "then"))
+        version (paths/local-row idx fetch (paths/slot idx fetch "version"))
+        links (into {} (map (juxt :from :source)) (:projections a))
+        entries (surface/public-free-entries fetch graph)]
+    (prove! (and (= (:target-path spec) (:projection-path forwarder)) (= install (:ref-fn-id version))
+                 (= [:source :input :default] (mapv :ext-name entries))))
+    (vec
+      (for [{:keys [ext-name slot-id]} entries
+            :let [sites (:readers (routes/supplied-reader-ownership graph fetch ext-name))
+                  via-spec (fn [r]
+                             (if (= [(:id version) (:id forwarder)] (take 2 (:uses r)))
+                               (assoc-in r [:uses 1] (:id spec)) r))
+                  terminals (set (map (comp (partial paths/terminal links @list-paths fetch) via-spec) sites))]
+            [[_ via] path] (sort terminals)
+            :when (if (seq via) true (do (prove! (= path [slot-id])) false))]
+        (paths/project fetch slot-id [via path])))))
+
+
+(defn- mirror-frame
+  [{:keys [target] :as ctx} {:keys [analyze add-frame closure]}]
+  (let [[stamp graphs] (updates/activation ctx closure fetch)
+        a (analyze target mirror)
+        _ (prove! (= :checked (:status a)))
+        [fields writers] (one (set (map (partial mirror-writers ctx a) graphs)))
+        entries (one (set (map #(surface/public-free-entries fetch %) graphs)))
+        slots (into fields (map :slot-id (rest entries)))
+        base (updates/checked-frame ctx target fetch stamp slots writers)
+        idx (add-frame target base)
+        current (analyze idx fetch)
+        _ (prove! (= :checked (:status current)))
+        inputs (one (set (map (partial mirror-inputs ctx idx current) graphs)))
+        frame (updates/checked-frame ctx target fetch stamp slots (into writers inputs))
+        trial (add-frame target frame)
+        checked (analyze trial fetch)]
+    (prove! (and (= :checked (:status checked)) (seq inputs)
+                 (every? #(empty? (mirror-inputs ctx trial checked %)) graphs)))
+    (assoc frame :expected [[:source true] [:input false] [:default false]])))
+
+
+(defn installed-mirror
+  [{:keys [target] :as ctx} plan ops]
+  (let [issues (filterv #(and (= :cross-reference-input (:code %))
+                              (= fetch (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (and (= 4 (count issues)) (= (set (map :id issues)) (set (map :id (get-in target [:bindings fetch])))))
+          (try
+            (actions/checked-plan target plan ops [(mirror-frame ctx ops)] issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

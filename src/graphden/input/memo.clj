@@ -549,6 +549,40 @@
           (into {} (filter (comp repeated val)) (zipmap (map key readers) sources)))))))
 
 
+(defn- mirror-writes
+  "The install card's timestamp belongs to one external writer. Repeated
+   reads of that same cell are not fresh clock calls inside the storage code."
+  [{:keys [scopes expressions]} {:keys [fn-id] :as analysis}]
+  (let [registry (partial ids/fn-id "app.registry")
+        fetch (registry :_anon-21d22df29cd226fd)
+        card (registry :_anon-4f72e7ea4c897008)
+        store (registry :_mrp-store)
+        write (registry :_mirror-store-outcome)]
+    (when (and (= fetch fn-id) (every? package-identity/known? [fetch card store write]))
+      (let [origin (ids/slot-id (registry :mirror-store-package-version!) :origin)
+            address [[fetch []] [origin]]
+            producer (list-domain/value-scope analysis expressions address)
+            clocks (keep (fn [[at node]] (when (contains? (get-in node [:root-entry :effects]) :time) at)) scopes)
+            stores (into #{} (keep (fn [[at node]] (when (= store (:target-id node)) at))) scopes)
+            writes (into #{} (keep (fn [[at node]] (when (= write (:target-id node)) at))) scopes)
+            via (fn [scope slot]
+                  (let [expr (expressions [scope [slot]])]
+                    (when (and (= :read (:op expr)) (not-any? expr [:presence-source :nil-when-absent?]))
+                      (:source expr))))]
+        (when (and producer (= card (get-in scopes [producer :target-id]))
+                   (= 1 (count clocks)) (inside? producer (first clocks))
+                   (list-domain/native? analysis scopes (first clocks) (ids/fn-id "core.system" :current-instant) {} :any #{:time})
+                   (seq stores) (seq writes)
+                   (every? #(and (not (inside? % producer)) (not (inside? producer %)) (= address (via % origin))) stores)
+                   (every? (fn [at]
+                             (let [node (scopes at)
+                                   source (via at (ids/slot-id write :origin))]
+                               (and (= write (:base-fn-id node)) (= #{:db} (get-in node [:root-entry :effects]))
+                                    (stores (first source)) (= [origin] (second source)) (inside? (first source) at))))
+                           writes))
+          (into stores writes))))))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
@@ -576,6 +610,7 @@
         leaf-reads (merge (marketplace/reads plan analysis) (form-validation/reads plan analysis) (reference-query/reads plan analysis) (secret-list/reads plan analysis) (retry/reads plan analysis) (provenance-reads plan))
         journals (journal-inputs plan (:fn-id analysis))
         test-runs (test-run/reads plan analysis)
+        writes (mirror-writes plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
@@ -584,6 +619,7 @@
                (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
                (seq journals) (assoc ::journals journals)
                (seq test-runs) (assoc ::test-runs test-runs)
+               (seq writes) (assoc ::mirror-writes writes)
                (seq registry-reads) (assoc ::registry-reads registry-reads)
                (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
                (seq query-reads) (assoc :query-read-keys query-reads))]
@@ -778,7 +814,7 @@
                                                  (and (= :cell (first source-key))
                                                       (#{:invoke :read} (get-in ir [:expressions source :op]))
                                                       (= type (second source-key) (get-in ir [:expressions source :type]))
-                                                      (#{:text :int :bool :keyword :uuid [:union :null :uuid]} type)
+                                                      (#{:text :int :bool :keyword :uuid [:union :null :uuid] [:union :null :text]} type)
                                                       (not (:nil-when-absent? expression))
                                                       (not (seq (get-in ir [:value-obligations address])))
                                                       (not (seq (get-in ir [:container-obligations address]))))

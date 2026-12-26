@@ -4401,7 +4401,7 @@
                  :fns {child {:input-type-fn-id input}}
                  :members {input [{:slot-id slot}]}
                  :fields {slot {:name "request"}}}
-        read-port #(#'pull/request-port % [edge (random-uuid)])]
+        read-port #(#'pull/request-port % pull/pull [edge (random-uuid)])]
     (is (= [[edge] [slot]] (read-port context)))
     (is (nil? (read-port (assoc-in context [:fields slot :name] "body"))))
     (is (nil? (read-port (assoc-in context [:by-id edge :ref-fn-id] (random-uuid)))))
@@ -4417,3 +4417,40 @@
     (is (nil? (choose (assoc sibling :change-id (random-uuid) :change-revision 1))))
     (is (nil? (choose (assoc sibling :branch-id (random-uuid)))))
     (is (nil? (choose (assoc sibling :deleted-at #inst "2026-09-25"))))))
+
+
+(deftest import-body-pin-requires-the-unchanged-decoder-edge
+  (let [parser (ids/fn-id "app.registry" :_import-parsed)
+        decoder (ids/fn-id "app.registry" :parse-graph-edn)
+        body (ids/fn-id "app.registry" :_import-body-text)
+        string (ids/slot-id decoder :string)
+        text (ids/primitive-fn-id :text)
+        [edge root] (repeatedly 2 random-uuid)
+        row {:id edge :fn-id parser :slot-id string :ref-fn-id body :value-present false}
+        event (assoc row :binding-id edge :id (random-uuid) :branch-id root :created-at #inst "2026-08-26")
+        projected (migration/path-binding {} event true)
+        ctx {:root root :histories {:binding {edge [event]}} :projected {edge [projected]}
+             :target {:bindings {parser [(migration/path-binding {} row false)]}
+                      :fields {string {:type-fn-id text}} :fns {parser {:parent-ids [decoder]}}}}
+        pin #'pull/parser-pin]
+    (is (= [edge {:type-override-fn-id text}] (pin ctx)))
+    (doseq [changed [(assoc-in ctx [:target :bindings parser 0 :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:target :fields string :type-fn-id] (ids/primitive-fn-id :any))
+                     (assoc-in ctx [:target :fns parser :parent-ids] [])
+                     (assoc-in ctx [:projected edge 0 :created-at] #inst "2026-08-27")
+                     (assoc-in ctx [:histories :binding edge 0 :branch-id] (random-uuid))
+                     (update-in ctx [:histories :binding edge] conj event)]]
+      (is (nil? (pin changed))))))
+
+
+(deftest import-body-readers-precede-query-parameter-installation
+  (let [body [1 2 3]
+        named {:names [:request] :accepted #{:request}}
+        early {:names [:value :default :request] :accepted #{:request :value :default}}
+        complete (concat body (mapcat #(repeat 3 %) [4 5 6]))
+        accept #'pull/request-reads?]
+    (is (accept pull/upload early body))
+    (is (accept pull/upload named complete))
+    (is (not (accept pull/upload named body)))
+    (is (not (accept pull/upload early complete)))
+    (is (not (accept pull/pull named complete)))))

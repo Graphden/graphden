@@ -1,5 +1,5 @@
 (ns graphden.input.offline-registry-pull
-  "Replay installed pull readers against the installed import program.
+  "Replay installed pull and import readers against the installed import program.
    Older adopters consume filtered definitions only, so the current
    package's additional source-definition reads cannot be copied."
   (:require
@@ -12,10 +12,16 @@
 
 
 (def ^:private registry (partial ids/fn-id "app.registry"))
-(def owner (registry :_sync-pull-applied))
-(def ^:private request (ids/slot-id owner :request))
-(def ^:private definitions (ids/slot-id owner :fn-defs))
-(def ^:private counts {:fn-defs 11 :branch-name 30 :create? 10 :request 3})
+(def pull (registry :_sync-pull-applied))
+(def upload (registry :_import-applied))
+
+
+(def ^:private uploads
+  #{(registry :_import-branch-param) (registry :_import-create?)
+    (registry :_import-prune?) (registry :_import-body-text)})
+
+
+(def ^:private downloads #{(registry :_sync-pull-target) (registry :_sync-source-param)})
 
 
 (defn- only
@@ -29,7 +35,7 @@
 
 
 (defn- writer
-  [{:keys [histories root projected target]} issue]
+  [{:keys [histories root projected target]} owner issue]
   (let [id (:id issue)
         event (revisions/single-root-event root (get-in histories [:binding id]))
         current (get-in target [:by-id id])
@@ -38,20 +44,23 @@
                (= [(:slot-id event)] (:target-path current)) (= [] (:scope-path current))
                (migration/same-edn? (migration/path-binding {} event true)
                                     (revisions/single-root-event root (projected id)))
-               (case name
-                 :create? (and (= "value" (:expression-kind current)) (true? (:value current)))
-                 :branch-name (= (registry :_sync-pull-target) (:ref-fn-id current))
-                 :fn-defs (uuid? (:ref-fn-id current))
-                 false))
+               (if (= owner upload)
+                 (= (registry ({:branch-name :_import-branch-param :create? :_import-create? :fn-defs :_import-fns} name :unknown))
+                    (:ref-fn-id current))
+                 (case name
+                   :create? (and (= "value" (:expression-kind current)) (true? (:value current)))
+                   :branch-name (= (registry :_sync-pull-target) (:ref-fn-id current))
+                   :fn-defs (uuid? (:ref-fn-id current))
+                   false)))
       [name event])))
 
 
 (defn- request-port
-  [target via]
+  [target owner via]
   (some (fn [n]
           (let [prefix (subvec via 0 n)
                 child (get-in target [:by-id (peek prefix) :ref-fn-id])]
-            (when (#{(registry :_sync-pull-target) (registry :_sync-source-param)} child)
+            (when ((if (= owner upload) uploads downloads) child)
               (let [input (get-in target [:fns child :input-type-fn-id])
                     member (only (filter #(= :request (label target (:slot-id %))) (get-in target [:members input])))]
                 (when member [prefix [(:slot-id member)]])))))
@@ -60,7 +69,8 @@
 
 (defn- sites
   [graph event]
-  (let [row (get-in graph [:binding-by-fn-slot [owner (:slot-id event)]])
+  (let [owner (:fn-id event)
+        row (get-in graph [:binding-by-fn-slot [owner (:slot-id event)]])
         trace (when (= (:binding-id event) (:id row))
                 (if (:ref-fn-id event)
                   (routes/reference-reader-index graph owner row {})
@@ -69,23 +79,31 @@
       (mapcat val (filter #(= (:id row) (:binding-id (key %))) (:readers-by-origin trace))))))
 
 
+(defn- request-reads?
+  [owner {:keys [names accepted]} reads]
+  (let [sizes (sort (vals (frequencies reads)))]
+    (cond
+      (empty? reads) (and (= pull owner) (not (contains? accepted :request)))
+      (= [:request] names) (= (if (= pull owner) [3 3 6] [1 1 1 3 3 3]) sizes)
+      :else (and (= upload owner) (contains? accepted :request) (= [1 1 1] sizes)))))
+
+
 (defn- addresses
   [{:keys [target list-paths]} graph writers]
-  (let [observations (assoc (update-vals writers (partial sites graph))
+  (let [owner (get-in writers [:fn-defs :fn-id])
+        observations (assoc (update-vals writers (partial sites graph))
                             :request (or (:readers (routes/supplied-reader-ownership graph owner :request)) []))
         address (fn [key site]
                   (when (empty? (:callbacks site))
                     (let [[via _ :as pair] (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]])]
-                      (if (= key :request) (request-port target via) pair))))
+                      (if (= key :request) (request-port target owner via) pair))))
         reads (into {} (for [[key rs] observations] [key (mapv (partial address key) rs)]))]
     (when (and (every? some? (vals observations))
                (every? (fn [[key pairs]]
                          (and (or (= key :request) (= (count pairs) (count (set pairs))))
                               (every? (fn [[via [slot]]] (and (seq via) (= key (label target slot)))) pairs)))
                        reads)
-               (or (and (empty? (:request reads)) (not (contains? (:accepted (surface/surface-names owner graph)) :request)))
-                   (and (= [:request] (:names (surface/surface-names owner graph)))
-                        (= [3 3 6] (sort (vals (frequencies (:request reads))))))))
+               (request-reads? owner (surface/surface-names owner graph) (:request reads)))
       (update-vals reads set))))
 
 
@@ -120,17 +138,22 @@
 
 (defn- dated-reads
   [{:keys [histories timeline root] :as ctx} closure writers start]
-  (let [cuts (subseq (revisions/closure-cuts ctx closure) >= start)
+  (let [owner (get-in writers [:fn-defs :fn-id])
+        counts {:fn-defs 11 :branch-name 30 :create? 10 :request (if (= owner upload) 6 3)}
+        cuts (subseq (revisions/closure-cuts ctx closure) >= start)
         events (group-by :created-at
                          (filter #(closure (:fn-id %))
                                  (mapcat val (concat (:binding histories) (:fn-slot histories)))))
         at (:graph @timeline)]
     (loop [[cut & more] cuts prior {}]
       (if cut
-        (if-let [observed (addresses ctx (at cut) writers)]
-          (when-let [next-reads (births prior observed (cut-stamp root (events cut)))]
-            (recur more next-reads))
-          (when (and (empty? prior) (unresolved-filter? (at cut))) (recur more prior)))
+        (let [graph (at cut)]
+          (if (and (every? #(= :request (first %)) (vals prior)) (unresolved-filter? graph)
+                   (not= cut start))
+            (recur more prior)
+            (when-let [observed (addresses ctx graph writers)]
+              (when-let [next-reads (births prior observed (cut-stamp root (events cut)))]
+                (recur more next-reads)))))
         (when (= counts (frequencies (map first (vals prior))))
           prior)))))
 
@@ -141,7 +164,7 @@
 
 
 (defn- route
-  [sources [[via path] [key _]]]
+  [owner sources [[via path] [key _]]]
   {:id (migration/derived-id :installed-pull-reader owner via path)
    :fn-id owner :scope-path via :target-path path :expression-kind "projection"
    :value-present false :projection-scope-path [] :projection-path [(sources key)]})
@@ -164,9 +187,10 @@
 
 
 (defn- request-field
-  [target reads]
+  [target request reads]
   (let [fields (into #{} (keep (fn [[[_ [id]] [key]]] (when (= key :request) id))) reads)
-        field (get-in target [:fields (only fields)])]
+        typed (filter #(true? (get-in target [:fields % :required])) fields)
+        field (get-in target [:fields (only typed)])]
     (when (and field (true? (:required field)) (= "request" (:name field))
                (= "ring-request-shape" (get-in target [:fns (:type-fn-id field) :name])))
       (assoc field :id request :source-slot-id nil))))
@@ -174,11 +198,14 @@
 
 (defn- frame
   [{:keys [target projected origins member-events root]} input writers reads]
-  (let [sources (assoc (update-vals writers :slot-id) :fn-defs definitions :request request)
+  (let [owner (get-in writers [:fn-defs :fn-id])
+        request (ids/slot-id owner :request)
+        definitions (ids/slot-id owner :fn-defs)
+        sources (assoc (update-vals writers :slot-id) :fn-defs definitions :request request)
         entries (sort-by key reads)
-        rows (mapv (partial route sources) entries)
-        field (request-field target reads)
-        request-stamp (only (distinct (keep (fn [[key event]] (when (= key :request) event)) (vals reads))))
+        rows (mapv (partial route owner sources) entries)
+        field (request-field target request reads)
+        request-stamp (first (sort-by :created-at (keep (fn [[key event]] (when (= key :request) event)) (vals reads))))
         binding (get-in writers [:fn-defs :binding-id])
         members (mapv (partial member input) (map sources [:create? :branch-name :fn-defs :request]) (range 1 5))
         active? (fn [[[via _] [_ event]]]
@@ -204,12 +231,34 @@
        :adapter-stamps (zipmap (map :id rows) (map (comp second val) entries))})))
 
 
+(defn- parser-pin
+  "Retain the parser's physical text check at its input. The surrounding
+   Ring request also admits non-text bodies at other endpoints."
+  [{:keys [histories root target projected]}]
+  (let [parser (registry :_import-parsed)
+        decoder (registry :parse-graph-edn)
+        field (ids/slot-id decoder :string)
+        text (ids/primitive-fn-id :text)
+        row (only (filter #(= [field] (:target-path %)) (get-in target [:bindings parser])))
+        id (:id row)
+        event (revisions/single-root-event root (get-in histories [:binding id]))]
+    (when (and event row (= [decoder] (get-in target [:fns parser :parent-ids]))
+               (= text (get-in target [:fields field :type-fn-id]))
+               (= [parser [] "ref" (registry :_import-body-text) nil]
+                  (mapv row [:fn-id :scope-path :expression-kind :ref-fn-id :type-override-fn-id]))
+               (= [parser field (:ref-fn-id row) nil false]
+                  (mapv event [:fn-id :slot-id :ref-fn-id :type-override-fn-id :value-present]))
+               (migration/same-edn? (migration/path-binding {} event true)
+                                    (revisions/single-root-event root (projected id))))
+      [id {:type-override-fn-id text}])))
+
+
 (defn installed
-  "Prove the installed pull against its own readers, including the late
+  "Prove the installed import against its own readers, including the late
    query parameter implementation and the native create-branch port."
-  [{:keys [target] :as ctx} closure issues]
+  [{:keys [target] :as ctx} owner closure issues]
   (let [input (get-in target [:fns owner :input-type-fn-id])
-        writers (into {} (keep (partial writer ctx)) issues)
+        writers (into {} (keep (partial writer ctx owner)) issues)
         times (set (map :created-at (vals writers)))]
     (when (and (= [(registry :import-bundle!)] (get-in target [:fns owner :parent-ids]))
                (= 3 (count issues)) (= #{:fn-defs :branch-name :create?} (set (keys writers)))
@@ -217,4 +266,8 @@
                (= 2 (count (get-in target [:members input])))
                (= #{:clauses :prune?} (set (map #(label target (:slot-id %)) (get-in target [:members input])))))
       (when-let [reads (dated-reads ctx closure writers (first times))]
-        (frame ctx input writers reads)))))
+        (when-let [result (frame ctx input writers reads)]
+          (if (= upload owner)
+            (when-let [[edge edit] (parser-pin ctx)]
+              (assoc-in result [:edits edge] edit))
+            result))))))

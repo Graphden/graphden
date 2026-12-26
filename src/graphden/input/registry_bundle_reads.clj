@@ -102,23 +102,28 @@
       source)))
 
 
-(defn- pulled-definitions?
+(defn- normalized-definitions?
   [analysis expressions scopes [scope :as address]]
   (let [normalize (ids/fn-id "core.logic" :coalesce)
         owned (registry :_imp-defs)
         pull (registry :_sync-pull-applied)
+        upload (registry :_import-applied)
         value (argument scope normalize :value)
         named (argument scope owned :fn-defs)
-        [producer-scope producer-path :as producer] (projection-source analysis expressions named nullable-definitions)]
+        [producer-scope producer-path :as producer] (projection-source analysis expressions named nullable-definitions)
+        owner (get-in scopes [producer-scope :target-id])]
     (and (contains? #{value named} address)
          (= owned (get-in scopes [scope :target-id]))
          (= named (projection-source analysis expressions value nullable-definitions))
-         (or (contains? definition-paths producer-path)
-             (= [(ids/slot-id pull :fn-defs)] producer-path))
-         (= pull (get-in scopes [producer-scope :target-id]))
+         (contains? #{pull upload} owner)
+         (or (and (= pull owner) (contains? definition-paths producer-path))
+             (= [(ids/slot-id owner :fn-defs)] producer-path))
          (domain/native? analysis scopes scope normalize '{:value [:union :null a] :default b} '[:union a b] #{})
          (literal? expressions (argument scope normalize :default) [])
-         (fetched-graph? analysis expressions scopes (domain/value-scope analysis expressions producer)))))
+         (let [source (domain/value-scope analysis expressions producer)]
+           (if (= pull owner)
+             (fetched-graph? analysis expressions scopes source)
+             (parsed-graph? analysis expressions scopes source))))))
 
 
 (defn read-type
@@ -148,4 +153,4 @@
           nil)))
 
     (= nullable-definitions expected)
-    (when (pulled-definitions? analysis expressions scopes address) expected)))
+    (when (normalized-definitions? analysis expressions scopes address) expected)))

@@ -4315,3 +4315,17 @@
                      (assoc-in ctx [:installed caller :org-id] (random-uuid))]]
       (is (nil? (validation-inputs/inherited-row changed plan))))
     (is (nil? (validation-inputs/inherited-row ctx (assoc-in plan [:mapping :return-type-origins child] {}))))))
+
+
+(deftest install-rechecks-only-resolved-list-writers-in-the-call-tree
+  (let [[owner blocked edge pending unverified unrelated local] (repeatedly 7 random-uuid)
+        ctx {:installed (zipmap [owner blocked pending unverified unrelated] (repeat true))
+             :target {:by-id {edge {:fn-id blocked}}}}
+        calls (atom #{})
+        writers (with-redefs-fn
+                  {#'frames/candidate (fn [_ id] (swap! calls conj id) {:owner id})
+                   #'frames/shared-list-writer (fn [_ _ frame] (when (= owner (:owner frame)) frame))}
+                  #(#'frames/install-list-writers ctx {} #{owner blocked pending unverified local}
+                                                  [{:entity :binding :id edge} {:entity :fn :id pending}]))]
+    (is (= #{owner unverified} @calls))
+    (is (= [{:owner owner}] writers))))

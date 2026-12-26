@@ -7124,17 +7124,36 @@
     (install-support target plan (map first pairs) (map second pairs))))
 
 
+(defn- install-list-writers
+  "An installed list can become callable only after its operands have
+   been restored. Recover its writers' element types before checking
+   the receipt readers, using each original writer revision."
+  [{:keys [installed target] :as ctx} trusted closure issues]
+  (let [pending (into #{} (keep (fn [{:keys [id entity]}]
+                                  (case entity
+                                    :fn id
+                                    :binding (get-in target [:by-id id :fn-id])
+                                    nil))) issues)]
+    (into []
+          (keep (fn [id]
+                  (when-let [frame (candidate ctx id)]
+                    (shared-list-writer ctx trusted frame))))
+          (sort (remove pending (filter installed closure))))))
+
+
 (defn- replay-install-receipts
   [{:keys [target stock installed original origins] :as ctx} plan trusted]
   (let [owner registry-update/install-step]
     (or (when (and (installed owner) (migration/same-edn? (installed owner) (original owner)))
           (when-let [closure (isolated-form-closure ctx owner)]
             (when-let [{:keys [routes] :as frame} (registry-update/installed-receipts ctx closure)]
-              (let [trial (add-frame target frame)]
+              (let [writers (install-list-writers ctx trusted (disj closure owner) (:exceptions plan))
+                    trial (reduce add-frame (add-frame target frame) writers)]
                 (when (and (not-any? #(origins [[owner (:scope-path %)] (:target-path %)]) routes)
                            (same-nested-call? stock trial owner)
                            (checked-analysis trial trusted owner))
-                  (install-support target plan [(or (install-public-frame ctx trial trusted closure frame) frame)] []))))))
+                  (let [named (install-public-frame ctx trial trusted closure frame)]
+                    (install-support target plan (conj writers (or named frame)) [])))))))
         plan)))
 
 

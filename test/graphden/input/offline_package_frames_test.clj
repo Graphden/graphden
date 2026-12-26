@@ -5001,3 +5001,28 @@
     (is (check items))
     (is (not (check (reverse items))))
     (is (not (check (assoc-in items [1 :ref-fn-id] (crud :_delete-apply)))))))
+
+
+(deftest declared-aliases-keep-their-original-physical-reader
+  (let [[owner port-id source changed] (repeatedly 4 random-uuid)
+        graph {:fn-slots-by-fn {owner [{:slot-id port-id}]}
+               :slot-map {port-id {:id port-id :name "options" :source-slot-id source}}}
+        check (fn [entry] (#'actions/declared-ports graph owner [entry]))
+        entry {:ext-name :options :slot-id source}]
+    (is (= {:options port-id} (check entry)))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc entry :slot-id changed))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc entry :captured? true))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc entry :ext-name :other))))))
+
+
+(deftest nested-aliases-do-not-project-the-declaration-onto-itself
+  (let [[owner port-id source edge] (repeatedly 4 random-uuid)
+        node (fn [via port]
+               {:kind :input-field :address [[owner via] [port]]
+                :name :options :whole-bindable? true})
+        a {:public-input {:routes {[:options] (node [] port-id) [:body :options] (node [edge] source)}}}
+        read-rows (fn [uses]
+                    (with-redefs [routes/supplied-reader-ownership (constantly {:readers [{:uses uses :slot-id source}]})]
+                      (#'actions/nested-reads {} owner a {} [{:ext-name :options :slot-id source}] {:options port-id})))]
+    (is (= [[[edge] [source] [port-id]]] (mapv (juxt :scope-path :target-path :projection-path) (read-rows [edge]))))
+    (is (thrown? clojure.lang.ExceptionInfo (read-rows [(random-uuid)])))))

@@ -63,3 +63,69 @@
                                       (= expected (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields]))))))
                              frames))
       result)))
+
+
+(defn- declared-ports
+  [graph owner entries]
+  (let [members (get-in graph [:fn-slots-by-fn owner])
+        fields (mapv #(get-in graph [:slot-map (:slot-id %)]) members)
+        ports (into {} (map (juxt (comp keyword :name) :id)) fields)]
+    (prove! (and (seq entries) (= (count entries) (count fields) (count ports))
+                 (every? (fn [{:keys [ext-name slot-id captured?]}]
+                           (and (not captured?) (uuid? slot-id) (uuid? (ports ext-name))
+                                (= slot-id (get-in graph [:slot-map (ports ext-name) :source-slot-id]))))
+                         entries)))
+    ports))
+
+
+(defn- nested-reads
+  [graph owner analysis uses entries ports]
+  (let [nested (update-in analysis [:public-input :routes]
+                          #(into {} (filter (fn [[_ r]] (seq (second (first (:address r)))))) %))]
+    (into [] (mapcat (comp second (partial public-reads graph owner nested uses ports))) entries)))
+
+
+(defn- declared-frame
+  [{:keys [target graph timeline projected origins list-paths] :as ctx}
+   {:keys [analyze closure]} owner prepare]
+  (let [entries (surface/public-free-entries owner graph)
+        ports (declared-ports graph owner entries)
+        nodes (closure owner)
+        _ (prove! (seq nodes))
+        a (analyze target owner)
+        _ (prove! (= :checked (:status a)))
+        reads (fn [g] (nested-reads g owner a @list-paths entries ports))
+        rows (reads graph)
+        {:keys [events] :as candidate} (prepare owner rows)
+        start (:created-at (first events))
+        _ (prove! start)
+        cuts (into #{start} (comp (map :created-at) (filter #(not (neg? (compare % start)))))
+                   (revisions/closure-events ctx nodes))]
+    (prove! (and (= (count rows) (count (set (map :id rows))))
+                 (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) rows)))
+    ;; A separate argument can appear between edits. Require the exact
+    ;; original readers of each declared alias throughout its lifetime.
+    (doseq [cut (sort cuts)]
+      (let [g ((:graph @timeline) cut)]
+        (prove! (and (= ports (declared-ports g owner entries))
+                     (= entries (filterv (comp ports :ext-name) (surface/public-free-entries owner g)))
+                     (= rows (reads g))))))
+    (assoc candidate :expected (mapv (juxt :ext-name (comp not :optional?)) entries))))
+
+
+(defn declared
+  [{:keys [target installed original] :as ctx} plan ops prepare]
+  (let [frames (keep (fn [{:keys [code id] :as issue}]
+                       (when (and (= :rename-projection-required code)
+                                  (installed id) (migration/same-edn? (installed id) (original id)))
+                         (try
+                           (let [candidate (declared-frame ctx ops id prepare)
+                                 a ((:analyze ops) ((:add-frame ops) target candidate) id)]
+                             (when (and (= :checked (:status a))
+                                        (= (:expected candidate) (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields]))))
+                               [candidate issue]))
+                           (catch clojure.lang.ExceptionInfo error
+                             (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                               (throw error))))))
+                     (:exceptions plan))]
+    (or (when (seq frames) (checked-plan target plan ops (mapv first frames) (mapv second frames))) plan)))

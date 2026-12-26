@@ -5,6 +5,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.migration :as migration]
     [graphden.input.offline-branch-overrides :as overrides]
+    [graphden.input.offline-branch-popover :as popover]
     [graphden.input.offline-conditional-requests :as conditional-requests]
     [graphden.input.offline-delegates :as delegates]
     [graphden.input.offline-execution-items :as execution-items]
@@ -4626,3 +4627,29 @@
     (is (= (:id local) (#'execution-results/local-exec field local)))
     (doseq [[k v] [[:name "value"] [:type-fn-id (random-uuid)] [:source-slot-id (random-uuid)] [:required true]]]
       (is (thrown? clojure.lang.ExceptionInfo (#'execution-results/local-exec field (assoc local k v)))))))
+
+
+(deftest branch-list-capture-stops-at-the-mapper
+  (let [[edge child field nested] (repeatedly 4 random-uuid)
+        active @#'popover/active
+        target {:by-id {edge {:ref-fn-id active}}}
+        site [:branches {:uses [edge child] :slot-id nested}]]
+    (is (= [[edge] [field]] (#'popover/endpoint target {} {:branches field} site)))
+    (is (= [[edge child] [nested]] (#'popover/endpoint {} {} {:branches field} site)))))
+
+
+(deftest only-the-moved-final-list-reference-can-change-its-owner
+  (let [[owner slot edge item field callee] (repeatedly 6 random-uuid)
+        id (:builder-id (builder/origin owner slot edge))
+        mask ["graphden.input/list-constructor/2" (str owner) (str slot) "" "" [false true] "" (str edge)]
+        ref {:id item :fn-id id :scope-path [] :target-path [field] :expression-kind "ref" :ref-fn-id callee}
+        ctx {:stock {:fns {id {:constraint mask}} :bindings {id [ref]}}
+             :histories {:item {item [{:binding-id edge}]}}
+             :target {:fns {id {:constraint (assoc mask 5 [false false])}}
+                      :fields {field {:name "item-1"}}
+                      :by-id {edge {:fn-id owner :target-path [slot] :ref-fn-id id}
+                              item (assoc ref :fn-id owner :scope-path [edge])}}}]
+    (is (popover/scoped-item? ctx id))
+    (is (not (popover/scoped-item? (assoc-in ctx [:target :by-id item :ref-fn-id] (random-uuid)) id)))
+    (is (not (popover/scoped-item? (assoc-in ctx [:target :fields field :name] "item-0") id)))
+    (is (not (popover/scoped-item? (assoc-in ctx [:histories :item item] []) id)))))

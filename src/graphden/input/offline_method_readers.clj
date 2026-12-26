@@ -10,7 +10,7 @@
     [graphden.input.source-env-routes :as routes]))
 
 
-(defn- method-scope
+(defn method-scope
   [graph paths owner id handler]
   (when-let [writer (get-in graph [:binding-by-fn-slot [owner method/method-port]])]
     (when (= [id handler] ((juxt :id :ref-fn-id) writer))

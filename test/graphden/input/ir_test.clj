@@ -3676,3 +3676,22 @@
     (doseq [patch [{:fn-id other} {:id other} {:scope-path [other]} {:target-path [other]}
                    {:required true} {:terminal false} {:expression-kind "value"} {:value-present true}]]
       (is (= plan (seal node (merge row patch)))))))
+
+
+(deftest a-local-projection-of-the-captured-storage-input-can-outlive-the-factory
+  (let [[id edge field target] (repeatedly 4 random-uuid)
+        root [id []]
+        scope [id [edge]]
+        source [scope [field]]
+        address [scope [target]]
+        analysis {:root-scope root
+                  ::ir/callback-scopes #{scope}
+                  :scopes {[edge] {:bindings {address {:expression {:kind :projection :scope scope :path [field]}}}
+                                   :remaining-contract {:fields [{:id field :public-root true}]}}}
+                  :public-input {:routes {[:storage-query] {:kind :input-field :address source}}}}
+        expressions {source {:op :supplied} address {:op :read :source source}}
+        reads (#'ir/public-projection-reads analysis expressions)
+        closures {[root [(random-uuid)]] {:scope scope :detachable? true :external-addresses #{source}
+                                          :record-addresses #{}}}]
+    (is (empty? (:dependent (#'ir/projection-lifetimes analysis reads))))
+    (is (= #{root scope} (set (keys (#'ir/frame-layouts root {root {} scope {}} reads closures [] #{} nil)))))))

@@ -3784,6 +3784,9 @@
             (if (and (= :read op) (contains? public source) (= owner (first scope))
                      (or (= :supplied (get-in expressions [source :op]))
                          (supplied-public-record? (get-in analysis [:public-input :routes]) expressions source))
+                     ;; A callback already retains its supplied fields. Reading
+                     ;; one in the same scope does not borrow a sibling frame.
+                     (not= scope reader)
                      (not (ancestor-scope? scope reader))
                      (or (and (enclosing-callback callbacks reader)
                               (not (enclosing-callback callbacks scope)))

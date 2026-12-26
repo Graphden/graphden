@@ -23,6 +23,7 @@
     [graphden.input.offline-record-renderer :as record-renderer]
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-dependencies :as dependencies]
+    [graphden.input.offline-registry-pull :as pull]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -4373,3 +4374,46 @@
     (doseq [sites [[] [site site] [(assoc site :uses [(random-uuid)])] [(assoc site :slot-id physical)]]]
       (is (not (check event sites #{physical}))))
     (is (not (check event [site] #{local physical})))))
+
+
+(deftest pull-reader-history-requires-monotonic-ownership
+  (let [a [[(random-uuid)] [(random-uuid)]]
+        b [[(random-uuid)] [(random-uuid)]]
+        first-event {:id (random-uuid)}
+        later {:id (random-uuid)}
+        prior {a [:branch-name first-event]}
+        reads {:branch-name #{a} :request #{b}}
+        advance #'pull/births]
+    (is (= (assoc prior b [:request later]) (advance prior reads later)))
+    (is (= prior (advance prior {:branch-name #{a}} nil)))
+    (is (nil? (advance prior reads nil)))
+    (is (nil? (advance prior {:request #{a}} later)))
+    (is (nil? (advance prior {:request #{b}} later)))
+    (is (nil? (advance prior {:request #{a b} :branch-name #{a}} later)))))
+
+
+(deftest pull-request-stops-at-the-first-declared-argument
+  (let [edge (random-uuid)
+        child (ids/fn-id "app.registry" :_sync-pull-target)
+        input (random-uuid)
+        slot (random-uuid)
+        context {:by-id {edge {:ref-fn-id child}}
+                 :fns {child {:input-type-fn-id input}}
+                 :members {input [{:slot-id slot}]}
+                 :fields {slot {:name "request"}}}
+        read-port #(#'pull/request-port % [edge (random-uuid)])]
+    (is (= [[edge] [slot]] (read-port context)))
+    (is (nil? (read-port (assoc-in context [:fields slot :name] "body"))))
+    (is (nil? (read-port (assoc-in context [:by-id edge :ref-fn-id] (random-uuid)))))
+    (is (nil? (read-port (update-in context [:members input] conj {:slot-id slot}))))))
+
+
+(deftest pull-reader-stamp-keeps-the-original-change
+  (let [root (random-uuid)
+        event {:id (random-uuid) :branch-id root :created-at #inst "2026-09-24"}
+        sibling (assoc event :id (random-uuid))
+        choose #(#'pull/cut-stamp root [event %])]
+    (is (= (first (sort-by :id [sibling event])) (choose sibling)))
+    (is (nil? (choose (assoc sibling :change-id (random-uuid) :change-revision 1))))
+    (is (nil? (choose (assoc sibling :branch-id (random-uuid)))))
+    (is (nil? (choose (assoc sibling :deleted-at #inst "2026-09-25"))))))

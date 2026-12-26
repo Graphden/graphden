@@ -11,6 +11,7 @@
     [graphden.input.callback-storage :as callback-storage]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-query-key :as query-key]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -198,6 +199,23 @@
             :else [scope [field]]))))))
 
 
+(defn- optional-writer?
+  "A forwarded nullable argument may have a separate optional copy.
+   Only that exact copy can supply the original callback fallback."
+  [{:keys [installed-history stored-fields members functions source-rows]} slot
+   {:keys [fn-id target-path id ref-fn-id expression-kind]}]
+  (when (and installed-history (= "ref" expression-kind) (uuid? ref-fn-id)
+             (= [fn-id slot ref-fn-id] ((juxt :fn-id :slot-id :ref-fn-id) (source-rows id))))
+    (let [field (stored-fields slot)
+          copy (defaults/optional-field-id slot)
+          ports (members (:input-type-fn-id (functions fn-id)))
+          [port & more] (filter #(#{slot copy} (:slot-id %)) ports)]
+      (and (defaults/nullable-alias? field) (:required field) (nil? (:org-id field))
+           (= [copy] target-path [(:slot-id port)]) (empty? more)
+           (= {:value nil} (:input-default port))
+           (= (assoc field :id copy :required false) (stored-fields copy))))))
+
+
 (defn- original-writer-address
   [{:keys [list-uses rows relocated] :as context} writer owner {:keys [binding-id uses slot-id fn-id kind]}]
   (when (and (= :writer kind) (= writer (first uses)))
@@ -207,6 +225,7 @@
       (when (and row (= fn-id (frame-at context owner scope))
                  (= [] (:scope-path row)) (some? (:expression-kind row))
                  (or (= [slot-id] field) (= field (relocated binding-id))
+                     (optional-writer? context slot-id row)
                      (and (:installed-history context)
                           (= field [(migration/derived-id :lexical-field binding-id)])
                           (= [(:fn-id row) slot-id] ((juxt :fn-id :slot-id) (get-in context [:source-rows binding-id])))
@@ -2404,6 +2423,30 @@
              :direct-relays relays
              :constraint (:constraint (callback-map/pack proposal (vec (sort-by first items))))
              :rows (into (filterv #(not (removed (:id %))) rows) labels)))))
+
+
+(defn covered-request?
+  "Every original request read beneath this direct-call projection has
+   its own mounted selector. An omitted key must still fall back to nil."
+  [list-uses {:keys [source rows]} reads {:keys [scope-path public-root] :as relay}]
+  (let [below? #(= scope-path (take (count scope-path) %))
+        expected (for [[{:keys [uses slot-id]} _] reads
+                       :when (= (:id source) (first uses))
+                       :let [[scope :as address] (scoped/replay-address list-uses [(subvec uses 1) [slot-id]])]
+                       :when (below? scope)]
+                   address)
+        actual (filter #(and (= selector (:ref-fn-id %)) (below? (:scope-path %))) rows)
+        operands (into {} (map (juxt :id identity)) rows)
+        value (fn [id port]
+                (select-keys (operands (callback-storage/operand-id id port))
+                             [:expression-kind :value-present :value]))]
+    (and public-root (seq scope-path) (= "projection" (:expression-kind relay))
+         (seq expected) (= (frequencies expected) (frequencies (map (juxt :scope-path :target-path) actual)))
+         (every? (fn [{:keys [id target-path]}]
+                   (and (= {:expression-kind "value" :value-present true :value :request} (value id :preferred))
+                        (= {:expression-kind "value" :value-present true :value (first target-path)} (value id :secondary))
+                        (= {:expression-kind "value" :value-present true :value nil} (value id :fallback))))
+                 actual))))
 
 
 (defn- named-layout

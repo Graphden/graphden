@@ -5533,7 +5533,7 @@
 
 
 (defn- request-default-row
-  [{:keys [target origins] :as ctx} {:keys [source scope prefix]} reads fields pins direct-relay]
+  [{:keys [target origins] :as ctx} {:keys [source scope prefix]} reads fields pins selectors-cover? direct-relay]
   (let [{caller :fn-id owner :ref-fn-id writer :id} source
         {:keys [scope-path target-path projection-path]} direct-relay
         path (into (conj scope writer) scope-path)
@@ -5552,7 +5552,7 @@
                        (= owner (:fn-id direct-relay))
                        (every? #(= [writer (first scope-path)] (take 2 (:uses (key %)))) reads))
         pinned (pins [(if exported? (conj scope writer) path) target-path])
-        id (if stable? (migration/derived-id :archived-request caller path target-path) (:id pinned))]
+        id (if (or stable? selectors-cover?) (migration/derived-id :archived-request caller path target-path) (:id pinned))]
     (when (and (= owner (:fn-id direct-relay))
                (or exported?
                    (and (= "projection" (:expression-kind direct-relay))
@@ -5561,7 +5561,7 @@
                (= [:request :any address] (mapv field [:name :type :address]))
                (not (origins address)) (uuid? id)
                (not (get-in ctx [:projected id])) (not (get-in target [:by-id id]))
-               (or stable?
+               (or stable? selectors-cover?
                    (= [caller (if exported? (conj scope writer) path) target-path "value" true nil]
                       (mapv pinned [:fn-id :scope-path :target-path :expression-kind :value-present :value]))))
       {:id id :fn-id caller :scope-path path :target-path target-path
@@ -5576,7 +5576,14 @@
   (let [{caller :fn-id owner :ref-fn-id} source
         reads (filter #(= :request (:name (key %))) observations)
         unused (remove (comp (:by-id target) :id) (get-in stock [:bindings caller]))
-        pins (into {} (map (juxt (juxt :scope-path :target-path) identity)) unused)
+        pinned (into {} (map (juxt (juxt :scope-path :target-path) identity)) unused)
+        selectors-cover? (and (empty? unused) prefix (seq reads) (next direct-relays)
+                              (= direct-relays (:direct-relays prefix))
+                              (= (set reads) (set (filter #(= :request (:name (key %))) (:observations prefix))))
+                              (every? (fn [version]
+                                        (every? (partial callback-maps/covered-request? @(:list-paths ctx) version reads)
+                                                direct-relays))
+                                      [prefix proposal]))
         analysis (checked-analysis target trusted caller)
         inputs (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
         fields (into {} (map (juxt :address identity)) inputs)]
@@ -5584,9 +5591,9 @@
                (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [caller owner])
                (= {:names [] :accepted #{}} (surface/surface-names caller (:graph ctx)))
                (= (count fields) (count inputs) (count direct-relays))
-               (= (count pins) (count unused))
-               (or (= (count pins) (count fields)) (and prefix (empty? pins) (= 1 (count fields)))))
-      (let [rows (mapv (partial request-default-row ctx proposal reads fields pins) direct-relays)
+               (= (count pinned) (count unused))
+               (or selectors-cover? (= (count pinned) (count fields)) (and prefix (empty? pinned) (= 1 (count fields)))))
+      (let [rows (mapv (partial request-default-row ctx proposal reads fields pinned selectors-cover?) direct-relays)
             ids (set (map :id rows))]
         (when (and (every? some? rows) (= (count ids) (count rows))
                    (= (count fields) (count (set (map (juxt :scope-path :target-path) rows)))))

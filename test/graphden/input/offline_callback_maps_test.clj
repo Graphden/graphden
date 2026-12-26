@@ -4,6 +4,7 @@
     [graphden.input.callback-map :as callback-map]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
+    [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -400,3 +401,36 @@
     (is (nil? (split context (assoc-in claim [:fallback :projection-path] [(random-uuid)]))))
     (is (nil? (split (dissoc context :installed-history) claim)))
     (is (nil? (split (assoc-in context [:rows id :id] (random-uuid)) claim)))))
+
+
+(deftest optional-writer-requires-the-actual-archived-alias
+  (let [[slot source writer owner target input] (repeatedly 6 random-uuid)
+        field {:id slot :source-slot-id source :required true :type-fn-id (ids/primitive-fn-id :any)}
+        copy (defaults/optional-field-id slot)
+        row {:id writer :target-path [copy] :fn-id owner :ref-fn-id target :expression-kind "ref"}
+        context {:installed-history {} :functions {owner {:input-type-fn-id input}}
+                 :source-rows {writer {:fn-id owner :slot-id slot :ref-fn-id target}}
+                 :stored-fields {slot field copy (assoc field :id copy :required false)}
+                 :members {input [{:slot-id copy :input-default {:value nil}}]}}
+        valid? #(#'callbacks/optional-writer? % slot row)]
+    (is (valid? context))
+    (is (not (valid? (assoc-in context [:source-rows writer :ref-fn-id] (random-uuid)))))
+    (is (not (valid? (assoc-in context [:stored-fields copy :required] true))))
+    (is (not (valid? (update-in context [:members input] conj {:slot-id slot}))))
+    (is (not (valid? (assoc-in context [:members input 0 :input-default] {:value false}))))))
+
+
+(deftest mounted-selectors-must-cover-all-original-request-reads
+  (let [[owner writer envelope edge one two field] (repeatedly 7 random-uuid)
+        relay {:scope-path [edge] :public-root true :expression-kind "projection"}
+        reads (mapv (fn [id] [{:uses [writer edge id] :slot-id field} #{{:kind :absent}}]) [one two])
+        lookup (fn [id]
+                 (#'callbacks/ordered-lookup owner envelope [[edge id] [field]] [:request field]
+                                             {:expression-kind "value" :value-present true :value nil}))
+        rows (into (lookup one) (lookup two))
+        covered (fn [rs] (callbacks/covered-request? {} {:source {:id writer} :rows rs} reads relay))]
+    (is (covered rows))
+    (is (not (covered (lookup one))))
+    (is (not (covered (into rows (lookup two)))))
+    (is (not (covered (assoc-in rows [2 :value] :other))))
+    (is (not (covered (assoc-in rows [4 :value] false))))))

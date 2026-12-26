@@ -156,6 +156,29 @@
       true)))
 
 
+(defn- declaration-item
+  "Compare the declaration to the final plain reference when an untyped
+   literal was promoted. Never infer a type for the changed operand.
+   The original fragment and both events still feed list replay."
+  [root history expected item]
+  (when (seq history)
+    (if (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                      (= (mapv item item-shape) (mapv % item-shape))) history)
+      item
+      (when (and (simple-keyword? expected) (= 2 (count history))
+                 (every? #(and (revisions/historical-event root [%])
+                               (= [(:id item) (:binding-id item) (:position item)]
+                                  (mapv % [:item-id :binding-id :position]))
+                               (not-any? some? (map % [:literal :org-id :projection-slot-id]))) history))
+        (let [[birth current] (sort-by :created-at history)]
+          (when (and (not= (:id birth) (:id current))
+                     (neg? (compare (:created-at birth) (:created-at current)))
+                     (= (mapv item item-shape) (mapv birth item-shape))
+                     (nil? (:ref-fn-id birth)) (some? (:value birth))
+                     (uuid? (:ref-fn-id current)) (nil? (:value current)))
+            (assoc item :value nil :ref-fn-id (:ref-fn-id current))))))))
+
+
 (defn- immutable-reference-types
   [{:keys [definitions prepared graph namespaces item-versions binding-versions owner-versions root-branch] :as context}
    {:keys [id fn-id slot-id] :as binding} items]
@@ -165,18 +188,15 @@
         form (get-in definition [:args field])
         expected (source-list/items form)
         stamp (juxt :branch-id :change-id :change-revision)
-        authored (earliest (owner-versions fn-id))]
+        authored (earliest (owner-versions fn-id))
+        declared (delay (mapv #(declaration-item root-branch (item-versions (:id %))
+                                                 (get expected (:position %)) %) items))]
     (when (and module (= module (namespaces (get-in graph [:fn-map fn-id :namespace-id])))
                (nil? (:org-id binding))
                (some #(and (map? %) (keyword? (:ref %)) (format/list-reference-types (:type %))) expected)
                (= root-branch (:branch-id authored))
                (= (stamp authored) (stamp (earliest (binding-versions id))))
-               (every? (fn [item]
-                         (let [history (item-versions (:id item))]
-                           (and (seq history)
-                                (every? #(and (= root-branch (:branch-id %)) (nil? (:deleted-at %))
-                                              (= (mapv item item-shape) (mapv % item-shape))) history))))
-                       items))
+               (every? some? @declared))
       (try
         (let [json-item? (mcp-json-item context binding definition form)
               checked (fn [items] (update items 2 dissoc :type))]
@@ -184,7 +204,7 @@
                                               (cond (not json-item?) form
                                                     (vector? form) (checked form)
                                                     :else (update form :append checked))))
-        (let [raw (mapv #(assoc (select-keys % (conj item-shape :id)) :kind :binding-list-item) items)
+        (let [raw (mapv #(assoc (select-keys % (conj item-shape :id)) :kind :binding-list-item) @declared)
               original (builder/source-fragment (assoc (dissoc binding :org-id) :kind :binding) raw form
                                                 (source-list/field-names (:name->id prepared) module form))]
           (into {} (keep (fn [{:keys [id type]}] (when type [id type]))) (:items original)))

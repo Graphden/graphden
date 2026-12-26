@@ -493,3 +493,19 @@
                      (assoc-in history [:binding-versions writer 0 :created-at] #inst "2026-01-05")
                      (assoc-in history [:member-events link 0 :position] 1)]]
       (is (thrown? clojure.lang.ExceptionInfo (replay changed))))))
+
+
+(deftest promoted-sibling-does-not-retype-its-own-history
+  (let [[root edge id target] (repeatedly 4 random-uuid)
+        original {:id id :binding-id edge :position 4 :value false}
+        start (assoc original :branch-id root :item-id id :id (random-uuid) :created-at #inst "2026-01-01")
+        end (assoc start :id (random-uuid) :created-at #inst "2026-02-01" :value nil :ref-fn-id target)
+        check #(#'lists/declaration-item root %1 %2 original)]
+    (is (= original (check [start] {:value false})))
+    (is (= (assoc original :value nil :ref-fn-id target) (check [end start] :trace?)))
+    (is (nil? (check [start end] {:ref :trace? :type :jsonb})))
+    (is (nil? (check [start start end] :trace?)))
+    (doseq [[key value] [[:branch-id (random-uuid)] [:binding-id (random-uuid)] [:item-id (random-uuid)]
+                         [:position 5] [:created-at (:created-at start)] [:deleted-at #inst "2026-03-01"]
+                         [:change-revision 1] [:value false] [:literal true] [:ref-fn-id nil]]]
+      (is (nil? (check [start (assoc end key value)] :trace?))))))

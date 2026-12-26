@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-header-paths :as headers]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -506,4 +507,103 @@
                                    (mapv (juxt :name :required-now?)
                                          (get-in (analyze trial owner) [:public-input :root :fields])))) owners)
                   (install target plan [frame] issues))))))
+        plan)))
+
+
+(defn- cache-frame
+  [{:keys [origins projected target]} {:keys [route-steps]} {:keys [owner routes events] :as frame}]
+  (let [steps (route-steps routes events false false)]
+    (when (and (seq events) (seq routes)
+               (= (count routes) (count (set (map (juxt :scope-path :target-path) routes))))
+               (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                              (origins [[owner (:scope-path %)] (:target-path %)])) routes)
+               (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+               (apply = (map (comp class :created-at) (concat events (vals steps)))))
+      (assoc frame :steps steps))))
+
+
+(defn- response-defaults
+  "Each fresh response supplies its own nested lookups. Stop the outer
+   fallback at the response input, retaining independent cache key reads."
+  [target slot {:keys [routes] :as frame}]
+  (let [fallback? #(= [slot] (:projection-path %))
+        prefix (fn [{:keys [scope-path]}]
+                 (when-let [index (first (keep-indexed (fn [i edge]
+                                                         (when (= fresh (get-in target [:by-id edge :ref-fn-id])) i))
+                                                       scope-path))]
+                   (subvec scope-path 0 (inc index))))
+        groups (group-by prefix (filter fallback? routes))
+        calls (dissoc groups nil)
+        collapsed (mapv (fn [via]
+                          {:fn-id store :id (migration/derived-id :transport-default store via [slot])
+                           :scope-path via :target-path [slot] :expression-kind "projection"
+                           :projection-scope-path [] :projection-path [slot] :value-present false})
+                        (sort (keys calls)))]
+    (when (and (= [1 2] (sort (map count (keys calls))))
+               (every? #(and (= [slot] (:target-path %)) (= [] (:projection-scope-path %))
+                             (= "projection" (:expression-kind %)) (not (:public-root %)))
+                       (mapcat val calls)))
+      (assoc frame :routes (into (filterv #(not (and (fallback? %) (prefix %))) routes) collapsed)))))
+
+
+(defn- cache-default
+  [target slot {:keys [input routes members] :as frame}]
+  (let [[edge & others] (filter #(= store (:ref-fn-id %)) (get-in target [:bindings cache-wrap]))
+        via [(:id edge)]]
+    (when (and edge (empty? others) (= [] (:scope-path edge))
+               (not-any? #(= slot (:slot-id %)) members))
+      (assoc frame
+             :members (conj (vec members) {:fn-id input :slot-id slot :id (ids/fn-slot-id input slot)
+                                           :position (inc (reduce max -1 (map :position members)))})
+             :routes (conj (vec routes) {:fn-id cache-wrap :id (migration/derived-id :transport-default cache-wrap via [slot])
+                                         :scope-path via :target-path [slot] :expression-kind "projection"
+                                         :projection-path [slot] :projection-scope-path [] :value-present false})))))
+
+
+(defn- cache-frames
+  [{:keys [graph target] :as ctx} {:keys [candidate add-frame analyze] :as ops}]
+  (let [predicate (candidate immutable)
+        write (candidate store)
+        wrap (candidate cache-wrap)]
+    (when (and predicate write wrap)
+      (let [snapshot (add-frame target predicate)
+            analysis (analyze snapshot immutable)
+            ports (into {} (for [[path {[_ [slot]] :address}] (get-in analysis [:public-input :routes])
+                                 :when (= 2 (count path))]
+                             [slot (peek path)]))
+            labels (public/labels immutable ports analysis)
+            slot (:slot-id (last (surface/public-free-entries cache-wrap graph)))]
+        (when (and (= 3 (count labels)) (= :default (ports slot))
+                   (= "default" (get-in target [:fields slot :name]))
+                   (false? (get-in target [:fields slot :required])))
+          (let [frames [(update predicate :routes into labels)
+                        (response-defaults target slot write) (cache-default target slot wrap)]]
+            (when (every? some? frames)
+              (mapv (partial cache-frame ctx ops) frames))))))))
+
+
+(defn installed-cache
+  "Recheck the cache predicate, write and wrapper together. The key must
+   still read the request directly, including on hits that skip the handler."
+  [{:keys [graph installed original target timeline] :as ctx} plan {:keys [analyze add-frame install] :as ops}]
+  (let [owners [immutable store cache-wrap]
+        pending (set (:exceptions plan))
+        rename {:entity :fn :code :rename-projection-required :id cache-wrap}
+        issues (for [owner owners row (get-in target [:bindings owner])
+                     :let [issue {:entity :binding :code :cross-reference-input :id (:id row)}]
+                     :when (pending issue)] issue)
+        matches? (fn [trial owner]
+                   (let [entries (surface/public-free-entries owner graph)
+                         fields (get-in (analyze trial owner) [:public-input :root :fields])]
+                     (and (= 3 (count entries)) (= :default (:ext-name (last entries)))
+                          (= (mapv (juxt :ext-name :optional?) entries)
+                             (mapv (juxt :name (complement :required-now?)) fields)))))]
+    (or (when (and (pending rename) (= 4 (count issues))
+                   (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                                 ((:reader-isolated? @timeline) %)) owners))
+          (when-let [frames (cache-frames ctx ops)]
+            (when (every? some? frames)
+              (let [trial (reduce add-frame target frames)]
+                (when (every? (partial matches? trial) owners)
+                  (install target plan frames (conj issues rename)))))))
         plan)))

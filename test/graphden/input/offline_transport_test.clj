@@ -297,3 +297,20 @@
     (is (nil? (check (assoc-in ports [[:a] :whole-bindable?] false) paths)))
     (is (nil? (check (assoc ports [:duplicate] (port [a])) paths)))
     (is (nil? (check {} paths)))))
+
+
+(deftest cache-lookups-keep-their-own-fallback
+  (let [[slot value condition nested key reader other] (repeatedly 7 random-uuid)
+        target {:by-id {value {:ref-fn-id (id :_fresh-response)} nested {:ref-fn-id (id :_fresh-response)}}}
+        read-at (fn [via]
+                  {:scope-path via :target-path [slot] :expression-kind "projection"
+                   :projection-path [slot] :projection-scope-path []})
+        direct (read-at [key reader])
+        routes [direct (read-at [value reader]) (read-at [value other]) (read-at [condition nested reader])]
+        collapse #(#'transport/response-defaults target slot {:routes %})
+        result (:routes (collapse routes))]
+    (is (= #{[key reader] [value] [condition nested]} (set (map :scope-path result))))
+    (is (some #{direct} result))
+    (is (nil? (collapse (pop routes))))
+    (is (nil? (collapse (assoc-in routes [2 :target-path] [other]))))
+    (is (nil? (collapse (assoc-in routes [2 :public-root] true))))))

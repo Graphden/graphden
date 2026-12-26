@@ -300,6 +300,25 @@
         (into (vec prefix) [argument capture])))))
 
 
+(defn- forwarded-call-addresses
+  "When a nested call receives the complete public signature in its own
+   names, its callable is an argument before its body reads the captures."
+  [inputs links scope fields]
+  (let [source (fn [address]
+                 (loop [at address seen #{}]
+                   (when-not (seen at)
+                     (if-let [next-address (links at)]
+                       (recur next-address (conj seen at))
+                       at))))
+        arguments (keep (fn [{:keys [id name]}]
+                          (let [at (source [scope [id]])]
+                            (when (= name (:name (inputs at))) at))) fields)
+        handler (inputs (first arguments))]
+    (when (and (:required-now? handler) (types/callable-signature (:type handler))
+               (= (count inputs) (count arguments)) (= (set (keys inputs)) (set arguments)))
+      arguments)))
+
+
 (defn- declared-input-order
   "Order declared and exported fields by their first use. Follow aliases
    to the supplied input. A projection of a computed result does not move
@@ -314,8 +333,12 @@
           links (into {} (map (juxt :from :source)) projections)
           children (into {} (map (juxt :from :to)) dependencies)
           deferred (when-not (every? (comp types/callable-signature :type) fields) closures)
+          callable? (some (comp types/callable-signature :type) fields)
           addresses (fn [[_ path :as scope]]
-                      (map #(vector scope [(:id %)]) (get-in scopes [path :remaining-contract :fields])))]
+                      (let [ports (get-in scopes [path :remaining-contract :fields])]
+                        (or (when (and callable? (seq path) (>= (count ports) (count inputs)))
+                              (forwarded-call-addresses inputs links scope ports))
+                            (map #(vector scope [(:id %)]) ports))))]
       (when (every? (fn [[from source]]
                       (or (not (children source)) (some #{from} (addresses (first from)))))
                     links)

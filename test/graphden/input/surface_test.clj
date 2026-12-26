@@ -519,3 +519,21 @@
     (is (not (check (conj routes (relay [other] handler)) fields)))
     (is (not (check routes (assoc-in fields [0 :type] :text))))
     (is (not (check routes (assoc-in fields [2 :required-now?] true))))))
+
+
+(deftest complete-nested-call-keeps-its-declared-handler-first
+  (let [[owner handler argument child] (repeatedly 4 random-uuid)
+        root [owner []]
+        scope [owner [child]]
+        h [scope [handler]]
+        a [root [argument]]
+        inputs {h {:type [:fn {:request :text} :text] :name :handler :required-now? true}
+                a {:type :text :name :request :required-now? true}}
+        links {[scope [argument]] a}
+        ports [{:id handler :name :handler} {:id argument :name :request}]
+        order #(#'surface/forwarded-call-addresses %1 %2 scope %3)]
+    (is (= [h a] (order inputs links ports)))
+    (is (nil? (order inputs {} ports)))
+    (is (nil? (order inputs (assoc links a [scope [argument]]) ports)))
+    (is (nil? (order inputs links (assoc-in ports [1 :name] :other))))
+    (is (nil? (order (assoc-in inputs [h :required-now?] false) links ports)))))

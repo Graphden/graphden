@@ -481,3 +481,129 @@
             plan
             (throw error))))
       plan)))
+
+
+(def ^:private registry (partial ids/fn-id "app.registry"))
+(def comparisons [(registry :_pub-fn-changes) (registry :_pub-dep-changes)])
+(def ^:private dependency-rows (registry :_dep-change-rows))
+
+
+(defn- only
+  [[one & more]]
+  (when (empty? more) one))
+
+
+(defn- index-argument?
+  [graph owner edge slot name]
+  (let [site (only (:readers (routes/supplied-reader-ownership graph owner name)))]
+    (and site (= [name] (:names (surface/surface-names owner graph)))
+         (= [slot [edge] [] nil] (mapv site [:slot-id :uses :callbacks :item-id])))))
+
+
+(defn- index-argument
+  "Older installations bind the input collection directly. Follow the
+   installed writer, preserving its identity and the independent key callback."
+  [{:keys [target stock histories projected root member-events origins timeline] :as ctx}
+   closure [name reader]]
+  (let [row (only (for [id closure
+                        :let [rows (get-in target [:bindings id])]
+                        :when (some #(= (registry :_compat-key) (:ref-fn-id %)) rows)
+                        r rows
+                        :when (= reader (:ref-fn-id r))]
+                    r))
+        owner (:fn-id row)
+        edge (:id row)
+        input (get-in target [:fns owner :input-type-fn-id])
+        event (revisions/single-root-event root (get-in histories [:binding edge]))
+        members (get-in target [:members input])
+        member (only (filter #(= name (keyword (get-in stock [:fields (:slot-id %) :name])))
+                             (get-in stock [:members input])))
+        slot (:slot-id member)
+        address [[owner [edge]] [slot]]
+        id (migration/derived-id :compatibility-index-argument owner edge slot)]
+    (when (and row member event (= 2 (count members))
+               (= 2 (count (get-in target [:bindings owner])))
+               (= #{reader (registry :_compat-key)} (set (map :ref-fn-id (get-in target [:bindings owner]))))
+               (= "coll" (get-in target [:fields (:slot-id event) :name]))
+               (= [owner [] [(:slot-id event)] "ref" reader]
+                  (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (migration/same-edn? (migration/path-binding {} event true)
+                                    (revisions/single-root-event root (projected edge)))
+               (= input (:fn-id member)) (uuid? slot)
+               (not-any? #(= slot (:slot-id %)) members)
+               (not (or (member-events (ids/fn-slot-id input slot)) (projected id) (origins address)))
+               (migration/same-edn? (get-in stock [:fields slot]) (get-in target [:fields slot]))
+               (every? #(index-argument? ((:graph @timeline) %) owner edge slot name)
+                       (subseq (revisions/closure-cuts ctx closure) >= (:created-at event))))
+      {:owner owner :input input :events [event] :steps {edge event}
+       :members [(assoc member :position 2 :id (ids/fn-slot-id input slot))]
+       :routes [{:id id :fn-id owner :scope-path [edge] :target-path [slot] :expression-kind "projection"
+                 :projection-scope-path [] :projection-path [slot] :value-present false}]})))
+
+
+(defn- comparison-order
+  "The previous package lookup exposes name and version. Keep it ahead
+   of the bundle reader by ordering only new memberships at activation."
+  [{:keys [members routes events slots] :as frame} issues]
+  (let [[fresh bundle previous :as rows] (sort-by :position members)
+        writers (filter :binding-id events)
+        labels (filterv :public-name routes)
+        [event] writers]
+    (when (and (= [1 2 3] (mapv :position rows))
+               (= 2 (count writers) (count issues))
+               (= (set (map :id issues)) (set (map :binding-id writers)))
+               (= 1 (count (set (map :created-at writers))))
+               (= #{(:slot-id fresh)} (set (keys slots)))
+               (some #(= (:slot-id previous) (:slot-id %)) writers)
+               (= #{"pkg-name" "pkg-version"} (set (map :public-name labels)))
+               (= 2 (count labels)))
+      (-> frame
+          (assoc :members [(assoc previous :position 1) bundle (assoc fresh :position 3)]
+                 :labels labels :routes (filterv (complement :public-name) routes))
+          (assoc-in [:births (:slot-id bundle)] event)))))
+
+
+(defn- local-items
+  "Bind the two reads to the item of this comparison. The shared mapper
+   keeps its original contract and is not modified for unrelated callers."
+  [{:keys [target projected origins]} {:keys [owner routes] :as comparison} items]
+  (let [edges (set (keep (fn [{[edge] :scope-path}]
+                           (when (= dependency-rows (get-in target [:by-id edge :ref-fn-id])) edge))
+                         routes))
+        edge (only edges)
+        prefix #(into [edge] %)
+        move (fn [r]
+               (-> r
+                   (assoc :id (migration/derived-id :publication-item owner edge (:id r)) :fn-id owner)
+                   (update :scope-path prefix)
+                   (update :projection-scope-path prefix)))
+        readers (mapv move (:routes items))]
+    (when (and edge (get-in comparison [:steps edge])
+               (every? (fn [{:keys [id scope-path projection-scope-path target-path]}]
+                         (and (< 2 (count scope-path)) (= projection-scope-path (subvec scope-path 0 2))
+                              (not (or (projected id) (get-in target [:by-id id])
+                                       (origins [[owner scope-path] target-path])))))
+                       readers))
+      (-> comparison
+          (update :routes into readers)
+          (update :steps merge (:steps items))))))
+
+
+(defn installed-comparisons
+  "Replay both compatibility checks with their common publication event."
+  [ctx groups candidate closure]
+  (let [comparisons* (mapv #(comparison-order (candidate ctx %) (groups %)) comparisons)
+        scopes (mapv closure comparisons)
+        items (candidate ctx dependency-rows)]
+    (when (and (every? some? comparisons*) (every? seq scopes) items
+               ((second scopes) dependency-rows)
+               (= 2 (count (:routes items))) (empty? (:members items))
+               (every? #(and (= 1 (count (:projection-scope-path %)))
+                             (= "item" (get-in ctx [:target :fields (first (:target-path %)) :name])))
+                       (:routes items)))
+      (let [indexes (mapv (partial index-argument ctx (first scopes))
+                          [[:old-fns (registry :_compat-old-public)] [:new-fns (registry :_compat-new-public)]])]
+        (when (every? some? indexes)
+          (when-let [dependencies (local-items ctx (second comparisons*) items)]
+            {:frames (conj indexes (first comparisons*) dependencies)
+             :owners (into comparisons (map :owner indexes))}))))))

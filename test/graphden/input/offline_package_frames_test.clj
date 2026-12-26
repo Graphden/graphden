@@ -24,6 +24,7 @@
     [graphden.input.offline-refinements :as refinements]
     [graphden.input.offline-registry-dependencies :as dependencies]
     [graphden.input.offline-registry-hub :as hub]
+    [graphden.input.offline-registry-publish :as publish]
     [graphden.input.offline-registry-pull :as pull]
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
@@ -4476,3 +4477,40 @@
     (is (not (check (assoc sites 1 (last sites)) event)))
     (is (not (check (assoc-in sites [0 :callbacks] []) event)))
     (is (not (check sites (assoc event :ref-fn-id (random-uuid)))))))
+
+
+(deftest comparison-items-stay-in-the-selected-call
+  (let [[owner edge callback item field other] (repeatedly 6 random-uuid)
+        rows (ids/fn-id "app.registry" :_dep-change-rows)
+        ctx {:target {:by-id {edge {:ref-fn-id rows}}} :projected {} :origins {}}
+        comparison {:owner owner :routes [{:scope-path [edge callback]}] :steps {edge {:id edge}}}
+        reader {:id (random-uuid) :fn-id rows :scope-path [callback item]
+                :projection-scope-path [callback] :target-path [field]}
+        items {:routes [reader] :steps {callback {:id callback}}}
+        bind-items #'publish/local-items
+        result (bind-items ctx comparison items)
+        local (last (:routes result))]
+    (is (= owner (:fn-id local)))
+    (is (= [edge callback item] (:scope-path local)))
+    (is (= [edge callback] (:projection-scope-path local)))
+    (is (= {:id callback} (get-in result [:steps callback])))
+    (is (nil? (bind-items ctx comparison (assoc-in items [:routes 0 :projection-scope-path] [other]))))
+    (is (nil? (bind-items ctx (assoc comparison :steps {}) items)))
+    (is (nil? (bind-items (assoc-in ctx [:origins [[owner [edge callback item]] [field]]] other) comparison items)))))
+
+
+(deftest comparison-order-preserves-existing-package-arguments
+  (let [[a b old fresh bundle] (repeatedly 5 random-uuid)
+        writer {:slot-id old :binding-id a :created-at #inst "2026-11-04"}
+        frame {:members [{:slot-id old :position 3} {:slot-id fresh :position 1} {:slot-id bundle :position 2}]
+               :events [writer (assoc writer :slot-id fresh :binding-id b)]
+               :slots {fresh {:id fresh}}
+               :routes [{:public-name "pkg-name"} {:public-name "pkg-version"} {:target-path [old]}]}
+        order #(#'publish/comparison-order % [{:id a} {:id b}])
+        result (order frame)]
+    (is (= [old bundle fresh] (mapv :slot-id (:members result))))
+    (is (= [1 2 3] (mapv :position (:members result))))
+    (is (= writer (get-in result [:births bundle])))
+    (is (= [{:target-path [old]}] (:routes result)))
+    (is (nil? (order (assoc-in frame [:events 1 :created-at] #inst "2026-11-05"))))
+    (is (nil? (order (assoc-in frame [:routes 0 :public-name] "other"))))))

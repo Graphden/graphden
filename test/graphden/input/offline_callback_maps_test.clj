@@ -498,3 +498,32 @@
     (doseq [changed [{:public-root true} {:projection-path [(random-uuid)]}
                      {:scope-path [(random-uuid)]} {:id (random-uuid)}]]
       (is (not (callback-map/generated-forwarding? (merge row changed)))))))
+
+
+(deftest branch-selection-retains-its-own-fallback
+  (let [[owner envelope step leaf field source] (repeatedly 6 random-uuid)
+        renderer (ids/fn-id "app.branches" :as-json-branch)
+        port (ids/slot-id renderer :branch-row)
+        id (migration/derived-id :branch-row-reader renderer [leaf] field)
+        reader {:id id :fn-id renderer :scope-path [leaf] :target-path [field]
+                :expression-kind "projection" :value-present false
+                :projection-scope-path [] :projection-path [port]}
+        context {:stored-fields {port {:name "branch-row"}} :rows {id reader}}
+        address [[step] [port]]
+        physical [[step leaf] [field]]
+        claim {:physical physical :steps [[physical id]] :keys [field :branch-row]
+               :fallback {:expression-kind "projection" :value-present false
+                          :projection-scope-path [] :projection-path [source]}}
+        select (fn [claims protected]
+                 (#'callbacks/branch-selections context owner envelope
+                                                (fn [i a] (when (= [owner address] [i a]) [[] [source]]))
+                                                protected address claims))
+        result (select [claim] #{})
+        [lookup _ preferred secondary fallback] (:rows result)]
+    (is (= [field :branch-row] (mapv :value [preferred secondary])))
+    (is (= {(:id lookup) id} (:forwarded result)))
+    (is (= address (mapv fallback [:projection-scope-path :projection-path])))
+    (is (nil? (select [claim] #{physical})))
+    (is (nil? (select [claim claim] #{})))
+    (is (nil? (select [(assoc claim :keys [:branch-row field])] #{})))
+    (is (nil? (select [(assoc-in claim [:fallback :projection-path] [(random-uuid)])] #{})))))

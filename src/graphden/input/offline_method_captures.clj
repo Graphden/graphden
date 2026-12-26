@@ -152,19 +152,25 @@
   (let [writer (get-in graph [:binding-by-fn-slot [owner method/method-port]])
         handler (:ref-fn-id writer)
         labels (filter :public-name (get-in target [:bindings handler]))
+        merge? (= handler (ids/fn-id "app.branches" :merge-branch-handler))
         [literal-issue & others] (remove #(= (:id writer) (:id %)) issues)]
-    (when (and writer (some #(= (:id writer) (:id %)) issues) literal-issue (empty? others)
+    (when (and writer (some #(= (:id writer) (:id %)) issues) (= merge? (nil? literal-issue)) (empty? others)
                (= ["request" "default"] (get-in target [:fns handler :lambda-params]))
                (= 3 (count labels)) (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner handler]))
       (when-let [scope (methods/method-scope graph @list-paths owner (:id writer) handler)]
         (when-let [nodes (not-empty (closure owner))]
           (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
                 cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))
-                literal (methods/literal-frame ctx owner (:id literal-issue) {:scope scope :activation stamp})]
-            (when (and (revisions/single-root-event root [stamp]) literal)
+                literal (when literal-issue (methods/literal-frame ctx owner (:id literal-issue) {:scope scope :activation stamp}))
+                source-of (when merge?
+                            (let [links (into {} (map (juxt :from :source)) (:projections (analyze target handler)))]
+                              (fn [id [via path]]
+                                (when-let [[[root route] field] (source-address links [[id via] path])]
+                                  (when (= id root) [route field])))))]
+            (when (and (revisions/single-root-event root [stamp]) (or merge? literal))
               (when-let [mounted (callbacks/install-anchored-request
-                                   ctx (install target plan [literal] [literal-issue])
-                                   trusted writer scope stamp cuts (mapv #(dissoc % :author-id :author-label) labels))]
+                                   ctx (if literal (install target plan [literal] [literal-issue]) plan)
+                                   trusted writer scope stamp cuts (mapv #(dissoc % :author-id :author-label) labels) source-of)]
                 (when-let [updated (resolve-plan mounted)]
                   (let [result (restore-inputs updated mounted ops [handler])]
                     (when-not (identical? result mounted)
@@ -191,7 +197,12 @@
   [{:keys [target] :as ctx} plan {:keys [resolve-plan] :as ops}]
   (let [pending (group-by #(get-in target [:by-id (:id %) :fn-id])
                           (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
-        eligible? (fn [[_ issues]] (and (= 2 (count issues)) (some (partial anchored-handler? target) issues)))]
+        eligible? (fn [[_ issues]]
+                    (and (or (= 2 (count issues))
+                             (and (= 1 (count issues))
+                                  (= (ids/fn-id "app.branches" :merge-branch-handler)
+                                     (get-in target [:by-id (:id (first issues)) :ref-fn-id]))))
+                         (some (partial anchored-handler? target) issues)))]
     (first
       (reduce (fn [[current state :as prior] [owner issues]]
                 (if-let [result (mount @state current ops owner issues)]

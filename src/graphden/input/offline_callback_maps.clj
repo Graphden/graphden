@@ -2643,23 +2643,55 @@
           {:reads (sort-by (comp (juxt :uses :slot-id :item-id) :reader) reads) :request (:slot-id (first fields)) :positions (:positional abi)})))))
 
 
+(defn- branch-selections
+  "An archived merge can look up the physical UUID before the shared
+   name. Keep the existing source or target projection as the fallback."
+  [{:keys [rows stored-fields]} owner envelope source-of protected address group]
+  (let [[scope path] address
+        field (first path)
+        label (get-in stored-fields [field :name])
+        selection
+        (fn [{:keys [physical steps fallback] ks :keys}]
+          (let [[[via id] & more] steps
+                reader (rows id)
+                target (second physical)
+                origin ((juxt :projection-scope-path :projection-path) fallback)]
+            (when (and (= physical via) (empty? more) (not (protected physical))
+                       (= target (:target-path reader) [(first ks)])
+                       (= ks [(first target) (keyword label)])
+                       (= path (callback-map/forwarding-source reader))
+                       (= origin (source-of owner address))
+                       (or (and (= "branch-row" label) (callback-map/branch-reader? reader))
+                           (and (= "m" label) (= origin address)
+                                (callback-map/ordinary-lexical-reader? rows reader))))
+              (preview-selection owner envelope physical ks
+                                 {:expression-kind "projection" :value-present false
+                                  :projection-scope-path scope :projection-path path} id))))
+        parts (mapv selection group)]
+    (when (and (seq parts) (every? some? parts)
+               (= (count parts) (count (set (map :physical group)))))
+      (apply merge-with into parts))))
+
+
 (defn- anchored-request
-  [context writer scope activation labels {:keys [reads request]}]
+  [context writer scope activation labels {:keys [reads request]} source-of]
   (let [{id :id owner :ref-fn-id} writer
         {:keys [field record additions]} (private-input owner id)
-        generated (forwarded-dictionary-projections context id owner field reads)
+        group (when source-of (partial branch-selections context owner field source-of))
+        generated (forwarded-dictionary-projections context id owner field reads group)
+        fixed (fixed-projections context id owner reads)
         anchor (first (filter #(= "request" (:public-name %)) labels))
         address ((juxt :scope-path :target-path) anchor)
         direct (ordered-lookup owner field address [:request request]
                                {:expression-kind "value" :value-present true :value nil})]
     ;; Each physical request keeps its own UUID lookup. The shared input
     ;; also needs the named selection when invoked through the method.
-    (when (and (seq (:forwarded generated)) (= [] (fixed-projections context id owner reads))
+    (when (and (seq (:forwarded generated)) (if source-of (seq fixed) (= [] fixed))
                (= 3 (count labels)) (= #{"request" "default" "limit"} (set (map :public-name labels)))
                (every? #(= owner (:fn-id %)) labels) (uuid? request)
                (some #(= [:request request] (:keys %)) reads)
                (not-any? #(= address ((juxt :scope-path :target-path) %)) (:rows generated)))
-      (when-let [route (installed-route context writer scope record (update generated :rows into direct) [])]
+      (when-let [route (installed-route context writer scope record (update generated :rows into direct) fixed)]
         (let [proposal (assoc route :source writer :activation activation :relocated {} :additions additions)
               shared (share-public-addresses proposal labels)]
           (when (and shared (empty? (:direct-relays shared)))
@@ -2669,7 +2701,7 @@
 (defn install-anchored-request
   "Reuse the three installed public labels. Recheck the callback key order,
    including the physical fallbacks, at every active reader revision."
-  [{:keys [origins] :as ctx} plan trusted writer scope activation cuts labels]
+  [{:keys [origins] :as ctx} plan trusted writer scope activation cuts labels source-of]
   (when-let [{:keys [graph functions installed-history callers source-rows rows] :as context}
              (installed-context ctx trusted)]
     (let [{owner :fn-id target :ref-fn-id id :id} writer
@@ -2684,7 +2716,7 @@
           (when (every? (fn [cut]
                           (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
                             (= layout (request-layout g writer)))) cuts)
-            (when-let [proposal (anchored-request context writer scope activation labels layout)]
+            (when-let [proposal (anchored-request context writer scope activation labels layout source-of)]
               (when-not (some (fn [{:keys [id fn-id scope-path target-path]}]
                                 (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
                 (install-at-activation plan context proposal)))))))))

@@ -1204,6 +1204,21 @@
           origins readers))
 
 
+(defn defer-readers
+  "During replay the origin index identifies existing writers. Generated
+   readers can move or be replaced before their final addresses are known."
+  [plan readers]
+  (update plan ::reader-ids (fnil into #{}) (map :id readers)))
+
+
+(defn index-final-readers
+  [plan]
+  (let [ids (::reader-ids plan)
+        rows (get-in plan [:additions :input-binding])]
+    (cond-> (dissoc plan ::reader-ids)
+      (seq ids) (update-in [:mapping :binding-origins] index-readers (filter #(ids (:id %)) rows)))))
+
+
 (defn relay-shared-reads
   "A later pass may have installed an implicit port at a descendant.
    Feed that port once instead of overwriting its generated reader."
@@ -1236,7 +1251,8 @@
         (if (every? available? moved)
           (-> plan
               (assoc-in [:mapping :binding-origins]
-                        (index-readers (reduce dissoc origins (map (comp reader-address by-id key) moves)) moved))
+                        (index-readers (reduce dissoc origins (map (comp reader-address by-id key) moves))
+                                       (filter #(contains? origins (reader-address (by-id (:id %)))) moved)))
               (assoc-in [:additions :input-binding] updated)
               (update-in [:additions :input-binding-version] (partial rewrite :input-binding-id)))
           plan))

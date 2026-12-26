@@ -175,3 +175,18 @@
     (is (false? (:missing-owner? (check :budget))))
     (is (false? (:missing-owner? (check :reader-id))))
     (is (= initial (#'scoped/reader-index {} initial {:ref-fn-id (random-uuid)})))))
+
+
+(deftest generated-origins-follow-the-final-reader-only
+  (let [[owner field edge id removed writer] (repeatedly 6 random-uuid)
+        row {:id id :fn-id owner :scope-path [edge] :target-path [field]}
+        address [[owner []] [field]]
+        prior (scoped/defer-readers {:mapping {:binding-origins {}}} [row (assoc row :id removed)])
+        moved (assoc-in prior [:additions :input-binding] [(assoc row :scope-path [])])
+        done (scoped/index-final-readers moved)]
+    (is (empty? (get-in prior [:mapping :binding-origins])))
+    (is (= {address id} (get-in done [:mapping :binding-origins])))
+    (is (= #{:mapping :additions} (set (keys done))))
+    (is (= done (scoped/index-final-readers done)))
+    (is (= writer (get-in (scoped/index-final-readers (assoc-in moved [:mapping :binding-origins address] writer))
+                          [:mapping :binding-origins address])))))

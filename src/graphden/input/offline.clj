@@ -226,7 +226,7 @@
                                         (if-let [[scope path] (addresses id)]
                                           [[[owner scope] path] id]
                                           [address id]))) %))
-            (update-in [:mapping :binding-origins] scoped/index-readers (:input-binding additions))))
+            (scoped/defer-readers (:input-binding additions))))
       plan)))
 
 
@@ -611,7 +611,8 @@
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]
-      (revisions/list-operand-origins source (revisions/align-list-projections source (update plan :exceptions into collisions))))))
+      (scoped/index-final-readers
+        (revisions/list-operand-origins source (revisions/align-list-projections source (update plan :exceptions into collisions)))))))
 
 
 (defn artifact

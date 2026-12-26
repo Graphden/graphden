@@ -199,3 +199,43 @@
                      (assoc-in plan [:frame-layouts root :scopes] (pop scopes))
                      (assoc-in plan [:scopes root :root-entry :effects] #{:db :write})]]
       (is (nil? (test-plan invalid nil))))))
+
+
+(deftest record-rejection-preserves-separate-validation-invocations
+  (let [crud (partial ids/fn-id "web.crud")
+        owner (crud :process-update-record-type)
+        root [owner []]
+        fallback [root [:fallback]]
+        analysis {:fn-id owner :public-input {:routes {[:default] {:address fallback}}}}
+        scope (fn [& path] [owner (vec path)])
+        anchor (fn [k] [(scope k) [(ids/slot-id (crud :_update-record-type-parsed-fn-id) :parsed)]])
+        call (fn [id s] {:op :invoke :target-id id :scope s})
+        validation (crud :_update-record-type-validation)
+        targets (concat (repeat 4 (crud :_update-record-type-fn-row))
+                        (repeat 2 (crud :_update-record-type-pkg-reason))
+                        (repeat 4 (ids/fn-id "storage.branches" :current-branch-chain)))
+        expressions (merge {[root [:test]] (call (crud :rejected?) (scope :test))
+                            [root [:then]] (call validation (scope :then))
+                            [root [:else]] (call (crud :_update-record-type-apply) (scope :else))
+                            [root [:validation]] (call validation (scope :validation))
+                            fallback {:op :supplied}}
+                           (into {} (for [k [:then :validation]]
+                                      [(anchor k) (call (crud :_update-record-type-parsed) (scope k :parsed))]))
+                           (into {} (for [k [:then :validation] [n target] (map-indexed vector targets)]
+                                      [[(scope k) [n]] (call target (scope k n))])))
+        plan {:root-scope root :expressions expressions
+              :scopes {root {:argument-paths {:test [:test] :then [:then] :else [:else]}}}
+              :frame-layouts {root {:scopes (keep :scope (vals expressions))}}}
+        check (fn [p different]
+                (with-redefs [package-identity/known? (constantly true)
+                              scoped/program (fn [_ _ s _ _ _] (if (= different s) :changed :same))]
+                  (memo/reads p analysis)))]
+    (is (= (into {} (for [k [:then :validation] n (range 10)]
+                      [(scope k n) (if (< n 6) (anchor k) fallback)]))
+           (check plan nil)))
+    (doseq [n [0 5 9]]
+      (is (nil? (check plan (scope :then n)))))
+    (doseq [invalid [(assoc-in plan [:expressions [root [:test]] :target-id] (random-uuid))
+                     (assoc-in plan [:scopes (scope :then) :root-entry :effects] #{:write})
+                     (update plan :expressions dissoc (anchor :validation))]]
+      (is (nil? (check invalid nil))))))

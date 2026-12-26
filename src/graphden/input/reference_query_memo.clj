@@ -45,6 +45,7 @@
         [:_resolve-binding-versions-raw :_resolve-binding-list-item-versions-raw :_resolve-fn-versions-raw]))
 
 
+(def ^:private process (crud :process-update-record-type))
 (def ^:private validation (crud :_update-record-type-validation))
 (def ^:private package-reason (crud :_update-record-type-pkg-reason))
 
@@ -55,7 +56,7 @@
             (let [{:keys [args return] actual :effects} root-entry]
               (or (empty? actual)
                   (and (or (= actual (effects base-fn-id))
-                           (and (= validation (:fn-id analysis)) (= package-reason target-id)
+                           (and (#{validation process} (:fn-id analysis)) (= package-reason target-id)
                                 (= (crud :pkg-write-guard-reason) base-fn-id) (= actual #{:db}))
                            (and (usage-roots (:fn-id analysis))
                                 (= target-id (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners))
@@ -350,11 +351,55 @@
       (zipmap (concat row-calls guard-calls) (repeat anchor)))))
 
 
+(defn- process-reads
+  "The rejection branch invokes validation again. The row and package
+   check belong to each invocation, while the branch chain is common."
+  [{:keys [root-scope expressions scopes frame-layouts] :as plan} analysis]
+  (let [row (crud :_update-record-type-fn-row)
+        parsed (crud :_update-record-type-parsed)
+        key-field (ids/slot-id (crud :_update-record-type-parsed-fn-id) :parsed)
+        fallback (get-in analysis [:public-input :routes [:default] :address])
+        local (set (get-in frame-layouts [root-scope :scopes]))
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        uses (fn [id] (keep (fn [[_ {:keys [op target-id scope]}]] (when (and (= :invoke op) (= id target-id)) scope)) calls))
+        branch (fn [k] (expressions [root-scope (get-in scopes [root-scope :argument-paths k])]))
+        roots (uses validation)
+        in-check? (fn [scope] (some #(scoped/inside? % scope) roots))
+        chains (uses chain)
+        same? (fn [ss inputs]
+                (let [programs (mapv #(scoped/program analysis plan % inputs creators (constantly true)) ss)]
+                  (and (first programs) (apply = programs))))
+        group (fn [scope]
+                (let [anchor [scope [key-field]]
+                      rows-in (filter (partial scoped/inside? scope) (uses row))
+                      guards (filter (partial scoped/inside? scope) (uses package-reason))]
+                  (when (and (= 4 (count rows-in)) (= 2 (count guards))
+                             (= [:invoke parsed] ((juxt :op :target-id) (expressions anchor)))
+                             (every? local (concat rows-in guards))
+                             (every? #(same? % #{anchor fallback}) [rows-in guards]))
+                    (zipmap (concat rows-in guards) (repeat anchor)))))]
+    (when (and (= [[:invoke (crud :rejected?)] [:invoke validation] [:invoke (crud :_update-record-type-apply)]]
+                  (mapv (comp (juxt :op :target-id) branch) [:test :then :else]))
+               (= 2 (count (set roots)) (count roots))
+               (= 8 (count chains)) (every? local (concat chains roots))
+               (every? in-check? chains)
+               (every? #(= root-scope (ffirst (creators %))) roots)
+               (= :supplied (:op (expressions fallback)))
+               (every? package-identity/known? [(:fn-id analysis) validation row parsed package-reason chain])
+               (read-only? analysis (into {} (filter (comp in-check? key)) scopes))
+               (same? chains #{}))
+      (let [groups (mapv group roots)]
+        (when (every? some? groups)
+          (apply merge (zipmap chains (repeat fallback)) groups))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
   (cond
     (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
+    (= process fn-id) (process-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis)
     :else (reverse-reads plan analysis)))

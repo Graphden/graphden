@@ -82,29 +82,29 @@
 
 
 (defn- exposed
-  [analysis graph uses label]
+  [analysis graph uses owner counts label]
   (let [links (into {} (map (juxt :from :source)) (:projections analysis))
-        sites (:readers (routes/supplied-reader-ownership graph validation label))
+        sites (:readers (routes/supplied-reader-ownership graph owner label))
         ;; The branch walker has its own generated defaults. Only the
         ;; record lookups read the fallback of the parsed request.
         external (if (= label :default)
                    (filter #(#{(crud :_update-record-type-parsed-fn-id) (crud :_update-record-type-parsed-fields)}
                              (:fn-id %)) sites)
                    sites)
-        terminals (set (map (partial aliases/terminal links uses validation) external))
+        terminals (set (map (partial aliases/terminal links uses owner) external))
         fields (sort-by key (filter (fn [[path node]] (and (= label (peek path)) (= :input-field (:kind node))))
                                     (get-in analysis [:public-input :routes])))
         addresses (mapv (comp :address val) fields)
         [[_ source] path] (first addresses)]
-    (prove! (and (= (if (= label :default) 6 5) (count fields) (count terminals))
+    (prove! (and (= (counts label) (count fields) (count terminals))
                  (= terminals (set addresses)) (every? (comp :whole-bindable? val) fields)
                  (every? #(= path (second %)) addresses)))
-    (cons {:id (migration/derived-id :public-root validation source path)
-           :fn-id validation :scope-path source :target-path path :public-root true
+    (cons {:id (migration/derived-id :public-root owner source path)
+           :fn-id owner :scope-path source :target-path path :public-root true
            :public-name (name label) :value-present false}
           (for [[[_ via] target] (rest addresses)]
-            {:id (migration/derived-id :public-reader validation via target)
-             :fn-id validation :scope-path via :target-path target :value-present false
+            {:id (migration/derived-id :public-reader owner via target)
+             :fn-id owner :scope-path via :target-path target :value-present false
              :expression-kind "projection" :public-root true :projection-scope-path source :projection-path path}))))
 
 
@@ -160,12 +160,87 @@
                    (not (member-events (:id member))) (= 1 (:position member) (count (get-in target [:members input])))
                    (= parsed (get-in target [:by-id writer-id :target-path 0]))
                    (= [reader [] [port] "ref" nil] (mapv (get-in target [:by-id guard-id] {}) [:fn-id :scope-path :target-path :expression-kind :type-override-fn-id]))))
-      (let [all (into reads (mapcat (partial exposed analysis graph uses)) [:default :request])
+      (let [all (into reads (mapcat (partial exposed analysis graph uses validation {:default 6 :request 5})) [:default :request])
             paths (merge (steps all) (update-vals changed :reader-event))]
         (prove! (and (every? some? (vals paths))
                      (not-any? #(or (projected (:id %)) (origins [[validation (:scope-path %)] (:target-path %)])) all)))
         (verify-history ctx uses reads paths (subseq cuts >= (:created-at birth)))
         (assoc frame :routes all :steps paths :edits edits)))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+        (throw error)))))
+
+
+(def process (crud :process-update-record-type))
+(def ^:private check-field (ids/slot-id (crud :rejected?) :validation))
+(def ^:private branch-test (ids/binding-id process (ids/slot-id (ids/fn-id "core.logic" :if) :test)))
+
+
+(defn- process-activation
+  [{:keys [histories root projected timeline]}]
+  (let [[prior active :as events] (sort-by :created-at (get-in histories [:binding branch-test]))]
+    (prove! (and (= 2 (count events))
+                 (every? #(and (= process (:fn-id %)) (revisions/single-root-event root [%])) events)
+                 (neg? (compare (:created-at prior) (:created-at active)))
+                 (uuid? (:ref-fn-id prior))
+                 (nil? (get-in ((:graph @timeline) (:created-at prior)) [:fn-map (:ref-fn-id prior)]))
+                 (= (crud :rejected?) (:ref-fn-id active))
+                 (migration/same-edn? (map #(migration/path-binding {} % true) events)
+                                      (sort-by :created-at (projected branch-test)))))
+    active))
+
+
+(defn- process-read
+  [graph field]
+  (let [row (get-in graph [:binding-by-fn-slot [process field]])
+        trace (routes/reference-reader-index graph process row {})
+        [origin sites] (one (:readers-by-origin trace))
+        {:keys [fn-id slot-id name callbacks uses item-id]} (one sites)]
+    (prove! (and (:complete? trace) (nil? item-id)
+                 (= (:binding-id origin) (:id row) (ids/binding-id process field))))
+    (if (= check-field field)
+      (prove! (and (= validation (:ref-fn-id row)) (= :validation name) (= field slot-id)
+                   (= (crud :rejected?) fn-id) (= [branch-test] uses) (empty? callbacks)))
+      (let [[caller body-port target edge] (one callbacks)
+            body (get-in graph [:binding-by-fn-slot [caller body-port]])
+            apply-edge (ids/binding-id process (ids/slot-id (ids/fn-id "core.logic" :if) :else))]
+        (prove! (and (= parsed field) (= :parsed name) (= (crud :_update-record-type-parsed) (:ref-fn-id row))
+                     (= caller (crud :_update-record-type-apply)) (= "body" (get-in graph [:slot-map body-port :name]))
+                     (= edge (:id body)) (= [apply-edge edge] uses)
+                     (= target fn-id (:ref-fn-id body) (crud :_apply-update-record-type-body))
+                     (= slot-id (ids/slot-id fn-id :parsed))))))
+    (paths/project process field [uses [slot-id]])))
+
+
+(defn installed-process
+  "Keep the validation in the rejection branch independent of the test.
+   Expose the two original captures only where their readers are proven."
+  [{:keys [target graph stock root projected origins list-paths member-events timeline] :as ctx}
+   {:keys [analyze add-frame steps emit cuts stamp]}]
+  (try
+    (let [active (process-activation ctx)
+          fields [check-field parsed]
+          births (into {} (for [field fields]
+                            [field (revisions/single-root-event root (projected (ids/binding-id process field)))]))
+          input (get-in target [:fns process :input-type-fn-id])
+          members (mapv (fn [id] (one (filter #(= id (:slot-id %)) (get-in stock [:members input])))) fields)
+          reads (mapv (partial process-read graph) fields)
+          frame {:owner process :input input :members members :events [active] :births births :routes reads}
+          changed (changed-clauses ctx emit)
+          uses (merge @list-paths changed)
+          analysis (analyze (add-frame target frame) process)]
+      (prove! (and (= :checked (:status analysis))
+                   (= [:default :request] (mapv :ext-name (surface/public-free-entries process graph)))
+                   (= [3 4] (mapv :position members)) (= 3 (count (get-in target [:members input])))
+                   (not-any? (comp member-events :id) members)
+                   (every? #(and % (not (pos? (compare (:created-at %) (:created-at active))))) (vals births))))
+      (doseq [ts (subseq cuts >= (:created-at active))]
+        (prove! (= reads (mapv (partial process-read ((:graph @timeline) ts)) fields))))
+      (let [all (into reads (mapcat (partial exposed analysis graph uses process {:default 12 :request 15})) [:default :request])
+            paths (merge (steps all) (update-vals changed :reader-event) {branch-test active})]
+        (prove! (and (every? some? (vals paths))
+                     (not-any? #(or (projected (:id %)) (origins [[process (:scope-path %)] (:target-path %)])) all)))
+        (assoc frame :routes all :steps paths :adapter-stamps (into {} (map (juxt :id (partial stamp [active] paths {}))) all))))
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
         (throw error)))))

@@ -4810,3 +4810,23 @@
     (doseq [patch [{:position 7} {:value false} {:branch-id (random-uuid)} {:ref-fn-id (random-uuid)}]]
       (is (thrown? clojure.lang.ExceptionInfo (changed (update-in ctx [:histories :item first-id 0] merge patch)))))
     (is (thrown? clojure.lang.ExceptionInfo (changed (update-in ctx [:projected first-id] pop))))))
+
+
+(deftest record-process-keeps-the-original-test-change
+  (let [root (random-uuid)
+        edge @#'record-updates/branch-test
+        old {:binding-id edge :id (random-uuid) :branch-id root :created-at #inst "2026-01-01"
+             :slot-id (ids/slot-id (ids/fn-id "core.logic" :if) :test)
+             :fn-id record-updates/process :ref-fn-id (random-uuid)}
+        active (assoc old :id (random-uuid) :created-at #inst "2026-01-02"
+                      :ref-fn-id (ids/fn-id "web.crud" :rejected?))
+        ctx {:root root :histories {:binding {edge [active old]}}
+             :projected {edge (mapv #(migration/path-binding {} % true) [old active])}
+             :timeline (delay {:graph (constantly {:fn-map {}})})}
+        activation #'record-updates/process-activation]
+    (is (= active (activation ctx)))
+    (doseq [changed [(assoc-in ctx [:histories :binding edge 1 :branch-id] (random-uuid))
+                     (assoc-in ctx [:projected edge 0 :id] (random-uuid))
+                     (assoc-in ctx [:histories :binding edge 0 :created-at] (:created-at old))
+                     (assoc ctx :timeline (delay {:graph (constantly {:fn-map {(:ref-fn-id old) old}})}))]]
+      (is (thrown? clojure.lang.ExceptionInfo (activation changed))))))

@@ -648,3 +648,33 @@
                      (update analysis :projections conj projection)
                      (assoc analysis :projections [])]]
       (is (not (check changed sites expected))))))
+
+
+(deftest unary-request-preserves-an-optional-argument-across-nested-required-fields
+  (let [[owner input a b left right source nullable] (repeatedly 8 random-uuid)
+        ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        field {:name "request" :required false :type-fn-id ring}
+        original {:slot-map {source field}}
+        target {:fns {owner {:input-type-fn-id input :lambda-params ["request"]}
+                      nullable {:constraint [:union :null [:graphden.input/nominal (str ring)]]}}
+                :fields {left (assoc field :required true) right (assoc field :type-fn-id nullable)}}
+        route (fn [edge slot required]
+                {:kind :input-field :address [[owner [edge]] [slot]] :type [:union :null {:uri :text}]
+                 :whole-bindable? true :required required})
+        analysis {:status :checked :public-input {:routes {[:a :request] (route a left false)
+                                                           [:b :request] (route b right true)}}}
+        readers [{:uses [a] :slot-id left} {:uses [b] :slot-id right}]
+        slot (ids/slot-id owner :request)
+        check (fn [model sites]
+                (with-redefs [surface/public-free-entries (constantly [{:ext-name :request :slot-id source}])
+                              env/supplied-reader-ownership (constantly {:readers sites})]
+                  (inputs/unary-request model original {} owner analysis)))]
+    (let [frame (check target readers)]
+      (is (= [[slot] [slot]] (mapv :projection-path (:routes frame))))
+      (is (= {:value nil} (get-in frame [:members 0 :input-default])))
+      (is (= nullable (get-in frame [:slots slot :type-fn-id]))))
+    (is (nil? (check target (rest readers))))
+    (is (nil? (check target (assoc-in readers [0 :callbacks] [[owner left input a]]))))
+    (is (nil? (check (assoc-in target [:fields slot] field) readers)))
+    (is (nil? (check (assoc-in target [:fns nullable :constraint] :any) readers)))
+    (is (nil? (check (assoc-in target [:fns owner :lambda-params] ["request" "default"]) readers)))))

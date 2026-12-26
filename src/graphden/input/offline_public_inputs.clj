@@ -274,6 +274,50 @@
             links (:input-routes analysis))))
 
 
+(defn unary-request
+  "An optional Ring argument may feed both required nullable readers
+   and optional ones. Keep one public input and prove all its uses."
+  [target original uses owner analysis]
+  (let [[entry & others] (surface/public-free-entries owner original)
+        field (get-in original [:slot-map (:slot-id entry)])
+        ring (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        routes (fields analysis)
+        input (get-in target [:fns owner :input-type-fn-id])
+        ports (get-in target [:members input])
+        slot (ids/slot-id owner :request)
+        member (ids/fn-slot-id input slot)
+        port #(get-in target [:fields (first (second (:address %)))])
+        optional (filter #(false? (:required (port %))) routes)
+        nullable (:type-fn-id (port (first optional)))]
+    (when (and input (uuid? nullable) (= :checked (:status analysis))
+               (= :request (:ext-name entry)) (empty? others) (not (:captured? entry))
+               field (= ["request" false ring] (mapv field [:name :required :type-fn-id]))
+               (= ["request"] (get-in target [:fns owner :lambda-params]))
+               (= [:union :null [:graphden.input/nominal (str ring)]] (get-in target [:fns nullable :constraint]))
+               (not (get-in target [:fields slot])) (not-any? #(= member (:id %)) ports)
+               (not-any? #(= "request" (get-in target [:fields (:slot-id %) :name])) ports)
+               (seq optional) (some (comp :required port) routes) (apply = (map :type routes))
+               (every? (fn [{:keys [whole-bindable? path] [[root via] target-path] :address :as route}]
+                         (and (= owner root) (seq via) (= 1 (count target-path)) whole-bindable? (= :request (peek path))
+                              (= "request" (:name (port route)))
+                              (let [{:keys [required type-fn-id]} (port route)]
+                                (and (boolean? required) (= type-fn-id (if required ring nullable)))))) routes))
+      (try
+        (let [readers (:readers (env/supplied-reader-ownership original owner :request))
+              links (supplied-field-links owner analysis routes)
+              expected (set (map :address routes))]
+          (when (and (= (count routes) (count expected))
+                     (not-any? #(or (:item-id %) (seq (:callbacks %))) readers)
+                     (= expected (into #{} (map (partial paths/terminal links uses owner)) readers)))
+            {:owner owner :input input
+             :slots {slot {:id slot :name "request" :type-fn-id nullable :required false}}
+             :members [{:fn-id input :slot-id slot :id member :input-default {:value nil}
+                        :position (inc (reduce max -1 (keep :position ports)))}]
+             :routes (mapv (fn [[[_ via] path]] (paths/project owner slot [via path])) (sort expected))}))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error)))))))
+
+
 (defn- optional-readers
   [owner original uses analysis {:keys [ext-name slot-id optional? captured?]}]
   (when (and optional? (not captured?) (uuid? slot-id))

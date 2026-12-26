@@ -2552,7 +2552,7 @@
 (defn replay-installed-requests
   "Recheck delayed unary methods against the installed package timeline.
    Keep the shared writer and list-item timestamps from positional replay."
-  [{:keys [source projected] :as ctx} plan trusted accept?]
+  [{:keys [source projected] :as ctx} plan trusted verify-plan]
   (if-let [context (installed-context ctx trusted)]
     (let [index (assoc context :historical? true :list-versions projected
                        :caller-index (delay (index-callers source (:graph context) (:graph context))))
@@ -2560,7 +2560,7 @@
       (reduce (fn [current {:keys [id fn-id ref-fn-id] :as row}]
                 (if-let [proof (installed-request index row)]
                   (let [trial (install-positional current {id proof} #{})]
-                    (if (accept? trial [fn-id ref-fn-id]) trial current))
+                    (or (verify-plan trial [fn-id ref-fn-id]) current))
                   current))
               plan
               (sort-by :id (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (pending (:id %)))

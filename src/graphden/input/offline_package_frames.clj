@@ -6243,13 +6243,39 @@
       plan)))
 
 
+(defn- unary-request-frame
+  [{:keys [graph target stock installed original list-paths projected member-events input-events root] :as ctx} trusted owner]
+  (when (and (installed owner) (migration/same-edn? (installed owner) (original owner))
+             (same-nested-call? stock target owner))
+    (when-let [{:keys [routes members slots] :as frame}
+               (public/unary-request target graph @list-paths owner (checked-analysis target trusted owner))]
+      (let [steps (route-steps (assoc ctx :current-projections? true) routes [] true false)
+            type-id (:type-fn-id (first (vals slots)))
+            birth (revisions/single-root-event root (input-events type-id))
+            occupied (set (map (juxt :scope-path :target-path) (get-in target [:bindings owner])))]
+        (when (and birth (not (member-events (:id (first members))))
+                   (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                   (apply = (map (comp class :created-at) (cons birth (vals steps))))
+                   (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                  (occupied [(:scope-path %) (:target-path %)])) routes))
+          (let [events (mapv (partial route-stamp [birth] steps {}) routes)]
+            (when (apply = (map :created-at events))
+              (assoc frame :events [(first events)] :steps steps))))))))
+
+
 (defn- replay-unary-methods
   [{:keys [source graph] :as ctx} plan trusted]
   (callback-maps/replay-installed-requests
     ctx plan trusted
-    (fn [trial owners]
-      (when-let [actual (installed-context ctx source trial)]
-        (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) owners)))))
+    (fn [trial [_ owner :as owners]]
+      (when-let [current (installed-context ctx source trial)]
+        (let [accepted? (fn [actual]
+                          (and actual (every? #(= :ordered (checked-inputs actual graph (:target actual) trusted %)) owners)))]
+          (if (accepted? current)
+            trial
+            (when-let [frame (unary-request-frame current trusted owner)]
+              (let [result (install-support (:target current) trial [frame] [])]
+                (when (accepted? (installed-context ctx source result)) result)))))))))
 
 
 (defn- replay-mounted-callbacks

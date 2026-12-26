@@ -4854,3 +4854,26 @@
                          (assoc-in [:histories :binding edge 0 :change-revision] 43)
                          (assoc-in [:projected edge 0 :change-revision] 43))]]
       (is (thrown? clojure.lang.ExceptionInfo (activation changed))))))
+
+
+(deftest fallback-move-requires-a-single-direct-coalesce-reader
+  (let [owner (random-uuid)
+        source (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        parent (ids/fn-id "core.logic" :coalesce)
+        slot (ids/slot-id parent :default)
+        id (random-uuid)
+        writer {:slot-id source :binding-id id}
+        site {:fn-id owner :slot-id slot :name :default :uses [] :callbacks []}
+        trace {:complete? true :readers-by-origin {{:binding-id id} #{site}}}
+        graph {:fn-map {owner {:parent-ids [parent]}}
+               :binding-by-fn-slot {[owner source] {:id id}}}
+        check (fn [g evidence]
+                (with-redefs [routes/reference-reader-index (constantly evidence)
+                              routes/literal-reader-index (constantly evidence)]
+                  (#'frames/fallback-reader? g owner writer slot)))]
+    (is (check graph trace))
+    (is (check (assoc-in graph [:binding-by-fn-slot [owner source] :value-present] true) trace))
+    (is (not (check (assoc-in graph [:fn-map owner :parent-ids] []) trace)))
+    (is (not (check graph (assoc trace :complete? false))))
+    (doseq [sites [#{} #{(assoc site :uses [id])} #{(assoc site :slot-id source)} #{site (assoc site :fn-id id)}]]
+      (is (not (check graph (assoc-in trace [:readers-by-origin {:binding-id id}] sites)))))))

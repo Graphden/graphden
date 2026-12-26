@@ -5,6 +5,8 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-forwarded-defaults :as defaults]
+    [graphden.input.offline-method-captures :as method-captures]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -434,3 +436,34 @@
     (is (not (covered (into rows (lookup two)))))
     (is (not (covered (assoc-in rows [2 :value] :other))))
     (is (not (covered (assoc-in rows [4 :value] false))))))
+
+
+(deftest physical-capture-keeps-both-keys-and-direct-anchor
+  (let [[edge caller carrier selector-id anchor slot] (repeatedly 6 random-uuid)
+        receipt {:constraint (callback-map/declaration edge caller carrier [selector-id] {})}
+        item [(str selector-id) ["uuid" (str slot)] ["keyword" "limit"] nil (str anchor)]
+        selected #{(str selector-id)}
+        restore #(method-captures/capture-selectors (callback-map/pack receipt [%]) selected slot :limit slot)]
+    (is (= [(assoc item 3 [0 (str slot)])] (get (restore item) 2)))
+    (is (nil? (restore (assoc item 1 ["keyword" "limit"]))))
+    (is (nil? (restore (assoc item 2 ["keyword" "offset"]))))
+    (is (nil? (restore (assoc item 3 [1 (str slot)]))))
+    (is (nil? (restore (pop item))))))
+
+
+(deftest only-an-outer-physical-key-can-precede-the-callback-name
+  (let [[owner edge slot] (repeatedly 3 random-uuid)
+        at [[owner [edge]] [slot]]
+        scope [owner [edge (random-uuid)]]
+        source [[owner []] [slot]]
+        paths {:preferred [(random-uuid)] :secondary [(random-uuid)] :fallback [(random-uuid)]}
+        expressions {at {:scope scope} source {:op :supplied}
+                     [scope (:preferred paths)] {:op :literal :value slot}
+                     [scope (:secondary paths)] {:op :literal :value :limit}
+                     [scope (:fallback paths)] {:op :read :source source}}
+        closures {at {:raw-envelope-parameters [:request] :external-addresses #{source}}}
+        index #(raw-ring/captured-keys {} %1 {scope {:argument-paths paths}} %2 #{at})]
+    (is (= {scope source} (index expressions closures)))
+    (is (empty? (index expressions {})))
+    (is (empty? (index (assoc expressions source {:op :literal :value nil}) closures)))
+    (is (empty? (index (assoc-in expressions [[scope (:preferred paths)] :value] (random-uuid)) closures)))))

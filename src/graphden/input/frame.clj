@@ -9,6 +9,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.keyword-lookup :as keyword-lookup]
     [graphden.input.memo :as memo]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
   (:import
@@ -57,6 +58,8 @@
                                  [name (delay (when (get-in frame [:present address])
                                                 @(get-in frame [:cells address])))]))) argument-paths)
                (legacy-arguments frame scope argument-paths))
+        captured (get-in frame [:ir ::raw-ring/captured-keys scope])
+        args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
         result (impl args (cond-> ctx
                             (= layout-reader base-fn-id)
                             (assoc ::executor/layout-bodies (:layout-bodies frame))

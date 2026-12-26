@@ -213,3 +213,30 @@
               (:scopes analysis))
         (partial unused-query-projection? analysis scopes reads)
         (partial unused-preview-request? analysis scopes reads)))))
+
+
+(defn captured-keys
+  "A supplied physical field in an enclosing call precedes a name in
+   the callback map. A physical key in the callback itself still wins."
+  [analysis expressions scopes closures selections]
+  (let [external (into #{} (mapcat :external-addresses) (filter :raw-envelope-parameters (vals closures)))]
+    (when (seq external)
+      (into {}
+            (keep (fn [[[_ via] target :as address]]
+                    (let [scope (:scope (expressions address))
+                          operand #(expressions (argument scopes scope %))
+                          {:keys [op source]} (operand :fallback)
+                          [field & extra] (second source)
+                          preferred (:value (operand :preferred))
+                          label (:value (operand :secondary))
+                          owner (get-in analysis [:scopes via :fn-id])]
+                      (when (and (= :read op) (contains? external source)
+                                 (= :supplied (:op (expressions source)))
+                                 (empty? extra) (uuid? field)
+                                 (uuid? preferred) (literal? (operand :preferred) preferred)
+                                 (keyword? label) (literal? (operand :secondary) label)
+                                 (= target [field])
+                                 (or (= preferred field)
+                                     (and (uuid? owner) (= field (ids/slot-id owner label)))))
+                        [scope source]))))
+            selections))))

@@ -4563,6 +4563,7 @@
               :closures closures :frame-layouts layouts :presence-program program
               :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
               ::keyword-lookup/operands (keyword-lookup/operands analysis expressions scopes)
+              ::raw-ring/captured-keys (raw-ring/captured-keys analysis expressions scopes closures (::raw-ring/dictionary-selections checks))
               :guarded-host-inputs (guarded-host-inputs analysis expressions checks)
               :guarded-host-maps (guarded-host-maps analysis expressions checks)
               :opaque-walk-arguments (into #{} (mapcat :opaque-arguments) (vals closures))

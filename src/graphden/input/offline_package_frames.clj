@@ -2826,7 +2826,15 @@
                             (ordinary/projection-version stamp route)))
                         rows))
         (update-in [:mapping :binding-origins] into
-                   (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) routes))))
+                   (map (fn [{:keys [id fn-id scope-path target-path]}] [[[fn-id scope-path] target-path] id])) routes)
+        ;; A label can also annotate an existing writer. Only an otherwise
+        ;; unoccupied port takes its identity from the label.
+        (update-in [:mapping :binding-origins]
+                   (fn [origins]
+                     (reduce (fn [out {:keys [fn-id scope-path target-path id]}]
+                               (let [address [[fn-id scope-path] target-path]]
+                                 (if (contains? out address) out (assoc out address id))))
+                             origins labels))))))
 
 
 (defn- projection-leaves

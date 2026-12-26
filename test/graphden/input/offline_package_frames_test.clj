@@ -3218,6 +3218,8 @@
                                        :labels [label] :adapter-stamps {(:id label) birth}})]
     (is (= {address writer [[owner [edge]] [input]] (:id route)} (get-in result [:mapping :binding-origins])))
     (is (= [route label] (get-in result [:additions :input-binding])))
+    (let [free (#'frames/install (assoc plan :mapping {:binding-origins {}}) {:events [stamp] :labels [label]})]
+      (is (= (:id label) (get-in free [:mapping :binding-origins address]))))
     (is (= [[(:id route) (:created-at stamp)] [(:id label) (:created-at birth)]]
            (mapv (juxt :input-binding-id :created-at) (get-in result [:additions :input-binding-version]))))))
 

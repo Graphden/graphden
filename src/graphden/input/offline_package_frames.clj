@@ -5759,6 +5759,14 @@
             [id {:path [edge id] :reader-event latest}]))))))
 
 
+(defn- with-reader-history
+  "Include changed callees only for readers that verify historical paths.
+   Keep the single-event index intact for other migration stages."
+  [{:keys [histories list-paths] :as ctx}]
+  (assoc ctx :list-paths
+         (delay (merge @list-paths (into {} (keep (partial switched-operand ctx)) (:item histories))))))
+
+
 (defn- usage-reports
   "Restore request arguments on usage readers before forwarding them
    through their callers. Check the physical input after each layer."
@@ -6782,7 +6790,8 @@
 
 (defn- replay-branch-popover
   [{:keys [graph stock target timeline] :as ctx} plan trusted]
-  (let [isolated? (fn [id]
+  (let [ctx (with-reader-history ctx)
+        isolated? (fn [id]
                     (if (get-in graph [:fn-map id])
                       ((:reader-isolated? @timeline) id)
                       (and (get-in stock [:fns id])
@@ -6794,9 +6803,10 @@
 
 (defn- replay-execution-results
   [{:keys [graph] :as ctx} plan trusted]
-  (execution-results/replay-installed ctx plan
-                                      (assoc (package-operations trusted ctx)
-                                             :ordered? #(= :ordered (checked-inputs %1 graph (:target %1) trusted %2)))))
+  (let [ctx (with-reader-history ctx)]
+    (execution-results/replay-installed ctx plan
+                                        (assoc (package-operations trusted ctx)
+                                               :ordered? #(= :ordered (checked-inputs %1 graph (:target %1) trusted %2))))))
 
 
 (defn- replay-menu
@@ -7278,13 +7288,6 @@
       plan)))
 
 
-(defn- publication-paths
-  "Include historical operand changes when following publication readers.
-   Keep the ordinary single-event evidence for all other consumers."
-  [{:keys [histories list-paths] :as ctx}]
-  (merge @list-paths (into {} (keep (partial switched-operand ctx)) (:item histories))))
-
-
 (defn- replay-registry-callers
   [parent {:keys [target graph source] :as ctx} plan trusted]
   (let [owner #(get-in target [:by-id (:id %) :fn-id])
@@ -7296,7 +7299,7 @@
       (when-let [frames (if (= parent forks/fork)
                           (forks/installed ctx groups analyze add-frame (partial isolated-form-closure ctx))
                           (when (= 2 (count groups))
-                            (let [proof (assoc ctx :list-paths (delay (publication-paths ctx)))]
+                            (let [proof (with-reader-history ctx)]
                               (mapv #(publication/installed proof % (groups %) (isolated-form-closure ctx %) analyze add-frame)
                                     (sort (keys groups))))))]
         (when (every? some? frames)
@@ -7355,13 +7358,15 @@
 
 (defn- replay-service-route
   [ctx plan trusted]
-  (service-popover/installed-route ctx plan (assoc (package-operations trusted ctx) :matched matched-closure)))
+  (let [ctx (with-reader-history ctx)]
+    (service-popover/installed-route ctx plan (assoc (package-operations trusted ctx) :matched matched-closure))))
 
 
 (defn- replay-service-body
   [ctx plan trusted]
-  (service-popover/installed-body ctx plan (assoc (package-operations trusted ctx)
-                                                  :matched matched-closure :version projected-item-version)))
+  (let [ctx (with-reader-history ctx)]
+    (service-popover/installed-body ctx plan (assoc (package-operations trusted ctx)
+                                                    :matched matched-closure :version projected-item-version))))
 
 
 (defn- replay-service-indexes

@@ -3523,7 +3523,7 @@
     (let [ordinary {slot {:path [slot]}}
           paths #(-> % (assoc :list-paths (delay ordinary))
                      (assoc-in [:histories :item item] [latest prior])
-                     (#'frames/publication-paths))]
+                     (#'frames/with-reader-history) :list-paths deref)]
       (is (= (assoc ordinary item (second (proof ctx))) (paths ctx)))
       (is (= ordinary (paths (update-in ctx [:projected item] rest)))))
     (doseq [changed [(update-in ctx [:projected item] rest)

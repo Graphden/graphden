@@ -23,6 +23,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-http-inputs :as http-inputs]
     [graphden.input.offline-inspector-arguments :as inspector]
+    [graphden.input.offline-install-worklist :as worklist]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
     [graphden.input.offline-namespace-path :as namespace-path]
@@ -5160,3 +5161,22 @@
     (doseq [changed [(assoc item :id (random-uuid)) (assoc item :position 1)
                      (assoc item :literal true) (assoc item :value {:as :spec})]]
       (is (thrown? clojure.lang.ExceptionInfo (read-site changed))))))
+
+
+(deftest worklist-list-operand-needs-its-own-unique-constructor
+  (let [t {:by-id {:item {:fn-id :list} :builder {:ref-fn-id :list} :other {:ref-fn-id :list}}}
+        paths {[:a :builder :item] {}}
+        advance (fn [idx scopes] (#'worklist/advance idx scopes {} :owner [:a] :item))]
+    (is (= [:a :builder :item] (advance t paths)))
+    (is (thrown? clojure.lang.ExceptionInfo (advance (assoc-in t [:by-id :builder :ref-fn-id] :unrelated) paths)))
+    (is (thrown? clojure.lang.ExceptionInfo (advance t (assoc paths [:a :other :item] {}))))))
+
+
+(deftest worklist-uses-the-projected-writer-in-its-checked-scope
+  (let [t {:by-id {:reader {:target-path [:init]}}
+           :bindings {:wrapper [{:id :writer :target-path [:env] :scope-path []}]}}
+        scopes {[:wrapper] {:fn-id :wrapper} [:wrapper :writer] {}}
+        links {[[:owner [:wrapper]] [:init]] [[:owner [:wrapper]] [:env]]}
+        advance (fn [s] (#'worklist/advance t s links :owner [:wrapper] :reader))]
+    (is (= [:wrapper :writer] (advance scopes)))
+    (is (thrown? clojure.lang.ExceptionInfo (advance (dissoc scopes [:wrapper :writer]))))))

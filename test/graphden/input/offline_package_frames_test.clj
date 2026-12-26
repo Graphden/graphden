@@ -29,6 +29,7 @@
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
     [graphden.input.offline-preview-errors :as preview-errors]
+    [graphden.input.offline-public-readers :as public-readers]
     [graphden.input.offline-publication-inputs :as publication]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-paths :as paths]
@@ -5041,3 +5042,17 @@
     (is (thrown? clojure.lang.ExceptionInfo (share (assoc-in t [:fields second-read :type-fn-id] other))))
     (is (thrown? clojure.lang.ExceptionInfo (share (assoc-in t [:fields second-read :name] "body"))))
     (is (thrown? clojure.lang.ExceptionInfo (share (assoc-in t [:fields port] field))))))
+
+
+(deftest historical-callback-without-operands-keeps-the-declaration-pending
+  (let [owner (random-uuid)
+        error {:type :compile/invalid-lambda-params :fn-id (random-uuid) :declared [:finding] :unknown [:finding]}
+        check (fn [probe]
+                (with-redefs [surface/surface-names (constantly {:names [:request]})
+                              public-readers/ownership probe]
+                  (#'frames/same-declaration-readers? {} owner [:request] {:request #{}})))
+        fail (fn [data] (fn [& _] (throw (ex-info "Invalid callback" data))))]
+    (is (true? (check (constantly {:request #{}}))))
+    (is (false? (check (fail error))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (fail (assoc error :type :unexpected)))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (fail (dissoc error :unknown)))))))

@@ -6876,6 +6876,20 @@
                         [k [[owner (if projection? [] (:uses x))] [(:slot-id x)]]]))) readers))))
 
 
+(defn- same-declaration-readers?
+  "A callback can be declared before its operands are installed. Leave
+   the declaration pending if an earlier snapshot has no valid signature."
+  [prior owner names readers]
+  (try
+    (and (= names (:names (surface/surface-names owner prior)))
+         (= readers (public-readers/ownership prior owner)))
+    (catch clojure.lang.ExceptionInfo error
+      (let [{:keys [type fn-id unknown]} (ex-data error)]
+        (if (and (= :compile/invalid-lambda-params type) (seq unknown) (uuid? fn-id))
+          false
+          (throw error))))))
+
+
 (defn- restored-declaration?
   [{:keys [graph target timeline] :as ctx} trusted trial closure owner writer route event]
   (let [readers (public-readers/ownership graph owner)
@@ -6887,9 +6901,7 @@
            (when-let [addresses (reader-addresses owner writer route readers)]
              (and (every? (fn [[k address]] (= address (get-in analysis [:public-input :routes [k] :address]))) addresses)
                   (every? (fn [cut]
-                            (let [prior ((:graph @timeline) cut)]
-                              (and (= names (:names (surface/surface-names owner prior)))
-                                   (= readers (public-readers/ownership prior owner)))))
+                            (same-declaration-readers? ((:graph @timeline) cut) owner names readers))
                           (subseq (revisions/closure-cuts ctx closure) >= (:created-at event)))))
            ;; An inherited field already has a writer and all its projections.
            ;; A local declaration alone must not change any executable scope.

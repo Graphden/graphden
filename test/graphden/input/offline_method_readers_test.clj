@@ -1,7 +1,10 @@
 (ns graphden.input.offline-method-readers-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as method]
+    [graphden.input.offline-action-frames :as actions]
+    [graphden.input.offline-method-queries :as queries]
     [graphden.input.offline-method-readers :as readers]
     [graphden.input.source-env-routes :as routes]))
 
@@ -117,3 +120,23 @@
       (is (nil? (mount ctx 1)))
       (is (nil? (mount (assoc-in ctx [:projected edge 0 :scope-path] []) 3)))
       (is (nil? (mount (update-in ctx [:target :bindings owner] conj row) 3))))))
+
+
+(deftest method-query-must-belong-to-the-same-handler-use
+  (let [[owner handler edge step] (repeatedly 4 random-uuid)
+        query @#'queries/query
+        field {:slot-id query :ext-name :storage-query}
+        site {:uses [step] :slot-id query :callbacks []}
+        captured (assoc site :uses [edge step] :callbacks [[owner method/method-port handler edge]])
+        row {:id edge :scope-path [step] :fn-id owner :ref-fn-id handler}
+        check (fn [sites params]
+                (with-redefs [surface/public-free-entries (fn [id _] (if (= id owner) [(assoc field :captured? true)] [field]))
+                              readers/method-scope (constantly [step])
+                              routes/supplied-reader-ownership (constantly {:readers [site]})
+                              routes/captured-readers (constantly sites)
+                              actions/public-reads (constantly [query [:projection]])]
+                  (#'queries/query-reads {} {} row {:fn-map {handler {:lambda-params params}}})))]
+    (is (= [:projection] (check [captured] [])))
+    (is (thrown? clojure.lang.ExceptionInfo (check [captured captured] [])))
+    (is (thrown? clojure.lang.ExceptionInfo (check [(assoc captured :callbacks [])] [])))
+    (is (thrown? clojure.lang.ExceptionInfo (check [captured] ["request"])))))

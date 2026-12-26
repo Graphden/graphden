@@ -537,3 +537,18 @@
     (is (nil? (order inputs (assoc links a [scope [argument]]) ports)))
     (is (nil? (order inputs links (assoc-in ports [1 :name] :other))))
     (is (nil? (order (assoc-in inputs [h :required-now?] false) links ports)))))
+
+
+(deftest computed-override-follows-fallback-arguments
+  (let [source [[:owner []] [:effective]]
+        override {:address [[:owner []] [:type]] :required-now? false}
+        request {:address [[:owner [:read]] [:request]]}
+        graph {:scopes {[] {:remaining-contract {:fields [{:id :type :default-source source}]}
+                            :bindings {source {:binding-id :compute :expression {:kind :ref}
+                                               :reference {:mode :value}}}}}}
+        order #(#'surface/computed-override-order % [override request])]
+    (is (= [override request] (order graph)))
+    (is (= [request override]
+           (order (assoc graph :projections [{:source (:address request) :from [[:owner [:compute :parse]] [:body]]}]))))
+    (is (= [override request]
+           (order (assoc graph :projections [{:source (:address request) :from [[:owner [:other]] [:body]]}]))))))

@@ -420,6 +420,27 @@
             fields))))))
 
 
+(defn- computed-override-order
+  "Place an optional override after the inputs to its computed fallback.
+   A direct literal or a default from another free field has no such call."
+  [{:keys [scopes projections]} [first-field & others :as fields]]
+  (let [[[owner via] [slot]] (:address first-field)
+        field (some #(when (= slot (:id %)) %) (get-in scopes [via :remaining-contract :fields]))
+        source (:default-source field)
+        binding (get-in scopes [via :bindings source])
+        path (conj via (:binding-id binding))
+        arguments (set (map :address others))
+        inside? (fn [[[_ route]]]
+                  (and (<= (count path) (count route)) (= path (subvec route 0 (count path)))))]
+    (if (and (seq others) source (= [owner via] (first source))
+             (false? (:required-now? first-field)) (= :value (get-in binding [:reference :mode]))
+             (= :ref (get-in binding [:expression :kind]))
+             (or (some inside? arguments)
+                 (some #(and (arguments (:source %)) (inside? (:from %))) projections)))
+      (conj (vec others) first-field)
+      fields)))
+
+
 (defn- public-field-order
   "Prefer complete operand or alias order. Otherwise interleave exports.
    A projection can read an alias before its declaration. Keep the order
@@ -465,7 +486,7 @@
             ;; A declaration can expose a particular use at the root. Keep
             ;; the original address for binding, invocation and diagnostics.
             root (if (seq @exports)
-                   (let [fields (named-fields (public-field-order graph (:fields root) @exports))]
+                   (let [fields (named-fields (computed-override-order graph (public-field-order graph (:fields root) @exports)))]
                      (assoc root :fields fields :type (residual-type (:type root) fields)))
                    (if-let [fields (or (local-lookup-order graph (:fields root)) (when-not (or (record-inputs? ctx graph (:fields root))
                                                                                                (forwarded-inputs? ctx graph (:fields root))

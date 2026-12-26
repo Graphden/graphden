@@ -459,7 +459,7 @@
   (let [form (partial ids/fn-id "app.forms")
         registry (form :_form-registry)
         roots #{(ids/fn-id "app.routes" :api-value-form) (form :value-form-handler)
-                (form :build-form) (form :build-value-form)}
+                (form :value-form) (form :_value-form-control) (form :build-form) (form :build-value-form)}
         readers #{(form :_control-leaf-target) (form :_render-exact-target)}
         branch (form :_render-branch)
         mapped (into #{} (keep (fn [[[parent _] {:keys [scope]}]]

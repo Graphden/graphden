@@ -674,6 +674,8 @@
                                                       (fn [] (#'memo/form-registry-read-scopes %2 analysis)))]
     (let [renderer (assoc plan :root-scope [(form :build-form) []] :closures {})]
       (is (= #{leaf} (reads [registry] renderer)))
+      (doseq [id [(form :value-form) (form :_value-form-control)]]
+        (is (= #{leaf} (reads [registry] (assoc renderer :root-scope [id []])))))
       (is (empty? (reads [] renderer)))
       (is (empty? (reads [registry] (assoc-in renderer [:scopes leaf :root-entry :effects] #{:io})))))
     (is (= #{leaf} (reads [registry] plan)))

@@ -678,3 +678,28 @@
     (is (nil? (check (assoc-in target [:fields slot] field) readers)))
     (is (nil? (check (assoc-in target [:fns nullable :constraint] :any) readers)))
     (is (nil? (check (assoc-in target [:fns owner :lambda-params] ["request" "default"]) readers)))))
+
+
+(deftest supplied-lookup-default-stops-before-the-surrounding-literal
+  (let [[owner outer inner visible] (repeatedly 4 random-uuid)
+        base (ids/fn-id "core.collections" :get)
+        slot (ids/slot-id base :default)
+        addr [[owner [outer inner]] [slot]]
+        source [[owner []] [slot]]
+        leader [[owner [visible]] [slot]]
+        sites [{:uses [outer inner] :slot-id slot :name :default}
+               {:uses [visible] :slot-id slot :name :default}]
+        route {:role :dependency-input :from addr :source source :via inner :actual-type [:list :never] :required? false}
+        model {:input-routes [route] :hidden-input-addresses #{addr}
+               :scopes {[] {:signature-source {:base-fn-id base}
+                            :bindings {source {:expression {:kind :value :value []}}}}
+                        [outer inner] {:signature-source {:base-fn-id base}}}}
+        check #(#'inputs/nested-get-defaults owner {} {addr source} %1 %2 #{leader})]
+    (is (= [#{leader} [{:address addr}]] (check model sites)))
+    (doseq [changed [(assoc model :hidden-input-addresses #{})
+                     (assoc-in model [:input-routes 0 :required?] true)
+                     (assoc-in model [:scopes [] :bindings source :expression :value] [1])
+                     (assoc-in model [:scopes [outer inner] :signature-source :base-fn-id] owner)]]
+      (is (thrown? clojure.lang.ExceptionInfo (check changed sites))))
+    (is (thrown? clojure.lang.ExceptionInfo (check model (pop sites))))
+    (is (thrown? clojure.lang.ExceptionInfo (check model (assoc-in sites [0 :callbacks] [inner]))))))

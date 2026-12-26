@@ -6853,6 +6853,26 @@
                 [frame issue]))))))))
 
 
+(defn- install-public-frame
+  [{:keys [graph list-paths projected] :as ctx} trial trusted closure {:keys [owner] :as frame}]
+  (when-let [stamp (registry-update/install-input-stamp ctx closure)]
+    (let [analysis (checked-analysis trial trusted owner)
+          entries (surface/public-free-entries owner graph)
+          labels (public/supplied-labels owner entries (assoc analysis ::public/nested-get-defaults true) graph @list-paths)
+          steps (route-steps ctx labels [] true true)
+          occupied (set (map (juxt :scope-path :target-path) (get-in trial [:bindings owner])))
+          named (assoc frame :routes labels)]
+      (when (and (seq labels) (every? :public-root labels)
+                 (not-any? #(or (projected (:id %)) (get-in trial [:by-id (:id %)])
+                                (occupied [(:scope-path %) (:target-path %)])) labels)
+                 (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))
+                               (not (pos? (compare (:created-at %) (:created-at stamp))))) (vals steps))
+                 (= :ordered (checked-inputs ctx graph (add-frame trial named) trusted owner)))
+        (-> frame
+            (update :routes into labels)
+            (update :adapter-stamps merge (zipmap (map :id labels) (repeat stamp))))))))
+
+
 (defn- replay-install-receipts
   [{:keys [target stock installed original origins] :as ctx} plan trusted]
   (let [owner registry-update/install-step]
@@ -6863,7 +6883,7 @@
                 (when (and (not-any? #(origins [[owner (:scope-path %)] (:target-path %)]) routes)
                            (same-nested-call? stock trial owner)
                            (checked-analysis trial trusted owner))
-                  (install-support target plan [frame] []))))))
+                  (install-support target plan [(or (install-public-frame ctx trial trusted closure frame) frame)] []))))))
         plan)))
 
 

@@ -313,3 +313,27 @@
     (when (every? some? pairs)
       {:owner install-step :routes (mapv first pairs) :events (mapv second pairs)
        :adapter-stamps (into {} (map (fn [[row stamp]] [(:id row) stamp])) pairs)})))
+
+
+(defn install-input-stamp
+  "Locate the revision at which the final install arguments became
+   stable. Earlier versions still accepted additional arguments."
+  [{:keys [timeline graph] :as ctx} closure]
+  (let [events (revisions/closure-events ctx closure)
+        cuts (into (sorted-set) (map :created-at) events)
+        labels [:input :default :self]
+        original (:graph @timeline)
+        same? (fn [g]
+                (and (= labels (:names (surface/surface-names install-step g)))
+                     (every? (fn [key]
+                               (let [reads #(set (:readers (routes/supplied-reader-ownership % install-step key)))
+                                     current (reads graph)]
+                                 (and (seq current) (= current (reads g))))) labels)))
+        start (last (take-while #(same? (original %)) (rseq (vec cuts))))
+        prior (when start (first (rsubseq cuts < start)))
+        batch (filter #(= start (:created-at %)) events)
+        stamp (first (sort-by :id batch))]
+    (when (and prior stamp (pos-int? (:change-revision stamp)) (uuid? (:change-id stamp))
+               (apply = (map (juxt :change-id :change-revision :author-id :author-label) batch))
+               (not= labels (:names (surface/surface-names install-step (original prior)))))
+      stamp)))

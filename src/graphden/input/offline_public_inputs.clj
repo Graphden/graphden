@@ -195,14 +195,59 @@
      (mapv (partial inherited-default owner uses analysis) omitted)]))
 
 
+(defn hidden-dependency?
+  "Only a hidden whole-field read of the same ancestor slot forwards its value."
+  [owner hidden {:keys [role from via] [[root child] field] :from [[parent path] target] :source}]
+  (and (= :dependency-input role) (contains? hidden from)
+       (= owner root parent) (= 1 (count field)) (= field target) (uuid? (first field))
+       (vector? child) (vector? path) (uuid? via) (= via (peek child))
+       (< (count path) (count child)) (= path (subvec child 0 (count path)))))
+
+
+(defn- nested-get-defaults
+  "A reader inside a lookup can inherit the outer lookup's literal
+   fallback. Only redirect the inner read when it was supplied by the
+   original caller. Leave the outer fallback intact."
+  [owner uses links analysis sites exposed]
+  (let [base (ids/fn-id "core.collections" :get)
+        path [(ids/slot-id base :default)]
+        physical (set (map (fn [{:keys [slot-id] :as site}]
+                             (let [[via target] (scoped/replay-address uses [(:uses site) [slot-id]])]
+                               [[owner via] target])) sites))
+        hidden (into {} (keep (fn [{:keys [from source] :as route}]
+                                (when (and (physical from) (not (exposed source))
+                                           (= source (links from))
+                                           (hidden-dependency? owner (:hidden-input-addresses analysis) route)
+                                           (= :value (get-in analysis [:scopes (second (first source)) :bindings source :expression :kind])))
+                                  [from route]))) (:input-routes analysis))
+        before (apply dissoc links (keys hidden))
+        reached (set (map (partial aliases/terminal before uses owner) sites))]
+    (paths/prove!
+      (and (seq hidden) (every? #(and (= :default (:name %)) (empty? (:callbacks %))) sites)
+           (= reached (into exposed (keys hidden)))
+           (every? (fn [[[[root via] target] {:keys [source required? actual-type]}]]
+                     (let [parent (second (first source))
+                           expr (get-in analysis [:scopes parent :bindings source :expression])]
+                       (and (= owner root) (= path target) (false? required?)
+                            (= 2 (- (count via) (count parent)))
+                            (= base (get-in analysis [:scopes via :signature-source :base-fn-id])
+                               (get-in analysis [:scopes parent :signature-source :base-fn-id]))
+                            (or (and (= :null actual-type) (= {:kind :value :value nil} expr))
+                                (and (= [:list :never] actual-type) (= {:kind :value :value []} expr)))))) hidden)))
+    [exposed (mapv (fn [address] {:address address}) (sort (keys hidden)))]))
+
+
 (defn- supplied-group
   [owner original uses links analysis routes {:keys [ext-name slot-id]}]
   (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
         exposed (set (map :address routes))
         found (set (map (partial aliases/terminal links uses owner) sites))
-        [targets hidden] (if (or (= found exposed) (not (::alias-peers analysis)))
-                           [found nil]
-                           (distinct-reads owner original uses links analysis sites exposed))
+        [targets hidden] (cond
+                           (= found exposed) [found nil]
+                           (and (::nested-get-defaults analysis) (= :default ext-name))
+                           (nested-get-defaults owner uses links analysis sites exposed)
+                           (::alias-peers analysis) (distinct-reads owner original uses links analysis sites exposed)
+                           :else [found nil])
         [leader & others] (sort-by (fn [{:keys [address type path required] :as route}]
                                      [(= type :any)
                                       (and (types/type-var? type) (boolean (some #(presence-test? analysis links % route) routes)))
@@ -236,15 +281,6 @@
                  :fn-id owner :scope-path via :target-path target
                  :public-root true :value-present false :expression-kind "projection"
                  :projection-scope-path source :projection-path path})}))
-
-
-(defn hidden-dependency?
-  "Only a hidden whole-field read of the same ancestor slot forwards its value."
-  [owner hidden {:keys [role from via] [[root child] field] :from [[parent path] target] :source}]
-  (and (= :dependency-input role) (contains? hidden from)
-       (= owner root parent) (= 1 (count field)) (= field target) (uuid? (first field))
-       (vector? child) (vector? path) (uuid? via) (= via (peek child))
-       (< (count path) (count child)) (= path (subvec child 0 (count path)))))
 
 
 (defn- supplied-links

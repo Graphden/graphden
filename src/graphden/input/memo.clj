@@ -224,6 +224,43 @@
     (arguments target 128)))
 
 
+(def ^:private branch-handler (ids/fn-id "app.branches" :get-branch-handler))
+(def ^:private branch-row (ids/fn-id "app.branches" :_get-branch-row))
+
+
+(def ^:private branch-queries
+  {(ids/fn-id "app.branches" :_branch-by-id) {:id :uuid}
+   (ids/fn-id "app.branches" :_branch-by-name) {:ref :text}})
+
+
+(defn- branch-read-keys
+  "The existence check and JSON renderer resolve the same branch. Share
+   only the native query, keyed by its actual argument and request cell."
+  [{:keys [scopes root-scope frame-layouts]} {:keys [fn-id] :as analysis}]
+  (when (and (= branch-handler fn-id) (package-identity/known? fn-id) (package-identity/known? branch-row))
+    (let [frame (set (get-in frame-layouts [root-scope :scopes]))
+          [request & extra] (filter #(= :request (:name %)) (get-in analysis [:public-input :root :fields]))
+          [left right & others] (keep (fn [[scope row]] (when (= branch-row (:target-id row)) scope)) scopes)
+          queries (filter #(seq (get-in % [1 :root-entry :effects])) scopes)
+          indirect #{(ids/fn-id "core.system" :call) (ids/fn-id "core.system" :invoke)}
+          result [:union :null {:id :uuid :name :text :base-branch-id [:union :null :uuid]}]]
+      (when (and (= :input-field (:kind request)) (empty? extra) (frame (first (:address request)))
+                 (empty? others) (frame left) (frame right) (= 4 (count queries))
+                 (not (or (inside? left right) (inside? right left)))
+                 (not-any? (comp indirect :base-fn-id) (vals scopes))
+                 (every? (fn [root]
+                           (= (set (keys branch-queries))
+                              (into #{} (keep (fn [[scope row]] (when (inside? root scope) (:base-fn-id row)))) queries)))
+                         [left right])
+                 (every? (fn [[scope {:keys [base-fn-id]}]]
+                           (and (frame scope) (branch-queries base-fn-id)
+                                (list-domain/native? analysis scopes scope base-fn-id (branch-queries base-fn-id) result #{:db})))
+                         queries))
+        (into {} (map (fn [[scope {:keys [argument-paths]}]]
+                        [scope {:anchor (:address request) :arguments [[scope (first (vals argument-paths))]]}]))
+              queries)))))
+
+
 (defn- usage-read-keys
   [{:keys [closures expressions scopes] :as plan} analysis]
   (when (and (= usage-route (:fn-id analysis)) (every? package-identity/known? [usage-route usage-method]))
@@ -409,7 +446,7 @@
                                 (method-request-anchors plan overview-method)))
         execution-anchors (execution-request-anchors plan)
         history-anchors (history-request-anchors plan analysis)
-        usage-reads (usage-read-keys plan analysis)
+        query-reads (or (branch-read-keys plan analysis) (usage-read-keys plan analysis))
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)
@@ -436,7 +473,7 @@
                (seq test-runs) (assoc ::test-runs test-runs)
                (seq registry-reads) (assoc ::registry-reads registry-reads)
                (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
-               (seq usage-reads) (assoc :query-read-keys usage-reads))]
+               (seq query-reads) (assoc :query-read-keys query-reads))]
     (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
       (update plan :query-read-keys merge
               (into {} (keep (fn [[scope {:keys [argument-paths]}]]

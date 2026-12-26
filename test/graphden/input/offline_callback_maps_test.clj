@@ -379,3 +379,24 @@
     (is (not (valid? [:ready :waiting :ready])))
     (is (not (valid? [:waiting nil :ready])))
     (is (not (valid? [:ready nil])))))
+
+
+(deftest branch-renderer-splits-only-on-its-original-fallback
+  (let [[owner envelope edge via field] (repeatedly 5 random-uuid)
+        renderer (ids/fn-id "app.branches" :as-json-branch)
+        input (ids/slot-id renderer :branch-row)
+        id (migration/derived-id :branch-row-reader renderer [via] field)
+        projection {:id id :fn-id renderer :scope-path [via] :target-path [field]
+                    :expression-kind "projection" :value-present false
+                    :projection-scope-path [] :projection-path [input]}
+        physical [[edge via] [field]]
+        claim {:steps [[physical id]] :physical physical :address [[edge] [input]] :keys [field]
+               :fallback {:expression-kind "projection" :value-present false
+                          :projection-scope-path [edge] :projection-path [input]}}
+        context {:installed-history {} :rows {id projection}}
+        split #(#'callbacks/split-forwarded-selection %1 owner envelope #{} [%2])]
+    (is (= 5 (count (:rows (split context claim)))))
+    (is (nil? (split context (assoc-in claim [:fallback :projection-scope-path] []))))
+    (is (nil? (split context (assoc-in claim [:fallback :projection-path] [(random-uuid)]))))
+    (is (nil? (split (dissoc context :installed-history) claim)))
+    (is (nil? (split (assoc-in context [:rows id :id] (random-uuid)) claim)))))

@@ -844,3 +844,33 @@
       (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [root notice a]))))
       (is (nil? (reads (assoc-in plan [:expressions [a [field]] :source] [root [(random-uuid)]]))))
       (is (nil? (reads (assoc-in plan [:expressions [b [field]] :default] 42)))))))
+
+
+(deftest branch-query-keys-require-two-read-only-lookups-in-one-frame
+  (let [handler @#'memo/branch-handler
+        row @#'memo/branch-row
+        queries @#'memo/branch-queries
+        root [handler []]
+        anchor [root [(random-uuid)]]
+        paths [[(random-uuid)] [(random-uuid)]]
+        calls (into {} (for [path paths [id args] queries
+                             :let [field (first (keys args))]]
+                         [[handler (conj path id)]
+                          {:base-fn-id id :root-entry {:effects #{:db}}
+                           :argument-paths {field [(ids/slot-id id field)]}}]))
+        scopes (merge calls (into {} (for [path paths] [[handler path] {:target-id row}])))
+        plan {:root-scope root :scopes scopes :frame-layouts {root {:scopes (conj (set (keys scopes)) root)}}}
+        analysis {:fn-id handler :public-input {:root {:fields [{:kind :input-field :name :request :address anchor}]}}}
+        check #(#'memo/branch-read-keys % analysis)
+        scope (ffirst calls)]
+    (with-redefs [package-identity/known? #{handler row}
+                  list-domain/native? (fn [_ entries s id args _ effects]
+                                        (and (= args (queries id)) (= effects (get-in entries [s :root-entry :effects]))))]
+      (let [result (check plan)]
+        (is (= (set (keys calls)) (set (keys result))))
+        (doseq [[s {:keys [argument-paths]}] calls]
+          (is (= {:anchor anchor :arguments [[s (first (vals argument-paths))]]} (result s)))))
+      (is (nil? (check (update-in plan [:frame-layouts root :scopes] disj scope))))
+      (is (nil? (check (assoc-in plan [:scopes scope :root-entry :effects] #{:write}))))
+      (is (nil? (check (update plan :scopes dissoc scope))))
+      (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db})))))))

@@ -4,6 +4,7 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.reference-query-memo :as memo]
+    [graphden.input.scoped-program-memo :as scoped]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -113,3 +114,20 @@
                        (assoc-in plan [:scopes :extra] {:target-id (random-uuid)})
                        (update plan :scopes dissoc :decode)]]
         (is (not (check changed)))))))
+
+
+(deftest service-menu-shares-only-three-equivalent-reads
+  (let [body (ids/fn-id "app.execution" :_partial-service-popover-body)
+        scopes [:display :identities :versions]
+        calls (into {} (for [scope scopes]
+                         [scope {:op :invoke :scope scope :target-id @#'memo/service-rows}]))
+        reads #(memo/reads {:root-scope :body :expressions %} {:fn-id body})]
+    (with-redefs [package-identity/known? (constantly true)
+                  scoped/program (constantly [:service])]
+      (is (= (zipmap scopes (repeat [:body [@#'memo/storage]])) (reads calls)))
+      (is (nil? (reads (dissoc calls :versions))))
+      (is (nil? (reads (assoc-in calls [:display :scope] :versions))))
+      (with-redefs [scoped/program (fn [_ _ scope & _] (if (= :display scope) [:filtered] [:service]))]
+        (is (nil? (reads calls))))
+      (with-redefs [package-identity/known? #(not= body %)]
+        (is (nil? (reads calls)))))))

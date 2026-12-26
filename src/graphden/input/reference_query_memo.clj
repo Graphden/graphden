@@ -246,7 +246,12 @@
 
 
 (def ^:private execution (partial ids/fn-id "app.execution"))
-(def ^:private service-roots #{(execution :_list-services-data) (execution :_partial-service-popover-services)})
+
+
+(def ^:private service-roots
+  (set (map execution [:_list-services-data :_partial-service-popover-services :_partial-service-popover-body])))
+
+
 (def ^:private service-rows (execution :_list-services-rows))
 (def ^:private raw-rows (execution :_list-services-rows-raw))
 (def ^:private decode-service (execution :_list-services-decode-row))

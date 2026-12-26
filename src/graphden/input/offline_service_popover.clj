@@ -1,6 +1,7 @@
 (ns graphden.input.offline-service-popover
   "Restore the mounted service popover over one shared service query."
   (:require
+    [clojure.set :as set]
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback]
@@ -8,6 +9,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -372,3 +374,98 @@
                  plan
                  (throw error)))))
       plan)))
+
+
+(def ^:private instance-guard (execution :_sp-instance-rows))
+(def ^:private instance-args [:enriched-services :current-branch-id :fn-id])
+
+
+(defn- instance-sites
+  [graph owner]
+  (let [markers (zipmap instance-args (repeatedly #(Object.)))
+        labels (set/map-invert markers)
+        trace (routes/forwarding-origin-index graph owner markers)
+        entries (surface/public-free-entries owner graph)
+        sites (for [{:keys [reader origin]} (:reads trace)
+                    :let [k (labels (:value origin))]
+                    :when k]
+                [k reader])]
+    (prove! (and (:complete? trace) (= instance-args (mapv :ext-name entries))
+                 (= {:enriched-services 3 :current-branch-id 1 :fn-id 3} (frequencies (map first sites)))))
+    [(mapv :slot-id entries) (frequencies sites)]))
+
+
+(defn- instance-links
+  "The selected service is used in three alternatives. Follow every
+   original read through nested projections before sharing an input."
+  [owner lists analysis [fields sites]]
+  (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        ports (zipmap instance-args fields)
+        actual (for [[path port] (get-in analysis [:public-input :routes])
+                     :when (= :input-field (:kind port))]
+                 [(peek path) (:address port)])
+        expected (for [[[k reader] n] sites]
+                   (do (prove! (and (= 1 n) (nil? (:item-id reader))))
+                       [k (paths/terminal links lists owner reader)]))]
+    (prove! (and (= :checked (:status analysis)) (= 3 (count (set fields)))
+                 (= 7 (count actual) (count (set actual)))
+                 (= (frequencies actual) (frequencies expected))))
+    (mapv (fn [[k [[id via] path]]]
+            (prove! (and (= owner id) (= [(ports k)] path)))
+            (paths/project owner (ports k) [via path]))
+          (sort-by second actual))))
+
+
+(defn- instance-frame
+  [{:keys [target graph installed timeline list-paths origins] :as ctx}
+   {:keys [analyze add-frame candidate closure]} owner writer]
+  (let [frame (candidate owner)
+        nodes (closure instance-guard)
+        activation (only (vals (:steps frame)))
+        birth (:created-at activation)
+        cuts (revisions/closure-cuts ctx nodes)
+        input (:input frame)
+        prior (concat (get-in target [:members input]) (:members frame))
+        [fields :as sites] (instance-sites graph owner)]
+    (prove! (and (contains? nodes owner) (contains? cuts birth)
+                 (every? #(and (installed %) (migration/same-edn? (installed %) ((:original ctx) %))) nodes)
+                 (= [(execution :service-instance-rows)] (get-in target [:fns owner :parent-ids]))
+                 (= (execution :_sp-has-existing?) (:ref-fn-id (direct target instance-guard :test)))
+                 (= [] (:value (direct target instance-guard :else)))
+                 (= [writer (execution :_sp-existing-id)]
+                    ((juxt :id :ref-fn-id) (direct target owner :service-id)))
+                 (= [(:id (direct target (execution :service-instance-rows) :where))] (:scope-path (only (:routes frame))))
+                 (= [0 1 2] (sort (map :position prior)))
+                 (not-any? (set fields) (map :slot-id prior))
+                 (every? #(= sites (instance-sites ((:graph @timeline) %) owner)) (subseq cuts >= birth))))
+    (let [analysis (analyze (add-frame target frame) owner)
+          rows (instance-links owner @list-paths analysis sites)
+          args (mapv #(member input %1 %2) fields (range 3 6))]
+      (prove! (not-any? #(origins (address %)) rows))
+      (-> frame
+          (update :members into args)
+          (update :routes into rows)
+          (update :births merge (zipmap fields (repeat activation)))
+          (assoc :adapter-stamps (zipmap (map :id rows) (repeat activation)))))))
+
+
+(defn installed-instances
+  "Restore the guarded lookup of instances for the selected service."
+  [{:keys [target] :as ctx} plan {:keys [analyze resolve-plan] :as ops}]
+  (or (when (get-in target [:fns instance-guard])
+        (try
+          (let [owner (:ref-fn-id (direct target instance-guard :then))
+                issues (filterv #(and (= :cross-reference-input (:code %))
+                                      (= owner (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+            (when (and owner (= 1 (count issues)))
+              (let [frame (instance-frame ctx ops owner (:id (first issues)))
+                    result ((:install ops) target plan [frame] issues)
+                    after (:target (resolve-plan result))
+                    a (when after (analyze after owner))]
+                (when (and (= :checked (:status a))
+                           (= instance-args (mapv :name (get-in a [:public-input :root :fields]))))
+                  result))))
+          (catch clojure.lang.ExceptionInfo error
+            (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+              (throw error)))))
+      plan))

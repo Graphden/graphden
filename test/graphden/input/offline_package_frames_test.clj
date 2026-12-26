@@ -35,6 +35,7 @@
     [graphden.input.offline-request-readers :as requests]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-service-popover :as service-popover]
     [graphden.input.offline-try-captures :as attempts]
     [graphden.input.offline-usage-rollups :as rollups]
     [graphden.input.offline-usage-rows :as usage-rows]
@@ -4653,3 +4654,21 @@
     (is (not (popover/scoped-item? (assoc-in ctx [:target :by-id item :ref-fn-id] (random-uuid)) id)))
     (is (not (popover/scoped-item? (assoc-in ctx [:target :fields field :name] "item-0") id)))
     (is (not (popover/scoped-item? (assoc-in ctx [:histories :item item] []) id)))))
+
+
+(deftest service-instance-inputs-require-the-original-seven-sites
+  (let [owner (random-uuid)
+        fields (repeatedly 3 random-uuid)
+        labels [:enriched-services :current-branch-id :fn-id]
+        sites (for [n [0 0 0 1 2 2 2]]
+                [(labels n) {:uses [(random-uuid)] :slot-id (nth fields n)}])
+        routes (into {} (for [[k {:keys [uses slot-id]}] sites]
+                          [[(first uses) k] {:kind :input-field :address [[owner uses] [slot-id]]}]))
+        verify (fn [rs]
+                 (#'service-popover/instance-links owner {} {:status :checked :public-input {:routes rs}}
+                                                   [fields (frequencies sites)]))
+        [path route] (first routes)]
+    (is (= (zipmap fields [3 1 3]) (frequencies (map (comp first :projection-path) (verify routes)))))
+    (is (thrown? clojure.lang.ExceptionInfo (verify (dissoc routes path))))
+    (is (thrown? clojure.lang.ExceptionInfo (verify (assoc-in routes [path :address 0 1] [(random-uuid)]))))
+    (is (thrown? clojure.lang.ExceptionInfo (verify (assoc routes [(random-uuid) :fn-id] route))))))

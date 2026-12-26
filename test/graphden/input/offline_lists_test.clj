@@ -420,3 +420,43 @@
     (is (every? #(= stamp (select-keys % (keys stamp))) states))
     (is (= (set (map :id batch)) (set (map :id (filter (comp (set (map :id items)) :input-binding-id) rows)))))
     (is (= rows (#'lists/lower-chain source [edge])))))
+
+
+(deftest positional-name-remains-visible-only-until-the-explicit-reader-takes-over
+  (let [{:keys [root-branch fragments binding-versions item-versions] :as ctx} (fixture)
+        [[edge {:keys [owner-id]}]] (seq fragments)
+        parent (random-uuid)
+        before (ids/slot-id owner-id :before)
+        after (ids/slot-id owner-id :after)
+        slot (fn [id label] {:id id :name label :required false :type-fn-id (ids/primitive-fn-id :any)})
+        member (ids/fn-slot-id owner-id after)
+        link {:id member :fn-id owner-id :slot-id after :position 0}
+        installed (assoc link :id (random-uuid) :branch-id root-branch :fn-slot-id member
+                         :created-at #inst "2026-01-02")
+        [a b] (sort-by :position (map first (vals item-versions)))
+        start (assoc a :value {:as :before})
+        end (assoc start :id (random-uuid) :created-at #inst "2026-01-03" :value {:as :after})
+        operand (fn [e] (assoc (select-keys e [:binding-id :position :value]) :id (:item-id e)))
+        raw [(operand start) (operand b)]
+        ports [{:list-binding-ids [edge] :items (assoc-in raw [0 :read-key] [nil :before])}]
+        writer (assoc (first (binding-versions edge)) :id edge)
+        history (assoc ctx :graph {:fn-map {owner-id {:parent-ids [parent]}}
+                                   :slot-map {before (slot before "before") after (slot after "after")}
+                                   :fn-slots-by-fn {owner-id [link] parent [{:position 0}]}}
+                       :member-events {member [installed]}
+                       :item-versions (assoc item-versions (:item-id start) [end start]))
+        fragment #(#'lists/fragment ports raw writer %)
+        rows (#'lists/lower-chain (assoc-in history [:fragments edge] (fragment history)) [edge])
+        reads (sort-by :created-at (filter #(= (:item-id start) (:input-binding-id %)) rows))
+        events (sort-by :created-at (filter #(and (= before (:slot-id %)) (= :fn-slot-version (:kind %))) rows))]
+    (is (= [(:id start) (:id end)] (mapv :id reads)))
+    (is (= [[before] [after]] (mapv :projection-path reads)))
+    (is (= (mapv :created-at reads) (mapv :created-at events)))
+    (is (= [nil (:created-at end)] (mapv :deleted-at events)))
+    (is (= [1 1] (mapv :position events)))
+    (doseq [changed [(assoc history :member-events {})
+                     (assoc-in history [:graph :slot-map before :required] true)
+                     (assoc-in history [:member-events member 0 :created-at] #inst "2026-01-04")
+                     (assoc-in history [:item-versions (:item-id start) 0 :branch-id] (random-uuid))
+                     (assoc-in history [:item-versions (:item-id start) 0 :position] 1)]]
+      (is (thrown? clojure.lang.ExceptionInfo (fragment changed))))))

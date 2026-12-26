@@ -91,15 +91,19 @@
 
 
 (defn- fragment
-  [ports items binding]
-  (let [id (:id binding)
-        contributions (into #{} (comp (filter #(some #{id} (:list-binding-ids %)))
-                                      (map #(filterv (fn [item] (= id (:binding-id item))) (:items %)))) ports)
-        resolved (first contributions)]
-    (when-not (and (= 1 (count contributions))
-                   (= (mapv :id (sort-by :position items)) (mapv :id resolved)))
-      (reject! :list-item-origin-mismatch id))
-    (builder/resolved-fragment binding resolved)))
+  ([ports items binding] (fragment ports items binding nil))
+  ([ports items binding context]
+   (let [id (:id binding)
+         contributions (into #{} (comp (filter #(some #{id} (:list-binding-ids %)))
+                                       (map #(filterv (fn [item] (= id (:binding-id item))) (:items %)))) ports)
+         resolved (first contributions)]
+     (when-not (and (= 1 (count contributions))
+                    (= (mapv :id (sort-by :position items)) (mapv :id resolved)))
+       (reject! :list-item-origin-mismatch id))
+     (if-let [{:keys [start member] :as reader} (when context (permutations/named-reader context binding resolved))]
+       (let [restore #(if (= (:item-id start) (:id %)) (assoc-in % [:read-key 0] (:slot-id member)) %)]
+         (assoc (builder/resolved-fragment binding (mapv restore resolved)) :named-reader reader))
+       (builder/resolved-fragment binding resolved)))))
 
 
 (defn- earliest
@@ -389,15 +393,23 @@
           batches (append-batches root-branch branch chain binding-versions item-versions)
           _ (when-not (or identity-only? batches)
               (chain-history root-branch chain binding-versions item-versions))
-          swap (when (and (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))
+          reader (:named-reader (first chain))
+          _ (when (and (some :named-reader chain)
+                       (not (and (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))
+                                 (= (count old-items) (inc (count (:items (first chain)))))
+                                 (= root-branch branch))))
+              (reject! :list-item-structure-history-required (first ids)))
+          swap (when (and (not reader) (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))
                           (> (count old-items) (count (:items (first chain)))))
                  (permutations/replay ctx chain field names old-items))
           rows (or (:rows swap) (records/materialize-chain chain field names))]
       (or (replaced-empty-list root-branch chain rows old-edges old-items batches)
           (historical-close root-branch chain field names old-edges old-items batches)
           (let [edges (records/replay-binding-versions chain rows old-edges)
-                items (records/replay-item-versions chain rows (or (:ordinary swap) old-items))]
+                ordinary (if reader (remove #{(:end reader)} old-items) (or (:ordinary swap) old-items))
+                items (records/replay-item-versions chain rows ordinary)]
             (concat rows
+                    (when reader (permutations/reader-history reader rows))
                     (constructor-history chain field names rows old-edges batches)
                     (map #(assoc % :kind :input-binding-version) (concat edges items))))))))
 
@@ -470,7 +482,7 @@
                    (attempt id
                             #(let [raw (items id)
                                    resolved (list-ports ports authored-context binding raw)
-                                   local (fragment resolved raw binding)]
+                                   local (fragment resolved raw binding authored-context)]
                                {:fragment (retain-reference-types authored-context local binding raw)
                                 :chains (keep (comp not-empty vec :list-binding-ids) resolved)})))
         sources (into {} (map (juxt :id read-one)) appends)

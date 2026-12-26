@@ -1,5 +1,5 @@
 (ns graphden.input.offline-list-permutations
-  "Replay an atomic exchange of a list reference and a positional reader."
+  "Recover revisions that change the source of a positional list reader."
   (:require
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
@@ -105,3 +105,61 @@
                        (= (set (keys pair)) (set (map :reference changes))))
               {:rows (concat (remove #(pair (:id %)) rows) (:rows (first changes)) (mapcat :versions changes))
                :ordinary (remove #(pair (:item-id %)) versions)})))))))
+
+
+(defn- marker-event?
+  [root edge {:keys [id position]} {:keys [item-id binding-id value] :as event}]
+  (and (revisions/single-root-event root [event])
+       (= [id edge position] [item-id binding-id (:position event)])
+       (not-any? event [:ref-fn-id :literal :change-id :change-revision])
+       (simple-keyword? (:as value)) (= value {:as (:as value)})))
+
+
+(defn- retired-port
+  [{:keys [graph member-events root-branch item-versions] :as context}
+   owner edge {:keys [id read-key value] :as item}]
+  (let [[start end & more] (sort-by :created-at (item-versions id))
+        old (:as value)
+        new (get-in end [:value :as])
+        [parent & parents] (get-in graph [:fn-map owner :parent-ids])]
+    (when (and (empty? more) (every? #(marker-event? root-branch edge item %) [start end])
+               (= value (:value start)) (= [nil old] read-key) (not= old new)
+               (uuid? parent) (empty? parents) (nil? (get-in graph [:fn-map owner :lambda-params]))
+               (neg? (compare (:created-at start) (:created-at end))))
+      (let [slot (ids/slot-id owner old)
+            row (get-in graph [:slot-map slot])
+            replacement (optional-port context owner new (:created-at end))
+            link (when replacement (ids/fn-slot-id owner replacement))
+            input (:id (migration/input-type-record {:id owner}))
+            member (ids/fn-slot-id input slot)
+            ports (get-in graph [:fn-slots-by-fn parent])]
+        (when (and replacement (= slot (:id row)) (= (name old) (:name row))
+                   (false? (:required row)) (= (ids/primitive-fn-id :any) (:type-fn-id row))
+                   (not-any? row [:source-slot-id :org-id])
+                   (empty? (member-events (ids/fn-slot-id owner slot)))
+                   (not (get-in graph [:binding-by-fn-slot [owner slot]]))
+                   (every? #(not= (name old) (get-in graph [:slot-map (:slot-id %) :name])) ports)
+                   (neg? (compare (:created-at start) (:created-at (first (member-events link))))))
+          {:start start :end end :replacement replacement
+           :member {:kind :fn-slot :id member :fn-id input :slot-id slot
+                    :position (inc (reduce max -1 (map :position ports)))}})))))
+
+
+(defn named-reader
+  "An unlinked positional marker used its name until an explicit input
+   replaced it. Keep the optional field only for that interval."
+  [context {:keys [fn-id id]} items]
+  (let [[item & more] (filter :read-key items)]
+    (when (and item (empty? more) (nil? (first (:read-key item))))
+      (retired-port context fn-id id item))))
+
+
+(defn reader-history
+  [{:keys [start end member replacement]} rows]
+  (let [event (fn [stamp]
+                (merge member (select-keys stamp [:created-at :branch-id :author-id :author-label])
+                       {:kind :fn-slot-version :fn-slot-id (:id member)
+                        :id (migration/derived-id :list-reader-member (:id member) (:id stamp))}))
+        operand (first (filter #(= (:item-id start) (:id %)) rows))]
+    [member (event start) (assoc (event end) :deleted-at (:created-at end))
+     (version (assoc operand :projection-path [replacement]) end (:id end))]))

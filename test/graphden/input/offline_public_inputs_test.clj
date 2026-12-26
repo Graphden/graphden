@@ -764,3 +764,15 @@
                      (assoc-in analysis [:public-input :routes path :type] :text)
                      (assoc-in analysis [:public-input :routes path :whole-bindable?] false)]]
       (is (nil? (check changed sites))))))
+
+
+(deftest shared-required-argument-can-also-have-optional-readers
+  (let [required {:type :keyword :required true :required-now? true :whole-bindable? true}
+        optional (assoc required :required false :required-now? false)
+        same? #'inputs/same-public-domain?]
+    (is (same? [required optional] true))
+    (is (same? [optional required] true))
+    (is (same? [optional optional] false))
+    (is (not (same? [required optional] false)))
+    (doseq [patch [{:required-now? true} {:type :text} {:whole-bindable? false}]]
+      (is (not (same? [required (merge optional patch)] true))))))

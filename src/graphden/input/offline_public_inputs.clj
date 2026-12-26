@@ -871,11 +871,21 @@
     (set (map (partial aliases/terminal redirects uses owner) sites))))
 
 
+(defn- same-public-domain?
+  [routes mandatory?]
+  (or (apply = (map #(dissoc % :path :address) routes))
+      ;; One mandatory use makes a shared argument mandatory. Never
+      ;; promote an optional input or a deferred requirement.
+      (and mandatory? (some :required routes)
+           (every? #(= (:required %) (:required-now? %)) routes)
+           (apply = (map #(dissoc % :path :address :required :required-now?) routes)))))
+
+
 (defn- shared-readers
   "Only the original compiler can establish whether distinct occurrences
    were supplied by one argument. Lower that evidence to explicit projections
    whose scope is the public call, leaving nested callers independent."
-  [owner ports analysis {:keys [original uses capture supplied]}]
+  [owner ports analysis {:keys [original uses capture supplied mandatory]}]
   (let [groups (group-by (comp first second :address) (fields analysis))
         links (into {} (map (juxt :from :source)) (:projections analysis))]
     (when (and original (= :checked (:status analysis))
@@ -892,7 +902,7 @@
                   (paths/prove! (and (= targets (set (map :address routes)))
                                      (= (count routes) (count targets))
                                      (every? :whole-bindable? routes)
-                                     (apply = (map #(dissoc % :path :address) routes))
+                                     (same-public-domain? routes (contains? mandatory slot))
                                      (every? (fn [{[[root via] target] :address :keys [path]}]
                                                (and (= owner root) (= [slot] target) (seq via)
                                                     (= (inc (count via)) (count path)))) routes)))
@@ -1296,3 +1306,14 @@
                                                 (= address (aliases/terminal links {} owner (assoc reader :uses path))))))
                                        readers))))
                       entries inputs)))))
+
+
+(defn installed-readers
+  "Derive root-only labels and projections from the installed graph. Require
+   every supplied name to account for all occurrences of its physical field."
+  [target original owner trusted uses]
+  (let [entries (surface/public-free-entries owner original)
+        ports (index-ports entries)
+        mandatory (into #{} (keep #(when (false? (:optional? %)) (:slot-id %))) entries)]
+    (when ports
+      (propose target owner trusted ports {:original original :uses uses :mandatory mandatory}))))

@@ -4758,3 +4758,31 @@
       (is (thrown? clojure.lang.ExceptionInfo (read-ports rows #(merge % patch)))))
     (is (thrown? clojure.lang.ExceptionInfo (read-ports (assoc-in rows [2 :target-path] [captured]) identity)))
     (is (thrown? clojure.lang.ExceptionInfo (read-ports (conj rows call) identity)))))
+
+
+(deftest shared-public-readers-appear-together-at-the-last-dependency
+  (let [[branch change left right] (repeatedly 4 random-uuid)
+        birth {:branch-id branch :change-id change :change-revision 8 :created-at #inst "2026-01-01"}
+        first-edge (assoc birth :created-at #inst "2026-01-02")
+        last-edge (assoc birth :created-at #inst "2026-01-03")
+        item (assoc birth :created-at #inst "2026-01-04")
+        routes [{:scope-path [left]} {:scope-path [right] :projection-scope-path [left]}]
+        activation (fn [edge events] (#'frames/reader-activation birth {left first-edge right edge} routes events))]
+    (is (= last-edge (activation last-edge [birth first-edge])))
+    (is (= item (activation last-edge [item])))
+    (doseq [edit [{:change-revision 9} {:change-id (random-uuid)} {:branch-id (random-uuid)}]]
+      (is (nil? (activation (merge last-edge edit) [])))
+      (is (nil? (activation last-edge [(merge item edit)]))))))
+
+
+(deftest recovered-readers-keep-optional-arguments-optional
+  (let [valid? (fn [fields] (#'frames/reader-contract? {} (random-uuid) {:public-input {:root {:fields fields}}}))
+        required {:name :key :required-now? true}
+        optional {:name :default :required-now? false}]
+    (with-redefs [surface/public-free-entries (fn [_ _]
+                                                [{:ext-name :key :optional? false}
+                                                 {:ext-name :default :optional? true}])]
+      (is (valid? [required optional]))
+      (is (not (valid? [required (assoc optional :required-now? true)])))
+      (is (not (valid? [optional required])))
+      (is (not (valid? [required]))))))

@@ -261,3 +261,17 @@
         (-> placed
             (dissoc :edits :transition)
             (assoc :routes [(assoc (first routes) :scope-path path)]))))))
+
+
+(defn mounted-literal
+  "Place only the literal if the verified handler already occupies its
+   method-map reader. Keep the unscoped writer until the closure is complete."
+  [{:keys [target graph root projected list-paths] :as ctx} owner id activation]
+  (let [[handler & others] (filter #(= [method/method-port] (:target-path %)) (get-in target [:bindings owner]))
+        edge (:id handler)
+        scope (:scope-path handler)]
+    (when (and (empty? others) (seq scope) (= "ref" (:expression-kind handler))
+               (= scope (method-scope graph @list-paths owner edge (:ref-fn-id handler))))
+      (when-let [event (revisions/single-root-event root (projected edge))]
+        (when (and (= scope (:scope-path event)) (not (pos? (compare (:created-at event) (:created-at activation)))))
+          (literal-frame ctx owner id {:scope scope :activation activation}))))))

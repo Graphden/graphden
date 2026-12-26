@@ -102,3 +102,18 @@
       (is (nil? (omit (assoc-in ctx [:target :fields slot :name] "other"))))
       (is (nil? (omit (update-in ctx [:target :bindings owner] conj (assoc link :id (random-uuid))))))
       (is (nil? (omit (assoc-in ctx [:target :bindings owner 1 :projection-path] [(random-uuid)])))))))
+
+
+(deftest mounted-literal-needs-an-already-visible-handler
+  (let [[owner handler edge root literal step] (repeatedly 6 random-uuid)
+        row {:id edge :fn-id owner :scope-path [step] :ref-fn-id handler
+             :expression-kind "ref" :target-path [method/method-port]}
+        event {:id (random-uuid) :branch-id root :scope-path [step] :created-at (java.util.Date. 2)}
+        ctx {:root root :target {:bindings {owner [row]}} :list-paths (delay {}) :projected {edge [event]}}
+        mount (fn [c cut] (readers/mounted-literal c owner literal {:created-at (java.util.Date. cut)}))]
+    (with-redefs [readers/method-scope (constantly [step])
+                  readers/literal-frame (fn [_ _ id {:keys [scope]}] [id scope])]
+      (is (= [literal [step]] (mount ctx 2)))
+      (is (nil? (mount ctx 1)))
+      (is (nil? (mount (assoc-in ctx [:projected edge 0 :scope-path] []) 3)))
+      (is (nil? (mount (update-in ctx [:target :bindings owner] conj row) 3))))))

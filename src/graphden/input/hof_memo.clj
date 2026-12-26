@@ -43,7 +43,7 @@
     (into {}
           (mapcat (fn [[method response roots]]
                     (map (fn [root] [[(registry root) (registry response)] method]) roots)))
-          [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-handler :api-sync-pull]]
+          [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-applied :_sync-pull-handler :api-sync-pull]]
            ["post" :_hub-push-response [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]]])))
 
 

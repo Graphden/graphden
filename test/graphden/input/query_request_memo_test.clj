@@ -150,7 +150,7 @@
         (is (= [source] (get-in (hof-memo/profiles plan checked) [body :external])))
         (is (empty? (hof-memo/profiles (assoc-in plan [:expressions method :value] "post") checked)))
         (is (empty? (hof-memo/profiles (assoc-in plan [:scopes try-scope :target-id] other) checked)))))
-    (doseq [[verb response-name names] [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-handler :api-sync-pull]]
+    (doseq [[verb response-name names] [["get" :_hub-fetch-response [:hub-fetch-bundle :_sync-pull-fetched :_sync-pull-applied :_sync-pull-handler :api-sync-pull]]
                                         ["post" :_hub-push-response [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]]]
             name names
             :let [response (ids/fn-id "app.registry" response-name)

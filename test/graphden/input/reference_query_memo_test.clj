@@ -131,3 +131,37 @@
         (is (nil? (reads calls))))
       (with-redefs [package-identity/known? #(not= body %)]
         (is (nil? (reads calls)))))))
+
+
+(deftest mounted-service-reads-must-belong-to-the-invocation
+  (let [route @#'memo/service-route
+        body @#'memo/service-body
+        reads [:display :identities :versions]
+        plan {:scopes {:body {:target-id body} :handler {:target-id @#'memo/service-handler}}
+              :closures {:entry {:scope :handler :raw-envelope-parameters [:storage-query :request]}}
+              :frame-layouts {:handler {:scopes (conj reads :body)}}}
+        anchor #(#'memo/service-anchor % route reads)]
+    (with-redefs [package-identity/known? (constantly true)]
+      (is (= [:body [@#'memo/storage]] (anchor plan)))
+      (is (nil? (anchor (update-in plan [:frame-layouts :handler :scopes] pop))))
+      (is (nil? (anchor (assoc-in plan [:frame-layouts :handler :scopes] [:body :identities :versions]))))
+      (is (nil? (anchor (assoc-in plan [:closures :entry :raw-envelope-parameters] [:request]))))
+      (is (nil? (anchor (assoc-in plan [:scopes :other] {:target-id body})))))))
+
+
+(deftest storage-selector-requires-the-checked-callable-and-exact-key
+  (let [id (random-uuid)
+        anchor [[:route [:handler]] [:query]]
+        selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+        type [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
+        plan {:scopes {:lookup {:base-fn-id selector-id :argument-paths {:preferred [:key]}}}
+              :expressions {anchor {:op :invoke :type type :target-id selector-id :scope :lookup :binding-id id}
+                            [:lookup [:key]] {:op :literal :value :storage-query}}
+              :container-obligations {} :value-obligations {anchor [type]}}
+        analysis {:scopes {[:handler] {:bindings {anchor {:host-selector? true :binding-id id}}}}}
+        check #(domain/selected-query? analysis % anchor anchor)]
+    (is (check plan))
+    (is (not (domain/direct-query? analysis plan anchor anchor)))
+    (is (not (check (assoc-in plan [:expressions [:lookup [:key]] :value] :request))))
+    (is (not (check (assoc-in plan [:expressions anchor :binding-id] (random-uuid)))))
+    (is (not (check (assoc-in plan [:value-obligations anchor] [:any]))))))

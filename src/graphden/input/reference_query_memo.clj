@@ -252,6 +252,9 @@
   (set (map execution [:_list-services-data :_partial-service-popover-services :_partial-service-popover-body])))
 
 
+(def ^:private service-route (ids/fn-id "app.routes" :partial-service-popover))
+(def ^:private service-handler (execution :_partial-service-popover-handler))
+(def ^:private service-body (execution :_partial-service-popover-body))
 (def ^:private service-rows (execution :_list-services-rows))
 (def ^:private raw-rows (execution :_list-services-rows-raw))
 (def ^:private decode-service (execution :_list-services-decode-row))
@@ -271,7 +274,8 @@
                          '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
          (domain/native? analysis scopes query (ids/fn-id "core.system" :call)
                          '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
-         (domain/direct-query? analysis plan anchor (arg query :func))
+         ((if (= service-route (:fn-id analysis)) domain/selected-query? domain/direct-query?)
+          analysis plan anchor (arg query :func))
          (literal? query :arg {:select [:*] :from :service})
          (domain/native? analysis scopes decode (ids/fn-id "storage.pg" :decode-row)
                          {:row [:union :null [:map [:union :keyword :text] :any]] :entity-type :text}
@@ -279,27 +283,44 @@
          (literal? decode :entity-type "service"))))
 
 
+(defn- service-anchor
+  "A route factory may outlive its requests. Require all three readers
+   and their query cell to be allocated in the same handler invocation."
+  [{:keys [root-scope scopes closures frame-layouts]} owner uses]
+  (if (service-roots owner)
+    [root-scope [storage]]
+    (let [[body & other] (keep (fn [[scope row]] (when (= service-body (:target-id row)) scope)) scopes)
+          [handler & more] (filter #(= service-handler (get-in scopes [(:scope %) :target-id])) (vals closures))
+          frame (if (= owner service-route) (:scope handler) root-scope)
+          local (set (get-in frame-layouts [frame :scopes]))]
+      (when (and body (empty? other) (every? package-identity/known? [service-body service-handler])
+                 (every? local (conj uses body))
+                 (or (= owner service-handler)
+                     (and handler (empty? more) (= [:storage-query :request] (:raw-envelope-parameters handler)))))
+        [body [storage]]))))
+
+
 (defn- service-reads
   "The result, identity filter and version filter all consume the same
    decoded rows. Only share the fixed service query on the same input."
-  [{:keys [root-scope expressions] :as plan} analysis]
+  [{:keys [expressions] :as plan} analysis]
   (when (every? package-identity/known? [(:fn-id analysis) service-rows raw-rows decode-service])
-    (let [anchor [root-scope [storage]]
-          calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+    (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
           creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
           uses (into [] (keep (fn [[_ {:keys [op target-id scope]}]]
                                 (when (and (= :invoke op) (= service-rows target-id)) scope))) calls)]
       (when (= 3 (count (set uses)) (count uses))
-        (let [approved? (partial service-program? plan analysis anchor)
-              programs (mapv #(scoped/program analysis plan % #{anchor} creators approved?) uses)]
-          (when (and (first programs) (apply = programs))
-            (zipmap uses (repeat anchor))))))))
+        (when-let [anchor (service-anchor plan (:fn-id analysis) uses)]
+          (let [approved? (partial service-program? plan analysis anchor)
+                programs (mapv #(scoped/program analysis plan % #{anchor} creators approved?) uses)]
+            (when (and (first programs) (apply = programs))
+              (zipmap uses (repeat anchor)))))))))
 
 
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
   (cond
-    (service-roots fn-id) (service-reads plan analysis)
+    (or (service-roots fn-id) (= service-handler fn-id) (= service-route fn-id)) (service-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis)
     :else (reverse-reads plan analysis)))

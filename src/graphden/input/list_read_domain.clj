@@ -314,21 +314,46 @@
     expected))
 
 
-(defn direct-query?
-  "The caller receives the storage callable as a named input.
-   Follow only checked, identically typed projections to that exact cell."
-  [analysis {:keys [expressions container-obligations value-obligations]} anchor start]
+(defn- query-path?
+  [analysis {:keys [expressions container-obligations value-obligations]} anchor start operation]
   (let [domain [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]]
     (loop [at start seen #{}]
       (when (and at (not (seen at)) (empty? (container-obligations at))
-                 (every? #{domain} (value-obligations at)))
+                 (or (every? #{domain} (value-obligations at))
+                     ;; A mounted selector additionally checks the native
+                     ;; call's inferred row domain. The full checked program
+                     ;; still includes both obligations when comparing uses.
+                     (and (= :invoke operation) (= at start)
+                          (= [domain [:fn {:arg :jsonb} [:union :null [:list [:union :null [:map [:union :keyword :text] :any]]]]
+                                      :any :unknown]]
+                             (value-obligations at)))))
         (let [{:keys [op type source] :as node} (expressions at)
               {:keys [expression reference]} (get-in analysis [:scopes (second (first at)) :bindings at])]
           (when (= type domain)
             (if (= at anchor)
-              (= :supplied op)
+              (= operation op)
               (when (and (= :read op)
                          (every? #{:op :type :source :binding-id :enclosing-projection} (keys node))
                          (= [:projection source] ((juxt :mode :source) reference))
                          (= {:kind :projection :scope (first source) :path (second source)} expression))
                 (recur source (conj seen at))))))))))
+
+
+(defn direct-query?
+  "Follow only checked, identically typed projections to the supplied storage callable."
+  [analysis plan anchor start]
+  (query-path? analysis plan anchor start :supplied))
+
+
+(defn selected-query?
+  "Verify a storage selector in a handler whose invocation owns the anchor cell."
+  [analysis {:keys [expressions scopes] :as plan} anchor start]
+  (let [{:keys [scope target-id binding-id]} (expressions anchor)
+        binding (get-in analysis [:scopes (second (first anchor)) :bindings anchor])
+        preferred (get-in scopes [scope :argument-paths :preferred])]
+    (and (= target-id (ids/fn-id "core.collections" :_callback-envelope-value)
+            (get-in scopes [scope :base-fn-id]))
+         (:host-selector? binding) (uuid? binding-id) (= binding-id (:binding-id binding))
+         (= {:op :literal :value :storage-query}
+            (select-keys (expressions [scope preferred]) [:op :value]))
+         (query-path? analysis plan anchor start :invoke))))

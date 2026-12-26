@@ -131,10 +131,8 @@
                     {:source-type-fn-id text :target-type-fn-id nullable :source-versions {version text}})))))
 
 
-(defn forward-default
-  "The response supplies the router and request. Its six optional get
-   defaults still belong to one public field on the enclosing handler."
-  [{:keys [target origins projected]} inner outer]
+(defn- default-routes
+  [target inner]
   (let [[edge & other] (filter #(= router (:ref-fn-id %)) (get-in target [:bindings response]))
         defaults (filter #(and (:public-root %) (= "default" (get-in target [:fields (first (:target-path %)) :name])))
                          (:routes inner))
@@ -142,11 +140,72 @@
         rows (mapv (fn [row]
                      (cond-> (assoc row :id (migration/derived-id :router-default response (:id edge) (:id row))
                                     :fn-id response :scope-path (prepend (:scope-path row)))
-                       (:projection-path row) (update :projection-scope-path prepend))) defaults)
+                       (:projection-path row) (update :projection-scope-path prepend))) defaults)]
+    (when (and edge (empty? other) (= 6 (count rows))
+               (= {"default" 1 nil 5} (frequencies (map :public-name rows))))
+      rows)))
+
+
+(defn forward-default
+  "The response supplies the router and request. Its six optional get
+   defaults still belong to one public field on the enclosing handler."
+  [{:keys [target origins projected]} inner outer]
+  (let [rows (default-routes target inner)
         available? (fn [{:keys [id scope-path target-path projection-scope-path]}]
                      (and (every? (:steps outer) (concat scope-path projection-scope-path))
                           (not (or (projected id) (get-in target [:by-id id]) (origins [[response scope-path] target-path])))))]
-    (when (and edge (empty? other) (= 6 (count rows))
-               (= {"default" 1 nil 5} (frequencies (map :public-name rows)))
-               (every? available? rows))
+    (when (and rows (every? available? rows))
       (update outer :routes into rows))))
+
+
+(defn- installed-response?
+  [{:keys [stock target]} contract]
+  (when-let [expected (default-routes target {:routes (get-in target [:bindings router])})]
+    (let [rows (get-in target [:bindings response])
+          retained (filterv (complement (set expected)) rows)]
+      (and (= (count expected) (- (count rows) (count retained)))
+           (every? #(= % (get-in target [:by-id (:id %)])) expected)
+           (migration/same-edn? (contract stock response)
+                                (contract (assoc-in target [:bindings response] retained) response))))))
+
+
+(defn- application-ports?
+  [target analyze storage]
+  (let [rows (get-in target [:bindings application])
+        detached (-> target (assoc-in [:bindings application] [])
+                     (update :by-id #(apply dissoc % (map :id rows))))
+        checked (analyze detached application)
+        backend (get-in checked [:public-input :routes [:storage-query]])]
+    (and (= :checked (:status checked)) (:whole-bindable? backend)
+         (= [[application []] [storage]] (:address backend))
+         (types/fn-type? (:type backend))
+         (try
+           (verify-segment target nil nil nil application checked)
+           (verify-segment target nil nil nil response (analyze target response))
+           true
+           (catch clojure.lang.ExceptionInfo error
+             (if (= ::paths/unsupported (:type (ex-data error))) false (throw error)))))))
+
+
+(defn installed-application
+  "Check the main router and its separately mounted storage query after
+   the response has recovered all six inherited lookup defaults."
+  [{:keys [stock target installed original timeline] :as ctx} plan
+   {:keys [analyze add-frame candidate contract install]}]
+  (let [storage (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query)
+        [headers & more] (filter #(= (ids/fn-id "web.ring-adapter" :default-security-headers) (:ref-fn-id %))
+                                 (get-in target [:bindings response]))
+        issues [{:entity :fn :code :rename-projection-required :id application}
+                {:entity :binding :code :cross-reference-input :id (ids/binding-id application storage)}
+                {:entity :binding :code :cross-reference-input :id (:id headers)}]]
+    (or (when (and headers (empty? more) (every? (set (:exceptions plan)) issues)
+                   (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                                 ((:reader-isolated? @timeline) %)) [application response])
+                   (installed-response? ctx contract))
+          (when-let [frame (candidate application)]
+            (let [trial (add-frame target frame)]
+              (when (and (= [storage] (mapv :slot-id (:members frame)))
+                         (migration/same-edn? (contract stock application) (contract trial application))
+                         (application-ports? trial analyze storage))
+                (install target plan [frame] issues)))))
+        plan)))

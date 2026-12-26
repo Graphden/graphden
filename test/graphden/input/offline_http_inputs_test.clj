@@ -41,3 +41,25 @@
     (is (= [:request :base-handler] (get-in partial-group [:companions wrapper]) (get-in all [:labels handler])))
     (is (= (:labels all) (:labels partial-group)))
     (is (= (mapv issue (rest group)) (:exceptions (check (rest group)))))))
+
+
+(deftest installed-response-requires-all-six-original-projections
+  (let [slot (random-uuid)
+        edge {:id (random-uuid) :ref-fn-id http/router}
+        rows (mapv (fn [n]
+                     (cond-> {:id (random-uuid) :fn-id http/router :public-root true
+                              :scope-path [(random-uuid)] :target-path [slot]}
+                       (zero? n) (assoc :public-name "default")
+                       (pos? n) (assoc :projection-path [slot] :projection-scope-path [])))
+                   (range 6))
+        stock {:fields {slot {:name "default"}} :bindings {http/ring-response [edge] http/router rows}}
+        extra (#'http/default-routes stock {:routes rows})
+        complete (-> stock
+                     (update-in [:bindings http/ring-response] into extra)
+                     (assoc :by-id (into {} (map (juxt :id identity)) extra)))
+        check #(#'http/installed-response? {:stock stock :target %} (fn [t i] (get-in t [:bindings i])))]
+    (is (check complete))
+    (is (not (check (update-in complete [:bindings http/ring-response] pop))))
+    (is (not (check (assoc-in complete [:bindings http/router 0 :public-name] "changed"))))
+    (is (not (check (assoc-in complete [:by-id (:id (first extra)) :scope-path] []))))
+    (is (not (check (update-in complete [:bindings http/ring-response] conj edge))))))

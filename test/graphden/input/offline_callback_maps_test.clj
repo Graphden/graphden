@@ -484,3 +484,17 @@
     (doseq [patch [{:branch-id (random-uuid)} {:lambda-params ["request"]}
                    {:created-at (:created-at before)} {:deleted-at #inst "2026-04-01"}]]
       (is (nil? (select (merge after patch)))))))
+
+
+(deftest inherited-ring-reader-checks-the-declared-port-and-path
+  (let [owner (random-uuid)
+        path [(random-uuid)]
+        target [(ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)]
+        row {:id (migration/derived-id :inherited-reader owner path target)
+             :fn-id owner :scope-path path :target-path target
+             :expression-kind "projection" :value-present false
+             :projection-scope-path [] :projection-path [(ids/slot-id owner :request)]}]
+    (is (callback-map/generated-forwarding? row))
+    (doseq [changed [{:public-root true} {:projection-path [(random-uuid)]}
+                     {:scope-path [(random-uuid)]} {:id (random-uuid)}]]
+      (is (not (callback-map/generated-forwarding? (merge row changed)))))))

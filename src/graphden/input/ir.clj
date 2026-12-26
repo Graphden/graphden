@@ -2864,6 +2864,23 @@
           false)))))
 
 
+(defn- projected-selector-record?
+  "Check the selected record at a typed relay even when the relay is
+   an intermediate field outside the native argument list."
+  [analysis expressions scopes selections [scope path :as address] expected]
+  (when (seq selections)
+    (when-let [source (checked-projection-source analysis expressions address expected #{})]
+      (when (contains? selections source)
+        (let [binding-at (fn [[[_ via] :as at]] (get-in analysis [:scopes via :bindings at]))
+              relay (binding-at address)
+              selection (binding-at source)]
+          (or (native-record-argument? (scopes scope) path expected)
+              (and (= 1 (count path)) (= source (:source (expressions address)))
+                   (:host-selector? selection)
+                   (= expected (:type (expressions source)) (:expected-type selection)
+                      (:expected-type relay) (get-in relay [:reference :actual-type])))))))))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
@@ -2961,10 +2978,8 @@
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
                               (or (dictionary-selections address)
-                                  (let [[scope path] address]
-                                    (and (native-record-argument? (get scopes scope) path expected-type)
-                                         (dictionary-selections (checked-projection-source
-                                                                  analysis expressions address expected-type #{}))))))
+                                  (projected-selector-record? analysis expressions scopes dictionary-selections
+                                                              address expected-type)))
                          (and (validatable-record? expected-type)
                               (parsed-record/lookup-result? analysis expressions scopes entry
                                                             #(record-projection analysis expressions % expected-type)))))

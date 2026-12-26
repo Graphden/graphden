@@ -3879,3 +3879,21 @@
     (is (not (check [parent] [other edge] path)))
     (is (not (check [parent] path [edge])))
     (is (not (check [other] path path)))))
+
+
+(deftest callback-record-relay-must-have-the-same-checked-type-at-both-ends
+  (let [[owner via field] (repeatedly 3 random-uuid)
+        source [[owner []] [field]]
+        at [[owner [via]] [field]]
+        shape {:uri :text}
+        expressions {source {:op :invoke :type shape} at {:op :read :source source :type shape}}
+        selection {:host-selector? true :expected-type shape :expression {:kind :ref} :reference {:mode :value}}
+        relay {:expected-type shape :reference {:mode :projection :actual-type shape :source source}
+               :expression {:kind :projection :scope (first source) :path [field]}}
+        analysis {:scopes {[] {:bindings {source selection}} [via] {:bindings {at relay}}}}
+        accepts? (fn [a selected]
+                   (#'ir/projected-selector-record? a expressions {} selected at shape))]
+    (is (accepts? analysis #{source}))
+    (is (not (accepts? analysis #{})))
+    (is (not (accepts? (assoc-in analysis [:scopes [] :bindings source :host-selector?] false) #{source})))
+    (is (not (accepts? (assoc-in analysis [:scopes [via] :bindings at :reference :actual-type] :any) #{source})))))

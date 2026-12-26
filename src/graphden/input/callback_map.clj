@@ -477,6 +477,10 @@
                (= field (ids/slot-id (ids/fn-id "web.crud" :_html-error-body) :reason))
                (not (:public-root row))
                (= id (migration/derived-id :html-error-input fn-id scope-path field)))
+          (and (seq scope-path) (not (:public-root row))
+               (= field (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
+               (= source [(ids/slot-id fn-id :request)])
+               (= id (migration/derived-id :inherited-reader fn-id scope-path target-path)))
           (action-result-reader? row)
           (form-data-reader? row)))))
 

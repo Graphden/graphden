@@ -2,8 +2,13 @@
   "Restore optional lexical arguments of a mounted dictionary callback."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.ambient-method :as method]
     [graphden.input.callback-map :as callback]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
+    [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-public-inputs :as public]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -119,13 +124,11 @@
                      :frames [member label]}))))))))))
 
 
-(defn replay
-  "Restore the outer input at the method's own activation. A later
-   callback revision must prove the same anchored reads independently."
-  [{:keys [target] :as ctx} plan {:keys [install] :as operations}]
+(defn- restore-inputs
+  [{:keys [target] :as ctx} plan {:keys [install] :as operations} targets]
   (let [groups (group-by :fn-id (get-in plan [:additions :fn-version]))
         proposals (keep (partial proposal ctx operations)
-                        (filter #(every? callback/packed? %) (map groups (sort (keys groups)))))
+                        (filter #(every? callback/packed? %) (map groups (sort (or targets (keys groups))))))
         revise (fn [rows changes]
                  (mapv (fn [{:keys [id] :as row}]
                          (if-let [constraint (changes id)] (assoc row :constraint constraint) row)) rows))]
@@ -134,3 +137,64 @@
           (update-in [:changes :fn] revise (into {} (map (juxt :owner :constraint)) proposals))
           (update-in [:additions :fn-version] revise (into {} (mapcat :updates) proposals)))
       plan)))
+
+
+(defn replay
+  "Restore the outer input at the method's own activation. A later
+   callback revision must prove the same anchored reads independently."
+  [ctx plan operations]
+  (restore-inputs ctx plan operations nil))
+
+
+(defn- mount
+  [{:keys [graph target list-paths installed original root] :as ctx} plan
+   {:keys [trusted install closure resolve-plan analyze] :as ops} owner issues]
+  (let [writer (get-in graph [:binding-by-fn-slot [owner method/method-port]])
+        handler (:ref-fn-id writer)
+        labels (filter :public-name (get-in target [:bindings handler]))
+        [literal-issue & others] (remove #(= (:id writer) (:id %)) issues)]
+    (when (and writer (some #(= (:id writer) (:id %)) issues) literal-issue (empty? others)
+               (= ["request" "default"] (get-in target [:fns handler :lambda-params]))
+               (= 3 (count labels)) (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner handler]))
+      (when-let [scope (methods/method-scope graph @list-paths owner (:id writer) handler)]
+        (when-let [nodes (not-empty (closure owner))]
+          (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))
+                cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))
+                literal (methods/literal-frame ctx owner (:id literal-issue) {:scope scope :activation stamp})]
+            (when (and (revisions/single-root-event root [stamp]) literal)
+              (when-let [mounted (callbacks/install-anchored-request
+                                   ctx (install target plan [literal] [literal-issue])
+                                   trusted writer scope stamp cuts (mapv #(dissoc % :author-id :author-label) labels))]
+                (when-let [updated (resolve-plan mounted)]
+                  (let [result (restore-inputs updated mounted ops [handler])]
+                    (when-not (identical? result mounted)
+                      (when-let [after (:target (resolve-plan result))]
+                        (let [a (analyze after owner)
+                              b (analyze after handler)]
+                          (when (and (= :checked (:status a) (:status b))
+                                     (= [:limit] (mapv :name (get-in a [:public-input :root :fields])))
+                                     (= [:request :default :limit] (mapv :name (get-in b [:public-input :root :fields]))))
+                            result))))))))))))))
+
+
+(defn- anchored-handler?
+  [target {:keys [id]}]
+  (let [row (get-in target [:by-id id])
+        handler (:ref-fn-id row)]
+    (and (= [method/method-port] (:target-path row))
+         (= ["request" "default"] (get-in target [:fns handler :lambda-params]))
+         (= 3 (count (filter :public-name (get-in target [:bindings handler])))))))
+
+
+(defn mount-requests
+  "Restore a method literal and its handler together with the captured limit."
+  [{:keys [target] :as ctx} plan {:keys [resolve-plan] :as ops}]
+  (let [pending (group-by #(get-in target [:by-id (:id %) :fn-id])
+                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        eligible? (fn [[_ issues]] (and (= 2 (count issues)) (some (partial anchored-handler? target) issues)))]
+    (first
+      (reduce (fn [[current state :as prior] [owner issues]]
+                (if-let [result (mount @state current ops owner issues)]
+                  [result (delay (resolve-plan result))]
+                  prior))
+              [plan (delay ctx)] (sort-by key (filter eligible? pending))))))

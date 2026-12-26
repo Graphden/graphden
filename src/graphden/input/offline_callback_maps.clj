@@ -2627,3 +2627,64 @@
                                    (or (origins [[fn-id scope-path] target-path])
                                        (get-in context [:rows id]))) rows))
               (install-at-activation plan context (assoc proposal :source writer :relocated {} :additions additions)))))))))
+
+
+(defn- request-layout
+  [graph {:keys [fn-id ref-fn-id] :as writer}]
+  (let [entry (original-handler-entry graph fn-id writer)
+        abi (when entry (routes/callable-writer graph fn-id entry))
+        fields (surface/public-free-entries ref-fn-id graph)
+        captures (surface/public-free-entries fn-id graph)]
+    (when (and (= writer (:row abi)) (= [:request :default] (:parameters abi))
+               (= [:request :default :limit] (mapv :ext-name fields))
+               (= [[:limit true true ref-fn-id]] (mapv (juxt :ext-name :captured? :optional? :via) captures)))
+      (when-let [absent (observed graph fn-id entry abi #{})]
+        (when-let [reads (map-reads graph fn-id entry abi absent)]
+          {:reads (sort-by (comp (juxt :uses :slot-id :item-id) :reader) reads) :request (:slot-id (first fields)) :positions (:positional abi)})))))
+
+
+(defn- anchored-request
+  [context writer scope activation labels {:keys [reads request]}]
+  (let [{id :id owner :ref-fn-id} writer
+        {:keys [field record additions]} (private-input owner id)
+        generated (forwarded-dictionary-projections context id owner field reads)
+        anchor (first (filter #(= "request" (:public-name %)) labels))
+        address ((juxt :scope-path :target-path) anchor)
+        direct (ordered-lookup owner field address [:request request]
+                               {:expression-kind "value" :value-present true :value nil})]
+    ;; Each physical request keeps its own UUID lookup. The shared input
+    ;; also needs the named selection when invoked through the method.
+    (when (and (seq (:forwarded generated)) (= [] (fixed-projections context id owner reads))
+               (= 3 (count labels)) (= #{"request" "default" "limit"} (set (map :public-name labels)))
+               (every? #(= owner (:fn-id %)) labels) (uuid? request)
+               (some #(= [:request request] (:keys %)) reads)
+               (not-any? #(= address ((juxt :scope-path :target-path) %)) (:rows generated)))
+      (when-let [route (installed-route context writer scope record (update generated :rows into direct) [])]
+        (let [proposal (assoc route :source writer :activation activation :relocated {} :additions additions)
+              shared (share-public-addresses proposal labels)]
+          (when (and shared (empty? (:direct-relays shared)))
+            (update shared :rows #(filterv (complement :public-name) %))))))))
+
+
+(defn install-anchored-request
+  "Reuse the three installed public labels. Recheck the callback key order,
+   including the physical fallbacks, at every active reader revision."
+  [{:keys [origins] :as ctx} plan trusted writer scope activation cuts labels]
+  (when-let [{:keys [graph functions installed-history callers source-rows rows] :as context}
+             (installed-context ctx trusted)]
+    (let [{owner :fn-id target :ref-fn-id id :id} writer
+          type (get-in graph [:slot-map handler :type-fn-id])
+          birth (installed-use context id)]
+      (when (and (= #{owner} (callers target)) (= writer (source-rows id)) birth
+                 (= handler (:slot-id writer)) (= id (origins [[owner []] [handler]]))
+                 (= [scope] (vec (route-reference-scopes context owner)))
+                 (= (:created-at activation) (first cuts))
+                 (installed-scope? context scope birth activation))
+        (when-let [layout (request-layout graph writer)]
+          (when (every? (fn [cut]
+                          (let [g (with-callable-bodies ((:graph installed-history) cut) [(functions type)])]
+                            (= layout (request-layout g writer)))) cuts)
+            (when-let [proposal (anchored-request context writer scope activation labels layout)]
+              (when-not (some (fn [{:keys [id fn-id scope-path target-path]}]
+                                (or (rows id) (origins [[fn-id scope-path] target-path]))) (:rows proposal))
+                (install-at-activation plan context proposal)))))))))

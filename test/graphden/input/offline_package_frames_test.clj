@@ -19,6 +19,7 @@
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-package-frames :as frames]
     [graphden.input.offline-paired-lists :as paired]
+    [graphden.input.offline-publication-inputs :as publication]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-record-renderer :as record-renderer]
     [graphden.input.offline-refinements :as refinements]
@@ -4514,3 +4515,36 @@
     (is (= [{:target-path [old]}] (:routes result)))
     (is (nil? (order (assoc-in frame [:events 1 :created-at] #inst "2026-11-05"))))
     (is (nil? (order (assoc-in frame [:routes 0 :public-name] "other"))))))
+
+
+(deftest publication-readers-follow-the-innermost-checked-port
+  (let [[branch item list-id entry source field sibling] (repeatedly 7 random-uuid)
+        outer [[branch] [source]]
+        inner [[branch list-id entry] [field]]
+        site {:uses [branch item] :slot-id field}
+        lists {item {:path [list-id entry]}}
+        layout {outer :pkg-version inner :pkg-version}
+        reader (partial #'publication/reader-port lists)]
+    (is (= inner (reader layout :pkg-version site)))
+    (is (= outer (reader {outer :pkg-version} :pkg-version site)))
+    (is (nil? (reader layout :request site)))
+    (is (nil? (reader {inner :pkg-version} :pkg-version (assoc site :slot-id sibling))))
+    (is (nil? (reader layout :pkg-version (assoc site :uses [sibling item]))))))
+
+
+(deftest publication-routes-require-live-source-and-reference-at-the-observed-cut
+  (let [[root step field row] (repeatedly 4 random-uuid)
+        before #inst "2026-01-01"
+        cut #inst "2026-01-02"
+        after #inst "2026-01-03"
+        event {:branch-id root :id (random-uuid) :created-at before :expression-kind "ref"}
+        route {:id row :scope-path [step] :projection-path [field]}
+        active? (fn [birth events]
+                  (#'publication/available? {:root root :projected {step events}}
+                                            {row {:created-at cut}} {field {:created-at birth}} route))]
+    (is (active? cut [event]))
+    (is (not (active? after [event])))
+    (is (not (active? before [(assoc event :created-at after)])))
+    (is (not (active? before [event (assoc event :created-at cut :deleted-at cut :id (random-uuid))])))
+    (is (not (active? before [(assoc event :branch-id (random-uuid))])))
+    (is (not (active? before [event (assoc event :id (random-uuid))])))))

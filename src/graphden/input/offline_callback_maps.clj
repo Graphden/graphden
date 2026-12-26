@@ -2586,3 +2586,31 @@
         (when-let [proof (checked-route-scope index row)]
           (when (and (nil? (:shared proof)) (= [:request] (get-in proof [:abi :parameters])))
             (install-positional plan {(:id row) proof} #{})))))))
+
+
+(defn install-method
+  "Install a checked dictionary layout at the revision where the
+   method's dependencies become available. Verify the sole caller,
+   method path and callable signature across all supplied cuts."
+  [{:keys [origins] :as ctx} plan trusted owner target cuts proof prepare]
+  (when-let [{:keys [callers graph source-rows versions branch functions installed-history] :as context}
+             (installed-context ctx trusted)]
+    (when (= #{owner} (callers target))
+      (let [{:keys [writer] :as evidence} (proof graph)
+            id (:id writer)
+            type (get-in graph [:slot-map handler :type-fn-id])
+            history (fn [cut]
+                      (with-callable-bodies ((:graph installed-history) cut) [(functions type)]))
+            birth (revisions/single-root-event branch (versions id))]
+        (when (and birth (= writer (source-rows id))
+                   (= [owner target handler] (mapv writer [:fn-id :ref-fn-id :slot-id]))
+                   (= id (origins [[owner []] [handler]]))
+                   (every? #(= evidence (proof (history %))) cuts))
+          (let [{:keys [record additions]} (private-input target id)
+                {:keys [activation scope rows] :as proposal} (prepare evidence record)]
+            (when (and (= (:created-at activation) (first cuts))
+                       (installed-scope? context scope birth activation)
+                       (not-any? (fn [{:keys [fn-id scope-path target-path id]}]
+                                   (or (origins [[fn-id scope-path] target-path])
+                                       (get-in context [:rows id]))) rows))
+              (install-at-activation plan context (assoc proposal :source writer :relocated {} :additions additions)))))))))

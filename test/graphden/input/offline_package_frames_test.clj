@@ -4704,3 +4704,35 @@
     (is (thrown? clojure.lang.ExceptionInfo
           (follow (update-in target [:bindings child 0] assoc
                              :projection-scope-path [leaf] :projection-path [field]))))))
+
+
+(deftest service-method-keeps-request-selectors-inside-the-handler
+  (let [handler @#'service-popover/handler
+        route @#'service-popover/route
+        [mount writer html content branches coll read-id request source fallback record] (repeatedly 11 random-uuid)
+        direct {:body {:id html} :hiccup {:id content :ref-fn-id @#'service-popover/body}
+                :fn-id {:id read-id} :branches {:id branches} :coll {:id coll}}
+        build (fn [sources]
+                (#'service-popover/method-layout
+                 {:target {:fns {handler {:lambda-params ["storage-query" "request"]}}} :list-paths (delay {})}
+                 {} {:writer {:id writer} :reader {:uses [mount] :slot-id @#'service-popover/handler-port}
+                     :request-ids sources} record))]
+    (with-redefs-fn
+      {#'service-popover/direct (fn [_ _ k] (direct k))
+       #'paths/slot (fn [_ _ k] ({"request" request "default" fallback} k))
+       #'surface/public-free-entries (fn [owner _]
+                                       (if (= handler owner)
+                                         [{:ext-name :request :slot-id source}]
+                                         [{:ext-name :default :slot-id fallback}]))}
+      (fn []
+        (let [{:keys [rows constraint]} (build #{source})
+              selectors (last constraint)]
+          (is (= ["storage-query" "storage-query" "request"] (mapv #(get-in % [1 1]) selectors)))
+          (is (= (str source) (get-in selectors [2 2 1])))
+          (is (= [html content branches coll] (:scope-path (first rows))))
+          (is (= [[handler [html content] "storage-query"]
+                  [handler [html content read-id] "request"]
+                  [handler [html content] "default"]
+                  [route [mount writer html content] "default"]]
+                 (mapv (juxt :fn-id :scope-path :public-name) (rest rows))))
+          (is (thrown? clojure.lang.ExceptionInfo (build #{request}))))))))

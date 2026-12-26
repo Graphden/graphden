@@ -8,6 +8,7 @@
     [graphden.input.callback-storage :as storage]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
@@ -701,3 +702,80 @@
                 (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                   (throw error))))))
         plan)))
+
+
+(defn- exposed
+  [owner via field label]
+  {:id (migration/derived-id :public-root owner via [field]) :fn-id owner
+   :scope-path via :target-path [field] :value-present false :public-root true :public-name (name label)})
+
+
+(defn- method-layout
+  [{:keys [target list-paths graph]} activation {:keys [writer reader request-ids]} record]
+  (let [id (:id writer)
+        [scope field] (scoped/replay-address @list-paths [(:uses reader) [(:slot-id reader)]])
+        html (direct target handler :body)
+        content (direct target (:ref-fn-id html) :hiccup)
+        via [(:id html) (:id content)]
+        read-id (direct target body :fn-id)
+        request (paths/slot target (:ref-fn-id read-id) "request")
+        request-slot (:slot-id (only (filter #(= :request (:ext-name %)) (surface/public-free-entries handler graph))))
+        fallback (paths/slot target body "default")
+        branches (direct target body :branches)
+        branch-path (conj via (:id branches) (:id (direct target (:ref-fn-id branches) :coll)))
+        query-path (conj via (:id read-id))
+        mounted (into (conj scope id) via)
+        lookup-id #(migration/derived-id :callback-envelope-lookup handler %1 [%2])
+        branch-lookup (lookup-id branch-path storage-port)
+        local (exposed handler via storage-port :storage-query)
+        query-input (exposed handler query-path request :request)
+        selector-row (fn [via slot k source label]
+                       (cond-> [(str (lookup-id via slot)) ["keyword" (name k)] ["uuid" (str source)] nil]
+                         label (conj (str (:id label)))))
+        selectors [(selector-row branch-path storage-port :storage-query storage-port nil)
+                   (selector-row via storage-port :storage-query storage-port local)
+                   (selector-row query-path request :request request-slot query-input)]
+        owned (into (set (map (comp parse-uuid first) selectors))
+                    (for [[selection] selectors port storage/ports]
+                      (storage/operand-id (parse-uuid selection) port)))
+        receipt (callback/declaration id route record owned {})]
+    (prove! (and (= field [handler-port]) (= body (:ref-fn-id content)) (request-ids request-slot)
+                 (= params (mapv keyword (get-in target [:fns handler :lambda-params])))
+                 (nil? (get-in target [:fns handler :constraint]))
+                 (= [[:default fallback]]
+                    (mapv (juxt :ext-name :slot-id) (surface/public-free-entries route graph)))))
+    {:scope scope :activation activation
+     :constraint (:constraint (callback/pack {:constraint receipt} selectors))
+     :rows [{:id branch-lookup :fn-id handler :expression-kind "ref" :ref-fn-id callback/selector-id
+             :scope-path branch-path :target-path [storage-port] :value-present false}
+            local query-input (exposed handler via fallback :default) (exposed route mounted fallback :default)]}))
+
+
+(defn installed-route
+  "Keep storage and request local to each GET. The optional lookup
+   default comes from the route factory or a direct handler call."
+  [{:keys [target projected root] :as ctx} plan {:keys [matched contract trusted analyze resolve-plan]}]
+  (or (when (and (get-in target [:fns route])
+                 (some #(and (= :cross-reference-input (:code %))
+                             (= route (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan)))
+        (try
+          (let [activation (revisions/single-root-event root (projected (:id (direct target services :function-rows))))
+                nodes (matched target (partial service-node? ctx contract) route)]
+            (when (and activation nodes)
+              (let [start (:created-at activation)
+                    cuts (cons start (subseq (revisions/closure-cuts ctx nodes) > start))
+                    result (callbacks/install-method ctx plan trusted route handler cuts original
+                                                     (partial method-layout ctx activation))]
+                (when-let [after (and result (:target (resolve-plan result)))]
+                  (when (every? (fn [[owner expected]]
+                                  (let [a (analyze after owner)
+                                        fields (get-in a [:public-input :root :fields])]
+                                    (and (= :checked (:status a)) (= (count fields) (count expected))
+                                         (= expected (into {} (map (juxt :name :required-now?)) fields)))))
+                                [[handler {:request true :storage-query true :default false}]
+                                 [route {:default false}]])
+                    result)))))
+          (catch clojure.lang.ExceptionInfo error
+            (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+              (throw error)))))
+      plan))

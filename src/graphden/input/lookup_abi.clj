@@ -118,6 +118,31 @@
         operands))))
 
 
+(defn fixed-list-result
+  "A literal key selects one element of a fixed zipmap. Keep its list
+   type when the dictionary also holds scalars, without narrowing other keys."
+  [graph scope {:keys [root-entry] :as implementation} key result]
+  (when (and (types/union-type? result) (:value-present key) (keyword? (:value key))
+             (collection-argument root-entry 'a)
+             (domain/native-source? implementation (ids/fn-id "core.collections" :get) (:args root-entry) :any #{}))
+    (when-let [[_ path :as producer] (let [address [scope (get-in implementation [:argument-paths :coll])]]
+                                       (value-child graph address (get-in graph [:scopes (second scope) :bindings address])))]
+      (let [node (get-in graph [:scopes path])
+            fields (get-in node [:signature :resolved-bindings :keys])
+            names (:value fields)]
+        (when (and (domain/native-source? (:signature-source node) (ids/fn-id "core.collections" :zipmap)
+                                          '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+                   (:value-present fields) (vector? names) (every? keyword? names)
+                   (= (count names) (count (set names))))
+          (let [values (direct-argument graph producer :vals)
+                operands (fixed-operands graph values)
+                operand (get operands (.indexOf ^java.util.List names (:value key)))
+                selected (get-in graph [:scopes (second values) :signature :resolved-bindings operand :type])]
+            (when (and operand (= (count names) (count operands))
+                       (types/list-type? selected) (some #{selected} (types/union-members result)))
+              selected)))))))
+
+
 (defn- null-zipmap-entry?
   "A heterogeneous value list can infer a union too wide for a single
    field. A truncated key requires a proven literal nil lookup default."

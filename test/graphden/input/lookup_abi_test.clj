@@ -694,3 +694,33 @@
                      (assoc-in node [:signature-source :root-entry :effects] #{:db})
                      (assoc-in node [:signature-source :root-entry :return] :any)]]
       (is (nil? (check changed))))))
+
+
+(deftest a-fixed-zipmap-preserves-the-list-at-a-known-key
+  (let [[owner z v] (repeatedly 3 random-uuid)
+        native (fn [label args result]
+                 (let [id (ids/fn-id "core.collections" label)]
+                   {:base-fn-id id
+                    :root-entry {:fn-id id :namespace "core.collections" :name label :args args :return result :effects #{}}
+                    :argument-paths (into {} (for [key (keys args)] [key [(ids/slot-id id key)]]))}))
+        reader (native :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        zip (native :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        coll [[owner []] (get-in reader [:argument-paths :coll])]
+        vals-address [[owner [z]] (get-in zip [:argument-paths :vals])]
+        call (fn [id] {:binding-id id :expression {:kind :ref :fn-id id} :reference {:mode :value}})
+        keys-path [:scopes [z] :signature :resolved-bindings :keys :value]
+        graph {:dependencies [{:from coll :to [owner [z]] :target-fn-id z :mode :value}
+                              {:from vals-address :to [owner [z v]] :target-fn-id v :mode :value}]
+               :scopes {[] {:bindings {coll (call z)}}
+                        [z] {:fn-id z :signature-source zip :bindings {vals-address (call v)}
+                             :signature {:resolved-bindings {:keys {:value-present true :value [:count :items]}}}}
+                        [z v] {:fn-id v :signature-source {:generated-list {:append-only? true :operands [:a :b]}}
+                               :signature {:resolved-bindings {:tail {:value-present true :value []}
+                                                               :a {:type :int} :b {:type [:list :text]}}}}}}
+        read-list #(lookup/fixed-list-result %1 [owner []] reader {:value-present true :value %2} [:union :int [:list :text]])]
+    (is (= [:list :text] (read-list graph :items)))
+    (is (nil? (read-list graph :count)))
+    (is (nil? (read-list graph :missing)))
+    (is (nil? (read-list (assoc-in graph keys-path [:items :items]) :items)))
+    (is (nil? (read-list (assoc-in graph keys-path [:count :items :extra]) :items)))
+    (is (nil? (read-list (update graph :dependencies pop) :items)))))

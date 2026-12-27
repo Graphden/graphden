@@ -658,6 +658,14 @@
     facts))
 
 
+(defn- precise-list-result
+  [graph scope implementation facts stored-return result]
+  (if stored-return
+    (when (= :sequence stored-return result)
+      (conditional-list-result implementation facts))
+    (lookup-abi/fixed-list-result graph scope implementation (get-in facts [:bindings-info :key]) result)))
+
+
 (defn infer-use
   "Infer one use from resolved dependency signatures through the supplied
    existing-engine callback. The implementation descriptor is shared with the
@@ -728,8 +736,7 @@
                                 :signature-view (frozen-view ctx graph base-fn-id root-entry)
                                 :declaration declaration)
                    static-return (assoc :static-return static-return)))
-        precise-list (when (= :sequence stored-return (:return result))
-                       (conditional-list-result implementation facts))
+        precise-list (precise-list-result graph scope implementation facts stored-return (:return result))
         optional (or (optional-identity-input graph scope implementation node declaration result)
                      (optional-get/input graph scope implementation node declaration))
         signature (-> result

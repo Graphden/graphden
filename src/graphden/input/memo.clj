@@ -53,23 +53,11 @@
 
 (defn with-checked-hof-keys
   [plan analysis]
-  (let [versions (hof-memo/version-scopes plan analysis)
-        mounted (when (seq versions) (hof-memo/mounted-query plan analysis))
-        prepared (cond-> plan (seq versions) (assoc ::hof-memo/version-reads true))]
-    (if-let [profiles (not-empty (hof-memo/profiles prepared analysis))]
-      (let [hub-scopes (into #{}
-                             (keep (fn [[[scope path] {:keys [hub-request?]}]]
-                                     (let [{:keys [base-fn-id]} (get-in plan [:scopes scope])
-                                           body [scope [(ids/slot-id base-fn-id :body)]]
-                                           handler [scope [(ids/slot-id base-fn-id :on-throw)]]]
-                                       (when (and hub-request? (= path (second body))
-                                                  (get-in profiles [handler :hub-request?]))
-                                         scope))))
-                             profiles)]
-        (cond-> (assoc plan ::checked-hof-keys profiles)
-          mounted (assoc ::mounted-queries (zipmap versions (repeat (:address mounted))))
-          (or (seq hub-scopes) (and (seq versions) (not mounted))) (assoc ::request-scopes (into hub-scopes versions))))
-      plan)))
+  (if-let [profiles (not-empty (hof-memo/profiles plan analysis))]
+    (let [requests (into #{} (keep (fn [[[scope] {:keys [role]}]] (when (= role :body) scope))) profiles)]
+      (cond-> (assoc plan ::checked-hof-keys profiles)
+        (seq requests) (assoc ::request-scopes requests)))
+    plan))
 
 
 (defn with-original-map-callbacks
@@ -115,7 +103,7 @@
   "Keep checked queries in the invocation that supplies their input."
   [plan analysis]
   (let [guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
-        leaf-reads (merge (hof-memo/panel-reads plan analysis) (retry/reads plan analysis))
+        leaf-reads (retry/reads plan analysis)
         repeated (repeated/groups plan analysis)
         timed (captured/time-inputs plan analysis)
         nullary (constant-reads plan analysis)]
@@ -386,9 +374,7 @@
             (key-for
               [scope]
               (let [key (arguments scope scope)
-                    boundary (if-let [query (get (::mounted-queries ir) scope)]
-                               (or (cells query) (ir/reject! :callback-outside-invocation {:scope scope}))
-                               (if (contains? (::request-scopes ir) scope) root-request-key invocation-key))]
+                    boundary (if (contains? (::request-scopes ir) scope) root-request-key invocation-key)]
                 (if boundary [boundary key] key)))]
       (fn [scope]
         (locking field-keys

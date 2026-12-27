@@ -208,5 +208,5 @@
 
 
 (def impls
-  {:http-request {:impl http-request :materialized-result? true}
+  {:http-request {:impl http-request :once-per-input? true :materialized-result? true}
    :_current-execution-trace _current-execution-trace})

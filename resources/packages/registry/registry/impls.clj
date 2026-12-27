@@ -734,7 +734,7 @@
    :_remove-package-pin-outcome {:impl remove-package-pin-outcome :taint-propagate? true}
    ;; taint-propagate: echoes the caller's pkg-name / version.
    :_mirror-store-outcome {:impl mirror-store-outcome :taint-propagate? true}
-   :remote-auth-value remote-auth-value
+   :remote-auth-value {:impl remote-auth-value :share-read? true}
    ;; taint-propagate: a filtered sub-vector of the caller's own bundle.
    :drop-orphan-anon-defs {:impl drop-orphan-anon-defs :taint-propagate? true :materialized-result? true}
    :branch-by-name branch-by-name

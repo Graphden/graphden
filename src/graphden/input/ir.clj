@@ -1698,6 +1698,21 @@
                 expected))))))))
 
 
+(defn- selected-coalesce-keywords
+  "Validate a nullable selector result as its keys are consumed."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [coalesce (ids/fn-id "core.logic" :coalesce)
+        binding (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (= [:union :null [:list :keyword]] expected (:expected-type binding))
+               (= [:invoke expected] ((juxt :op :type) (expressions address)))
+               (:callback-selector? binding)
+               (= [(ids/slot-id coalesce :value)] path)
+               (list-domain/native? analysis scopes scope coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
+               (list-domain/native? analysis scopes (list-domain/value-scope analysis expressions address)
+                                    callback-map/selector-id {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
+      (assoc (mapped-records/->ComputedElements :keyword) :nullable? true))))
+
+
 (defn- selected-keyword-list-read
   [analysis expressions scopes [scope :as address] expected]
   ;; select-keys treats an explicitly supplied nil as an empty key sequence.
@@ -2028,7 +2043,8 @@
                         (or (optional-uuid-comparison-read analysis expressions scopes address expected-type)
                             (query-operands/read-type analysis expressions scopes address expected-type)))
                       (when (empty? additional-types)
-                        (selected-keyword-list-read analysis expressions scopes address expected-type))
+                        (or (selected-keyword-list-read analysis expressions scopes address expected-type)
+                            (selected-coalesce-keywords analysis expressions scopes address expected-type)))
                       (when (empty? additional-types)
                         (or (typed-filter-input analysis expressions scopes address expected-type)
                             (projected-stored-list-read analysis expressions scopes address expected-type)
@@ -2907,13 +2923,18 @@
     (when-let [source (checked-projection-source analysis expressions address expected #{})]
       (when (contains? selections source)
         (let [binding-at (fn [[[_ via] :as at]] (get-in analysis [:scopes via :bindings at]))
-              relay (binding-at address)
               selection (binding-at source)]
           (or (native-record-argument? (scopes scope) path expected)
-              (and (= 1 (count path)) (= source (:source (expressions address)))
-                   (:host-selector? selection)
-                   (= expected (:type (expressions source)) (:expected-type selection)
-                      (:expected-type relay) (get-in relay [:reference :actual-type])))))))))
+              (and (:host-selector? selection)
+                   (= expected (:type (expressions source)) (:expected-type selection))
+                   ;; checked-projection-source proved a finite projection chain.
+                   (loop [at address]
+                     (let [relay (binding-at at)
+                           next-at (:source (expressions at))]
+                       (and (= 1 (count (second at)))
+                            (= expected (:type (expressions at)) (:expected-type relay)
+                               (get-in relay [:reference :actual-type]))
+                            (or (= source next-at) (recur next-at))))))))))))
 
 
 (defn- read-obligations

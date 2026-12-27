@@ -862,6 +862,23 @@
         scopes {scope consumer child prefix}
         check #(#'ir/projected-coalesce-list %1 %2 %3 reader expected)
         result (check analysis cells scopes)]
+    (let [selector-abi (abi "core.collections" :_callback-envelope-value
+                            {:envelope :any :preferred :any :secondary :any :fallback :any} :any)
+          domain [:union :null [:list :keyword]]
+          expr {reader (assoc (cells source) :type domain :target-id callback-map/selector-id)}
+          graph (-> analysis
+                    (assoc-in [:scopes [binding-id]] {:fn-id callback-map/selector-id :signature-source selector-abi})
+                    (assoc-in [:scopes [] :bindings reader]
+                              (-> (bindings source)
+                                  (assoc :expected-type domain :callback-selector? true)
+                                  (assoc-in [:expression :fn-id] callback-map/selector-id)
+                                  (assoc-in [:reference :actual-type] :any))))
+          check #(#'ir/selected-coalesce-keywords % expr {scope consumer child selector-abi} reader domain)
+          validate (mapped/build-check (check graph))]
+      (is (nil? (validate nil)))
+      (is (= [:ok] (validate [:ok])))
+      (is (thrown? clojure.lang.ExceptionInfo (doall (validate ["wrong"]))))
+      (is (nil? (check (update-in graph [:scopes [] :bindings reader] dissoc :callback-selector?)))))
     (let [domain [:list :jsonb]
           optional [:union :null domain]
           producer (random-uuid)
@@ -3946,6 +3963,17 @@
         analysis {:scopes {[] {:bindings {source selection}} [via] {:bindings {at relay}}}}
         accepts? (fn [a selected]
                    (#'ir/projected-selector-record? a expressions {} selected at shape))]
+    (let [step (random-uuid)
+          end [[owner [via step]] [field]]
+          graph (assoc-in analysis [:scopes [via step] :bindings end]
+                          (-> relay
+                              (assoc-in [:expression :scope] (first at))
+                              (assoc-in [:reference :source] at)))
+          cells (assoc expressions end {:op :read :source at :type shape})
+          valid? #(#'ir/projected-selector-record? % cells {} #{source} end shape)]
+      (is (valid? graph))
+      (is (not (valid? (assoc-in graph [:scopes [via] :bindings at :expected-type] :any))))
+      (is (not (valid? (assoc-in graph [:scopes [via] :bindings at :reference :source] end)))))
     (is (accepts? analysis #{source}))
     (is (not (accepts? analysis #{})))
     (is (not (accepts? (assoc-in analysis [:scopes [] :bindings source :host-selector?] false) #{source})))

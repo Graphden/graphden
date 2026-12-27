@@ -149,3 +149,21 @@
            ((juxt :scope-path :projection-scope-path :projection-path :public-root) projection)))
     (doseq [ports [[near] [near near] [near [[] [field]]] [near [[b] [owner]]]]]
       (is (thrown? clojure.lang.ExceptionInfo (share ports))))))
+
+
+(deftest closed-example-does-not-backdate-a-reader
+  (let [[root owner edge old current field] (repeatedly 6 random-uuid)
+        row {:id edge :fn-id owner :scope-path [] :target-path [field]
+             :ref-fn-id current :expression-kind "ref"}
+        event (fn [ms target]
+                (assoc row :branch-id root :id (random-uuid) :input-binding-id edge
+                       :created-at (java.util.Date. ms) :ref-fn-id target))
+        parent {:root root :target {:by-id {edge row}}}
+        accepted? #(#'writers/active-step? (assoc parent :projected {edge %}) (java.util.Date. 4) edge)]
+    (is (accepted? [(event 3 current) (event 1 old)]))
+    (is (accepted? [(event 4 current)]))
+    (doseq [events [[] [(event 1 old)] [(event 1 old) (event 5 current)]
+                    [(event 1 old) (event 1 current)]
+                    [(assoc (event 2 current) :deleted-at (java.util.Date. 3))]
+                    [(assoc (event 2 current) :branch-id (random-uuid))]]]
+      (is (not (accepted? events))))))

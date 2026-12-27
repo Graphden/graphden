@@ -517,3 +517,79 @@
                               (when-not (= ::paths/unsupported (:type (ex-data e))) (throw e)))))))
                     (:exceptions plan))]
     (if (seq pairs) (install target plan (map first pairs) (map second pairs)) plan)))
+
+
+(defn- closed-reads
+  [graph writer uses]
+  (when (empty? (surface/public-free-entries (:fn-id writer) graph))
+    (let [reads (paths/original-reads graph writer)]
+      (when (and (seq reads) (every? #(and (empty? (:callbacks %)) (seq (:uses %))
+                                           (nil? (:item-id %))) reads))
+        (set (map #(scoped/replay-address uses [(:uses %) [(:slot-id %)]]) reads))))))
+
+
+(defn- active-step?
+  [{:keys [root projected target]} start id]
+  (let [events (projected id)
+        last-event (when (every? #(revisions/single-root-event root [%]) events)
+                     (last (sort-by :created-at events)))
+        current (get-in target [:by-id id])]
+    (and last-event (= "ref" (:expression-kind current))
+         (= (count events) (count (set (map :created-at events))))
+         (not (pos? (compare (:created-at last-event) start)))
+         (= ((juxt :fn-id :scope-path :target-path :ref-fn-id) last-event)
+            ((juxt :fn-id :scope-path :target-path :ref-fn-id) current)))))
+
+
+(defn- closed-example
+  [{:keys [graph target histories root input-events member-events projected list-paths timeline] :as ctx}
+   {:keys [analyze closure add-frame]} id]
+  (let [{:keys [fn-id target-path] :as writer} (get-in target [:by-id id])
+        [field] target-path
+        port (get-in target [:fields field])
+        input (get-in target [:fns fn-id :input-type-fn-id])
+        existing (get-in target [:members input])
+        member (when input (ids/fn-slot-id input field))
+        birth (revisions/historical-event root (input-events input))
+        stamp (revisions/historical-event root (get-in histories [:binding id]))
+        start (:created-at stamp)]
+    (when (and birth stamp member (= "item" (:name port)) (:source-slot-id port)
+               (false? (:required port)) (= [writer] (get-in target [:bindings fn-id]))
+               (= "ref" (:expression-kind writer)) (= [field] target-path)
+               (= id (ids/binding-id fn-id field)) (empty? (member-events member))
+               (neg? (compare (:created-at birth) start))
+               (migration/same-edn? (migration/path-binding {} stamp true)
+                                    (revisions/historical-event root (projected id))))
+      (when-let [family (closure fn-id)]
+        (let [uses @list-paths
+              sites (closed-reads graph writer uses)
+              cuts (subseq (revisions/closure-cuts ctx family) >= start)
+              at (:graph @timeline)]
+          (when (and (seq sites) (= start (first cuts))
+                     (every? #(active-step? ctx start %) (set (mapcat first sites)))
+                     (every? #(= sites (closed-reads (at %) writer uses)) cuts))
+            (let [rows (mapv (partial paths/project fn-id field) (sort sites))
+                  frame {:owner fn-id :input input :events [stamp]
+                         :members [{:id member :fn-id input :slot-id field
+                                    :position (inc (reduce max -1 (keep :position existing)))}]
+                         :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))}
+                  checked (analyze (add-frame target frame) fn-id)
+                  links (into {} (map (juxt :from :source)) (:projections checked))]
+              (when (and (= :checked (:status checked)) (empty? (get-in checked [:public-input :root :fields]))
+                         (not-any? #(get-in target [:by-id (:id %)]) rows)
+                         (every? (fn [[via path]] (= [[fn-id []] target-path] (links [[fn-id via] path]))) sites))
+                frame))))))))
+
+
+(defn installed-examples
+  "A closed card example supplies a computed item to every inherited read.
+   Keep the example's own reference even if the package no longer ships it."
+  [{:keys [target] :as ctx} plan {:keys [install] :as ops}]
+  (let [pairs (keep (fn [{:keys [id code] :as issue}]
+                      (when (= :cross-reference-input code)
+                        (try
+                          (when-let [frame (closed-example ctx ops id)] [frame issue])
+                          (catch clojure.lang.ExceptionInfo error
+                            (when-not (= ::paths/unsupported (:type (ex-data error))) (throw error))))))
+                    (:exceptions plan))]
+    (if (seq pairs) (install target plan (map first pairs) (map second pairs)) plan)))

@@ -3950,3 +3950,20 @@
     (is (not (matches? source (assoc reader :default {}))))
     (is (not (matches? source (assoc reader :type-id (random-uuid)))))
     (is (not (matches? (assoc source :type {:uri :keyword}) reader)))))
+
+
+(deftest a-projected-parsed-record-checks-the-identifier-and-json-field-shapes-on-demand
+  (let [expected {:id :uuid :payload :jsonb :delta :jsonb}
+        actual {:payload :any :delta [:map :any :any] :id [:union :uuid :null]}
+        id (random-uuid)
+        valid {:id id :payload nil :delta {:tags ["a"]}}]
+    (is (validator/nullable-id-read? expected actual))
+    (is (= valid (validator/validate! expected valid)))
+    (doseq [record [(assoc valid :id nil) (assoc valid :payload (Object.))
+                    (assoc valid :delta (Object.)) (dissoc valid :payload)]]
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected record))))
+    (doseq [other [(assoc actual :payload :text) (assoc actual :id [:union :null :text])
+                   (assoc actual :delta :uuid) (dissoc actual :payload) (assoc actual :extra :any)]]
+      (is (not (validator/nullable-id-read? expected other))))
+    (is (not (validator/nullable-id-read? (assoc expected :payload :uuid)
+                                          (assoc actual :payload [:union :null :uuid]))))))

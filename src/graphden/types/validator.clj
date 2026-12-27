@@ -68,11 +68,16 @@
   "A parsed identifier may be absent until a guarded reader demands it.
    The reader still validates the entire declared record."
   [expected actual]
-  (and (types/record-type? expected) (= 1 (count expected))
-       (types/record-type? actual) (= (keys expected) (keys actual))
-       (= :uuid (first (vals expected)))
-       (let [field (first (vals actual))]
-         (and (types/union-type? field) (= #{:null :uuid} (set (types/union-members field)))))))
+  (and (types/record-type? expected) (types/record-type? actual)
+       (= (set (keys expected)) (set (keys actual)))
+       (= 1 (count (filter #{:uuid} (vals expected))))
+       (every? (fn [[key domain]]
+                 (let [field (get actual key)]
+                   (case domain
+                     :uuid (and (types/union-type? field) (= #{:null :uuid} (set (types/union-members field))))
+                     :jsonb (contains? #{:any :jsonb [:map :any :any]} field)
+                     false)))
+               expected)))
 
 
 (defn record-union-arm?

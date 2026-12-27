@@ -5211,7 +5211,10 @@
     (let [rows (get-in target [:bindings owner])
           added (remove #(get-in stock [:by-id (:id %)]) rows)
           projections (remove :public-root added)
-          [writer & other] (filter :ref-fn-id rows)
+          ;; Sibling references in a conditional are independent. Require
+          ;; one writer for the common source of every restored projection.
+          source (:projection-path (first projections))
+          [writer & other] (filter #(and (:ref-fn-id %) (= source (:target-path %))) rows)
           [slot] (:target-path writer)]
       (and (or (same-member-set? stock target owner)
                (and writer (empty? other) (seq projections)

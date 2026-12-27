@@ -321,8 +321,11 @@
 (def ^:private execution (partial ids/fn-id "app.execution"))
 
 
+(def ^:private service-resolver (execution :_list-services-fn-rows))
+
+
 (def ^:private service-roots
-  (set (map execution [:_list-services-data :_partial-service-popover-services :_partial-service-popover-body])))
+  (conj (set (map execution [:_list-services-data :_partial-service-popover-services :_partial-service-popover-body])) service-resolver))
 
 
 (def ^:private service-route (ids/fn-id "app.routes" :partial-service-popover))
@@ -357,7 +360,7 @@
 
 
 (defn- service-anchor
-  "A route factory may outlive its requests. Require all three readers
+  "A route factory may outlive its requests. Require all readers
    and their query cell to be allocated in the same handler invocation."
   [{:keys [root-scope scopes closures frame-layouts]} owner uses]
   (if (service-roots owner)
@@ -382,7 +385,7 @@
           creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
           uses (into [] (keep (fn [[_ {:keys [op target-id scope]}]]
                                 (when (and (= :invoke op) (= service-rows target-id)) scope))) calls)]
-      (when (= 3 (count (set uses)) (count uses))
+      (when (= (if (= service-resolver (:fn-id analysis)) 2 3) (count (set uses)) (count uses))
         (when-let [anchor (service-anchor plan (:fn-id analysis) uses)]
           (let [approved? (partial service-program? plan analysis anchor)
                 programs (mapv #(scoped/program analysis plan % #{anchor} creators approved?) uses)]

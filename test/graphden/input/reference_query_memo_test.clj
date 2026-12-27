@@ -126,6 +126,9 @@
     (with-redefs [package-identity/known? (constantly true)
                   scoped/program (constantly [:service])]
       (is (= (zipmap scopes (repeat [:body [@#'memo/storage]])) (reads calls)))
+      (let [resolver #(memo/reads {:root-scope :body :expressions %} {:fn-id @#'memo/service-resolver})]
+        (is (= (zipmap [:identities :versions] (repeat [:body [@#'memo/storage]])) (resolver (dissoc calls :display))))
+        (is (nil? (resolver calls))))
       (is (nil? (reads (dissoc calls :versions))))
       (is (nil? (reads (assoc-in calls [:display :scope] :versions))))
       (with-redefs [scoped/program (fn [_ _ scope & _] (if (= :display scope) [:filtered] [:service]))]

@@ -22,6 +22,20 @@
                         :fn-version [(assoc event :input-type-fn-id input)]}}]
     (is (= resolver (services/verified-parent source plan)))
     (is (nil? (services/verified-parent source {})))
+    (let [change (random-uuid)
+          start (assoc event :created-at #inst "2026-01-01")
+          install (assoc event :id (random-uuid) :created-at #inst "2026-02-01" :change-revision 8 :change-id change)
+          writer (assoc install :id (random-uuid) :ref-fn-id @#'services/versions)
+          archive (assoc source :fn-version [install start] :binding-version [writer])
+          revised (-> plan
+                      (assoc-in [:mapping :service-resolver] [stamp (:id install)])
+                      (assoc-in [:changes :fn-version] (mapv #(assoc % :input-type-fn-id input) [start install])))]
+      (is (= resolver (services/verified-parent archive revised)))
+      (doseq [changed [(assoc-in archive [:binding-version 0 :branch-id] (random-uuid))
+                       (assoc-in archive [:binding-version 0 :change-id] (random-uuid))
+                       (assoc-in archive [:fn-version 1 :deleted-at] (:created-at start))
+                       (update archive :branch-merge conj {:id (random-uuid)})]]
+        (is (thrown? clojure.lang.ExceptionInfo (services/verified-parent changed revised)))))
     (doseq [changed [(assoc-in plan [:mapping :service-resolver] (random-uuid))
                      (assoc-in plan [:changes :fn 0 :parent-ids] [])
                      (assoc-in plan [:changes :fn-version 0 :input-type-fn-id] (random-uuid))]]
@@ -58,3 +72,23 @@
                      (assoc-in ctx [:histories :binding writer 0 :deleted-at] #inst "2026-02-03")
                      (update-in ctx [:histories :binding writer] conj query)]]
       (is (nil? (check changed events))))))
+
+
+(deftest replacing-the-service-query-retires-its-inherited-branch-reader
+  (let [id (random-uuid)
+        query {:id id :expression-kind "ref" :ref-fn-id (random-uuid)}
+        via (random-uuid)
+        link {:id (random-uuid) :expression-kind "projection" :scope-path [id via]}
+        start {:id (random-uuid) :created-at #inst "2026-01-01"}
+        stop {:id (random-uuid) :created-at #inst "2026-01-02" :change-id (random-uuid) :change-revision 7}
+        {:keys [active rows versions]} (#'services/inherited-query query link start stop)
+        [copy reader] (take 2 versions)]
+    (is (empty? active))
+    (is (= 2 (count rows)))
+    (is (= (:ref-fn-id query) (:ref-fn-id copy)))
+    (is (= [(:input-binding-id copy) via] (:scope-path reader)))
+    (is (not= id (:input-binding-id copy)))
+    (is (= [nil nil 7 7] (mapv :change-revision versions)))
+    (is (= (set (keys rows)) (set (keep #(when (= (:deleted-at %) (:created-at stop)) (:input-binding-id %)) versions))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'services/inherited-query query link stop start)))
+    (is (thrown? clojure.lang.ExceptionInfo (#'services/inherited-query query (assoc link :scope-path [via]) start stop)))))

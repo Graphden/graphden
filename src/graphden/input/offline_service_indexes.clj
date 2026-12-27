@@ -382,28 +382,58 @@
         (throw error)))))
 
 
+(defn- installed-parent
+  [source plan receipt]
+  (let [owner (only (filter #(= resolver (:id %)) (:fn source)))
+        root (only (filter #(nil? (:base-branch-id %)) (:branch source)))
+        events-of #(filter (fn [e] (= resolver (:fn-id e))) (:fn-version %))
+        [before after :as events] (sort-by :created-at (events-of source))
+        input (:id (migration/input-type-record owner))
+        current (only (filter #(= resolver (:id %)) (get-in plan [:changes :fn])))
+        writer (only (filter #(and (= resolver (:fn-id %)) (= versions (:ref-fn-id %))) (:binding-version source)))]
+    (prove! (and (= 2 (count events) (count (events-of (:changes plan))))
+                 (= receipt (mapv :id events))
+                 (= "main" (:name root)) (nil? (:org-id root)) (empty? (:branch-merge source))
+                 (every? #(revisions/single-root-event (:id root) [%]) events)
+                 (nil? (:change-id before)) (uuid? (:change-id after))
+                 (neg? (compare (:created-at before) (:created-at after)))
+                 (= (:change-id after) (:change-id writer)) (= (:change-revision after) (:change-revision writer))
+                 (revisions/single-root-event (:id root) [writer])
+                 (= [parent] (:parent-ids owner))
+                 (= "app.execution" (get (ns-path/path-map (:ns source)) (:namespace-id owner)))
+                 (= "_list-services-fn-rows" (:name owner) (:name before) (:name after))
+                 (not-any? owner [:org-id :branch-local? :input-type-fn-id])
+                 (not-any? #(or (:input-type-fn-id %) (contains? % :parent-ids)) events)
+                 (not-any? #(some #{resolver} (:parent-ids %)) (:fn source))
+                 (= current (assoc owner :parent-ids [base] :input-type-fn-id input))
+                 (= (set (events-of (:changes plan))) (set (map #(assoc % :input-type-fn-id input) events)))))
+    resolver))
+
+
 (defn verified-parent
   "The service resolver replaces the generic version query, so it must
    inherit the unbound resolver and carry the two inherited literals."
   [source plan]
   (when-let [receipt (get-in plan [:mapping :service-resolver])]
-    (let [owner (only (filter #(= resolver (:id %)) (:fn source)))
-          event (only (filter #(= resolver (:fn-id %)) (:fn-version source)))
-          branch (only (:branch source))
-          input (:id (migration/input-type-record owner))
-          current (only (filter #(= resolver (:id %)) (get-in plan [:changes :fn])))
-          version (only (filter #(= resolver (:fn-id %)) (get-in plan [:changes :fn-version])))]
-      (prove! (and (= receipt (:id event)) (= [parent] (:parent-ids owner))
-                   (= "app.execution" (get (ns-path/path-map (:ns source)) (:namespace-id owner)))
-                   (= "_list-services-fn-rows" (:name owner) (:name event))
-                   (= "main" (:name branch)) (= (:id branch) (:branch-id event))
-                   (not-any? some? [(:base-branch-id branch) (:org-id branch) (:org-id owner) (:deleted-at event)
-                                    (:input-type-fn-id owner) (:input-type-fn-id event)])
-                   (not (:branch-local? owner)) (not (contains? event :parent-ids))
-                   (empty? (:branch-merge source)) (not-any? #(some #{resolver} (:parent-ids %)) (:fn source))
-                   (= current (assoc owner :parent-ids [base] :input-type-fn-id input))
-                   (= version (assoc event :input-type-fn-id input))))
-      resolver)))
+    (if (vector? receipt)
+      (installed-parent source plan receipt)
+      (let [owner (only (filter #(= resolver (:id %)) (:fn source)))
+            event (only (filter #(= resolver (:fn-id %)) (:fn-version source)))
+            branch (only (:branch source))
+            input (:id (migration/input-type-record owner))
+            current (only (filter #(= resolver (:id %)) (get-in plan [:changes :fn])))
+            version (only (filter #(= resolver (:fn-id %)) (get-in plan [:changes :fn-version])))]
+        (prove! (and (= receipt (:id event)) (= [parent] (:parent-ids owner))
+                     (= "app.execution" (get (ns-path/path-map (:ns source)) (:namespace-id owner)))
+                     (= "_list-services-fn-rows" (:name owner) (:name event))
+                     (= "main" (:name branch)) (= (:id branch) (:branch-id event))
+                     (not-any? some? [(:base-branch-id branch) (:org-id branch) (:org-id owner) (:deleted-at event)
+                                      (:input-type-fn-id owner) (:input-type-fn-id event)])
+                     (not (:branch-local? owner)) (not (contains? event :parent-ids))
+                     (empty? (:branch-merge source)) (not-any? #(some #{resolver} (:parent-ids %)) (:fn source))
+                     (= current (assoc owner :parent-ids [base] :input-type-fn-id input))
+                     (= version (assoc event :input-type-fn-id input))))
+        resolver))))
 
 
 (defn- resolver-reads
@@ -497,3 +527,102 @@
                plan
                (throw error)))))
     plan))
+
+
+(defn- inherited-query
+  "Copy the inherited query and its branch projection for the interval
+   preceding the local replacement. The parent itself remains unchanged."
+  [query link start stop]
+  (prove! (and (= (:id query) (first (:scope-path link)))
+               (= "projection" (:expression-kind link))
+               (= "ref" (:expression-kind query))
+               (neg? (compare (:created-at start) (:created-at stop)))))
+  (let [copy #(assoc % :fn-id resolver :id (migration/derived-id :inherited-query resolver (:id %)))
+        child (copy query)
+        reader (assoc-in (copy link) [:scope-path 0] (:id child))]
+    (ordinary/projection-history [start stop] [[0 [child reader]] [1 []]])))
+
+
+(defn- installed-fields
+  [graph]
+  (let [entries (surface/public-free-entries resolver graph)
+        field (second entries)
+        readers (routes/captured-readers graph resolver :default)
+        branch (partial ids/fn-id "storage.branches")]
+    (prove! (and (= [[:storage-query true] [:default false]] (mapv (juxt :ext-name (comp not :optional?)) entries))
+                 (:captured? field) (= #{(:slot-id field)} (set (map :slot-id readers)))
+                 (= (set (map branch [:_branch-chain-cur-id :_branch-chain-cur-chain :_branch-chain-result]))
+                    (set (map :fn-id readers)))))
+    [storage (:slot-id field)]))
+
+
+(defn- installed-service-plan
+  [{:keys [root target projected input-events stock graph list-paths histories member-events source timeline origins]}
+   plan {:keys [install analyze resolve-plan]} issues]
+  (let [input (get-in target [:fns resolver :input-type-fn-id])
+        event #(revisions/single-root-event root (projected (:id %)))
+        writer (get-in target [:by-id version-writer])
+        stamp (event writer)
+        active (revisions/single-root-event root (input-events (local resolver)))
+        _ (prove! (and stamp active))
+        inherited (get-in target [:bindings parent])
+        old (direct target parent :version-rows)
+        start (event old)
+        link (only (filter :projection-path inherited))
+        literals (filter :value-present inherited)
+        query (only (filter :projection-path (get-in target [:bindings (local resolver)])))
+        paths (resolver-reads graph @list-paths)
+        fields (installed-fields graph)
+        before ((:graph @timeline) (:created-at active))
+        position (inc (reduce max -1 (map :position (get-in target [:members input]))))
+        members (mapv (fn [n field] {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position (+ position n)})
+                      (range) fields)
+        edit {:ref-fn-id (local versions) :target-path (:target-path old)}
+        extra (filterv #(not (get-in target [:by-id (:id %)])) (get-in stock [:bindings resolver]))
+        branch (projection resolver (assoc (:scope-path query) 0 version-writer) (:target-path query)
+                           (only (:projection-path query)))
+        reads (map (fn [[scope path]]
+                     (projection resolver (if (= version-writer (first scope))
+                                            (into [version-writer] (concat (map copy-id (take 3 (rest scope))) (drop 4 scope)))
+                                            scope) path storage)) paths)
+        receipt (mapv :id (sort-by :created-at (get-in histories [:fn resolver])))]
+    (prove! (and stamp start active (= versions (:ref-fn-id writer))
+                 (= [parent] (get-in target [:fns resolver :parent-ids]))
+                 (= [base] (get-in target [:fns parent :parent-ids]) (get-in stock [:fns resolver :parent-ids]))
+                 (= 4 (count inherited)) (= 2 (count literals))
+                 (every? #(= (select-keys start stamps) (select-keys (event %) stamps)) inherited)
+                 (= (:change-id stamp) (:change-id active)) (uuid? (:change-id active))
+                 (neg? (compare (:created-at stamp) (:created-at active)))
+                 (= fields (installed-fields before)) (= paths (resolver-reads before @list-paths))
+                 (= 5 (count extra)) (= edit (select-keys (get-in stock [:by-id version-writer]) (keys edit)))
+                 (= (set (conj reads branch)) (set (filter :projection-path extra)))
+                 (= (set (map (juxt :target-path :value) literals))
+                    (set (map (juxt :target-path :value) (filter :value-present extra))))
+                 (not-any? #(member-events (:id %)) members)
+                 (not-any? #(or (projected (:id %)) (origins (address %))) extra)))
+    (let [past (inherited-query old link start stamp)
+          frame {:owner resolver :input input :edits {version-writer edit} :events [active] :members members
+                 :transition (ordinary/projection-version active (merge (dissoc writer :author-id :author-label) edit))
+                 :routes extra :adapter-stamps (into {} (map #(vector (:id %) (if (:value-present %) start active))) extra)}
+          candidate (-> (install target plan [frame] issues)
+                        (assoc-in [:mapping :service-resolver] receipt)
+                        (update-in [:changes :fn] changes/revise :id resolver #(assoc % :parent-ids [base]))
+                        (update-in [:additions :input-binding] into (map val (sort-by key (:rows past))))
+                        (update-in [:additions :input-binding-version] into (:versions past)))
+          resolved (:target (resolve-plan candidate))]
+      (prove! (and (verified-parent source candidate)
+                   (= [[:storage-query true] [:default false]]
+                      (mapv (juxt :name :required-now?) (get-in (analyze resolved resolver) [:public-input :root :fields])))))
+      candidate)))
+
+
+(defn installed-resolver
+  [ctx plan ops]
+  (let [issues (filterv #(= [:cross-reference-input version-writer] ((juxt :code :id) %)) (:exceptions plan))]
+    (or (when (and (= 1 (count issues)) (get-in ctx [:target :fns (local resolver)]))
+          (try
+            (installed-service-plan ctx plan ops issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::unproved ::reader-paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))

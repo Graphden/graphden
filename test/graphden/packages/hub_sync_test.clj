@@ -69,13 +69,14 @@
       (fn [req]
         (if (= "/api/export/graph" (:uri req))
           {:status 200 :headers {"Content-Type" "application/edn"}
-           :body (pr-str {:fns [{:name :from-hub :parent :const :args {:value 1}}]
+           :body (pr-str {:fns [{:name :from-hub :parent :const :input {} :bind {:value [:value 1]}}]
                           :namespaces []})}
           {:status 404 :body "no"}))
       (fn [base captured]
         (let [r (run-fn :hub-fetch-bundle {:hub-url base :branch "dev"})]
           (is (nil? (:error r)))
           (is (= [:from-hub] (mapv :name (:fns r))))
+          (is (= 1 (count @captured)))
           (is (= "dev" (get-in (first @captured) [:headers "x-graphden-branch"])))
           (testing "no GRAPHDEN_HUB_TOKEN in the test env → no bearer sent"
             (is (nil? (get-in (first @captured) [:headers "authorization"]))))))))
@@ -106,7 +107,7 @@
            :body (json/generate-string {:ok true :branch "push/main" :fn-ids ["x"]})}
           {:status 404 :body "no"}))
       (fn [base captured]
-        (let [bundle {:fns [{:name :mine :parent :const :args {:value 2}}]
+        (let [bundle {:fns [{:name :mine :parent :const :input {} :bind {:value [:value 2]}}]
                       :namespaces [] :secrets [] :secret-paths-included? false}
               r (run-fn :hub-push-bundle! {:hub-url base :target "push/main" :bundle bundle})]
           (when-not (true? (:ok r))
@@ -115,6 +116,7 @@
                               :captured-count (count @captured)})))
           (is (true? (:ok r)))
           (is (= ["x"] (:fn-ids r)))
+          (is (= 1 (count @captured)))
           (if-let [req (first @captured)]
             (do
               (is (= "/api/import/graph" (:uri req)))

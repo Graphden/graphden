@@ -1,9 +1,8 @@
 (ns graphden.packages.linked-runtime
-  "Native ABI, public names and route scopes from a pinned, linked module set."
+  "Native ABI and public names from a pinned, linked module set."
   (:require
     [graphden.input.ambient-method :as ambient]
     [graphden.input.method-defaults :as defaults]
-    [graphden.input.stored-route-scopes :as route-scopes]
     [graphden.packages.owned :as owned]
     [graphden.packages.sync :as sync]))
 
@@ -32,5 +31,4 @@
     (-> prepared
         (update :base-fns installed-inputs catalog)
         (update :base-fns vary-meta assoc ::defaults/switches (defaults/switches (:base-fn-defs packages)))
-        (update :base-fns vary-meta assoc ::ambient/public-labels (ambient/public-labels (:input-binding catalog)))
-        (update :base-fns vary-meta assoc ::route-scopes/fragments (route-scopes/installed-fragments structured-graph)))))
+        (update :base-fns vary-meta assoc ::ambient/public-labels (ambient/public-labels (:input-binding catalog))))))

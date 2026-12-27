@@ -5,7 +5,6 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.context :as context]
     [graphden.input.rows :as rows]
-    [graphden.input.stored-route-scopes :as routes]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
@@ -113,8 +112,7 @@
         args (if (or parser? relayed?) [[:request]] [[:request] [:command :request]])
         result (if parser? dictionary [:union :null dictionary])
         returned (ids/fn-id "core.refinements" (if parser? :keyword-map :nullable-keyword-map))
-        partitions (when parser? (routes/partitions context id))
-        {:keys [invoke analysis]} (compile-stored (cond-> context partitions (assoc ::routes/partitions partitions)) id trusted)
+        {:keys [invoke analysis]} (compile-stored context id trusted)
         signature (get-in analysis [:scopes [] :signature])
         public (get-in analysis [:public-input :routes])
         field (:origin-field-id (public (first args)))

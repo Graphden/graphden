@@ -37,41 +37,39 @@
    addresses initially aggregate evaluated and callable uses. The capture pass
    partitions callable inputs next. Cycles reject under the graph DAG invariant;
    unresolved reference modes remain explicit incomplete coverage.
-   Verified assembly paths can start independently bounded walks."
-  [root-fn-id analyze-node & [partition-paths]]
+   Every occurrence counts against one limit, including repeated uses of a shared target."
+  [root-fn-id analyze-node]
   (let [nodes (volatile! {})
         edges (volatile! [])
         gaps (volatile! [])
-        partitions (into {} (map #(vector % (volatile! 4096))) partition-paths)
-        budget (volatile! 4096)]
+        budget (volatile! 16384)]
     (letfn [(visit
-              [target path overlays lineage incoming budget]
-              (let [budget (get partitions path budget)]
-                (when (or (neg? (vswap! budget dec)) (> (count path) 64))
-                  (context/reject! :reference-analysis-budget {}))
-                (let [scope [root-fn-id path]
-                      node (analyze-node target scope overlays incoming)
-                      entries (reference-entries node)]
-                  (validate-use-paths! node entries)
-                  (vswap! nodes assoc path (dissoc node :scoped-rows))
-                  (let [overlays (overlays-by-use (:scoped-rows node))]
-                    (doseq [{:keys [address binding-id expression reference] :as entry} entries]
-                      (let [mode (:mode reference)
-                            ref-id (or (:resolver-fn-id expression) (:fn-id expression))
-                            child-path (conj path binding-id)
-                            edge {:from address :to [root-fn-id child-path]
-                                  :binding-id binding-id :target-fn-id ref-id :mode mode}]
-                        (when-not (= :identity mode)
-                          (vswap! edges conj edge))
-                        (cond
-                          (contains? #{:value :callable-producer :graph-callable :resolved-value} mode)
-                          (if (contains? (conj lineage target) ref-id)
-                            (context/reject! :reference-cycle {:address address :target-fn-id ref-id})
-                            (visit ref-id child-path (get overlays binding-id [])
-                                   (conj lineage target) entry budget))
-                          (= :unresolved mode)
-                          (vswap! gaps conj {:code :reference-mode-required :address address}))))))))]
-      (visit root-fn-id [] [] #{} nil budget)
+              [target path overlays lineage incoming]
+              (when (or (neg? (vswap! budget dec)) (> (count path) 64))
+                (context/reject! :reference-analysis-budget {}))
+              (let [scope [root-fn-id path]
+                    node (analyze-node target scope overlays incoming)
+                    entries (reference-entries node)]
+                (validate-use-paths! node entries)
+                (vswap! nodes assoc path (dissoc node :scoped-rows))
+                (let [overlays (overlays-by-use (:scoped-rows node))]
+                  (doseq [{:keys [address binding-id expression reference] :as entry} entries]
+                    (let [mode (:mode reference)
+                          ref-id (or (:resolver-fn-id expression) (:fn-id expression))
+                          child-path (conj path binding-id)
+                          edge {:from address :to [root-fn-id child-path]
+                                :binding-id binding-id :target-fn-id ref-id :mode mode}]
+                      (when-not (= :identity mode)
+                        (vswap! edges conj edge))
+                      (cond
+                        (contains? #{:value :callable-producer :graph-callable :resolved-value} mode)
+                        (if (contains? (conj lineage target) ref-id)
+                          (context/reject! :reference-cycle {:address address :target-fn-id ref-id})
+                          (visit ref-id child-path (get overlays binding-id [])
+                                 (conj lineage target) entry))
+                        (= :unresolved mode)
+                        (vswap! gaps conj {:code :reference-mode-required :address address})))))))]
+      (visit root-fn-id [] [] #{} nil)
       (let [ordered (sort-by (comp (partial mapv str) key) @nodes)
             local-diagnostics (into []
                                     (comp (mapcat (comp :diagnostics val))

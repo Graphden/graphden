@@ -36,22 +36,19 @@
     (is (true? (get-in result [:coverage :recursive-availability])))))
 
 
-(deftest assembled-methods-retain-their-own-analysis-bound
-  (let [bindings (fn [target entries]
+(deftest reference-budget-is-shared-by-all-uses-regardless-of-owner
+  (let [[root branch leaf] (repeatedly 3 random-uuid)
+        bindings (fn [target entries]
                    (into {} (map (fn [id]
                                    [id {:binding-id id :expression {:kind :ref :fn-id target}
                                         :reference {:mode :value}}])) entries))
-        inspect (fn [target _ _ _]
-                  {:bindings (case target
-                               :route (bindings :method [:get :put])
-                               :method (bindings :leaf (range 2100))
-                               {})})
-        walk (fn [paths]
-               (try (scopes/analyze :route inspect paths)
-                    (catch clojure.lang.ExceptionInfo error (ex-data error))))]
-    (is (= :reference-analysis-budget (:code (walk #{}))))
-    (is (= :reference-analysis-budget (:code (walk #{[:unrelated]}))))
-    (is (= 4203 (count (:scopes (walk #{[:get] [:put]})))))))
+        walk (fn [width]
+               (let [children (bindings leaf (range width))
+                     graph {root (bindings branch [(random-uuid) (random-uuid)]) branch children}]
+                 (try (scopes/analyze root (fn [target _ _ _] {:bindings (graph target)}))
+                      (catch clojure.lang.ExceptionInfo error (ex-data error)))))]
+    (is (= 4203 (count (:scopes (walk 2100)))))
+    (is (= :reference-analysis-budget (:code (walk 8192))))))
 
 
 (deftest scoped-binding-satisfies-only-its-reference-use-test

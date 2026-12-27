@@ -25,7 +25,6 @@
     [graphden.input.stored-marketplace :as marketplace]
     [graphden.input.stored-reference-program :as reference-program]
     [graphden.input.stored-request-program :as request-program]
-    [graphden.input.stored-route-scopes :as route-scopes]
     [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.input.stored-value-program :as value-program]
     [graphden.input.text-record :as text-record]
@@ -152,7 +151,6 @@
     {:context ctx
      :implementations implementations
      :analysis (analysis/analyze-effective-input ctx owner {:implementations implementations
-                                                            :reference-partitions (::route-scopes/partitions ctx)
                                                             :check-expression check/check-input-binding
                                                             :infer-signature check/infer-input-signature})}))
 
@@ -218,25 +216,12 @@
                            compile-bounds)))
 
 
-(defn- compile-fragment
-  [base-implementations frozen owner trusted]
-  (let [installed (::route-scopes/fragments (meta base-implementations))
-        paths (route-scopes/fragment-partitions frozen owner installed)
-        prepared (or (when (and (seq installed) (or paths (not (contains? installed owner))))
-                       (marketplace/prepare-fragment frozen owner trusted compile-stored))
-                     (inheritance-program/prepare-fragment frozen owner trusted base-implementations compile-stored))]
-    (when (or paths prepared)
-      (compile-stored (cond-> (:context prepared frozen) paths (assoc ::route-scopes/partitions paths))
-                      owner (:trusted prepared trusted)))))
-
-
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
   (let [trusted (stored/boot-native-roots base-implementations frozen)
-        partitions (route-scopes/partitions frozen owner)
         reused (prepare-form frozen owner trusted)
-        prepared (or reused (when partitions (marketplace/prepare frozen owner trusted compile-stored))
+        prepared (or reused (marketplace/prepare frozen owner trusted compile-stored)
                      (inheritance-program/prepare frozen owner trusted compile-stored)
                      (prepare-request frozen owner trusted)
                      {:context frozen :trusted trusted})
@@ -244,14 +229,6 @@
         private-fields (cond-> (:private-fields references #{})
                          (:private-field prepared) (conj (:private-field prepared)))
         prepared (or references prepared)
-        compiled (try
-                   (compile-stored (cond-> (:context prepared) partitions (assoc ::route-scopes/partitions partitions))
-                                   owner (:trusted prepared))
-                   (catch clojure.lang.ExceptionInfo error
-                     (if-let [fragment (when (and (= :reference-analysis-budget (:code (ex-data error)))
-                                                  (identical? frozen (:context prepared)))
-                                         (compile-fragment base-implementations frozen owner trusted))]
-                       fragment
-                       (throw error))))
+        compiled (compile-stored (:context prepared) owner (:trusted prepared))
         leaked? (some #(private-fields (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes])))]
     (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))

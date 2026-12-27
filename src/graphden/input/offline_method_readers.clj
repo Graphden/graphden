@@ -138,7 +138,8 @@
        :transition (ordinary/projection-version activation pinned)})))
 
 
-(defn- same-reader-step?
+(defn same-reader-step?
+  "Match an archived use to itself or its inherited field writer."
   [target archived current]
   (let [row (get-in target [:by-id archived])
         destination (get-in target [:by-id current])]

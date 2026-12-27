@@ -427,3 +427,83 @@
                         (recur next-target (conj frames (preview-placement frame writer path stamp)) remaining)))))
                 (activate (install target plan frames pending) stamp preview-handler :lambda-params []))))))
       plan)))
+
+
+(defn- default-label
+  [target owner via slot stamp]
+  (let [id (migration/derived-id :captured-default owner via slot)]
+    {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+     :routes [{:id id :fn-id owner :scope-path via :target-path [slot]
+               :public-root true :public-name "default" :value-present false}]
+     :adapter-stamps {id stamp} :events [stamp]}))
+
+
+(defn- default-reads?
+  [{:keys [graph list-paths target]} analysis owner prefix writer slot]
+  (let [sites (routes/captured-readers graph owner :default)
+        links (into {} (map (juxt :from :source)) (:projections analysis))
+        at (get-in analysis [:public-input :routes [:default] :address])
+        lists (apply dissoc @list-paths prefix)]
+    (and (= :checked (:status analysis))
+         (= [[:default false]] (mapv (juxt :name :required) (get-in analysis [:public-input :root :fields])))
+         (= [[:default slot true true]]
+            (mapv (juxt :ext-name :slot-id :captured? :optional?) (surface/public-free-entries owner graph)))
+         (= [slot] (second at)) (seq sites)
+         (every? (fn [{:keys [uses slot-id] :as site}]
+                   (let [n (if (seq prefix) 1 0)]
+                     (and (= slot slot-id) (< n (count uses))
+                          (or (zero? n) (= (peek prefix) (first uses)))
+                          (methods/same-reader-step? target (nth uses n) writer)
+                          (= at (paths/terminal links lists owner
+                                                (assoc site :uses (into prefix (assoc (subvec uses n) 0 writer))))))))
+                 sites))))
+
+
+(defn- install-default
+  [{:keys [target] :as ctx} plan {:keys [analyze add-frame install]} issue row scope stamp]
+  (let [{:keys [fn-id ref-fn-id id]} row
+        prefix (conj scope id)
+        trial (assoc-in target [:fns ref-fn-id :lambda-params] [])
+        move {:owner fn-id :input (get-in target [:fns fn-id :input-type-fn-id]) :edits {id {:scope-path scope}}
+              :transition (ordinary/projection-version stamp (dissoc (assoc row :scope-path scope) :author-id :author-label :org-id))}
+        a (analyze (add-frame trial move) fn-id)
+        leaf (only (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes]))))
+        [[owner via] [slot :as port]] (:address leaf)
+        writer (:id (only (get-in target [:bindings ref-fn-id])))]
+    (when (and (= fn-id owner) writer (= [slot] port) (< (count prefix) (count via))
+               (= prefix (subvec via 0 (count prefix))) (= writer (nth via (count prefix))))
+      (let [frames [(merge move (default-label target owner via slot stamp))
+                    (default-label target ref-fn-id (subvec via (count prefix)) slot stamp)]
+            proposed (reduce add-frame trial frames)]
+        (when (and (default-reads? ctx (analyze proposed ref-fn-id) ref-fn-id [] writer slot)
+                   (default-reads? ctx (analyze proposed owner) owner prefix writer slot))
+          (some-> (install target plan frames [issue])
+                  (activate stamp ref-fn-id :lambda-params [])))))))
+
+
+(defn installed-captured-default
+  "Restore a nullary method only after the factory and handler agree on
+   the source of every archived default read."
+  [{:keys [graph target stock list-paths installed original origins] :as ctx} plan {:keys [closure] :as ops}]
+  (let [owner (ids/fn-id "app.routes" :metrics-prometheus)
+        child (ids/fn-id "app.server" :_metrics-prometheus-handler)
+        id (direct-edge graph owner child)
+        issue {:entity :binding :code :cross-reference-input :id id}
+        row (get-in target [:by-id id])]
+    (or
+      (when (and id (some #{issue} (:exceptions plan))
+                 (= [owner [] [method/method-port] "ref" child]
+                    (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                 (= id (origins [[owner []] [method/method-port]]))
+                 (= [id] (mapv :id (filter #(= child (:ref-fn-id %)) (vals (:by-id target)))))
+                 (nil? (get-in target [:fns child :lambda-params]))
+                 (= [] (get-in stock [:fns child :lambda-params]))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner child]))
+        (when-let [scope (methods/method-scope graph @list-paths owner id child)]
+          (let [birth (last-step ctx [id])
+                stamp (when-let [cl (closure owner)] (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx cl))))]
+            (when (and birth stamp (not (:deleted-at stamp)) (= scope (get-in stock [:by-id id :scope-path]))
+                       (not (origins [[owner scope] [method/method-port]]))
+                       (neg? (compare (:created-at birth) (:created-at stamp))))
+              (install-default ctx plan ops issue row scope stamp)))))
+      plan)))

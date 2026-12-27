@@ -454,6 +454,43 @@
 (def ^:private keys-id (ids/fn-id "core.collections" :keys))
 
 
+(defn- projected-text-dictionary?
+  "The record rule for assoc names a literal text key with a keyword.
+   At a dictionary boundary the runtime map still has the original key.
+   Follow both projections to the producer before dropping record names."
+  [graph [owner via :as scope] implementation result]
+  (let [node (get-in graph [:scopes via])
+        binding #(get-in node [:bindings [scope [(ids/slot-id coalesce-id %)]]])
+        value (binding :value)
+        [local path :as source] (get-in value [:reference :source])
+        relay (get-in node [:bindings source])
+        [[root parent] :as at] (get-in relay [:reference :source])
+        writer (get-in graph [:scopes parent :bindings at])
+        step (:binding-id writer)
+        producer (get-in graph [:scopes (conj parent step)])
+        id (ids/fn-id "core.collections" :assoc)
+        key-address [[owner (conj parent step)] [(ids/slot-id id :key)]]
+        literal (get-in producer [:bindings key-address :expression])
+        record (get-in producer [:signature :return])]
+    (and (= ["core.logic" :coalesce #{} '{:value [:union :null a] :default b} '[:union a b]]
+            ((juxt :namespace :name :effects :args :return) (:root-entry implementation)))
+         (= {:kind :value :value {}} (:expression (binding :default)))
+         (= scope local) (= 1 (count path)) (= root owner)
+         (= :jsonb (:expected-type value) (:expected-type relay))
+         (= :projection (get-in value [:reference :mode]) (get-in relay [:reference :mode]))
+         (= source ((juxt :scope :path) (:expression value)))
+         (= at ((juxt :scope :path) (:expression relay)))
+         (uuid? step) (= :value (get-in writer [:reference :mode]))
+         (= {:kind :ref :fn-id (:fn-id producer)} (:expression writer))
+         (= id (get-in producer [:signature-source :base-fn-id]))
+         (= ["core.collections" :assoc #{} '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
+            ((juxt :namespace :name :effects :args :return) (get-in producer [:signature-source :root-entry])))
+         (= :value (:kind literal)) (string? (:value literal))
+         (types/record-type? record) (not (types/contains-secret? record))
+         (some #(= (:value literal) (name %)) (keys record))
+         (= (set [:empty-map record]) (set (types/union-members result))))))
+
+
 (defn- projected-coalesce-type
   [node scope facts argument]
   (let [address [scope [(ids/slot-id coalesce-id argument)]]
@@ -696,10 +733,13 @@
         optional (or (optional-identity-input graph scope implementation node declaration result)
                      (optional-get/input graph scope implementation node declaration))
         signature (-> result
-                      (cond-> precise-list (assoc :return precise-list)
-                              optional (assoc ::optional-identity optional)
-                              (and optional (or (:nullable-return? optional) (optional-writer-scope? graph scope (second (:source optional)))))
-                              (assoc :return (types/make-union [:null (:type optional)])))
+                      (cond-> (and (= coalesce-id base-fn-id) (nil? stored-return)
+                                   (projected-text-dictionary? graph scope implementation (:return result)))
+                        (assoc :return [:map :any :any])
+                        precise-list (assoc :return precise-list)
+                        optional (assoc ::optional-identity optional)
+                        (and optional (or (:nullable-return? optional) (optional-writer-scope? graph scope (second (:source optional)))))
+                        (assoc :return (types/make-union [:null (:type optional)])))
                       (dissoc :substitution :argument-proofs)
                       (assoc :primary-parent (or (:name root-entry) base-fn-id)
                              :resolved-bindings (:bindings-info facts)

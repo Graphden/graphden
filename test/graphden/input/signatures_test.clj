@@ -372,3 +372,42 @@
     (is (nil? (infer implementation (assoc reader :type '[:list a]) blank)))
     (is (nil? (infer implementation reader (assoc blank :value [1]))))
     (is (nil? (infer implementation reader (assoc blank :value-present false))))))
+
+
+(deftest projected-json-map-retains-text-keys-at-coalesce
+  (let [[owner target step local member] (repeatedly 5 random-uuid)
+        root [owner []]
+        scope [owner [local]]
+        producer [owner [step]]
+        coalesce (ids/fn-id "core.logic" :coalesce)
+        builder (ids/fn-id "core.collections" :assoc)
+        primary [scope [(ids/slot-id coalesce :value)]]
+        fallback [scope [(ids/slot-id coalesce :default)]]
+        intermediate [scope [member]]
+        source [root [(random-uuid)]]
+        keyed [producer [(ids/slot-id builder :key)]]
+        projection (fn [[s path :as address]]
+                     {:reference {:mode :projection :source address} :expected-type :jsonb
+                      :expression {:kind :projection :scope s :path path}})
+        record {:counters :jsonb}
+        result [:union :empty-map record]
+        native {:root-entry {:namespace "core.logic" :name :coalesce :effects #{}
+                             :args '{:value [:union :null a] :default b} :return '[:union a b]}}
+        dictionary {:base-fn-id builder
+                    :root-entry {:namespace "core.collections" :name :assoc :effects #{}
+                                 :args '{:map [:union :null [:map a :any]] :key :any :value :any} :return :any}}
+        graph {:scopes {[] {:bindings {source {:binding-id step :expression {:kind :ref :fn-id target}
+                                               :reference {:mode :value}}}}
+                        [local] {:bindings {primary (projection intermediate) intermediate (projection source)
+                                            fallback {:expression {:kind :value :value {}}}}}
+                        [step] {:fn-id target :signature-source dictionary :signature {:return record}
+                                :bindings {keyed {:expression {:kind :value :value "counters"}}}}}}
+        check #(#'signatures/projected-text-dictionary? % scope native result)]
+    (is (check graph))
+    (doseq [[at path value] [[[local] [:bindings fallback :expression :value] {:a 1}]
+                             [[local] [:bindings primary :expected-type] :any]
+                             [[step] [:bindings keyed :expression :value] :counters]
+                             [[step] [:bindings keyed :expression :value] "other"]
+                             [[step] [:signature-source :root-entry :effects] #{:db}]
+                             [[] [:bindings source :binding-id] (random-uuid)]]]
+      (is (not (check (assoc-in graph (into [:scopes at] path) value)))))))

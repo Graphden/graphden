@@ -455,25 +455,39 @@
 (defn- shared-optionals
   [{:keys [graph target projected root list-paths origins] :as ctx}
    {:keys [candidate closure analyze add-frame]} {owner :fn-id [field] :target-path :as writer}]
-  (let [entries (surface/public-free-entries owner graph)]
-    (when (and (= 2 (count entries)) (every? :optional? entries)
+  (let [entries (surface/public-free-entries owner graph)
+        captured? (= [[:default true]] (mapv (juxt :ext-name :captured?) entries))]
+    (when (and (or captured? (= 2 (count entries))) (every? :optional? entries)
                (empty? (get-in graph [:children-by-fn owner]))
                (= writer (paths/local-row target owner field)))
       (let [family (closure owner)
-            frame (candidate owner)]
-        (paths/prove! (and (seq family) (= [field] (map :slot-id (:members frame)))
-                           (= 1 (count (:routes frame))) (empty? (:edits frame))))
+            frame (candidate owner)
+            member (only (map :slot-id (:members frame)))
+            edit (get-in frame [:edits (:id writer)])]
+        (paths/prove! (and (seq family) (uuid? member)
+                           (if captured?
+                             (and (= {(:id writer) {:target-path [member]}} (:edits frame))
+                                  (= [member] (keys (:slots frame))) (seq (:routes frame))
+                                  (every? #(= [member] (:projection-path %)) (:routes frame)))
+                             (and (= field member) (= 1 (count (:routes frame))) (empty? (:edits frame))))))
         (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx family)))
               groups (mapv (fn [{:keys [ext-name slot-id] :as entry}]
-                             (let [sites (:readers (routes/supplied-reader-ownership graph owner ext-name))
+                             (let [sites (if captured?
+                                           (routes/captured-readers graph owner ext-name)
+                                           (:readers (routes/supplied-reader-ownership graph owner ext-name)))
                                    ports (mapv #(scoped/replay-address @list-paths [(:uses %) [(:slot-id %)]]) sites)]
                                (paths/prove! (and (false? (get-in target [:fields slot-id :required]))
-                                                  (every? #(empty? (:callbacks %)) sites)))
-                               [ext-name sites (optional-ports owner entry ports)]))
+                                                  (or captured? (every? #(empty? (:callbacks %)) sites))))
+                               [ext-name sites (mapv #(if (and captured? (:projection-path %)) (dissoc % :public-root) %)
+                                                     (optional-ports owner entry ports))]))
                            entries)
               rows (into (:routes frame) (mapcat last) groups)
-              updated-frame (assoc frame :routes rows :births {field stamp} :adapter-stamps (zipmap (map :id rows) (repeat stamp)))]
+              updated-frame (cond-> (assoc frame :routes rows :births {member stamp}
+                                           :adapter-stamps (zipmap (map :id rows) (repeat stamp)))
+                              edit (assoc :transition (ordinary/projection-version
+                                                        stamp (merge (dissoc writer :author-label :author-id) edit))))]
           (paths/prove! (and (revisions/single-root-event root [stamp])
+                             (or (not edit) (neg? (compare (:created-at (first (projected (:id writer)))) (:created-at stamp))))
                              (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) rows)
                              (every? (fn [id]
                                        (when-let [event (revisions/single-root-event root (projected id))]

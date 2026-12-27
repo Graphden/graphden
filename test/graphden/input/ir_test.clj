@@ -4044,3 +4044,23 @@
                           [[2 scope :root-entry :effects] #{:db}]
                           [[3 :additional-types] [:jsonb]]]]
       (is (nil? (check (assoc-in fixture at changed)))))))
+
+
+(deftest retained-handler-keeps-inner-projections-bound
+  (let [root [:app []]
+        handler [:app [:handler]]
+        nested [:app [:handler :callback]]
+        outer [root [:method]]
+        source [[:app [:handler :body]] [:default]]
+        read-at [nested [:value]]
+        closure {:parameters [] :external-captures [{:target source}]}
+        expressions {outer {:op :closure :scope handler}
+                     source {:op :supplied}
+                     read-at {:op :read :source source :public-projection? true}}
+        dependent (fn [c e]
+                    (:dependent (#'ir/projection-lifetimes {:root-scope root :closures {outer c}} e)))]
+    (is (= #{nested} (dependent closure expressions)))
+    (is (= #{handler nested} (dependent (assoc closure :parameters [:request]) expressions)))
+    (is (= #{handler nested} (dependent closure (assoc-in expressions [source :default-source] [root [:fallback]]))))
+    (is (= #{handler nested} (dependent (assoc closure :external-captures [{:target [root [:other]]}]) expressions)))
+    (is (= #{handler nested} (dependent closure (assoc-in expressions [outer :scope] [:app [:other]]))))))

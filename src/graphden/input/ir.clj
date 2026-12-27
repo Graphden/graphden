@@ -3882,9 +3882,27 @@
       expressions)))
 
 
+(defn- retained-public-sources
+  "A returned nullary handler can retain an explicitly supplied input.
+   Projections within it still attach inner callbacks to the handler."
+  [analysis expressions]
+  (into {}
+        (keep (fn [[at {:keys [parameters external-captures]}]]
+                (let [[{:keys [target]} & more] external-captures
+                      scope (get-in expressions [at :scope])
+                      cell (get expressions target)]
+                  (when (and (= [] parameters) scope target (empty? more)
+                             (= :closure (get-in expressions [at :op]))
+                             (= :supplied (:op cell)) (not (contains? cell :default-source))
+                             (ancestor-scope? scope (first target)))
+                    [target scope]))))
+        (:closures analysis)))
+
+
 (defn- projection-lifetimes
   [analysis expressions]
   (let [root (:root-scope analysis)
+        retained (retained-public-sources analysis expressions)
         parameters (into #{} (mapcat #(map :target (:call-sites %))) (vals (:closures analysis)))]
     (reduce-kv
       (fn [lifetimes [[owner path] :as address] {:keys [op source default-source enclosing-projection enclosing-dependency-read?]}]
@@ -3899,7 +3917,10 @@
           (cond
             (and projection? (= root (first source)) (= :literal (get-in expressions [source :op])))
             (reduce #(update-in %1 [:literal-addresses %2] (fnil conj #{}) source) lifetimes parents)
-            (:public-projection? (get expressions address)) (update lifetimes :dependent into parents)
+            (:public-projection? (get expressions address))
+            (let [handler (retained source)
+                  local? (and handler (ancestor-scope? handler [owner path]))]
+              (update lifetimes :dependent into (if local? (drop (count (second handler)) parents) parents)))
             projection? (update lifetimes :dependent into (drop (count (second (first source))) parents))
             enclosing-default? (update lifetimes :dependent into parents)
             :else lifetimes)))

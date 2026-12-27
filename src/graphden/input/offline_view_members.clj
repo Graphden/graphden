@@ -6,6 +6,7 @@
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -141,4 +142,84 @@
           (if (identical? candidate base) plan candidate))
         (catch clojure.lang.ExceptionInfo error
           (if (= "graphden.input.offline-reader-paths" (some-> error ex-data :type namespace)) plan (throw error))))
+      plan)))
+
+
+(defn- filter-defaults
+  [{:keys [target member-events]} owner names stamp]
+  (let [input (get-in target [:fns owner :input-type-fn-id])
+        ports (group-by :slot-id (get-in target [:members input]))]
+    (mapv (fn [key]
+            (let [slot (paths/slot target owner (name key))
+                  member (one (ports slot))
+                  versions (member-events (:id member))
+                  value (case key :name nil :unused false [])]
+              (prove! (and (false? (get-in target [:fields slot :required]))
+                           (not (:input-default member)) (seq versions)
+                           (every? #(and (= (:branch-id stamp) (:branch-id %))
+                                         (neg? (compare (:created-at %) (:created-at stamp)))) versions)))
+              (assoc member :input-default {:value value})))
+          names)))
+
+
+(defn- explorer-frames
+  [{:keys [root graph target projected member-events origins list-paths timeline] :as ctx}]
+  (let [physical (update target :bindings #(update-vals % (fn [bindings] (remove :public-root bindings))))
+        build-proposal #(one (explorer-proposal physical % @list-paths (fn [f] (f)) nil))
+        {:keys [labels changes] :as evidence} (build-proposal graph)
+        rows (mapcat :rows changes)
+        generated (concat rows labels)
+        sources (distinct (mapcat :scope-path rows))
+        events (mapv #(revisions/single-root-event root (projected %)) sources)
+        stamp (first (sort-by :id events))
+        new-ports (vec (keep :member changes))
+        slots (into {} (map (juxt :id identity)) (keep :slot changes))
+        reads (group-by :fn-id rows)
+        frame (fn [owner names]
+                {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+                 :routes (reads owner) :events [stamp]
+                 :installed-defaults (filter-defaults ctx owner names stamp)
+                 :adapter-stamps (zipmap (map :id generated) (repeat stamp))})]
+    (prove! (and (= 11 (count (reads explorer))) (= 8 (count (reads evaluation)))
+                 (= 4 (count new-ports)) (= #{use-field} (set (keys slots)))
+                 (every? some? events) (:change-id stamp)
+                 (apply = (map (juxt :change-id :change-revision :created-at :author-id :author-label) events))
+                 (= evidence (build-proposal ((:graph @timeline) (:created-at stamp))))
+                 (not (get-in target [:fields use-field]))
+                 (not-any? #(member-events (:id %)) new-ports)
+                 (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                (let [writer (origins [[(:fn-id %) (:scope-path %)] (:target-path %)])]
+                                  (if (= "resolved-uses" (:public-name %))
+                                    (not= (app :_explorer-uses) (get-in target [:by-id writer :ref-fn-id]))
+                                    writer))) generated)))
+    [(frame explorer (concat filters [:uses-all :also-all]))
+     (assoc (frame evaluation axes) :members new-ports :slots slots :labels labels)]))
+
+
+(defn installed-explorer
+  "Restore the shared filter readers when their writers first appear together.
+   Preserve older membership versions, including previous axis positions."
+  [{:keys [target installed original timeline] :as ctx} plan
+   {:keys [install install-defaults resolve-plan analyze]}]
+  (let [owners #{explorer evaluation}
+        pending (filterv #(and (= :rename-projection-required (:code %)) (owners (:id %))) (:exceptions plan))]
+    (or
+      (when (and (= owners (set (map :id pending)))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                               ((:reader-isolated? @timeline) %)) owners))
+        (try
+          (let [frames (explorer-frames ctx)
+                result (install target (reduce install-defaults plan frames) frames pending)
+                current (:target (resolve-plan result))
+                expected (set (concat filters identities))]
+            (when (every? (fn [owner]
+                            (let [analysis (analyze current owner)
+                                  ports (get-in analysis [:public-input :root :fields])]
+                              (and (= :checked (:status analysis))
+                                   (= (count expected) (count ports)) (= expected (set (map :name ports)))
+                                   (not-any? :required-now? ports)))) owners)
+              result))
+          (catch clojure.lang.ExceptionInfo error
+            (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+              (throw error)))))
       plan)))

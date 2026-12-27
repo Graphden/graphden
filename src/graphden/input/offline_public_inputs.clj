@@ -1352,3 +1352,78 @@
         mandatory (into #{} (keep #(when (false? (:optional? %)) (:slot-id %))) entries)]
     (when ports
       (propose target owner trusted ports {:original original :uses uses :mandatory mandatory}))))
+
+
+(defn- wrapper-sites
+  [graph owner]
+  (into {} (map (fn [{:keys [ext-name]}]
+                  [ext-name (set (:readers (env/supplied-reader-ownership graph owner ext-name)))])
+                (surface/public-free-entries owner graph))))
+
+
+(defn- wrapper-ports
+  [owner edge sites analysis lists]
+  (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        exposed (fields analysis)
+        ports (into {} (map (fn [{[_ [slot]] :address path :path}] [slot (peek path)])) exposed)]
+    (when (and (= (count ports) (count exposed) (count sites))
+               (every? (fn [{:keys [address path]}]
+                         (let [readers (sites (peek path))]
+                           (and (= [owner [edge]] (first address)) (seq readers)
+                                (every? #(and (empty? (:callbacks %)) (= edge (first (:uses %)))
+                                              (= address (paths/terminal links lists owner %))) readers))))
+                       exposed))
+      (labels owner ports analysis))))
+
+
+(defn- wrapper-frame
+  [{:keys [target graph timeline root projected member-events origins list-paths] :as ctx}
+   {:keys [analyze add-frame]} owner {:keys [id ref-fn-id]}]
+  (let [a (analyze target owner)
+        entries (surface/public-free-entries owner graph)
+        sites (wrapper-sites graph owner)
+        markers (wrapper-ports owner id sites a @list-paths)
+        input (get-in target [:fns ref-fn-id :input-type-fn-id])
+        members (get-in target [:members input])
+        events (concat (mapcat #(member-events (:id %)) members)
+                       (mapcat #(projected (:id %)) (get-in target [:bindings ref-fn-id]))
+                       (revisions/closure-events ctx #{owner ref-fn-id}))
+        stamp (last (sort-by (juxt :created-at :id) events))
+        {:keys [cuts] at :graph} @timeline]
+    (when (and (seq markers) (index-ports entries) stamp (= root (:branch-id stamp))
+               (contains? cuts (:created-at stamp))
+               (not-any? #(or (projected (:id %)) (origins [[owner [id]] (:target-path %)])) markers)
+               (every? #(= sites (wrapper-sites (at %) owner)) (subseq cuts >= (:created-at stamp))))
+      (let [frame {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
+                   :routes markers :events [stamp] :adapter-stamps (zipmap (map :id markers) (repeat stamp))}
+            checked (analyze (add-frame target frame) owner)
+            exposed (get-in checked [:public-input :root :fields])]
+        (when (and (= :checked (:status checked))
+                   (= (mapv :ext-name entries) (mapv :name exposed))
+                   (every? (fn [[entry field]] (or (not (:optional? entry)) (false? (:required field))))
+                           (map vector entries exposed))
+                   (= (:projections a) (:projections checked))
+                   (every? (fn [{:keys [public-name target-path]}]
+                             (= [[owner [id]] target-path]
+                                (get-in checked [:public-input :routes [(keyword public-name)] :address])))
+                           markers))
+          frame)))))
+
+
+(defn installed-wrappers
+  "Expose one nested record's fields directly when all original reads
+   agree on their new physical addresses after installation."
+  [{:keys [target installed original timeline] :as ctx} plan {:keys [install] :as ops}]
+  (reduce
+    (fn [current {:keys [id code] :as issue}]
+      (let [[row & more] (get-in target [:bindings id])]
+        (if (and (= :rename-projection-required code) (empty? more)
+                 (= ["ref" []] ((juxt :expression-kind :scope-path) row))
+                 (= [(:id row)] (mapv :id (get-in ctx [:stock :bindings id])))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))
+                               ((:reader-isolated? @timeline) %)) [id (:ref-fn-id row)]))
+          (if-let [frame (wrapper-frame ctx ops id row)]
+            (install target current [frame] [issue])
+            current)
+          current)))
+    plan (:exceptions plan)))

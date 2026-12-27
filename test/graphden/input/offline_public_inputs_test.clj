@@ -776,3 +776,19 @@
     (is (not (same? [required optional] false)))
     (doseq [patch [{:required-now? true} {:type :text} {:whole-bindable? false}]]
       (is (not (same? [required (merge optional patch)] true))))))
+
+
+(deftest wrapper-labels-require-unanimous-physical-reads
+  (let [[owner edge old-field new-field left right] (repeatedly 6 random-uuid)
+        at [[owner [edge]] [new-field]]
+        readers (mapv #(hash-map :slot-id old-field :uses [edge %]) [left right])
+        projections (mapv #(hash-map :from [[owner [edge %]] [old-field]] :source at) [left right])
+        route {:kind :input-field :address at :whole-bindable? true}
+        analysis {:status :checked :projections projections :public-input {:routes {[:result :request] route}}}
+        labels (fn [xs a] (#'inputs/wrapper-ports owner edge {:request xs} a {}))
+        [label] (labels readers analysis)]
+    (is (= [[edge] [new-field] "request"] ((juxt :scope-path :target-path :public-name) label)))
+    (is (nil? (labels [] analysis)))
+    (is (nil? (labels readers (update analysis :projections pop))))
+    (is (nil? (labels (assoc-in readers [0 :callbacks] [[:nested]]) analysis)))
+    (is (nil? (labels readers (assoc-in analysis [:public-input :routes [:result :request] :whole-bindable?] false))))))

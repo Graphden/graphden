@@ -291,7 +291,7 @@
            arguments](#term/free-argument). The context determines which storage and branch the call
            sees. This public entry validates the argument map and delegates execution to
            `compile-runtime`."
-     :see [[:executor "create-context"] [:packages "add"] [:executor "arg-builder"] [:storage "plan"]]}
+     :see [[:executor "create-context"] [:packages "add"] [:executor "arg-builder"] [:storage "install!"]]}
 
     {:ns graphden.executor.compile-runtime :defn execute
      :say "Runs a previously compiled [graph function](#term/graph-function). It first checks
@@ -484,48 +484,15 @@
            versioned record descriptor. The editor reads and edits these bindings through
            checked commands. Generic public CRUD cannot access the backing entities.
            See the [storage contract](../../docs/STRUCTURED_INPUT_STORAGE.md)."}
-    {:ns graphden.input.stock-catalog :defn prepare-installation
-     :say "Checks the approved source fingerprint and builds the migration plan and installation
-           receipt together. A receipt pins the resolved public main branch, including generated
-           helpers. The installer supplies the expected package names and owner IDs independently.
-           An existing artifact must pass a fresh comparison before it can receive a receipt."
-     :see [[:storage "apply!"]]}
-    {:ns graphden.input.offline :defn install-stock!
-     :say "Builds the approved installation and applies its plan in one pass. The writer compares
-           the stopped database with the approved source under lock. A retry against the exact
-           target leaves the graph unchanged. Keep the receipt and pin its digest independently
-           for restart. Save the original artifact for recovery."
-     :see [[:storage "prepare-installation"] [:packages "register-linked-types!"]]}
-    {:ns graphden.input.offline :defn apply!
-     :say "Rehearses an additive migration on a stopped database copy. The artifact preserves raw
-           history, shared binding origins and exact timestamps. Apply verifies its plan and source
-           fingerprint under the graph writer lock, checks every branch, and commits atomically.
-           Nested callbacks certify the original parameter readers at each invocation path,
-           including the history of the physical types and bindings.
-           When a full reader trace exceeds its limit, the literal writer can use a
-           bounded transfer graph that reconstructs every original reference path.
-           Unsupported semantic forms block the complete artifact. Restore refuses to erase changes made after the rehearsal."
-     :see [[:storage "validate-view!"]]}
-    {:ns graphden.input.offline-lists :defn plan
-     :say "Rebuilds list constructors from the original append and operand records.
-           An empty list can exist before its first item arrives. Each new prefix needs
-           its own historical layout. An operand keeps the identity and timestamp of
-           the edit that introduced it."
-     :see [[:storage "apply!"] [:storage "replay"]]}
-    {:ns graphden.input.offline-scoped :defn replay
-     :say "Finds the input paths that read a value from an enclosing function. A shared
-           expression stays in its original scope so multiple readers use one evaluation.
-           When its initializer needs a caller input, trace that input separately.
-           A later edit to a dependency can invalidate the original path."
-     :see [[:storage "validate-view!"] [:types "remaining-input"]]}
-    {:ns graphden.input.migration-renames :defn evidence
-     :say "Matches an expression-free rename to its native field, alias membership and original
-           binding ID. The planner also checks composed parents that reach one unshadowed native
-           field, including an inherited callable type pin. The membership keeps its position
-           history and the projection keeps its binding history, including its description.
-           A direct sequence rename uses the native argument's binders when its original
-           package declaration leaves the type unchanged."
-     :see [[:storage "apply!"]]}
+    {:ns graphden.input.provision :defn verified-release
+     :say "Checks an independently pinned package release before opening the target database.
+           The module layout, installation receipt and database image must agree."}
+    {:ns graphden.input.stock-catalog :defn image-catalog
+     :say "Builds the catalog for an installation from its structured image. The catalog
+           records the main branch and its public declarations."}
+    {:ns graphden.input.fresh-stock :defn install!
+     :say "Locks the target database, refuses an occupied graph and installs the verified rows.
+           The stored fingerprint must match before the transaction commits."}
     {:ns graphden.versioning.storage.input :defn validate-view!
      :say "Checks scoped field paths, occupied prefixes and public name collisions, including
            inherited rows. The writer and merge transaction call this validator under locks.
@@ -791,90 +758,17 @@
            filling an optional record activates its required children. Reference dependencies are
            returned separately: no local missing fields does not prove the whole graph is ready."}
     {:ns graphden.input.syntax :defn parse-expression
-     :say "Normalizes partial record maps and explicit value/ref expressions against a supplied
-           resolved descriptor. Literal payloads stay opaque and references remain unevaluated.
-           The caller supplies stable binding identities and namespace-resolved reference names;
-           this offline API is not yet connected to the production package loader."}
-    {:ns graphden.input.source :defn plan-module
-     :say "Compares original source forms with a prepared legacy module to plan supported rewrites.
-           It retains rich declarations and binding origins, while reporting unsupported list,
-           rename, ref-scope and policy forms as explicit blockers. A completed report does not
-           prove runtime equivalence or authorize dropping an unsupported definition."}
-    {:ns graphden.input.source :defn verify-module
-     :say "Derives declared input contexts for supported rewrites using the frozen package index
-           and storage migration identities. Parses, emits and rereads v2 EDN, comparing rich
-           declarations and authored bindings with the legacy plan. The report records
-           verification per definition. Runtime and residual interface checks follow later."}
-    {:ns graphden.input.source-certification :defn verify-plan
-     :say "Certifies scoped bindings and forwarded fields with trusted implementation signatures.
-           A blocked source owner retries when its exact dependency is certified. The planner
-           then rebuilds the requested package plan with the updated inherited field evidence."
-     :see [[:types "verify-bindings"] [:types "migrate-forwarded-field"]]}
-    {:ns graphden.input.source-origins :defn index
-     :say "Matches each original owner's complete normalized inline expansion with preparation.
-           Generated UUIDs retain their enclosing owner and exact nested or sequence path.
-           These private source bodies are provenance, not checked runtime declarations."}
-    {:ns graphden.input.source-snapshot :defn with-certified-owner
-     :say "Proves one owner and its dependencies as an immutable transaction. Verified parent
-           forwarding is available before replanning inherited inputs; scoped bindings still
-           pass the aggregate type, use-site and occupancy checks. Failure publishes no partial package."
-     :see [[:types "verify-plan"] [:types "verify-bindings"]]}
-    {:ns graphden.input.source-scope :defn verify-bindings
-     :say "Finds all omitted bindings in the original ledger and resolves each route against one
-           frozen baseline. Replays the bindings together against the stock checker and verifies
-           that the other occupied fields and all original binding identities survive."
-     :see [[:types "analyze-effective-input"]]}
-    {:ns graphden.input.source-scope :defn joint-owner-value-input
-     :say "Traces every read back to the original writer, including reads through aliases.
-           A local literal can supply two fields while only one accepts an override. The
-           caller's explicit nil or false must reach that field. Omitting it uses the literal.
-           The migration checks the original public route before emitting a projected default."
-     :see [[:types "with-certified-owner"]]}
-    {:ns graphden.input.source-joint :defn scope-view
-     :say "Checks the exact boundary between one owner's two proof groups. The projected baseline
-           must preserve all original rows except the scoped bindings and certified field links.
-           Its declarations, memberships, contract and projection rows must match the frozen graph."
-     :see [[:types "with-certified-owner"] [:types "verify-bindings-after-forwarding"]]}
-    {:ns graphden.input.source-scope :defn verify-bindings-after-forwarding
-     :say "Replays the remaining scoped group with the verified projections still in the graph.
-           Their occupied addresses and unique destinations must survive, and the runtime checks
-           must remain exactly equal. The complete source round trip precedes publication."
-     :see [[:types "scope-view"] [:types "verify-module"]]}
-    {:ns graphden.input.source-rich-types :defn authored-callable-field?
-     :say "Checks the anonymous callable row against its literal authored form and stored FK.
-           Named argument and result leaves need a separate frozen declaration closure; alias
-           expansion must not mint a replacement identity. Source evidence does not discharge
-           callable field-read obligations or admit unsupported nested callback parameters."
-     :see [[:types "migrate-forwarded-field"]]}
-    {:ns graphden.input.source-snapshot :defn migrate-forwarded-field
-     :say "Freezes both endpoints of an authored field passed to a value-producing reference.
-           The checker replays the exact projection and verifies that the original local
-           field remains available. A successful replay supplies a source proposal with
-           the scoped path and its original field identity."
-     :see [[:types "verify-module"] [:types "analyze-effective-input"]]}
-    {:file "scripts/structured_input_cst.clj" :defn plan-verified-module
-     :say "Builds replacement text only when every definition in a module has a verified source
-           plan. Edits retain comments and literal payloads, and repeat verification on the
-           patched text. The artifact records the original and replacement byte digests."
-     :see [[:types "stage!"]]}
-    {:file "scripts/structured_input_stage.clj" :defn stage!
-     :say "Checks a repository's module digests against the migration artifact, validates the
-           replacement EDN, then publishes it with a receipt in a new staging directory.
-           The source checkout is read-only and the artifact alone cannot enable format 2."}
+     :say "Normalizes partial record maps and explicit value or reference expressions against
+           the resolved descriptor. Literal data stays opaque. The caller supplies stable
+           binding identities and resolves reference names in the module namespace."}
+    {:ns graphden.input.format :defn require-v2!
+     :say "Checks the module format before evaluating package code. A structured declaration
+           uses an input descriptor and separate binding expressions."}
     {:ns graphden.input.module :defn parse-module-v2
-     :say "Reads an explicitly versioned source module with caller-resolved declarations and
-           namespace contexts. It retains authored input metadata and origin ledgers, returning
-           validated input-binding rows without registry or storage writes. Partial required
-           fields are legal; structural validation does not prove types or graph readiness."}
+     :say "Checks each definition against its resolved input descriptor, then collects the
+           records and bindings used to construct the stored input graph."}
     {:ns graphden.input.module :defn emit-module-v2
-     :say "Exports offline definitions using the same declared descriptors and identity callbacks.
-           Re-parsing detects changed binding origins or declaration context. Rich declarations
-           remain intact; source formatting and comments belong to the separate CST writer."}
-    {:ns graphden.input.format :defn require-legacy!
-     :say "Guards the legacy module reader. A missing header or version 1 selects the old
-           syntax. The guard checks definition keys, so a literal map can still contain
-           a key named `:input`. Follow the pinned package loader for format 2."
-     :see [[:packages "load-structured-directory"]]}
+     :say "Exports a module with its declared field paths and binding expressions."}
     {:ns graphden.input.descriptor :defn resolve-contract
      :say "Resolves an authored input declaration inside a frozen type snapshot. Stable field IDs
            come from memberships; aliases retain those identities, marker/refinement obligations
@@ -1242,7 +1136,7 @@
      :say "Loads a verified graph with the package declarations. Public definitions enter
            the registry. Private compositions remain reachable through their graph identities.
            Use this entry point when the caller already has the layout and module bytes."
-     :see [[:storage "prepare-installation"]]}
+     :see [[:storage "image-catalog"]]}
     {:ns graphden.packages.loader :defn resolve-dependencies
      :say "Orders packages by their declared dependencies using [depth-first
            search](#term/reachable-graph) ([DFS](#term/reachable-graph)). Transitive dependencies are
@@ -1316,7 +1210,7 @@
      :say "Restores the type registry without writing graph rows on a pinned restart. The loader
            links the V2 graph against the installation receipt. The registry checks signature
            coverage before recording public and private types from the offline sweep."
-     :see [[:storage "install-stock!"]]}
+     :see [[:storage "verified-release"]]}
     {:ns graphden.input.route-mounts :defn prepare-stock-application
      :say "Selects the installed application's router and its mount binding. The prepared
            route factories can be reused across branches that share the same verified

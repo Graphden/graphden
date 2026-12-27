@@ -156,13 +156,13 @@ Exposes pre-write validation as one [[file:glossary.org::#term/base-function][ba
 :PROPERTIES:
 :CUSTOM_ID: web/form-decode
 :FILE: resources/packages/web/crud-parse/fns.edn
-:LINE: 51
-:MINS: 1.4
+:LINE: 216
+:MINS: 1.0
 :END:
 
 Composes the native form codec with graph policy: repeated keys keep their last value, and a body without fields becomes an empty text map. The native codec avoids regex input-length limits for large values such as edited assets.
 
-- source :: [[file:../../../resources/packages/web/crud-parse/fns.edn::{:name :form-decode][resources/packages/web/crud-parse/fns.edn:51]]
+- source :: [[file:../../../resources/packages/web/crud-parse/fns.edn::{:name :form-decode][resources/packages/web/crud-parse/fns.edn:216]]
 
 * 13. hiccup-element
 :PROPERTIES:

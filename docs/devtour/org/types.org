@@ -7,7 +7,7 @@ Type expressions, compatibility, inference, and secret markings.
 
 after: executor
 
-[[file:index.org][index]] · ~144 min
+[[file:index.org][index]] · ~116 min
 
 * 1. bind-input
 :PROPERTIES:
@@ -35,241 +35,60 @@ Describes locally missing fields and occupancy while retaining original rich typ
 
 - source :: [[file:../../../src/graphden/input/core.clj::(defn remaining-input][src/graphden/input/core.clj:185]]
 - same file :: [[file:types.org::#types/bind-input][bind-input]]
-- referenced from :: [[file:storage.org::#storage/replay][replay]], [[file:storage.org::#storage/validate-view!][validate-view!]], [[file:types.org::#types/bind-input][bind-input]]
+- referenced from :: [[file:storage.org::#storage/validate-view!][validate-view!]], [[file:types.org::#types/bind-input][bind-input]]
 
 * 3. parse-expression
 :PROPERTIES:
 :CUSTOM_ID: types/parse-expression
 :FILE: src/graphden/input/syntax.clj
 :LINE: 82
-:MINS: 1.4
+:MINS: 1.3
 :END:
 
-Normalizes partial record maps and explicit value/ref expressions against a supplied resolved descriptor. Literal payloads stay opaque and references remain unevaluated. The caller supplies stable binding identities and namespace-resolved reference names; this offline API is not yet connected to the production package loader.
+Normalizes partial record maps and explicit value or reference expressions against the resolved descriptor. Literal data stays opaque. The caller supplies stable binding identities and resolves reference names in the module namespace.
 
 - source :: [[file:../../../src/graphden/input/syntax.clj::(defn parse-expression][src/graphden/input/syntax.clj:82]]
 
-* 4. plan-module
+* 4. require-v2!
 :PROPERTIES:
-:CUSTOM_ID: types/plan-module
-:FILE: src/graphden/input/source.clj
-:LINE: 656
-:MINS: 3.3
+:CUSTOM_ID: types/require-v2!
+:FILE: src/graphden/input/format.clj
+:LINE: 632
+:MINS: 0.8
 :END:
 
-Compares original source forms with a prepared legacy module to plan supported rewrites. It retains rich declarations and binding origins, while reporting unsupported list, rename, ref-scope and policy forms as explicit blockers. A completed report does not prove runtime equivalence or authorize dropping an unsupported definition.
+Checks the module format before evaluating package code. A structured declaration uses an input descriptor and separate binding expressions.
 
-- source :: [[file:../../../src/graphden/input/source.clj::(defn plan-module][src/graphden/input/source.clj:656]]
-- same file :: [[file:types.org::#types/verify-module][verify-module]]
+- source :: [[file:../../../src/graphden/input/format.clj::(defn require-v2!][src/graphden/input/format.clj:632]]
 
-* 5. verify-module
-:PROPERTIES:
-:CUSTOM_ID: types/verify-module
-:FILE: src/graphden/input/source.clj
-:LINE: 1325
-:MINS: 2.4
-:END:
-
-Derives declared input contexts for supported rewrites using the frozen package index and storage migration identities. Parses, emits and rereads v2 EDN, comparing rich declarations and authored bindings with the legacy plan. The report records verification per definition. Runtime and residual interface checks follow later.
-
-- source :: [[file:../../../src/graphden/input/source.clj::(defn verify-module][src/graphden/input/source.clj:1325]]
-- same file :: [[file:types.org::#types/plan-module][plan-module]]
-- referenced from :: [[file:types.org::#types/verify-bindings-after-forwarding][verify-bindings-after-forwarding]], [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]]
-
-* 6. verify-plan
-:PROPERTIES:
-:CUSTOM_ID: types/verify-plan
-:FILE: src/graphden/input/source_certification.clj
-:LINE: 194
-:MINS: 3.6
-:END:
-
-Certifies scoped bindings and forwarded fields with trusted implementation signatures. A blocked source owner retries when its exact dependency is certified. The planner then rebuilds the requested package plan with the updated inherited field evidence.
-
-- source :: [[file:../../../src/graphden/input/source_certification.clj::(defn verify-plan][src/graphden/input/source_certification.clj:194]]
-- see also :: [[file:types.org::#types/verify-bindings][verify-bindings]], [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]]
-- referenced from :: [[file:types.org::#types/with-certified-owner][with-certified-owner]]
-
-* 7. index
-:PROPERTIES:
-:CUSTOM_ID: types/index
-:FILE: src/graphden/input/source_origins.clj
-:LINE: 74
-:MINS: 2.1
-:END:
-
-Matches each original owner's complete normalized inline expansion with preparation. Generated UUIDs retain their enclosing owner and exact nested or sequence path. These private source bodies are provenance, not checked runtime declarations.
-
-- source :: [[file:../../../src/graphden/input/source_origins.clj::(defn index][src/graphden/input/source_origins.clj:74]]
-
-* 8. with-certified-owner
-:PROPERTIES:
-:CUSTOM_ID: types/with-certified-owner
-:FILE: src/graphden/input/source_snapshot.clj
-:LINE: 2186
-:MINS: 1.1
-:END:
-
-Proves one owner and its dependencies as an immutable transaction. Verified parent forwarding is available before replanning inherited inputs; scoped bindings still pass the aggregate type, use-site and occupancy checks. Failure publishes no partial package.
-
-- source :: [[file:../../../src/graphden/input/source_snapshot.clj::(defn with-certified-owner][src/graphden/input/source_snapshot.clj:2186]]
-- see also :: [[file:types.org::#types/verify-plan][verify-plan]], [[file:types.org::#types/verify-bindings][verify-bindings]]
-- same file :: [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]]
-- referenced from :: [[file:types.org::#types/joint-owner-value-input][joint-owner-value-input]], [[file:types.org::#types/scope-view][scope-view]]
-
-* 9. verify-bindings
-:PROPERTIES:
-:CUSTOM_ID: types/verify-bindings
-:FILE: src/graphden/input/source_scope.clj
-:LINE: 1441
-:MINS: 1.0
-:END:
-
-Finds all omitted bindings in the original ledger and resolves each route against one frozen baseline. Replays the bindings together against the stock checker and verifies that the other occupied fields and all original binding identities survive.
-
-- source :: [[file:../../../src/graphden/input/source_scope.clj::(defn verify-bindings][src/graphden/input/source_scope.clj:1441]]
-- see also :: [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
-- same file :: [[file:types.org::#types/joint-owner-value-input][joint-owner-value-input]], [[file:types.org::#types/verify-bindings-after-forwarding][verify-bindings-after-forwarding]]
-- referenced from :: [[file:types.org::#types/verify-plan][verify-plan]], [[file:types.org::#types/with-certified-owner][with-certified-owner]]
-
-* 10. joint-owner-value-input
-:PROPERTIES:
-:CUSTOM_ID: types/joint-owner-value-input
-:FILE: src/graphden/input/source_scope.clj
-:LINE: 1861
-:MINS: 1.1
-:END:
-
-Traces every read back to the original writer, including reads through aliases. A local literal can supply two fields while only one accepts an override. The caller's explicit nil or false must reach that field. Omitting it uses the literal. The migration checks the original public route before emitting a projected default.
-
-- source :: [[file:../../../src/graphden/input/source_scope.clj::(defn joint-owner-value-input][src/graphden/input/source_scope.clj:1861]]
-- see also :: [[file:types.org::#types/with-certified-owner][with-certified-owner]]
-- same file :: [[file:types.org::#types/verify-bindings][verify-bindings]], [[file:types.org::#types/verify-bindings-after-forwarding][verify-bindings-after-forwarding]]
-
-* 11. scope-view
-:PROPERTIES:
-:CUSTOM_ID: types/scope-view
-:FILE: src/graphden/input/source_joint.clj
-:LINE: 143
-:MINS: 3.0
-:END:
-
-Checks the exact boundary between one owner's two proof groups. The projected baseline must preserve all original rows except the scoped bindings and certified field links. Its declarations, memberships, contract and projection rows must match the frozen graph.
-
-- source :: [[file:../../../src/graphden/input/source_joint.clj::(defn scope-view][src/graphden/input/source_joint.clj:143]]
-- see also :: [[file:types.org::#types/with-certified-owner][with-certified-owner]], [[file:types.org::#types/verify-bindings-after-forwarding][verify-bindings-after-forwarding]]
-- referenced from :: [[file:types.org::#types/verify-bindings-after-forwarding][verify-bindings-after-forwarding]]
-
-* 12. verify-bindings-after-forwarding
-:PROPERTIES:
-:CUSTOM_ID: types/verify-bindings-after-forwarding
-:FILE: src/graphden/input/source_scope.clj
-:LINE: 2224
-:MINS: 1.1
-:END:
-
-Replays the remaining scoped group with the verified projections still in the graph. Their occupied addresses and unique destinations must survive, and the runtime checks must remain exactly equal. The complete source round trip precedes publication.
-
-- source :: [[file:../../../src/graphden/input/source_scope.clj::(defn verify-bindings-after-forwarding][src/graphden/input/source_scope.clj:2224]]
-- see also :: [[file:types.org::#types/scope-view][scope-view]], [[file:types.org::#types/verify-module][verify-module]]
-- same file :: [[file:types.org::#types/verify-bindings][verify-bindings]], [[file:types.org::#types/joint-owner-value-input][joint-owner-value-input]]
-- referenced from :: [[file:types.org::#types/scope-view][scope-view]]
-
-* 13. authored-callable-field?
-:PROPERTIES:
-:CUSTOM_ID: types/authored-callable-field?
-:FILE: src/graphden/input/source_rich_types.clj
-:LINE: 39
-:MINS: 2.2
-:END:
-
-Checks the anonymous callable row against its literal authored form and stored FK. Named argument and result leaves need a separate frozen declaration closure; alias expansion must not mint a replacement identity. Source evidence does not discharge callable field-read obligations or admit unsupported nested callback parameters.
-
-- source :: [[file:../../../src/graphden/input/source_rich_types.clj::(defn authored-callable-field?][src/graphden/input/source_rich_types.clj:39]]
-- see also :: [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]]
-
-* 14. migrate-forwarded-field
-:PROPERTIES:
-:CUSTOM_ID: types/migrate-forwarded-field
-:FILE: src/graphden/input/source_snapshot.clj
-:LINE: 1850
-:MINS: 0.9
-:END:
-
-Freezes both endpoints of an authored field passed to a value-producing reference. The checker replays the exact projection and verifies that the original local field remains available. A successful replay supplies a source proposal with the scoped path and its original field identity.
-
-- source :: [[file:../../../src/graphden/input/source_snapshot.clj::(defn migrate-forwarded-field][src/graphden/input/source_snapshot.clj:1850]]
-- see also :: [[file:types.org::#types/verify-module][verify-module]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
-- same file :: [[file:types.org::#types/with-certified-owner][with-certified-owner]]
-- referenced from :: [[file:types.org::#types/verify-plan][verify-plan]], [[file:types.org::#types/authored-callable-field?][authored-callable-field?]]
-
-* 15. plan-verified-module
-:PROPERTIES:
-:CUSTOM_ID: types/plan-verified-module
-:FILE: scripts/structured_input_cst.clj
-:LINE: 1402
-:MINS: 2.6
-:END:
-
-Builds replacement text only when every definition in a module has a verified source plan. Edits retain comments and literal payloads, and repeat verification on the patched text. The artifact records the original and replacement byte digests.
-
-- source :: [[file:../../../scripts/structured_input_cst.clj::(defn plan-verified-module][scripts/structured_input_cst.clj:1402]]
-- see also :: [[file:types.org::#types/stage!][stage!]]
-
-* 16. stage!
-:PROPERTIES:
-:CUSTOM_ID: types/stage!
-:FILE: scripts/structured_input_stage.clj
-:LINE: 121
-:MINS: 2.7
-:END:
-
-Checks a repository's module digests against the migration artifact, validates the replacement EDN, then publishes it with a receipt in a new staging directory. The source checkout is read-only and the artifact alone cannot enable format 2.
-
-- source :: [[file:../../../scripts/structured_input_stage.clj::(defn stage!][scripts/structured_input_stage.clj:121]]
-- referenced from :: [[file:types.org::#types/plan-verified-module][plan-verified-module]]
-
-* 17. parse-module-v2
+* 5. parse-module-v2
 :PROPERTIES:
 :CUSTOM_ID: types/parse-module-v2
 :FILE: src/graphden/input/module.clj
 :LINE: 463
-:MINS: 2.1
+:MINS: 2.0
 :END:
 
-Reads an explicitly versioned source module with caller-resolved declarations and namespace contexts. It retains authored input metadata and origin ledgers, returning validated input-binding rows without registry or storage writes. Partial required fields are legal; structural validation does not prove types or graph readiness.
+Checks each definition against its resolved input descriptor, then collects the records and bindings used to construct the stored input graph.
 
 - source :: [[file:../../../src/graphden/input/module.clj::(defn parse-module-v2][src/graphden/input/module.clj:463]]
 - same file :: [[file:types.org::#types/emit-module-v2][emit-module-v2]]
 - referenced from :: [[file:packages.org::#packages/load-sources][load-sources]]
 
-* 18. emit-module-v2
+* 6. emit-module-v2
 :PROPERTIES:
 :CUSTOM_ID: types/emit-module-v2
 :FILE: src/graphden/input/module.clj
 :LINE: 514
-:MINS: 1.7
+:MINS: 1.5
 :END:
 
-Exports offline definitions using the same declared descriptors and identity callbacks. Re-parsing detects changed binding origins or declaration context. Rich declarations remain intact; source formatting and comments belong to the separate CST writer.
+Exports a module with its declared field paths and binding expressions.
 
 - source :: [[file:../../../src/graphden/input/module.clj::(defn emit-module-v2][src/graphden/input/module.clj:514]]
 - same file :: [[file:types.org::#types/parse-module-v2][parse-module-v2]]
 
-* 19. require-legacy!
-:PROPERTIES:
-:CUSTOM_ID: types/require-legacy!
-:FILE: src/graphden/input/format.clj
-:LINE: 639
-:MINS: 1.6
-:END:
-
-Guards the legacy module reader. A missing header or version 1 selects the old syntax. The guard checks definition keys, so a literal map can still contain a key named ~:input~. Follow the pinned package loader for format 2.
-
-- source :: [[file:../../../src/graphden/input/format.clj::(defn require-legacy!][src/graphden/input/format.clj:639]]
-- see also :: [[file:packages.org::#packages/load-structured-directory][load-structured-directory]]
-
-* 20. resolve-contract
+* 7. resolve-contract
 :PROPERTIES:
 :CUSTOM_ID: types/resolve-contract
 :FILE: src/graphden/input/descriptor.clj
@@ -282,104 +101,104 @@ Resolves an authored input declaration inside a frozen type snapshot. Stable fie
 - source :: [[file:../../../src/graphden/input/descriptor.clj::(defn resolve-contract][src/graphden/input/descriptor.clj:244]]
 - referenced from :: [[file:editor.org::#editor/recordExpansionFields][recordExpansionFields]]
 
-* 21. analyze-effective-input
+* 8. analyze-effective-input
 :PROPERTIES:
 :CUSTOM_ID: types/analyze-effective-input
 :FILE: src/graphden/input/analysis.clj
-:LINE: 271
-:MINS: 3.2
+:LINE: 298
+:MINS: 3.1
 :END:
 
 Builds a graph of evaluated reference uses. Each use has a binding-ID scope. Scoped overlays must fit its target's unoccupied fields. Identity refs do not import target inputs, and callable producers expose constructor inputs. Required addresses and typed projections expose their source inputs. Metadata narrows contracts; value cycles reject. Callable plans separate invocation parameters and captures by origin. Deferred field/container obligations remain explicit. Stored-value resolvers consume their own literal argument without capturing ambient caller fields.
 
-- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:271]]
-- referenced from :: [[file:types.org::#types/verify-bindings][verify-bindings]], [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]], [[file:types.org::#types/compile-stored][compile-stored]], [[file:crud.org::#crud/read-input][read-input]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
+- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:298]]
+- referenced from :: [[file:types.org::#types/compile-stored][compile-stored]], [[file:crud.org::#crud/read-input][read-input]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
 
-* 22. export-closed
+* 9. export-closed
 :PROPERTIES:
 :CUSTOM_ID: types/export-closed
 :FILE: src/graphden/input/browser.clj
-:LINE: 287
+:LINE: 289
 :MINS: 1.0
 :END:
 
 Lowers the checked input IR to browser format 2 for closed pure graphs. A field address keeps one lazy result per invocation, shared by every projection. A checked callback runs in a fresh local frame with its enclosing cells still visible. Source authorization precedes export.
 
-- source :: [[file:../../../src/graphden/input/browser.clj::(defn export-closed][src/graphden/input/browser.clj:287]]
+- source :: [[file:../../../src/graphden/input/browser.clj::(defn export-closed][src/graphden/input/browser.clj:289]]
 - see also :: [[file:types.org::#types/export-named][export-named]]
 - same file :: [[file:types.org::#types/export-named][export-named]]
 
-* 23. export-named
+* 10. export-named
 :PROPERTIES:
 :CUSTOM_ID: types/export-named
 :FILE: src/graphden/input/browser.clj
-:LINE: 295
+:LINE: 297
 :MINS: 1.1
 :END:
 
 Includes checked named residual routes and the wire type for each supported supplied field. Browser and JVM both defer validation until the field is read. Lists validate their elements and opaque dictionaries validate keys and values as a whole field. Absent fields stay outside the record, including when an explicit nil is allowed. A supplied empty record is present. Supplying an optional record also activates its required fields.
 
-- source :: [[file:../../../src/graphden/input/browser.clj::(defn export-named][src/graphden/input/browser.clj:295]]
+- source :: [[file:../../../src/graphden/input/browser.clj::(defn export-named][src/graphden/input/browser.clj:297]]
 - same file :: [[file:types.org::#types/export-closed][export-closed]]
 - referenced from :: [[file:types.org::#types/export-closed][export-closed]]
 
-* 24. infer-use
+* 11. infer-use
 :PROPERTIES:
 :CUSTOM_ID: types/infer-use
 :FILE: src/graphden/input/signatures.clj
-:LINE: 558
-:MINS: 6.5
+:LINE: 669
+:MINS: 7.1
 :END:
 
 Feeds canonical scoped input facts through the existing type-rule engine using explicit implementation argument paths. Frozen registry views preserve rule lookup isolation; implementation functions never run here. Returned substitutions and proofs must join graph checking before the inferred signature can be treated as checked.
 
-- source :: [[file:../../../src/graphden/input/signatures.clj::(defn infer-use][src/graphden/input/signatures.clj:558]]
+- source :: [[file:../../../src/graphden/input/signatures.clj::(defn infer-use][src/graphden/input/signatures.clj:669]]
 - referenced from :: [[file:types.org::#types/resolve-closure][resolve-closure]]
 
-* 25. resolve-closure
+* 12. resolve-closure
 :PROPERTIES:
 :CUSTOM_ID: types/resolve-closure
 :FILE: src/graphden/input/stored_implementations.clj
-:LINE: 149
+:LINE: 162
 :MINS: 1.6
 :END:
 
 Matches a frozen stored declaration to the host's native implementation by UUID. It checks the declared argument and return types and maps each implementation argument name to the original field ID. Only audited rules belonging to that frozen signature participate in checking the closure.
 
-- source :: [[file:../../../src/graphden/input/stored_implementations.clj::(defn resolve-closure][src/graphden/input/stored_implementations.clj:149]]
+- source :: [[file:../../../src/graphden/input/stored_implementations.clj::(defn resolve-closure][src/graphden/input/stored_implementations.clj:162]]
 - see also :: [[file:types.org::#types/infer-use][infer-use]]
 - referenced from :: [[file:types.org::#types/compile-stored][compile-stored]]
 
-* 26. compile-stored
+* 13. compile-stored
 :PROPERTIES:
 :CUSTOM_ID: types/compile-stored
 :FILE: src/graphden/input/compile.clj
-:LINE: 168
+:LINE: 173
 :MINS: 1.3
 :END:
 
 Runs the structured-input checker on an authorized stored snapshot and prepares a named invocation closure for the ordinary executor. The caller supplies the trusted implementations alongside their frozen signatures and owns the execution authorization boundary. The compiler checks a supplied unary callable in its own cell when a verified native projection carries it as a value. Direct nil predicates validate exact nullable records from materialized native results. A native map can validate the typed prefix returned by native take after the prefix has been realized.
 
-- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-stored][src/graphden/input/compile.clj:168]]
+- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-stored][src/graphden/input/compile.clj:173]]
 - see also :: [[file:types.org::#types/resolve-closure][resolve-closure]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
 - same file :: [[file:types.org::#types/compile-boot-stored][compile-boot-stored]]
 - referenced from :: [[file:types.org::#types/compile-boot-stored][compile-boot-stored]]
 
-* 27. compile-boot-stored
+* 14. compile-boot-stored
 :PROPERTIES:
 :CUSTOM_ID: types/compile-boot-stored
 :FILE: src/graphden/input/compile.clj
-:LINE: 204
-:MINS: 2.3
+:LINE: 219
+:MINS: 1.7
 :END:
 
 Compiles one authorized root with the native signatures registered at boot. Repeated catalog reads can share a checked program. Each selected call still runs against its own execution context. A private field escaping into the public surface forces compilation of the original graph.
 
-- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-boot-stored][src/graphden/input/compile.clj:204]]
+- source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-boot-stored][src/graphden/input/compile.clj:219]]
 - see also :: [[file:types.org::#types/compile-stored][compile-stored]]
 - same file :: [[file:types.org::#types/compile-stored][compile-stored]]
 
-* 28. primitives
+* 15. primitives
 :PROPERTIES:
 :CUSTOM_ID: types/primitives
 :FILE: src/graphden/types/core/shapes.clj
@@ -392,7 +211,7 @@ Lists primitive value types and the special types ~:any~ and ~:never~. ~:any~ ac
 - source :: [[file:../../../src/graphden/types/core/shapes.clj::(def primitives][src/graphden/types/core/shapes.clj:23]]
 - same file :: [[file:types.org::#types/child-types][child-types]], [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
-* 29. child-types
+* 16. child-types
 :PROPERTIES:
 :CUSTOM_ID: types/child-types
 :FILE: src/graphden/types/core/shapes.clj
@@ -405,7 +224,7 @@ Returns the nested types inside each compound type: records, lists, maps, tuples
 - source :: [[file:../../../src/graphden/types/core/shapes.clj::(defn child-types][src/graphden/types/core/shapes.clj:545]]
 - same file :: [[file:types.org::#types/primitives][primitives]], [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
-* 30. well-formed?
+* 17. well-formed?
 :PROPERTIES:
 :CUSTOM_ID: types/well-formed?
 :FILE: src/graphden/types/core.clj
@@ -418,7 +237,7 @@ Validates the syntax of type expressions before later checker stages use them. C
 - source :: [[file:../../../src/graphden/types/core.clj::(defn well-formed?][src/graphden/types/core.clj:177]]
 - same file :: [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
-* 31. assert-finite!
+* 18. assert-finite!
 :PROPERTIES:
 :CUSTOM_ID: types/assert-finite!
 :FILE: src/graphden/types/expansion.clj
@@ -430,19 +249,19 @@ Bounds source type expansion before alias resolution or variant/union normalizat
 
 - source :: [[file:../../../src/graphden/types/expansion.clj::(defn assert-finite!][src/graphden/types/expansion.clj:13]]
 
-* 32. build
+* 19. build
 :PROPERTIES:
 :CUSTOM_ID: types/build
 :FILE: src/graphden/types/validator.clj
-:LINE: 223
+:LINE: 256
 :MINS: 1.5
 :END:
 
 Builds a pure boundary validator from the same supported data declaration used by static checking. Success returns the original value. Failure reports safe path/code diagnostics without rejected contents; unsupported definitions fail construction. The companion checked-type returns the same canonical variant/alias shape used by the ensure-type return rule.
 
-- source :: [[file:../../../src/graphden/types/validator.clj::(defn build][src/graphden/types/validator.clj:223]]
+- source :: [[file:../../../src/graphden/types/validator.clj::(defn build][src/graphden/types/validator.clj:256]]
 
-* 33. native-execution
+* 20. native-execution
 :PROPERTIES:
 :CUSTOM_ID: types/native-execution
 :FILE: src/graphden/executor/capabilities.clj
@@ -454,87 +273,87 @@ A real JVM implementation proves JVM [[file:glossary.org::#term/execution-profil
 
 - source :: [[file:../../../src/graphden/executor/capabilities.clj::(defn native-execution][src/graphden/executor/capabilities.clj:77]]
 
-* 34. make-union
+* 21. make-union
 :PROPERTIES:
 :CUSTOM_ID: types/make-union
 :FILE: src/graphden/types/core.clj
-:LINE: 381
-:MINS: 2.0
+:LINE: 399
+:MINS: 2.1
 :END:
 
 Normalizes a union type: flattens nested unions, removes duplicates and ~:never~, and removes alternatives already covered by another member. A union means that a value may have any one of its member types.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn make-union][src/graphden/types/core.clj:381]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn make-union][src/graphden/types/core.clj:399]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
-* 35. desugar-variant
+* 22. desugar-variant
 :PROPERTIES:
 :CUSTOM_ID: types/desugar-variant
 :FILE: src/graphden/types/core.clj
-:LINE: 429
+:LINE: 448
 :MINS: 2.5
 :END:
 
 Converts a variant declaration into a union of records whose tag field has a fixed value. This lets the checker use existing record, union, and [[file:glossary.org::#term/subtype][refinement]] rules instead of a separate runtime representation for variants.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn desugar-variant][src/graphden/types/core.clj:429]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn desugar-variant][src/graphden/types/core.clj:448]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
-* 36. subtype?
+* 23. subtype?
 :PROPERTIES:
 :CUSTOM_ID: types/subtype?
 :FILE: src/graphden/types/core.clj
-:LINE: 1340
+:LINE: 1359
 :MINS: 13.4
 :END:
 
 Tests whether every value allowed by ~actual~ is also allowed by ~expected~. Its ordered cases handle special types, unions, primitives, refinements, structural types, and [[file:glossary.org::#term/secret][secret markers]]. For unions, every actual alternative must fit, while an expected union needs at least one matching alternative. Read the case for the two shapes being compared.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn subtype?][src/graphden/types/core.clj:1340]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn subtype?][src/graphden/types/core.clj:1359]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 - referenced from :: [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
-* 37. constraint-implies?
+* 24. constraint-implies?
 :PROPERTIES:
 :CUSTOM_ID: types/constraint-implies?
 :FILE: src/graphden/types/core.clj
-:LINE: 1289
+:LINE: 1308
 :MINS: 2.6
 :END:
 
 Checks whether one [[file:glossary.org::#term/subtype][refinement condition]] implies another, including numeric bounds and set membership. [[file:glossary.org::#term/subtype][Subtype]] checking uses it to compare types such as positive and non-negative integers.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn constraint-implies?][src/graphden/types/core.clj:1289]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn constraint-implies?][src/graphden/types/core.clj:1308]]
 - see also :: [[file:types.org::#types/subtype?][subtype?]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/unify][unify]], [[file:types.org::#types/strip-null][strip-null]]
 
-* 38. unify
+* 25. unify
 :PROPERTIES:
 :CUSTOM_ID: types/unify
 :FILE: src/graphden/types/core.clj
-:LINE: 1847
+:LINE: 1866
 :MINS: 10.7
 :END:
 
 [[file:glossary.org::#term/unification][Unification]] finds substitutions for [[file:glossary.org::#term/unification][type variables]] that make two type expressions compatible. The [[file:glossary.org::#term/unification][occurs check]] prevents a variable from being defined recursively through itself. Structural cases recurse into function, collection, and record types; the result is a substitution map or ~::fail~. Directional assignability is checked separately.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn unify][src/graphden/types/core.clj:1847]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn unify][src/graphden/types/core.clj:1866]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/strip-null][strip-null]]
 
-* 39. strip-null
+* 26. strip-null
 :PROPERTIES:
 :CUSTOM_ID: types/strip-null
 :FILE: src/graphden/types/core.clj
-:LINE: 406
+:LINE: 425
 :MINS: 1.8
 :END:
 
 Removes null from a top-level union; a type containing only null becomes ~:never~. Secret wrappers remain intact. Control-flow checks and ~:coalesce~ use this shared narrowing operation.
 
-- source :: [[file:../../../src/graphden/types/core.clj::(defn strip-null][src/graphden/types/core.clj:406]]
+- source :: [[file:../../../src/graphden/types/core.clj::(defn strip-null][src/graphden/types/core.clj:425]]
 - same file :: [[file:types.org::#types/well-formed?][well-formed?]], [[file:types.org::#types/make-union][make-union]], [[file:types.org::#types/desugar-variant][desugar-variant]], [[file:types.org::#types/subtype?][subtype?]], [[file:types.org::#types/constraint-implies?][constraint-implies?]], [[file:types.org::#types/unify][unify]]
 
-* 40. taint-with-secret-if-tainted
+* 27. taint-with-secret-if-tainted
 :PROPERTIES:
 :CUSTOM_ID: types/taint-with-secret-if-tainted
 :FILE: src/graphden/types/core/shapes.clj
@@ -549,7 +368,7 @@ Marks a return type as secret when an input contains a secret and the function's
 - same file :: [[file:types.org::#types/primitives][primitives]], [[file:types.org::#types/child-types][child-types]]
 - referenced from :: [[file:crud.org::#crud/create-secret-facts!][create-secret-facts!]]
 
-* 41. encoded-type
+* 28. encoded-type
 :PROPERTIES:
 :CUSTOM_ID: types/encoded-type
 :FILE: src/graphden/types/core/view.clj
@@ -561,7 +380,7 @@ Projects explicit encode-view results in data positions: remove only the non-hid
 
 - source :: [[file:../../../src/graphden/types/core/view.clj::(defn encoded-type][src/graphden/types/core/view.clj:7]]
 
-* 42. broad-sink-hints
+* 29. broad-sink-hints
 :PROPERTIES:
 :CUSTOM_ID: types/broad-sink-hints
 :FILE: src/graphden/types/view.clj
@@ -573,7 +392,7 @@ Reports where a [[file:glossary.org::#term/ui-view][UiView]] enters an intention
 
 - source :: [[file:../../../src/graphden/types/view.clj::(defn broad-sink-hints][src/graphden/types/view.clj:68]]
 
-* 43. classify-literal
+* 30. classify-literal
 :PROPERTIES:
 :CUSTOM_ID: types/classify-literal
 :FILE: src/graphden/types/check/literals.clj
@@ -585,7 +404,7 @@ Infers a structural type from a literal Clojure value, including collections, re
 
 - source :: [[file:../../../src/graphden/types/check/literals.clj::(defn classify-literal][src/graphden/types/check/literals.clj:68]]
 
-* 44. check-binding!
+* 31. check-binding!
 :PROPERTIES:
 :CUSTOM_ID: types/check-binding!
 :FILE: src/graphden/types/check.clj
@@ -598,7 +417,7 @@ Checks one [[file:glossary.org::#term/binding][binding]]'s actual type against t
 - source :: [[file:../../../src/graphden/types/check.clj::(defn- check-binding!][src/graphden/types/check.clj:526]]
 - same file :: [[file:types.org::#types/signature-return][signature-return]], [[file:types.org::#types/rule-return][rule-return]], [[file:types.org::#types/check-fn-def!][check-fn-def!]], [[file:types.org::#types/check-all-defs!][check-all-defs!]]
 
-* 45. fits?
+* 32. fits?
 :PROPERTIES:
 :CUSTOM_ID: types/fits?
 :FILE: src/graphden/types/check/gradual.clj
@@ -610,61 +429,61 @@ Checks assignment direction after [[file:glossary.org::#term/unification][unific
 
 - source :: [[file:../../../src/graphden/types/check/gradual.clj::(defn fits?][src/graphden/types/check/gradual.clj:244]]
 
-* 46. signature-return
+* 33. signature-return
 :PROPERTIES:
 :CUSTOM_ID: types/signature-return
 :FILE: src/graphden/types/check.clj
-:LINE: 2335
+:LINE: 2336
 :MINS: 4.1
 :END:
 
 Infers a return type from a [[file:glossary.org::#term/unification][polymorphic signature]] when there is no custom ~:return-type-rule~. It unifies declared argument types with actual types and substitutes the resulting variable values into the declared return type. Custom rules remain necessary when inference depends on literal values or registry data.
 
-- source :: [[file:../../../src/graphden/types/check.clj::(defn signature-return][src/graphden/types/check.clj:2335]]
+- source :: [[file:../../../src/graphden/types/check.clj::(defn signature-return][src/graphden/types/check.clj:2336]]
 - same file :: [[file:types.org::#types/check-binding!][check-binding!]], [[file:types.org::#types/rule-return][rule-return]], [[file:types.org::#types/check-fn-def!][check-fn-def!]], [[file:types.org::#types/check-all-defs!][check-all-defs!]]
 
-* 47. rule-return
+* 34. rule-return
 :PROPERTIES:
 :CUSTOM_ID: types/rule-return
 :FILE: src/graphden/types/check.clj
-:LINE: 2412
+:LINE: 2413
 :MINS: 1.7
 :END:
 
 Chooses return-type inference for the root [[file:glossary.org::#term/base-function][base function]]: custom rule first, declared signature next, then static return type. If the root propagates [[file:glossary.org::#term/secret][secret markings]] and an input is secret, the result is wrapped accordingly.
 
-- source :: [[file:../../../src/graphden/types/check.clj::(defn rule-return][src/graphden/types/check.clj:2412]]
+- source :: [[file:../../../src/graphden/types/check.clj::(defn rule-return][src/graphden/types/check.clj:2413]]
 - same file :: [[file:types.org::#types/check-binding!][check-binding!]], [[file:types.org::#types/signature-return][signature-return]], [[file:types.org::#types/check-fn-def!][check-fn-def!]], [[file:types.org::#types/check-all-defs!][check-all-defs!]]
 
-* 48. check-fn-def!
+* 35. check-fn-def!
 :PROPERTIES:
 :CUSTOM_ID: types/check-fn-def!
 :FILE: src/graphden/types/check.clj
-:LINE: 2777
+:LINE: 2781
 :MINS: 9.3
 :END:
 
 Checks one function definition against its parents and inherited [[file:glossary.org::#term/slot][slots]]. It validates argument changes and [[file:glossary.org::#term/effect][effects]], checks [[file:glossary.org::#term/binding][bindings]], computes the return type, and records detailed type information for later dependent functions.
 
-- source :: [[file:../../../src/graphden/types/check.clj::(defn check-fn-def!][src/graphden/types/check.clj:2777]]
+- source :: [[file:../../../src/graphden/types/check.clj::(defn check-fn-def!][src/graphden/types/check.clj:2781]]
 - same file :: [[file:types.org::#types/check-binding!][check-binding!]], [[file:types.org::#types/signature-return][signature-return]], [[file:types.org::#types/rule-return][rule-return]], [[file:types.org::#types/check-all-defs!][check-all-defs!]]
 - referenced from :: [[file:crud.org::#crud/type-check-fn-after-mutation!][type-check-fn-after-mutation!]]
 
-* 49. check-all-defs!
+* 36. check-all-defs!
 :PROPERTIES:
 :CUSTOM_ID: types/check-all-defs!
 :FILE: src/graphden/types/check.clj
-:LINE: 2913
+:LINE: 2917
 :MINS: 1.9
 :END:
 
 Checks definitions in [[file:glossary.org::#term/topological-order][dependency order]], registering each result before dependent definitions need it. This performs the full graph type sweep using the same single-definition checker.
 
-- source :: [[file:../../../src/graphden/types/check.clj::(defn check-all-defs!][src/graphden/types/check.clj:2913]]
+- source :: [[file:../../../src/graphden/types/check.clj::(defn check-all-defs!][src/graphden/types/check.clj:2917]]
 - same file :: [[file:types.org::#types/check-binding!][check-binding!]], [[file:types.org::#types/signature-return][signature-return]], [[file:types.org::#types/rule-return][rule-return]], [[file:types.org::#types/check-fn-def!][check-fn-def!]]
 - referenced from :: [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]]
 
-* 50. record-rich-types!
+* 37. record-rich-types!
 :PROPERTIES:
 :CUSTOM_ID: types/record-rich-types!
 :FILE: src/graphden/executor/registry/core.clj
@@ -678,7 +497,7 @@ Stores each function's computed argument types, return type, and [[file:glossary
 - see also :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:web.org::#web/all-rich-types][all-rich-types]]
 - same file :: [[file:types.org::#types/rich-type-of-id][rich-type-of-id]]
 
-* 51. rich-type-of-id
+* 38. rich-type-of-id
 :PROPERTIES:
 :CUSTOM_ID: types/rich-type-of-id
 :FILE: src/graphden/executor/registry/core.clj

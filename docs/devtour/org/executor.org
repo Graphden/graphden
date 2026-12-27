@@ -24,7 +24,7 @@ The executor compiles this description into a callable Clojure function. Referen
 ~execute~ accepts an [[file:glossary.org::#term/context][execution context]], a [[file:glossary.org::#term/graph-function][graph function]] ID (~fn-id~), and named [[file:glossary.org::#term/free-argument][free arguments]]. The context determines which storage and branch the call sees. This public entry validates the argument map and delegates execution to ~compile-runtime~.
 
 - source :: [[file:../../../src/graphden/executor/interface.clj::(defn execute][src/graphden/executor/interface.clj:72]]
-- see also :: [[file:executor.org::#executor/create-context][create-context]], [[file:packages.org::#packages/add][add]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:storage.org::#storage/plan][plan]]
+- see also :: [[file:executor.org::#executor/create-context][create-context]], [[file:packages.org::#packages/add][add]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:storage.org::#storage/install!][install!]]
 
 * 2. execute
 :PROPERTIES:

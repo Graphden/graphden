@@ -4368,3 +4368,26 @@
     (doseq [flag [:presence-source :nil-when-absent? :sibling-default]]
       (is (not (#'ir/bound-value? (assoc-in model [:scopes [] :bindings source :reference :mode] :value)
                                   (assoc-in entry [:reference flag] true)))))))
+
+
+(deftest a-dynamic-projection-validates-the-receiving-record
+  (let [[owner edge field port] (repeatedly 4 random-uuid)
+        root [owner []]
+        source [root [field]]
+        address [[owner [edge]] [port]]
+        expected [:union :null {:count :int}]
+        binding {:expected-type expected
+                 :expression {:kind :projection :scope root :path [field]}
+                 :reference {:mode :projection :source source :actual-type :any}}
+        expressions {source {:op :read :type :any}
+                     address {:op :read :type expected :source source}}
+        check (fn [entry cells]
+                (#'ir/projected-checked-read-type {:scopes {[edge] {:bindings {address entry}}}}
+                                                  cells {} address expected))
+        domain (check binding expressions)]
+    (is (= expected domain))
+    (is (= {:count 2} (validator/validate! domain {:count 2})))
+    (is (nil? (validator/validate! domain nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! domain {:count "2"})))
+    (is (nil? (check (assoc-in binding [:reference :source] address) expressions)))
+    (is (nil? (check binding (assoc-in expressions [source :type] :text))))))

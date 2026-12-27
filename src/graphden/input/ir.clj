@@ -775,9 +775,14 @@
                            (same-public-field? analysis expressions at source domain actual))
                        (= {:kind :projection :scope source-scope :path path} expression)
                        (= :projection (:mode reference)) (= source (:source reference))
-                       (= domain type expected-type)
-                       (or (= domain actual) (and record (= record actual))))
-              (recur source actual (conj seen at)))
+                       (= domain type expected-type))
+              (cond
+                ;; A dynamic projection needs the receiver's full record
+                ;; check at read time. Never narrow the source for siblings.
+                (and record (empty? seen) (= :any actual (get-in expressions [source :type]))
+                     (validatable-type? expected)) expected
+                (or (= domain actual) (and record (= record actual)))
+                (recur source actual (conj seen at))))
 
             :supplied
             (when (and (seq seen) (= domain (:type (descriptor/find-node (:declared-contract node) field)))

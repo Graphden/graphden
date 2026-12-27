@@ -24,3 +24,18 @@
     (is (nil? (read-type (assoc-in analysis [:scopes (second scope) :fn-id] owner) expression)))
     (is (nil? (read-type analysis (assoc expression :type :any))))
     (is (nil? (read-type analysis (assoc expression :op :literal))))))
+
+
+(deftest original-layout-stage-checks-the-complete-result-on-read
+  (let [owner (ids/fn-id "app.layout" :_compute-layout)
+        scope [owner []]
+        address [scope [(random-uuid)]]
+        analysis {:fn-id owner :scopes {[] {:fn-id owner}}}
+        domain [:union {:nodes [:list :jsonb] :edges [:list :jsonb]} (second layout/parsed) (last layout/parsed)]
+        read-type #(layout/read-type analysis {address {:op %1 :type domain}} {scope {:target-id owner}} address %2)]
+    (doseq [op [:invoke :read]]
+      (let [check (validator/build (read-type op domain))]
+        (is (= {:nodes [] :edges []} (check {:nodes [] :edges []})))
+        (is (thrown? clojure.lang.ExceptionInfo (check {:nodes []})))
+        (is (nil? (read-type op :any)))))
+    (is (nil? (read-type :literal domain)))))

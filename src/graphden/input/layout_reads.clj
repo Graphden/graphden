@@ -14,7 +14,9 @@
 
 
 (def ^:private stages
-  {compute #{[:invoke [:union {:nodes [:list :any]} error-shape request]]}
+  {compute #{[:invoke [:union {:nodes [:list :any]} error-shape request]]
+             [:invoke [:union elements error-shape request]]
+             [:read [:union elements error-shape request]]}
    (layout :_layout-elements-with-reprs) #{[:invoke [:union elements error-shape request]]}
    (layout :_layout-elements-with-strips) #{[:invoke [:union elements error-shape request]]}
    (layout :_layout-build-elements) #{[:read parsed] [:invoke [:union elements error-shape]]}

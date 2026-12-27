@@ -26,6 +26,8 @@
     [graphden.input.text-record :as text-record]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.types.check :as check]
+    [graphden.types.core :as types]
+    [graphden.types.core.shapes :as shapes]
     [graphden.types.validator :as validator]))
 
 
@@ -66,7 +68,7 @@
       (reduce (fn [checked check] (check checked)) value checks))))
 
 
-(defn- compile-frame
+(defn- prepare-frame
   [analysis {:keys [context implementations detached-closures?]}]
   (let [plan (ir/lower-checked analysis {:snapshot-id (:snapshot-id context)
                                          :target-names (update-vals (:fns context) :name)
@@ -104,6 +106,15 @@
                (let [ctx (eager/invocation-context ctx)
                      frame (frame/instantiate plan validators supplied sources ctx)]
                  (frame/invoke-root frame ctx)))}))
+
+
+(defn- compile-frame
+  "Lower against one snapshot of the caller's linked type registry. Cache
+   repeated union normalization only during compilation. Field validators
+   still use the independently frozen declaration context."
+  [analysis options]
+  (context/call-with-types {:aliases (types/aliases-snapshot) :markers (shapes/markers-snapshot)}
+                           #(prepare-frame analysis options)))
 
 
 (defn compile-checked

@@ -26,7 +26,6 @@
     [graphden.input.storage :as input-storage]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
-    [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.registry-module :as registry-module]
@@ -544,19 +543,12 @@
     definitions))
 
 
-(defn- check-independent-legacy!
-  "Reserve both bare and qualified names before parsing V1. Otherwise a bare
-   keyword can be a literal on first import and a V2 call on retry. Only walk
-   actual reference positions, leaving explicit :value data untouched."
-  [structured legacy]
-  (when (some structured-definition? (parse/expand-inline-anons-in-module legacy))
-    (reject! :unsupported-inline-declaration))
-  (let [reserved (parse/name->id-index {} structured)
-        check-ref (fn [ref]
-                    (when (contains? reserved ref) (reject! :mixed-owner-reference))
-                    ref)]
-    (doseq [definition legacy]
-      (rebase/rewrite-references definition check-ref))))
+(defn type-declaration?
+  "Only standalone data types can accompany structured graph functions."
+  [definition]
+  (and (loader/type-row? definition)
+       (not-any? #(contains? definition %) [:args :parent :parents :return-type :lambda-params])
+       (not (structured-definition? definition))))
 
 
 (defn- reference-names
@@ -623,7 +615,7 @@
 (defn- graph-plan
   [storage fn-defs ctx]
   (assert-authenticated!)
-  (let [{structured true legacy false} (group-by structured-definition? fn-defs)
+  (let [{structured true data-types false} (group-by structured-definition? fn-defs)
         ids (mapv #(ids/fn-id (:namespace %) (:name %)) fn-defs)
         _ (when-not (= (count ids) (count (set ids))) (reject! :duplicate-owner))
         {compositions true direct false} (group-by registry-entry? structured)
@@ -631,7 +623,7 @@
         {aliases true children false} (group-by #(contains? % :installed-parent) direct)
         batches (mapcat #(partition-all 128 %) (vals (group-by :namespace children)))
         modules (mapv graph-module batches)
-        _ (check-independent-legacy! structured legacy)
+        _ (when-not (every? type-declaration? data-types) (reject! :invalid-type-declaration))
         ctx (assoc ctx :storage storage)
         groups (mapv (partial reference-group ctx storage) (group-by :namespace aliases))
         references (graph-references ctx storage children)
@@ -640,26 +632,25 @@
         protected (into (set (map :fn-id definitions)) (map :fn-id) (mapcat second groups))
         protected (into protected (map #(ids/fn-id (:namespace %) (:name %))) compositions)]
     (check-graph-identities! storage fn-defs protected)
-    {:definitions definitions :derived derived :groups groups :protected protected :legacy legacy :declared ids}))
+    {:definitions definitions :derived derived :groups groups :protected protected :data-types data-types :declared ids}))
 
 
 (defn preflight-graph!
-  "Return structured IDs that must never undergo legacy identity adoption.
+  "Return structured IDs that must retain their declared identity.
    The result is advisory. Installation repeats all checks under the writer."
   [storage fn-defs ctx]
   (browser-source/with-read-snapshot storage #(:protected (graph-plan % fn-defs ctx))))
 
 
 (defn install-graph!
-  "Own one commit for a mixed graph. Prepare legacy records on the same
-   snapshot before creating any namespaces. The returned legacy writer
-   receives the common namespace map and returns all its written IDs."
-  [storage fn-defs ctx prepare-legacy]
+  "Install type declarations and structured functions in one transaction
+   using the same namespace identities and authorization snapshot."
+  [storage fn-defs ctx prepare-types]
   (bind/with-input-write
     storage
     (fn [snapshot]
-      (let [{:keys [definitions derived groups protected legacy declared]} (graph-plan snapshot fn-defs ctx)
-            write-legacy (when (seq legacy) (prepare-legacy snapshot legacy protected))
+      (let [{:keys [definitions derived groups protected data-types declared]} (graph-plan snapshot fn-defs ctx)
+            write-types (when (seq data-types) (prepare-types snapshot data-types protected))
             namespaces (loader/sync-namespaces! snapshot (into #{} (keep :namespace) fn-defs))
             ctx (assoc ctx :storage snapshot)
             aliases (mapcat (fn [[path entries]]
@@ -670,7 +661,7 @@
                                                                    (when-not (uuid? id) (reject! :namespace-refused))
                                                                    (install-definition! ctx snapshot id definition true))))
                             definitions)
-            written (if write-legacy (into installed (write-legacy namespaces)) installed)]
+            written (if write-types (into installed (write-types namespaces)) installed)]
         (when-not (every? (set written) declared) (reject! :incomplete-receipt))
         (with-meta (into declared (remove (set declared)) written)
           (select-keys (meta namespaces) [:created-namespaces]))))))

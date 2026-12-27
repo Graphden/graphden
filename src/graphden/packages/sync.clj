@@ -655,19 +655,18 @@
     #{}))
 
 
-(defn- prepare-graph-legacy
-  "Parse the independent legacy declarations under the common graph lock.
-   A V1 parser cannot infer a V2 child's input contract. Reject cross-format
-   calls and synthetic owner collisions, including after anonymous ID remaps."
-  [storage legacy protected]
-  (input-format/require-legacy! {:fns legacy} "<graph>")
-  (let [{:keys [records] :as prepared} (fn-core/prepare-sync storage legacy)
+(defn- prepare-graph-types
+  "Check data types and synthetic records under the graph writer lock."
+  [storage data-types protected]
+  (when-not (every? structured-bundle/type-declaration? data-types)
+    (throw (ex-info "Expected type declarations" {:type :package-error/input-format :code :invalid-type-declaration})))
+  (let [{:keys [records] :as prepared} (fn-core/prepare-sync storage data-types)
         guard (fn [storage rows]
                 (assert-legacy-owners! (assoc prepared :records rows))
                 (when (some (fn [{:keys [kind id parent-ids ref-fn-id resolver-fn-id]}]
                               (or (and (= kind :fn) (protected id)) (some protected parent-ids)
                                   (protected ref-fn-id) (protected resolver-fn-id))) rows)
-                  (throw (ex-info "Legacy records cannot target a structured graph declaration"
+                  (throw (ex-info "Type records cannot replace a structured graph declaration"
                                   {:type :package-error/input-format :code :mixed-owner-reference})))
                 (refuse-bundle-rej! storage rows))]
     (guard storage records)
@@ -684,7 +683,7 @@
    and qualified references to authorized structured functions."
   [storage fn-defs ctx]
   (if (structured-graph? fn-defs)
-    (structured-bundle/install-graph! storage fn-defs ctx prepare-graph-legacy)
+    (structured-bundle/install-graph! storage fn-defs ctx prepare-graph-types)
     (sync-bundle! storage fn-defs)))
 
 

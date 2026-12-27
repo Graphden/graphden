@@ -2,10 +2,8 @@
   "A deployment-supplied checksum admits a pure native primitive and verified literal descendants."
   (:require
     [clojure.java.io :as io]
-    [graphden.input.analysis :as analysis]
     [graphden.input.pinned-list :as lists]
     [graphden.input.source-primitive :as primitive]
-    [graphden.input.source-snapshot :as snapshot]
     [graphden.input.staged-module :as staged]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.owned :as owned]
@@ -141,7 +139,7 @@
 (defn- checked-alias-records
   "Validate the independently registered package ABI and exact native function
    identity. Both entries must come from the current registration."
-  [{:keys [parsed abi-fn-id module children list-module]} impls signatures]
+  [{:keys [parsed abi-fn-id children list-module]} impls signatures]
   (let [id (:fn-id parsed)
         signature (get signatures id)
         witness (get signatures abi-fn-id)
@@ -160,10 +158,10 @@
     (if list-module
       ((requiring-resolve 'graphden.input.pinned-list-runtime/checked-declarations) list-module id signature impl)
       (do
-        (doseq [{owner :fn-id} children]
-          (let [{:keys [context options]} (snapshot/freeze-literal-root module owner signatures #{id owner})
-                result (analysis/analyze-effective-input context owner options)]
-            (when-not (= :checked (:status result)) (reject!))))
+        (when (seq children)
+          (let [records (distinct (mapcat #(concat (:declaration-records %) (:bindings %)) (cons parsed children)))]
+            ((requiring-resolve 'graphden.input.pinned-declarations/verify!)
+             records children id {id {:signature signature :impl impl}})))
         ;; Explicitly clear removed defaults when resync updates existing rows.
         (into (mapv (fn [row]
                       (if (and (= :fn-slot (:kind row)) (= (:input-type-id parsed) (:fn-id row)))

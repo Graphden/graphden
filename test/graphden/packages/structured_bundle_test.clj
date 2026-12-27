@@ -93,7 +93,7 @@
         graph [{:namespace "archive" :name :label :type {:label :text}}
                (assoc profile :namespace "people")
                (assoc profile :namespace "guests" :bind {})]
-        [legacy bound free] (mapv #(ids/fn-id (:namespace %) (:name %)) graph)
+        [label bound free] (mapv #(ids/fn-id (:namespace %) (:name %)) graph)
         run #(principal/with-standalone-request ctx request %)
         preflight #(run (fn [] (sync/preflight-graph-bundle! storage % ctx)))
         install #(run (fn [] (sync/sync-graph-bundle! storage % ctx)))
@@ -104,7 +104,10 @@
       (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in graph [2 :bind :profile :name] [:ref :people/ada]))))
       (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [0 :args :x] profile))))
       (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [0 :args :x] :ada))))
-      (is (= #{bound free} (preflight (assoc-in graph [0 :args :x] {:value :ada}))))
+      (doseq [invalid [{:args {:x {:value :ada}}} {:parent :other} {:return-type :text}]]
+        (let [conflict (update graph 0 merge invalid)]
+          (is (thrown? clojure.lang.ExceptionInfo (preflight conflict)))
+          (is (thrown? clojure.lang.ExceptionInfo (install conflict)))))
       (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in graph [2 :bind :profile :name] [:value 42]))))
       (is (thrown? clojure.lang.ExceptionInfo (install (conj graph (assoc (first graph) :namespace "people" :name :ada)))))
       (is (empty? (created))))
@@ -118,22 +121,22 @@
               (run #(sync/sync-graph-bundle! storage graph (assoc ctx :execute-guard deny-second)))))
         (is @denied?)
         (is (empty? (created)))
-        (is (empty? (sp/read-entities storage :fn [legacy bound free])))
+        (is (empty? (sp/read-entities storage :fn [label bound free])))
         (is (empty? (sp/query-entities storage :input-binding {:fn-id bound})))))
     (testing "one receipt covers both formats and a retry creates no namespaces"
       (let [receipt (install graph)
             retry (install graph)]
-        (is (= [legacy bound free] receipt retry))
+        (is (= [label bound free] receipt retry))
         (is (= #{"archive" "people" "guests"} (set (map :name (:created-namespaces (meta receipt))))))
         (is (empty? (:created-namespaces (meta retry))))
         (is (= ["Ada"] (mapv :value (sp/query-entities storage :input-binding {:fn-id bound}))))
         (is (empty? (sp/query-entities storage :input-binding {:fn-id free})))))
-    (testing "a legacy name claimed after preflight cannot trigger adoption or a duplicate"
+    (testing "a type name claimed after preflight cannot trigger adoption or a duplicate"
       (let [next-graph (assoc-in graph [0 :name] :other)
             fresh (ids/fn-id "archive" :other)]
         (is (= #{bound free} (preflight next-graph)))
         (let [existing (sp/create-entity storage :fn {:id (random-uuid) :name "other"
-                                                      :namespace-id (:namespace-id (sp/read-entity storage :fn legacy))})]
+                                                      :namespace-id (:namespace-id (sp/read-entity storage :fn label))})]
           (is (thrown? clojure.lang.ExceptionInfo (preflight next-graph)))
           (is (thrown? clojure.lang.ExceptionInfo (install next-graph)))
           (is (nil? (sp/read-entity storage :fn fresh)))

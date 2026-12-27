@@ -307,7 +307,7 @@
 ;; Function Definition Processing
 ;; =============================================================================
 
-(defn- type-row?
+(defn type-row?
   "True iff `fn-def` is a type-row declaration (record / refinement /
    list / map / union / variant / fn-type / marker). Type-rows have no
    impl and live in `:fn-defs` alongside composed defs — the

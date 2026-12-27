@@ -14,9 +14,7 @@
         source (#'loader/read-resource-edn-with-meta path)]
     (when-not (and (map? source) (vector? (:fns source)))
       (throw (ex-info "Missing test declarations" {:resource path})))
-    (if (= 2 (:input-format source))
-      (format/require-v2! source)
-      (format/require-legacy! source path))
+    (format/require-v2! source)
     source))
 
 
@@ -53,9 +51,7 @@
         modules (into {} (for [package ordered module (:modules (metas package))]
                            [(str "resources/packages/" package "/" module "/fns.edn")
                             (module-source package module)]))]
-    (if (every? #(= 2 (:input-format %)) (vals modules))
-      (#'loader/assemble-packages (#'loader/structured-sources ordered metas modules {}))
-      (loader/load-packages names))))
+    (#'loader/assemble-packages (#'loader/structured-sources ordered metas modules {}))))
 
 
 (defn lesson-packages

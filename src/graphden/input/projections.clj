@@ -126,7 +126,7 @@
 (defn- bound-dictionary-read-type
   "A checked dictionary keeps its type through a nullable forwarding field
    when it comes from a root input or an occupied producer."
-  [graph source declared {:keys [address binding-id expression reference]}]
+  [graph by-writer source declared {:keys [address binding-id expression reference]}]
   (let [{:keys [actual-type mode] upstream :source} reference]
     (when (and (= source address) (uuid? binding-id)
                (= :projection mode (:kind expression))
@@ -154,7 +154,7 @@
                             (= target (:fn-id producer))
                             (= actual-type (get-in bound [:reference :actual-type]) (get-in producer [:signature :return]))
                             (some #(= [upstream [root child] :value target]
-                                      (mapv % [:from :to :mode :target-fn-id])) (:dependencies graph)))))
+                                      (mapv % [:from :to :mode :target-fn-id])) (by-writer upstream)))))
           actual-type)))))
 
 
@@ -188,7 +188,7 @@
 
 (defn- bound-list-read-type
   "Keep the declared type of an occupied list producer through its exact projections."
-  [graph source declared]
+  [graph by-writer source declared]
   (when (types/list-type? (types/strip-null declared))
     (loop [[scope path :as address] source seen #{}]
       (when (and (= (:fn-id graph) (first scope)) (= 1 (count path)) (not (seen address)))
@@ -217,28 +217,30 @@
                            (not (types/type-any? #(or (types/type-var? %) (types/marker-type? %)) actual))
                            (types/subtype? actual declared)
                            (some #(= [address child :value target]
-                                     (mapv % [:from :to :mode :target-fn-id])) (:dependencies graph)))
+                                     (mapv % [:from :to :mode :target-fn-id])) (by-writer address)))
                   actual))
 
               nil)))))))
 
 
 (defn- source-read-type
-  [graph [scope :as source] declared]
-  (let [node (get-in graph [:scopes (second scope)])
-        entry (get-in node [:bindings source])
-        expression (:expression entry)
-        actual (get-in entry [:reference :actual-type])]
-    (if (and (= source (:address entry)) (uuid? (:binding-id entry))
-             (= :value (:kind expression)) (contains? expression :value)
-             (= :literal (get-in entry [:reference :mode]))
-             (= :checked (get-in node [:proofs source :status]))
-             actual (types/subtype? actual declared))
-      actual
-      (or (when (and (= :projection (:kind expression)) (projected-null? graph source)) :null)
-          (bound-dictionary-read-type graph source declared entry)
-          (bound-list-read-type graph source declared)
-          declared))))
+  ([graph source declared]
+   (source-read-type graph (group-by :from (:dependencies graph)) source declared))
+  ([graph by-writer [scope :as source] declared]
+   (let [node (get-in graph [:scopes (second scope)])
+         entry (get-in node [:bindings source])
+         expression (:expression entry)
+         actual (get-in entry [:reference :actual-type])]
+     (if (and (= source (:address entry)) (uuid? (:binding-id entry))
+              (= :value (:kind expression)) (contains? expression :value)
+              (= :literal (get-in entry [:reference :mode]))
+              (= :checked (get-in node [:proofs source :status]))
+              actual (types/subtype? actual declared))
+       actual
+       (or (when (and (= :projection (:kind expression)) (projected-null? graph source)) :null)
+           (bound-dictionary-read-type graph by-writer source declared entry)
+           (bound-list-read-type graph by-writer source declared)
+           declared)))))
 
 
 (defn- outer-parameter-read
@@ -296,7 +298,8 @@
    is read and no shared declaration is modified."
   ([graph optional-renames] (prepare graph optional-renames nil nil))
   ([graph optional-renames ctx implementations]
-   (let [projections (filter #(= :projection (get-in (val %) [:expression :kind])) (entries graph))
+   (let [by-writer (group-by :from (:dependencies graph))
+         projections (filter #(= :projection (get-in (val %) [:expression :kind])) (entries graph))
          routes (mapv (fn [[address {:keys [expression] :as entry}]]
                         (let [source [(:scope expression) (:path expression)]
                               source-contract (contract-at graph (first source))
@@ -311,12 +314,11 @@
                                                       (= (second address) (get-in node [:signature-source :argument-paths :value]))
                                                       (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
                           (cond-> {:from address :source source
-                                   :actual-type (source-read-type graph source (descriptor/read-type-at source-contract (second source)))
+                                   :actual-type (source-read-type graph by-writer source (descriptor/read-type-at source-contract (second source)))
                                    :required? (and (not alias?) (not optional-identity?)
                                                    (or (empty? (second address)) (:required target)))}
                             alias? (assoc :nil-when-absent? true))))
                       (sort-by (comp context/address-sort-key key) projections))
-         by-writer (group-by :from (:dependencies graph))
          routes (mapv (fn [{:keys [from source actual-type] :as route}]
                         (let [[edge & others] (get by-writer source)]
                           (if (seq others) route (merge route (identity-presence graph edge from actual-type))))) routes)
@@ -326,7 +328,7 @@
                          (assoc % :callback-only? true) %) routes)
          input-routes (mapv (fn [{:keys [source] :as route}]
                               (assoc route :actual-type
-                                     (source-read-type graph source (descriptor/read-type-at (contract-at graph (first source)) (second source)))))
+                                     (source-read-type graph by-writer source (descriptor/read-type-at (contract-at graph (first source)) (second source)))))
                             (:input-routes graph))
          graph (assoc graph :input-routes input-routes)]
      (value-order (value-dependencies graph (concat routes input-routes)))

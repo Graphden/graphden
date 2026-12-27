@@ -180,3 +180,23 @@
     (is (= guarded (:fn-id private-version)))
     (is (= (dissoc stamp :id) (select-keys private-version [:branch-id :change-id :change-revision :created-at])))
     (is (nil? (:name (first (get-in result [:additions :fn])))))))
+
+
+(deftest list-comparison-keeps-its-operand-links-local
+  (let [owner @#'secret/secret-predicate
+        ref-row (fn [key]
+                  {:id (random-uuid) :fn-id owner :expression-kind "ref" :scope-path []
+                   :target-path [(ids/slot-id @#'secret/comparison key)] :ref-fn-id (random-uuid)})
+        link (fn [ref slot]
+               {:id (random-uuid) :fn-id owner :expression-kind "projection"
+                :scope-path [(:id ref)] :target-path [(random-uuid)]
+                :projection-scope-path [] :projection-path [slot]})
+        a (ref-row :a)
+        b (ref-row :b)
+        rows [a b (link a @#'secret/pred-row) (link b @#'secret/leaf)]
+        [left right x y :as local] (#'secret/comparison-rows rows)]
+    (is (every? #(= @#'secret/predicate (:fn-id %)) local))
+    (is (= [[(:id left)] [(:id right)]] (mapv :scope-path [x y])))
+    (is (= [[@#'secret/pred-row] [@#'secret/resolved-leaf]] (mapv :projection-path [x y])))
+    (is (thrown? clojure.lang.ExceptionInfo (#'secret/comparison-rows (conj rows a))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'secret/comparison-rows (assoc-in rows [2 :scope-path] [(:id b)]))))))

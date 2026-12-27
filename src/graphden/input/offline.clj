@@ -673,7 +673,7 @@
                                      (rendered-values/verified-parents source plan))
                                (keep #(% source plan))
                                [registry-import/verified-parent inspector-return/verified-parent
-                                inspector-lint-store/verified-parent service-indexes/verified-parent]))
+                                inspector-lint-store/verified-parent service-indexes/verified-parent inline-secret/verified-list-parent]))
         proved (when (seq parent-changes)
                  (into #{} (filter (comp parent-changes :id)) (concat (:fn source) (get-in plan [:changes :fn]))))
         origins (get-in plan [:mapping :return-type-origins])

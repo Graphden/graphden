@@ -4279,3 +4279,18 @@
     (is (not (check leaves (dissoc routes (:address (first leaves))) #{} captures)))
     (is (not (check leaves routes #{} (assoc-in captures [0 :value-path] [:nested]))))
     (is (not (check leaves routes #{} (assoc-in captures [0 :target] creator))))))
+
+
+(deftest explicit-default-is-limited-to-the-original-sibling
+  (let [scope [(random-uuid) []]
+        path [(random-uuid)]
+        descriptor {:default-source [scope path] :type :any}
+        entry {:expression {:kind :projection :scope scope :path path}
+               :reference {:mode :projection :source [scope path] :actual-type :any}
+               :expected-type :any}
+        accepts? #(#'ir/explicit-default-source? scope % descriptor)]
+    (is (accepts? entry))
+    (is (not (accepts? (assoc-in entry [:reference :source] [scope [(random-uuid)]]))))
+    (is (not (accepts? (assoc-in entry [:expression :scope] [(random-uuid) []]))))
+    (is (not (accepts? (assoc-in entry [:reference :presence-source] [scope path]))))
+    (is (not (accepts? (assoc entry :expected-type :text))))))

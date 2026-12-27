@@ -4,7 +4,6 @@
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.scoped-program-memo :as scoped]
-    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -64,8 +63,8 @@
   [{:keys [root-scope expressions scopes] :as plan} analysis]
   (let [handler (secret :list-secrets-handler)
         leaf (secret :_list-secrets-leaf-id)]
-    (when (and (#{handler (ids/fn-id "app.routes" :api-secrets-root)} (first root-scope))
-               (owned/owned-fn-id? leaf))
+    (when (and (#{handler (ids/fn-id "app.routes" :api-secrets-root) (ids/fn-id "app.routes" :secrets-list-data)} (first root-scope))
+               (package-identity/known? leaf))
       (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
             by-target (group-by (comp :target-id val) calls)

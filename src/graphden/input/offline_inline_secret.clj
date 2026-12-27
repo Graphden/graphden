@@ -6,6 +6,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-history :as reader-history]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-registry-update-inputs :as updates]
     [graphden.input.offline-revisions :as revisions]
@@ -1009,6 +1010,195 @@
     (or (when (= {:rename-projection-required 1 :cross-reference-input 2} (frequencies (map :code issues)))
           (try
             (shape-plan ctx plan ops issues)
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
+                (throw error)))))
+        plan)))
+
+
+(def ^:private secret-predicate (secret :secret-fn?))
+(def ^:private comparison (ids/fn-id "core.logic" :equal?))
+(def ^:private resolved-leaf (migration/derived-id :lexical-field leaf-writer))
+(def ^:private nullable-leaf (ids/fn-id "core.refinements" :nullable-uuid))
+
+
+(defn- comparison-rows
+  "Specialize the two operands of equal? locally. The public predicate
+   keeps its UUID contract. The list lookup can legitimately return nil."
+  [rows]
+  (let [refs (filter #(= "ref" (:expression-kind %)) rows)
+        links (filter #(= "projection" (:expression-kind %)) rows)
+        operands (set (map #(ids/slot-id comparison %) [:a :b]))
+        mapping (into {leaf resolved-leaf} (map (fn [{:keys [id]}] [id (migration/derived-id :inherited-reader predicate id)])) rows)
+        rewrite #(get mapping % %)]
+    (prove! (and (= 4 (count rows) (count (set (map :id rows))))
+                 (= 2 (count refs) (count links))
+                 (= operands (set (map (comp only :target-path) refs)))
+                 (= #{leaf pred-row} (set (map (comp only :projection-path) links)))
+                 (= (set (map :id refs)) (set (map (comp only :scope-path) links)))
+                 (every? #(and (= [] (:scope-path %)) (uuid? (:ref-fn-id %))) refs)
+                 (every? #(= [] (:projection-scope-path %)) links)
+                 (every? #(and (= secret-predicate (:fn-id %)) (not (:value-present %))
+                               (not-any? % [:org-id :type-override-fn-id :public-name :resolver-fn-id :terminal])) rows)))
+    (mapv (fn [row]
+            (reduce (fn [local k] (if (k local) (update local k (partial mapv rewrite)) local))
+                    (assoc (dissoc row :author-id :author-label) :id (mapping (:id row)) :fn-id predicate)
+                    [:scope-path :target-path :projection-scope-path :projection-path])) rows)))
+
+
+(defn verified-list-parent
+  "Authorize only an isolated leaf predicate whose inherited comparison
+   is materialized at the same addresses under its own input identity."
+  [source plan]
+  (when-let [receipt (get-in plan [:mapping :secret-list-predicate])]
+    (let [root (only (remove :base-branch-id (:branch source)))
+          owner (only (filter #(= predicate (:id %)) (:fn source)))
+          parent (only (filter #(= secret-predicate (:id %)) (:fn source)))
+          event (revisions/single-root-event (:id root) (filter #(= predicate (:fn-id %)) (:fn-version source)))
+          current (only (filter #(= predicate (:id %)) (get-in plan [:changes :fn])))
+          input (migration/derived-id :input-type predicate)
+          by-owner (group-by :fn-id (get-in plan [:additions :input-binding]))
+          rows (by-owner predicate)
+          writers (into {} (map (juxt :id identity)) rows)
+          local (comparison-rows (by-owner secret-predicate))
+          domain (only (filter #(= resolved-leaf (:id %)) (get-in plan [:additions :slot])))]
+      (prove! (and event (= receipt (:id event)) (= [secret-predicate] (:parent-ids owner))
+                   (= [comparison] (:parent-ids parent))
+                   (= "_list-secrets-row-is-pure-secret?" (:name owner) (:name event))
+                   (= current (assoc owner :parent-ids [comparison] :input-type-fn-id input))
+                   (not-any? owner [:org-id :branch-local? :input-type-fn-id])
+                   (not (contains? event :parent-ids)) (empty? (:branch-merge source))
+                   (not-any? #(some #{predicate} (:parent-ids %)) (:fn source))
+                   (= 6 (count rows))
+                   (every? #(= % (dissoc (writers (:id %)) :author-id :author-label)) local)
+                   (= [resolved-leaf] (:target-path (writers leaf-writer)))
+                   (= (secret :_list-secrets-leaf-id) (:ref-fn-id (writers leaf-writer)))
+                   (= [pred-item] (:projection-path (writers pred-writer)))
+                   (= nullable-leaf (:type-fn-id domain)) (true? (:required domain))
+                   (= [resolved-leaf] (mapv :slot-id (filter #(and (= input (:fn-id %)) (#{leaf resolved-leaf} (:slot-id %)))
+                                                             (get-in plan [:additions :fn-slot]))))))
+      predicate)))
+
+
+(defn- install-comparison
+  [{:keys [target root source histories installed original projected member-events memberships origins]}
+   plan {apply-plan :install :keys [candidate resolve-plan analyze]} issue]
+  (let [frame (candidate predicate)
+        input (:input frame)
+        parent-rows (get-in target [:bindings secret-predicate])
+        rows (comparison-rows parent-rows)
+        [member] (filter #(= leaf (:slot-id %)) (get-in target [:members input]))
+        slot (get-in target [:fields leaf])
+        event (revisions/single-root-event root (get-in histories [:fn predicate]))
+        stamp (revisions/single-root-event root (projected leaf-writer))
+        same-time? #(= (:created-at stamp) (:created-at (revisions/single-root-event root (projected %))))
+        change (fn [owner] (cond-> owner (= predicate (:id owner)) (assoc :parent-ids [comparison])))]
+    (prove! (and event stamp frame (= predicate (:owner frame))
+                 (= #{pred-writer} (set (keys (:edits frame))))
+                 (not-any? seq (map frame [:slots :members :routes :defaults]))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %)))
+                         [predicate secret-predicate (secret :_list-secrets-leaf-id)])
+                 (every? same-time? (cons pred-writer (map :id parent-rows)))
+                 (every? #(revisions/single-root-event root (get-in histories [:binding %])) [pred-writer leaf-writer])
+                 (= secret-predicate (:fn-id (memberships (:id member))))
+                 (revisions/single-root-event root (member-events (:id member)))
+                 (= (ids/primitive-fn-id :uuid) (:type-fn-id slot))
+                 (= [:union :null :uuid] (get-in target [:fns nullable-leaf :constraint]))
+                 (not (get-in target [:fields resolved-leaf]))
+                 (not-any? #(or (projected (:id %)) (origins [[predicate (:scope-path %)] (:target-path %)])) rows)))
+    (let [support (-> frame
+                      (assoc :routes rows :adapter-stamps (zipmap (map :id rows) (repeat stamp))
+                             :slots {resolved-leaf (assoc slot :id resolved-leaf :type-fn-id nullable-leaf)}
+                             :defaults {(:id member) {:slot-id resolved-leaf}})
+                      (assoc-in [:edits leaf-writer] {:target-path [resolved-leaf]}))
+          result (-> (apply-plan target plan [support] [issue])
+                     (update-in [:changes :fn] #(mapv change %))
+                     (assoc-in [:mapping :secret-list-predicate] (:id event)))
+          after (:target (resolve-plan result))]
+      (prove! (and (verified-list-parent source result)
+                   (every? (fn [[owner expected]]
+                             (let [a (analyze after owner)]
+                               (and (= :checked (:status a))
+                                    (= expected (mapv (juxt :name :required-now?) (get-in a [:public-input :root :fields]))))))
+                           [[predicate [[:item true]]] [(secret :_list-secrets-filtered) []]])))
+      result)))
+
+
+(def ^:private list-method (ids/fn-id "app.routes" :secrets-list-data))
+(def ^:private list-handler (secret :list-secrets-handler))
+(def ^:private method-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+(def ^:private list-default (ids/slot-id (ids/fn-id "core.collections" :get) :default))
+
+
+(defn- list-labels
+  [owner prefix fields]
+  (mapv (fn [{[[_ path] target] :address :as field}]
+          (let [scope (into prefix path)]
+            {:id (migration/derived-id :public-root owner scope target)
+             :fn-id owner :scope-path scope :target-path target :value-present false
+             :public-root true :public-name (name (peek (:path field)))}))
+        fields))
+
+
+(defn- list-contract?
+  [analysis]
+  (and (= :checked (:status analysis))
+       (= {[:storage-query true] 1 [:default false] 1}
+          (frequencies (map (juxt :name :required-now?) (get-in analysis [:public-input :root :fields]))))))
+
+
+(defn- install-list-method
+  [{:keys [target root projected origins installed original timeline graph] :as ctx} plan
+   {apply-plan :install :keys [analyze add-frame resolve-plan]} issue]
+  (let [writer (:id issue)
+        {:keys [row via later]} (reader-history/relocation ctx writer)
+        fallback (get-in target [:by-id (migration/derived-id :secret-row-default shape)])
+        stamp (revisions/single-root-event root (projected (:id fallback)))
+        edge (get-in target [:by-id callback])
+        link (assoc (projection mapper [callback] [row-field] item) :projection-scope-path [callback])
+        before (when stamp ((:graph @timeline) (:created-at stamp)))
+        inputs (fn [g id] (mapv (juxt :slot-id :ext-name :optional? :captured?) (surface/public-free-entries id g)))]
+    (prove! (and row via (not later) stamp before
+                 (= [list-method [method-port] list-handler] (mapv row [:fn-id :target-path :ref-fn-id]))
+                 (= [mapper shape] (mapv edge [:fn-id :ref-fn-id]))
+                 (= [shape [] [row-field] [] [item]] (mapv fallback [:fn-id :scope-path :target-path :projection-scope-path :projection-path]))
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [list-handler list-method mapper])
+                 (nil? (get-in target [:fns list-handler :lambda-params]))
+                 (every? #(= [[list-default :default true true] [backend :storage-query false true]] %)
+                         (for [g [before graph] id [list-handler list-method]] (inputs g id)))))
+    (let [base {:owner mapper :routes [link] :events [stamp]}
+          t (add-frame target base)
+          analysis (analyze t list-handler)
+          fields (for [[path route] (get-in analysis [:public-input :routes]) :when (= :input-field (:kind route))] (assoc route :path path))
+          direct (list-labels list-handler [] fields)
+          mounted (list-labels list-method (conj via writer) fields)
+          supports [base {:owner list-handler :routes direct :events [stamp]}
+                    {:owner list-method :routes mounted :events [stamp] :edits {writer {:scope-path via}}
+                     :transition (ordinary/projection-version stamp (assoc (dissoc row :author-id :author-label) :scope-path via))}]]
+      (prove! (and (= :checked (:status analysis))
+                   (= #{[:storage-query [backend] true] [:default [list-default] false]}
+                      (set (map (juxt (comp peek :path) (comp second :address) :required-now?) fields)))
+                   (= 2 (count fields))
+                   (every? #(= callback (peek (second (first (:address %))))) fields)
+                   (not-any? #(or (projected (:id %)) (origins [[(:fn-id %) (:scope-path %)] (:target-path %)]))
+                             (mapcat :routes supports))))
+      (let [stamped (mapv #(assoc % :adapter-stamps (zipmap (map :id (:routes %)) (repeat stamp))) supports)
+            result (revisions/activate-function (apply-plan target plan stamped [issue]) stamp list-handler :lambda-params [])
+            after (when result (:target (resolve-plan result)))]
+        (prove! (and after (every? #(list-contract? (analyze after %)) [list-handler list-method])))
+        result))))
+
+
+(defn installed-list
+  "Keep the versioned secret list's item and query inputs on their original calls."
+  [{:keys [target] :as ctx} plan {:keys [resolve-plan] :as ops}]
+  (let [rename (filter #(= [:rename-projection-required :fn predicate] ((juxt :code :entity :id) %)) (:exceptions plan))
+        method (filter #(and (= :cross-reference-input (:code %))
+                             (= list-method (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (or (when (and (= 1 (count rename)) (= 1 (count method)))
+          (try
+            (let [trial (install-comparison ctx plan ops (first rename))]
+              (install-list-method (resolve-plan trial) trial ops (first method)))
             (catch clojure.lang.ExceptionInfo error
               (when-not (#{::unproved ::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
                 (throw error)))))

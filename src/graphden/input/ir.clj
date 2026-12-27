@@ -3248,6 +3248,17 @@
            (not-any? ref [:presence-source :nil-when-absent?])))))
 
 
+(defn- explicit-default-source?
+  "A callback may fix an optional alias to the exact sibling already
+   supplying its default. This leaves no independent override to resolve."
+  [scope {:keys [expression reference expected-type]} {:keys [default-source type]}]
+  (let [[from path] default-source]
+    (and (= scope from) (= 1 (count path)) (= :any type expected-type (:actual-type reference))
+         (= :projection (:mode reference)) (= default-source (:source reference))
+         (= {:kind :projection :scope scope :path path} expression)
+         (not-any? reference [:nil-when-absent? :presence-source :sibling-default]))))
+
+
 (defn- forwarded-sibling-default?
   "Both cells must be forwarded together. The enclosing field already
    distinguishes an omitted argument from an explicitly supplied nil."
@@ -3291,6 +3302,7 @@
                                         (= (:default-source node) (:default-source expression))
                                         (not-any? expression [:nil-when-absent? :presence-source]))
                                    (overrides-inherited-literal? analysis scope entry node)
+                                   (explicit-default-source? scope entry node)
                                    (forwarded-sibling-default? analysis scope entry node)
                                    (selected-sibling-default? analysis scope entry node)))))
       (reject! :occupied-field-default {:address address}))

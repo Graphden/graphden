@@ -10,6 +10,7 @@
     [graphden.input.offline-method-queries :as queries]
     [graphden.input.offline-method-readers :as readers]
     [graphden.input.offline-registry-forks :as forks]
+    [graphden.input.offline-registry-panels :as panels]
     [graphden.input.source-env-routes :as routes]))
 
 
@@ -284,3 +285,25 @@
     (is (thrown? clojure.lang.ExceptionInfo (project target via [])))
     (is (thrown? clojure.lang.ExceptionInfo (project target via [getter helper])))
     (is (thrown? clojure.lang.ExceptionInfo (project {} via suffix)))))
+
+
+(deftest only-an-older-generated-panel-adapter-can-be-retired
+  (let [[root owner field edge id] (repeatedly 5 random-uuid)
+        row {:id id :fn-id owner :scope-path [edge] :target-path [field] :expression-kind "value"
+             :value-present true :value nil}
+        address [[owner [edge]] [field]]
+        birth {:id (random-uuid) :branch-id root :created-at #inst "2026-01-01"}
+        stamp {:id (random-uuid) :branch-id root :created-at #inst "2026-02-01"
+               :change-id (random-uuid) :change-revision 7}
+        ctx {:root root :projected {id [birth]} :origins {address id}}
+        plan {:mapping {:binding-origins {address id}} :additions {:input-binding-version []}}
+        retire #(#'panels/retire % plan stamp [row])
+        result (retire ctx)
+        [version] (get-in result [:additions :input-binding-version])]
+    (is (empty? (get-in result [:mapping :binding-origins])))
+    (is (= [id 7 (:created-at stamp)] (mapv version [:input-binding-id :change-revision :deleted-at])))
+    (doseq [changed [(assoc-in ctx [:histories :binding id] [birth])
+                     (assoc-in ctx [:projected id] [stamp])
+                     (assoc-in ctx [:projected id] [birth stamp])
+                     (assoc-in ctx [:origins address] (random-uuid))]]
+      (is (thrown? clojure.lang.ExceptionInfo (retire changed))))))

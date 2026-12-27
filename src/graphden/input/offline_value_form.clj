@@ -136,3 +136,50 @@
                plan
                (throw error))))
       plan)))
+
+
+(defn- builder-frame
+  [{:keys [graph stock target root member-events projected origins]} {:keys [contract trusted add-frame]}]
+  (let [row (one (public-rows builder (checked trusted target builder) {:type-expr 1}))
+        slot (one (:target-path row))
+        writer (one (:scope-path row))
+        input (get-in target [:fns descriptor :input-type-fn-id])
+        member (one (filter #(= slot (:slot-id %)) (get-in target [:members input])))
+        stamp (revisions/single-root-event root (member-events (:id member)))
+        template (revisions/single-root-event root (projected writer))
+        binding (one (get-in target [:bindings descriptor]))
+        edits (filter #(= [slot] (:target-path %)) (projected (:id binding)))
+        activation (revisions/single-root-event root edits)
+        frame {:owner builder :input (get-in target [:fns builder :input-type-fn-id])
+               :routes [row] :adapter-stamps {(:id row) stamp}}]
+    (prove! (and (migration/same-edn? (contract stock builder) (contract target builder))
+                 stamp template activation (= {:value nil} (:input-default stamp))
+                 (= [builder descriptor] ((juxt :fn-id :ref-fn-id) template))
+                 (= [descriptor [] [slot]] ((juxt :fn-id :scope-path :target-path) binding))
+                 (not (pos? (compare (:created-at template) (:created-at stamp))))
+                 (= (mapv stamp [:created-at :change-id :change-revision])
+                    (mapv activation [:created-at :change-id :change-revision]))
+                 (not (or (projected (:id row)) (get-in target [:by-id (:id row)])
+                          (origins [[builder [writer]] [slot]])))))
+    (let [fields (get-in (checked trusted (add-frame target frame) builder) [:public-input :root :fields])
+          current (get-in graph [:slot-map (one (second (:address (first fields))))])]
+      (prove! (and (= [:current-value :type-expr] (mapv :name fields)
+                      (mapv :ext-name (surface/public-free-entries builder graph)))
+                   (= "current-value" (:name current)) (true? (:required current))
+                   (= [true false] (mapv :required-now? fields)))))
+    frame))
+
+
+(defn installed-builder
+  "Expose the descriptor argument from the revision that installed it.
+   The renderer's local current-value declaration stays mandatory."
+  [{:keys [target timeline] :as ctx} plan {:keys [install] :as ops}]
+  (let [issues (filterv #(= [:rename-projection-required builder] ((juxt :code :id) %)) (:exceptions plan))]
+    (if (and (= 1 (count issues)) (every? (:reader-isolated? @timeline) [builder descriptor]))
+      (try (install target plan [(builder-frame ctx ops)] issues)
+           (catch clojure.lang.ExceptionInfo error
+             (if (contains? #{"input" "types" "graphden.input.offline-reader-paths"}
+                            (some-> error ex-data :type namespace))
+               plan
+               (throw error))))
+      plan)))

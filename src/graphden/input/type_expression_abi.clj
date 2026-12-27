@@ -246,6 +246,32 @@
         actual))))
 
 
+(defn- render-leaf-type
+  "An unclassified form renders with the JSON fallback. Follow only
+   the private list-or-type choice whose descriptor lookup defaults to nil."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [node (get-in analysis [:scopes (second scope)])]
+    (when (and (= (ids/fn-id "app.forms" :_render-leaf) (:fn-id node)
+                  (get-in node [:bindings address :origin-fn-id]))
+               (type-expression-field? (descriptor/find-node (:configured-contract node) path))
+               (= expected (types/resolve-alias :type-expression)))
+      (let [arg (fn [s k] [s (get-in scopes [s :argument-paths k])])
+            literal (fn [s k] ((juxt :op :value) (expressions (arg s k))))
+            choice (domain/value-scope analysis expressions address)
+            getter (domain/value-scope analysis expressions (arg choice :else))]
+        (when (and choice getter
+                   (domain/native? analysis scopes choice (ids/fn-id "core.logic" :if)
+                                   '{:test :any :then a :else b} '[:union a b] #{})
+                   (= [:literal :any] (literal choice :then))
+                   (= (ids/fn-id "app.forms" :_render-type) (get-in analysis [:scopes (second getter) :fn-id]))
+                   (domain/native? analysis scopes getter get-id
+                                   '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+                                   :any #{})
+                   (= [:literal :type] (literal getter :key))
+                   (= [:literal nil] (literal getter :default)))
+          (types/make-union [:null expected]))))))
+
+
 (defn optional-read-type
   "An optional archived type-expression argument may carry nil through identity reads."
   [analysis expressions scopes address expected]
@@ -266,13 +292,18 @@
 
             :invoke
             (or (picker-result analysis expressions scopes at expected)
+                (render-leaf-type analysis expressions scopes at expected)
                 (when-let [producer (domain/value-scope analysis expressions at)]
                   (when (domain/native? analysis scopes producer const-id '{:value a} 'a #{})
                     (recur [producer (get-in scopes [producer :argument-paths :value])] visited))))
 
             :supplied
             (let [field (descriptor/find-node (:configured-contract frame) path)]
-              (when (and (nil? binding) (= 1 (count path)) (false? (:required field)) (= expected (:type field))
+              (when (and (nil? binding) (= 1 (count path)) (= expected (:type field))
+                         (or (false? (:required field))
+                             (and (= [(::render-bounds analysis) []] scope)
+                                  (= (ids/fn-id "app.forms" :_control-bounds) (:fn-id frame) (first scope))
+                                  (= :type-expr (:name field)) (type-expression-field? field)))
                          (or (optional-encoder-input? analysis expressions at expected)
                              (some (fn [{:keys [binding-id policy-row] :as proof}]
                                      (and (= binding-id (ids/binding-id (:fn-id frame) (first path)))

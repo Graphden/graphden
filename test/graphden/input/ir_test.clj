@@ -20,6 +20,7 @@
     [graphden.input.runtime :as input]
     [graphden.input.surface :as surface]
     [graphden.input.text-record :as text-record]
+    [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -4331,3 +4332,23 @@
       (is (nil? (check (assoc-in analysis [:scopes [] :bindings address] {}) cells)))
       (is (nil? (check analysis (assoc-in cells [[child [:p]] :value] :other))))
       (is (nil? (check analysis (assoc-in cells [[child [:f]] :value] true)))))))
+
+
+(deftest only-the-private-bounds-call-can-read-an-unclassified-type
+  (let [owner (ids/fn-id "app.forms" :_control-bounds)
+        field (random-uuid)
+        id (ids/binding-id owner field)
+        at [[owner []] [field]]
+        contract (ids/fn-id "core.refinements" :type-expression)
+        type [:union :keyword :text [:list :any] [:map :keyword :any]]
+        port {:id field :name :type-expr :type type :type-id contract :required true}
+        row {:id id :fn-id owner :scope-path [] :target-path [field] :type-override-fn-id contract}
+        proof {:binding-id id :address at :type-policy :accepted :asserted-type type
+               :type-override-fn-id contract :policy-row row}
+        analysis {::type-expression/render-bounds owner
+                  :scopes {[] {:fn-id owner :configured-contract {:fields [port]} :metadata-proofs {id proof}}}}
+        domain #(type-expression/optional-read-type % {at {:op :supplied}} {} at type)]
+    (is (type-expression/nullable-type-expression? type (domain analysis)))
+    (is (nil? (domain (dissoc analysis ::type-expression/render-bounds))))
+    (is (nil? (domain (assoc analysis ::type-expression/render-bounds (random-uuid)))))
+    (is (nil? (domain (assoc-in analysis [:scopes [] :metadata-proofs id :type-policy] :rejected))))))

@@ -197,6 +197,16 @@
   (request-program/prepare frozen owner trusted compile-stored-frame))
 
 
+(defn- compile-bounds
+  "The shared program is private to the renderer. Its calls are checked
+   in the enclosing frame, including the unclassified descriptor case."
+  [ctx owner trusted]
+  (let [{:keys [analysis implementations context]} (stored-analysis ctx owner trusted)]
+    {:analysis analysis
+     :invoke (compile-named (assoc analysis ::type-expression/render-bounds owner)
+                            {:context context :implementations implementations :detached-closures? true})}))
+
+
 (defn prepare-form
   "Share the checked bounds calculation for direct renderers and the mounted editor."
   [frozen owner trusted]
@@ -205,7 +215,7 @@
                            {:target (ids/fn-id "app.forms" :_control-bounds)
                             :argument :type-expr
                             :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
-                           compile-stored)))
+                           compile-bounds)))
 
 
 (defn- compile-fragment

@@ -544,3 +544,44 @@
                      (assoc-in ctx [:histories :item operand 1 :value] {:as :other})
                      (assoc-in ctx [:histories :item operand 1 :deleted-at] (:created-at end))]]
       (is (nil? (replay changed))))))
+
+
+(deftest retired-open-list-keeps-each-item-at-its-original-cut
+  (let [{:keys [fragments item-versions binding-versions] :as ctx} (fixture)
+        [[edge {:keys [items builder-id tail-id]}]] (seq fragments)
+        [a b] (map :id items)
+        start (dissoc (first (binding-versions edge)) :list-closed)
+        retire (fn [birth cut] (assoc birth :id (random-uuid) :deleted-at cut :created-at cut))
+        first-end (retire (first (item-versions a)) #inst "2026-01-01T00:00:02")
+        second-end (retire (first (item-versions b)) #inst "2026-01-01T00:00:03")
+        end (retire start #inst "2026-01-01T00:00:04")
+        history (-> ctx
+                    (assoc-in [:fragments edge :tail] :append-only)
+                    (assoc-in [:binding-versions edge] [end start])
+                    (update-in [:item-versions a] conj first-end)
+                    (update-in [:item-versions b] conj second-end))
+        replay #(#'lists/lower-chain % [edge])
+        rows (replay history)
+        events (fn [k id] (sort-by :created-at (filter #(and (:created-at %) (= id (k %))) rows)))
+        moved (events :input-binding-id b)
+        [original shifted tombstone] moved]
+    (is (= rows (replay history)))
+    (is (= (count rows) (count (set (map :id rows)))))
+    (is (= [0 2 1 0 0] (mapv :position (events :slot-id tail-id))))
+    (is (= [(:id start) (:id end)] (mapv :id (events :input-binding-id edge))))
+    (is (= [(:id first-end) (:id second-end) (:id end)]
+           (mapv #(-> (events :input-binding-id %) last :id) [a b edge])))
+    (is (= [(:created-at first-end) (:created-at second-end) (:created-at end)]
+           (mapv #(-> (events :input-binding-id %) last :deleted-at) [a b edge])))
+    (is (= 3 (count moved)))
+    (is (= (:created-at first-end) (:created-at shifted)))
+    (is (= (:target-path (first (events :input-binding-id a))) (:target-path shifted) (:target-path tombstone)))
+    (is (not= (:target-path original) (:target-path shifted)))
+    (is (= ["1" "1" "1"] (mapv :value moved)))
+    (is (= (:created-at end) (:deleted-at (last (events :fn-id builder-id)))))
+    (is (not-any? :change-revision rows))
+    (doseq [changed [(assoc first-end :value "other") (assoc first-end :branch-id (random-uuid))
+                     (assoc first-end :created-at (:created-at second-end) :deleted-at (:created-at second-end))
+                     (assoc first-end :id (:id second-end)) (dissoc first-end :deleted-at)
+                     (assoc first-end :change-id (random-uuid))]]
+      (is (thrown? clojure.lang.ExceptionInfo (replay (assoc-in history [:item-versions a 1] changed)))))))

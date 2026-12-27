@@ -469,9 +469,87 @@
                 [(assoc transition :kind :input-binding-version)])))))
 
 
+(defn- retired-pair
+  [root events]
+  (let [[start end & extra] (sort-by :created-at events)
+        payload #(dissoc % :id :created-at :deleted-at :author-id :author-label)]
+    (when (and start end (empty? extra)
+               (every? #(and (= root (:branch-id %)) (uuid? (:id %)) (inst? (:created-at %))
+                             (not-any? % [:change-id :change-revision :merge-edge-id
+                                          :merge-source-version-id :merge-selected-version-id])) events)
+               (nil? (:deleted-at start)) (= (:created-at end) (:deleted-at end))
+               (neg? (compare (:created-at start) (:created-at end)))
+               (migration/same-edn? (payload start) (payload end)))
+      [start end])))
+
+
+(defn- remove-operand
+  "Positions are dense in the constructor. Retire the last membership,
+   keep the deleted item's version, and move surviving identities at this cut."
+  [field names [local] before event]
+  (let [removed (:item-id event)
+        remaining (remove #(= removed (:id %)) (:items local))
+        chain [(assoc local :items (mapv #(assoc %1 :position %2) remaining (range)))]
+        after (records/materialize-chain chain field names)
+        old (into {} (map (juxt :id identity)) before)
+        retained (set (map :id after))
+        dropped (remove #(retained (:id %)) before)
+        changed (remove #(= % (old (:id %))) after)
+        stamp (dissoc event :deleted-at)
+        move (fn [row]
+               (merge row (select-keys stamp [:created-at :branch-id :author-id :author-label])
+                      {:kind :input-binding-version :input-binding-id (:id row)
+                       :id (migration/derived-id :list-position-version (:id row) (:id event))}))
+        deleted (assoc (old removed) :kind :input-binding-version :input-binding-id removed
+                       :id (:id event))]
+    [chain after
+     (concat [(merge deleted (select-keys event [:created-at :deleted-at :branch-id :author-id :author-label]))]
+             (records/replay-constructor-versions chain dropped [event])
+             (records/replay-constructor-versions chain changed [stamp])
+             (map move (filter #(= :input-binding (:kind %)) changed)))]))
+
+
+(defn- retired-list
+  "Replay an open literal list created and then dismantled one item at a
+   time on the root branch, before the introduction of numbered revisions."
+  [{:keys [fragments fields names binding-versions item-versions root-branch] :as ctx} [edge :as ids]]
+  (let [{:keys [tail items target-id] :as local} (fragments edge)
+        field (fields target-id)]
+    (when (and (= 1 (count ids)) (= 2 (count (binding-versions edge)))
+               (= :append-only tail) (seq items) field
+               (every? #(= :value (:kind %)) items))
+      (when-let [[start end] (retired-pair root-branch (binding-versions edge))]
+        (let [pairs (mapv #(retired-pair root-branch (item-versions (:id %))) items)
+              events (concat [start end] (mapcat identity pairs))
+              removals (sort-by :created-at (keep second pairs))
+              times (map :created-at removals)]
+          (when (and (every? some? pairs)
+                     (= (count events) (count (set (map :id events))))
+                     (pos? (compare (:created-at end) (last times)))
+                     (neg? (compare (last (sort (map (comp :created-at first) pairs)))
+                                    (first times)))
+                     (apply distinct? times))
+            (let [initial (-> ctx
+                              (assoc-in [:binding-versions edge] [start])
+                              (assoc :item-versions (group-by :item-id (map first pairs))))
+                  births (lower-fragments initial ids)
+                  chain [local]
+                  rows (records/materialize-chain chain field names)
+                  [last-chain final history]
+                  (reduce (fn [[current prior result] event]
+                            (let [[next-chain after delta] (remove-operand field names current prior event)]
+                              [next-chain after (into result delta)]))
+                          [chain rows []] removals)
+                  [writer] (records/replay-binding-versions chain rows [start])]
+              (concat births history (records/replay-constructor-versions last-chain final [end])
+                      [(merge writer (select-keys end [:id :created-at :deleted-at :author-id :author-label])
+                              {:kind :input-binding-version})]))))))))
+
+
 (defn- lower-chain
   [ctx ids]
   (or (when (= 2 (count ids)) (later-prefix ctx ids))
+      (retired-list ctx ids)
       (lower-fragments ctx ids)))
 
 

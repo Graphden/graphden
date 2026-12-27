@@ -168,3 +168,46 @@
     (is (nil? (callback-storage/encode-selector
                 (assoc-in indexed [:bindings (last operand-ids) :description] "authored")
                 owner (first (callback-map/entries row)) scoped-binding)))))
+
+
+(deftest callback-forwarding-is-local-to-the-exact-binding
+  (let [[parent edge target owner fn-id field source via slot old-id] (repeatedly 10 random-uuid)
+        carrier (migration/derived-id :callback-envelope-input owner edge)
+        reader-id (migration/derived-id :callback-envelope-lookup owner [via] [field])
+        route {:id edge :fn-id parent :expression-kind "ref" :ref-fn-id owner
+               :target-path [target] :scope-path [] :value-present false}
+        reader {:id reader-id :fn-id owner :scope-path [via] :target-path [field]
+                :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
+        previous {:id old-id :fn-id fn-id :scope-path [] :target-path [field]
+                  :expression-kind "projection" :projection-scope-path [] :projection-path [source] :value-present false}
+        ctx {:fns {owner {:constraint (callback-map/declaration edge parent carrier [reader-id] {reader-id old-id})}}
+             :bindings {edge route reader-id reader old-id previous}}
+        active (assoc reader :origin-fn-id owner :origin-use-path [edge] :scope-path [])
+        inherited (assoc previous :origin-fn-id fn-id :origin-use-path [edge via])
+        pair [active inherited]
+        apply-rows #(callback-map/with-forwarding %1 [parent [edge via]] %2)]
+    (is (= [active] (apply-rows ctx pair)))
+    (doseq [changed [(assoc-in ctx [:bindings edge :fn-id] (random-uuid))
+                     (assoc-in ctx [:bindings edge :ref-fn-id] (random-uuid))
+                     (assoc-in ctx [:bindings reader-id :scope-path] [slot])
+                     (assoc-in ctx [:bindings old-id :target-path] [slot])
+                     (assoc-in ctx [:bindings old-id :projection-path] [slot])
+                     (update ctx :bindings dissoc edge)]]
+      (is (= pair (apply-rows changed pair))))
+    (let [fallback (random-uuid)
+          default {:id (random-uuid) :fn-id owner :scope-path [via] :target-path [field]
+                   :projection-path [fallback] :projection-scope-path [] :value-present false}
+          relay (assoc default :id (random-uuid) :target-path [slot] :expression-kind "projection")
+          local (assoc default :origin-use-path [edge] :origin-fn-id owner :scope-path [])
+          inputs (conj pair local)
+          context (-> ctx
+                      (assoc-in [:fields slot :source-slot-id] source)
+                      (update :bindings assoc (:id default) default (:id relay) relay)
+                      callback-map/with-receipt-index)]
+      (is (= [active] (apply-rows context inputs)))
+      (doseq [changed [(update context :bindings dissoc (:id relay))
+                       (assoc-in context [:bindings (:id relay) :projection-path] [slot])
+                       (assoc-in context [:fields slot :source-slot-id] field)]]
+        (is (= [active local] (apply-rows changed inputs)))))
+    (let [extra (conj pair (assoc inherited :id (random-uuid)))]
+      (is (= extra (apply-rows ctx extra))))))

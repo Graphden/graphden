@@ -394,3 +394,49 @@
                       (if (= ::paths/unsupported (:type (ex-data e))) current (throw e)))))
                 plan cards))
       plan)))
+
+
+(defn- captured-literal
+  [{:keys [graph list-paths target root projected histories origins]} {:keys [fn-id target-path id] :as row}]
+  (let [[label & other] (filter #(and (:public-root %) (= target-path (:target-path %))) (get-in target [:bindings fold]))
+        path (:scope-path label)
+        name-key (some-> label :public-name keyword)
+        [reader & extra] (when name-key (routes/captured-readers graph fold name-key))
+        original (revisions/historical-event root (get-in histories [:binding id]))
+        stamp (revisions/historical-event root (projected id))
+        prior (when label (revisions/historical-event root (projected (:id label))))
+        steps (mapv #(revisions/single-root-event root (projected %)) path)]
+    (when (and label (empty? other) (#{:reviews :installs} name-key) (= edge (first path))
+               (= "value" (:expression-kind row)) (:value-present row) (map? (:value row))
+               (= [] (:scope-path row)) (nil? (:expression-kind label))
+               (= id (origins [[fn-id []] target-path])) (not (origins [[fn-id path] target-path]))
+               reader (empty? extra) (= 1 (count (:callbacks reader)))
+               (= [path target-path] (scoped/replay-address @list-paths [(:uses reader) [(:slot-id reader)]]))
+               original stamp prior (= (:created-at prior) (:created-at stamp))
+               (= (:value row) (:value original)) (= target-path [(:slot-id original)])
+               (migration/same-edn? (migration/path-binding {} original true) stamp)
+               (every? #(and (= "ref" (:expression-kind %))
+                             (not (pos? (compare (:created-at %) (:created-at stamp))))) steps))
+      [id {:scope-path path}])))
+
+
+(defn installed-literals
+  "Close both captured dictionaries together on a fully supplied fold."
+  [{:keys [target graph timeline] :as ctx} plan {:keys [analyze add-frame install]}]
+  (let [pending (into {} (keep #(when (= :cross-reference-input (:code %)) [(:id %) %])) (:exceptions plan))
+        owners (into (sorted-set) (keep #(get-in target [:by-id % :fn-id])) (keys pending))]
+    (reduce
+      (fn [current owner]
+        (or
+          (when (= [fold] (get-in target [:fns owner :parent-ids]))
+            (let [writers (filterv (comp pending :id) (get-in target [:bindings owner]))
+                  edits (into {} (keep (partial captured-literal ctx)) writers)
+                  frame {:owner owner :edits edits}]
+              (when (and (= 2 (count writers) (count edits) (count (set (map :target-path writers))))
+                         (every? (:reader-isolated? @timeline) [owner fold])
+                         (empty? (surface/public-free-entries owner graph)))
+                (let [a (analyze (add-frame target frame) owner)]
+                  (when (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields])))
+                    (install target current [frame] (map (comp pending :id) writers)))))))
+          current))
+      plan owners)))

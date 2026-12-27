@@ -4502,8 +4502,10 @@
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
                          opaque-arguments (opaque-walk-arguments analysis scopes address callable-type parameters call-sites)]
                      (doseq [[at path :as target] omitted]
-                       (let [field (descriptor/find-node contract path)]
-                         (when-not (and (= scope at) (= 1 (count path)) (true? (:terminal field))
+                       (let [local (if (= scope at) contract (get-in analysis [:scopes (second at) :configured-contract]))
+                             field (descriptor/find-node local path)]
+                         (when-not (and (or (= scope at) (ancestor-scope? scope at))
+                                        (= 1 (count path)) (true? (:terminal field))
                                         (false? (:required field)) (= :supplied (:op (expressions target)))
                                         (not-any? #(contains? (expressions target) %) [:default :default-source])
                                         (empty? (by-address target)) (not (contains? (:required-addresses analysis) target)))

@@ -467,6 +467,15 @@
                  (map-indexed vector pairs))))))
 
 
+(def ^:private mcp-reader-sources
+  (let [mcp #(ids/fn-id "app.mcp" %)]
+    {(mcp :_mcp-exec-validation) [:archived-reference-reader #{(mcp :_mcp-exec-parsed)}]
+     (mcp :_anon-9fc8e6e0a85dd0ae) [:inherited-reader #{(mcp :_mcp-create-branch-parsed)}]
+     (mcp :_anon-0799a8c77e1fec85) [:inherited-reader #{(mcp :_mcp-diff-parsed)
+                                                        (ids/fn-id "app.branches" :_target-branch)
+                                                        (ids/fn-id "app.branches" :_diff-source-branch)}]}))
+
+
 (defn ordinary-lexical-reader?
   "Recognize a projection of an archived writer that kept its declared field."
   [bindings {:keys [id fn-id scope-path target-path] :as row}]
@@ -481,7 +490,10 @@
                (and (not (:public-root row)) (aligned-validation-reader? bindings writer row))
                (and (= "ref" (:expression-kind writer)) (= writer-id (ids/binding-id fn-id field))
                     (not (:public-root writer)) (not (:public-root row))
-                    (= id (migration/derived-id :public-reader fn-id scope-path target-path))))))))
+                    (or (= id (migration/derived-id :public-reader fn-id scope-path target-path))
+                        (when-let [[kind producers] (mcp-reader-sources fn-id)]
+                          (and (producers (:ref-fn-id writer))
+                               (= id (migration/derived-id kind fn-id scope-path target-path)))))))))))
 
 
 (defn cohort-reader?

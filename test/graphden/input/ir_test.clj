@@ -4352,3 +4352,24 @@
     (is (nil? (domain (dissoc analysis ::type-expression/render-bounds))))
     (is (nil? (domain (assoc analysis ::type-expression/render-bounds (random-uuid)))))
     (is (nil? (domain (assoc-in analysis [:scopes [] :metadata-proofs id :type-policy] :rejected))))))
+
+
+(deftest nested-omission-stays-under-the-declared-callback
+  (let [[owner parent edge child field other] (repeatedly 6 random-uuid)
+        path [parent edge child]
+        id (migration/derived-id :omitted-callback-input owner path [field])
+        marker {:id id :fn-id owner :scope-path path :target-path [field]
+                :required false :terminal true :value-present false}
+        check (fn [root actual patch]
+                (#'captures/omitted-capture?
+                 {:bindings {edge {:fn-id owner :scope-path [parent]} id marker}}
+                 {:scopes {actual {:configured-contract {:fields [(merge {:id field :required false :terminal true} patch)]}}}}
+                 {:to [owner [other parent edge]] :binding-id edge}
+                 {:target [[root actual] [field]] :value-path [:request]}))
+        via [other parent edge child]]
+    (is (check owner via {}))
+    (is (not (check other via {})))
+    (is (not (check owner [other parent edge other] {})))
+    (is (not (check owner [other parent other child] {})))
+    (is (not (check owner via {:required true})))
+    (is (not (check owner via {:default nil})))))

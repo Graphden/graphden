@@ -64,6 +64,10 @@
          :_mcp-tool-run-tests :_mcp-tool-list-branches :_mcp-tool-diff-branch :_mcp-tool-not-found]))
 
 
+(def ^:private archived-tools
+  (filterv #(not= % (ids/fn-id "app.mcp" :_mcp-tool-configure-input)) tool-order))
+
+
 (defn- call-path
   [{:keys [fields fns]} by-owner known? owner steps]
   (let [reference (fn [from field {:keys [target parent]}]
@@ -153,7 +157,7 @@
   (let [handler (ids/binding-id mcp-route (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
         row (bindings handler)
         [entry & others] (callback-map/entries (fns mcp-dispatch))]
-    (when (and (every? known? (into [mcp-route mcp-dispatch mcp-here mcp-tools] tool-order))
+    (when (and (every? known? (into [mcp-route mcp-dispatch mcp-here mcp-tools] archived-tools))
                (= [handler mcp-route mcp-dispatch "ref"] (mapv row [:id :fn-id :ref-fn-id :expression-kind]))
                (empty? others) (= [handler mcp-route] (vec (take 2 entry))))
       (context/call-with-types
@@ -169,9 +173,10 @@
                 here (branch mcp-dispatch mcp-here)
                 tools (branch mcp-here mcp-tools)
                 {builder :constructor-binding operands :operands} (stage mcp-tools)
-                branches (mapv second (partition 2 operands))]
-            (when (and here tools builder (= (* 2 (count tool-order)) (count operands))
-                       (= tool-order (mapv :ref-fn-id branches))
+                branches (mapv second (partition 2 operands))
+                targets (mapv :ref-fn-id branches)]
+            (when (and here tools builder (= (* 2 (count targets)) (count operands))
+                       (or (= targets archived-tools) (and (= targets tool-order) (every? known? targets)))
                        (every? #(= "ref" (:expression-kind %)) branches))
               (let [here-path (into (handler-path row) here)
                     tools-path (into here-path tools)

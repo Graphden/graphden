@@ -720,3 +720,21 @@
     (is (empty? (index expressions {})))
     (is (empty? (index (assoc-in expressions [[scope (:fallback paths)] :source] source) closures)))
     (is (empty? (index (assoc-in expressions [[scope (:secondary paths)] :value] :title) closures)))))
+
+
+(deftest mcp-readers-require-the-original-producer-and-path
+  (let [owner (ids/fn-id "app.mcp" :_mcp-exec-validation)
+        producer (ids/fn-id "app.mcp" :_mcp-exec-parsed)
+        field (random-uuid)
+        writer (ids/binding-id owner field)
+        via [(random-uuid)]
+        target [(random-uuid)]
+        bindings {writer {:id writer :fn-id owner :scope-path [] :target-path [field]
+                          :expression-kind "ref" :ref-fn-id producer :value-present false}}
+        reader {:id (migration/derived-id :archived-reference-reader owner via target)
+                :fn-id owner :scope-path via :target-path target :expression-kind "projection"
+                :value-present false :projection-path [field] :projection-scope-path []}]
+    (is (callback-map/ordinary-lexical-reader? bindings reader))
+    (is (not (callback-map/ordinary-lexical-reader? bindings (assoc reader :scope-path [(random-uuid)]))))
+    (is (not (callback-map/ordinary-lexical-reader? bindings (assoc reader :public-root true))))
+    (is (not (callback-map/ordinary-lexical-reader? (assoc-in bindings [writer :ref-fn-id] (random-uuid)) reader)))))

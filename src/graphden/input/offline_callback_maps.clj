@@ -17,6 +17,7 @@
     [graphden.input.offline-query-key :as query-key]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.rows :as input-rows]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.records.ids :as ids]
@@ -425,7 +426,7 @@
 
 
 (defn- forwarded-dictionary-projections
-  [context writer owner envelope reads & [group-handler]]
+  [context writer owner envelope reads & [group-handler separate?]]
   (let [claims (mapv (fn [{:keys [reader fallback] field-keys :keys}]
                        (when-let [physical (reader-address context writer owner reader)]
                          (if field-keys
@@ -445,6 +446,7 @@
     (when (and (seq raw) (every? some? claims))
       (let [groups (for [[address [claim & others :as group]] (group-by :address raw)]
                      (if (and (not-any? :writer group) (not (protected address))
+                              (not (and separate? (separate? address)))
                               (every? (partial matching-selection? claim) others))
                        {:rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))}
                        (or (when group-handler (group-handler protected address group))
@@ -507,6 +509,14 @@
           [(copy-capture owner target original)])))))
 
 
+(defn- local-default
+  [{:keys [by-port]} target path]
+  (let [[row & others] (by-port [target [] path])]
+    (when (and row (empty? others) (input-rows/default-source? row)
+               (= [] (:projection-scope-path row)))
+      (:projection-path row))))
+
+
 (defn- positional-capture
   [{:keys [graph list-uses] :as context} writer owner [scope [field] :as address] reader
    {:keys [edge uses parameter]}]
@@ -523,7 +533,11 @@
                  (<= (count prefix) (count scope)) (= prefix (subvec scope 0 (count prefix))))
         (let [current (existing-origin context owner address)]
           (if port
-            (if (= [prefix [port]] (:address current))
+            (if (or (= [prefix [port]] (:address current))
+                    (and (= owner (ids/fn-id "app.mcp" :_mcp-dispatch))
+                         (= target (ids/fn-id "app.branches" :_list-branches-as-json-item))
+                         (= :item parameter) (= prefix (first (:address current))) (nil? (:writer current))
+                         (= [port] (local-default context target (second (:address current))))))
               []
               (when (= address (open-address context owner address))
                 [(copy-capture target [(subvec scope (count prefix)) [field]] [[] [port]])]))
@@ -3626,5 +3640,69 @@
               (let [prepared (html base id reads)
                     context (query-view (update base :list-uses merge (:uses prepared)) proof)]
                 (when-let [proposal (some-> (preview-layout context writer scope stamp labels prepared) capture)]
+                  (when-let [trial (install-at-activation plan context proposal)]
+                    [trial proposal]))))))))))
+
+
+(defn- mcp-selection
+  [{:keys [rows] :as context} owner field protected trace?
+   {:keys [steps address physical fallback logical-fallback] ks :keys}]
+  (let [[[at id] [next-address] & more] steps
+        row (rows id)
+        [via path :as source] (or next-address address)
+        local (local-default context (frame-at context owner via) path)]
+    (when (and (= at physical) (not (protected at)) (empty? more)
+               (if trace?
+                 (and (nil? next-address) (callback-map/generated-forwarding? row)
+                      (= [:storage-query (first (second address))] ks)
+                      (= {:expression-kind "value" :value-present true :value nil} fallback))
+                 (and (= [(first ks)] (second at)) (= "projection" (:expression-kind fallback))
+                      (or (callback-map/ordinary-lexical-reader? rows row)
+                          (callback-map/branch-command-reader? row)
+                          (callback-map/branch-reader? row))
+                      (or (= logical-fallback (existing-origin context owner source))
+                          (and local (callback-map/branch-reader? row)
+                               (= logical-fallback (existing-origin context owner [via local])))))))
+      (preview-selection owner field physical ks
+                         (if trace? fallback (assoc fallback :projection-scope-path via :projection-path path)) id))))
+
+
+(defn- mcp-layout
+  [context {owner :ref-fn-id id :id :as writer} scope reads activation]
+  (let [{:keys [field record additions]} (private-input owner id)
+        trace? (fn [[via]] (= (ids/fn-id "app.mcp" :_mcp-exec-trace-rows) (frame-at context owner via)))
+        selections (fn [protected address claims]
+                     (let [trace (trace? address)
+                           parts (map (partial mcp-selection context owner field protected trace) claims)]
+                       (when (and (or (not trace) (= 8 (count claims))) (every? some? parts))
+                         (apply merge-with into parts))))
+        generated (forwarded-dictionary-projections context id owner field reads selections trace?)
+        fixed (fixed-projections context id owner reads)]
+    (when (and generated fixed)
+      (when-let [route (installed-route context writer scope record generated fixed)]
+        (pack-form-readers
+          (callback-map/pack (assoc route :source writer :activation activation :additions additions
+                                    :relocated {} :borrowed []) []))))))
+
+
+(defn install-mcp
+  "Keep storage query selectors inside each execution so all trace paths
+   share the same request program."
+  [{:keys [origins] :as ctx} plan trusted writer prepare capture]
+  (when-let [{:keys [graph functions callers] :as base} (installed-context ctx trusted)]
+    (let [{caller :fn-id owner :ref-fn-id id :id} writer
+          [scope & others] (route-reference-scopes base caller)
+          birth (installed-use base id)
+          entry (original-handler-entry graph caller writer)
+          abi (original-handler-abi graph caller writer)]
+      (when (and birth scope (empty? others) (= #{caller} (callers owner))
+                 (= id (origins [[caller []] [handler]])) (= writer (:row abi))
+                 (= [:request :storage-query] (:parameters abi) (published-parameters (functions owner))))
+        (let [absent (observed graph caller entry abi #{})
+              reads (map-reads graph caller entry abi absent)]
+          (when (and (seq reads) (= (count absent) (count reads)) (every? #(= 1 (count %)) (vals absent)))
+            (let [[context stamp] (prepare base reads)]
+              (when (and stamp (installed-scope? context scope birth stamp))
+                (when-let [proposal (some-> (mcp-layout context writer scope reads stamp) capture)]
                   (when-let [trial (install-at-activation plan context proposal)]
                     [trial proposal]))))))))))

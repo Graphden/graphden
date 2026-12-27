@@ -285,14 +285,21 @@
    only that edge's own omission, never an ordinary user-authored seal."
   [{:keys [bindings]} graph {:keys [binding-id to]} {:keys [target value-path]}]
   (let [[scope [field :as path]] target
-        node (descriptor/find-node (get-in graph [:scopes (second to) :configured-contract]) path)]
-    (when (and (= to scope) (= [] value-path) (= [field] path)
+        [root prefix] to
+        [actual-root actual-path] scope
+        nested? (and (= root actual-root) (< (count prefix) (count actual-path))
+                     (= prefix (subvec actual-path 0 (count prefix))) (seq value-path))
+        node (descriptor/find-node (get-in graph [:scopes actual-path :configured-contract]) path)]
+    (when (and (or nested? (and (= to scope) (= [] value-path))) (= [field] path)
                (false? (:required node)) (true? (:terminal node))
                (not-any? #(contains? node %) [:default :default-source :fields]))
       (let [{owner :fn-id via :scope-path} (bindings binding-id)
-            local (conj (vec via) binding-id)
-            actual (second to)
-            id (migration/derived-id :omitted-callback-input owner binding-id field)
+            local (cond-> (conj (vec via) binding-id)
+                    nested? (into (subvec actual-path (count prefix))))
+            actual actual-path
+            id (if nested?
+                 (migration/derived-id :omitted-callback-input owner local path)
+                 (migration/derived-id :omitted-callback-input owner binding-id field))
             row (bindings id)]
         (and owner (= id (:id row)) (= owner (:fn-id row))
              (= local (:scope-path row)) (= path (:target-path row))

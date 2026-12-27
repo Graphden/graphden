@@ -25,7 +25,7 @@
         leaf (random-uuid)
         value [inner (get-in child [:argument-paths :value])]
         bound (fn [id fn-id] {:binding-id id :reference {:mode :value} :expression {:kind :ref :fn-id fn-id}})
-        analysis {:scopes {[] {:signature-source host :bindings {address (bound edge target)}}
+        analysis {:scopes {[] {:signature-source host :bindings {address (assoc (bound edge target) :expected-type expected)}}
                            [edge] {:signature-source child :fn-id target :signature {:return result}
                                    :bindings {value (bound nested leaf)}}
                            [edge nested] {:fn-id leaf :signature {:return expected}}}}
@@ -35,21 +35,22 @@
     (preview/read-type analysis expressions {root host inner child} address expected)))
 
 
-(deftest preview-checks-only-the-original-consumers-and-producers
+(deftest nullable-inputs-follow-their-checked-producers
   (let [row [:union :null {:id :uuid}]
-        host (native "app.execution" :_execute-apply {:parsed {:fn-id :uuid} :fn-row row} [:map :keyword :any] #{:db})
+        host (native "sample" :consume {:parsed {:fn-id :uuid} :record row} [:map :keyword :any] #{:db})
         lookup (native "core.collections" :get
                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
         args {:coll {:op :read} :key {:op :literal :value :row} :default {:op :literal :value nil}}
-        run #(check host :fn-row %1 :any %2)]
+        run #(check host :record %1 :any %2)]
     (is (= row (run lookup args)))
-    (is (nil? (run lookup (assoc-in args [:key :value] :other))))
+    (is (= row (run lookup (assoc-in args [:key :value] :other))))
+    (is (nil? (run lookup (assoc-in args [:key :op] :read))))
     (is (nil? (run lookup (dissoc args :default))))
     (is (nil? (run (assoc-in lookup [:root-entry :effects] #{:db}) args))))
   (let [result [:union :keyword :text [:list :any] [:map :keyword :any]]
         candidate (conj result :null)
-        host (native "web.crud" :subtype? {:candidate candidate :expected result} :bool #{})
+        host (native "sample" :accepts? {:domain candidate :expected result} :bool #{})
         choose (native "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
-        run #(check host :candidate choose result {:default {:op :literal :value %}})]
+        run #(check host :domain choose result {:default {:op :literal :value %}})]
     (is (= candidate (run :any)))
     (is (nil? (run :text)))))

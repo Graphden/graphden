@@ -21,7 +21,6 @@
   [checks])
 
 
-(def ^:private decode-id (ids/fn-id "web.crud" :json-to-type))
 (def ^:private encode-id (ids/fn-id "core.system" :to-json-string))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
@@ -129,7 +128,9 @@
     (when-let [source (exact-source analysis expressions address false)]
       (when-not (or (seen source) (types/type-any? types/marker-type? (:type (expressions source))))
         (when-let [producer (domain/value-scope analysis expressions source)]
-          (if (domain/native? analysis scopes producer decode-id {:json :jsonb} declared #{})
+          (if (let [{:keys [fn-id args decodes-type?]} (get-in scopes [producer :root-entry])]
+                (and (true? decodes-type?) (= [:jsonb] (vec (vals args)))
+                     (domain/native? analysis scopes producer fn-id args declared #{})))
             true
             (when-let [operand (lookup-operand analysis expressions scopes producer declared)]
               (recur operand (conj seen source)))))))))
@@ -201,58 +202,47 @@
 
 (defn- decoder-consumer?
   [analysis scopes [scope path]]
-  (let [{:keys [name args return effects] ns-label :namespace} (get-in scopes [scope :root-entry])]
-    (and (or (and (= ns-label "core.logic") (#{:nil? :some? :equal? :coalesce} name))
-             (and (= ns-label "core.strings") (= :pr-str name))
-             (and (= ns-label "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?
-                                             :closed-enum-of :fn-type-bound-effects} name)))
-         (= #{} effects)
-         (some #{path} (vals (get-in scopes [scope :argument-paths])))
-         (domain/native? analysis scopes scope (ids/fn-id ns-label name) args return #{}))))
+  (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])
+        declared (types/resolve-alias :type-expression)]
+    (and (some (fn [[arg p]]
+                 (when (= p path)
+                   (let [t (get args arg)]
+                     (or (= t declared) (nullable-type-expression? declared t)
+                         (types/type-var? t) (= :any t)
+                         (and (types/union-type? t) (some types/type-var? (types/union-members t)))))))
+               (get-in scopes [scope :argument-paths]))
+         (domain/native? analysis scopes scope fn-id args return #{}))))
 
 
-(def ^:private picker-candidate
-  (ids/slot-id (ids/fn-id "web.crud" :_mismatch-candidate-any?) :candidate))
-
-
-(defn- picker-result
-  "The mismatch explanation also describes a missing function. Both
-   branches of its candidate lookup explicitly return nullable types."
+(defn- nullable-choice
+  "Both branches must yield the declared optional type expression."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (= [picker-candidate] path)
-    (let [node (get-in analysis [:scopes (second scope)])
-          entry (get-in node [:bindings address])
-          actual (get-in entry [:reference :actual-type])
-          field (descriptor/find-node (:configured-contract node) path)
-          producer (domain/value-scope analysis expressions address)
-          editor #(ids/fn-id "app.editor" %)
-          source #(get-in analysis [:scopes (second %) :fn-id])
-          branch #(domain/value-scope analysis expressions [producer (get-in scopes [producer :argument-paths %])])]
-      (when (and (= (editor :_partial-fpi-reason) (:fn-id node) (:origin-fn-id entry))
-                 (false? (:required field)) (type-expression-field? field)
-                 (= expected (:type field) (:asserted-read-type entry))
-                 (nullable-type-expression? expected actual)
-                 producer (= (editor :_partial-fpi-candidate) (source producer))
-                 (= actual (get-in analysis [:scopes (second producer) :signature :return]))
-                 (domain/native? analysis scopes producer (ids/fn-id "core.logic" :if)
-                                 '{:test :any :then a :else b} '[:union a b] #{})
-                 (every? (fn [[key name]]
-                           (when-let [child (branch key)]
-                             (and (= (editor name) (source child))
-                                  (or (= key :test) (= actual (get-in analysis [:scopes (second child) :signature :return]))))))
-                         [[:test :_partial-fpi-expected-callable?]
-                          [:then :_partial-fpi-candidate-signature]
-                          [:else :_partial-fpi-candidate-return]]))
-        actual))))
+  (let [node (get-in analysis [:scopes (second scope)])
+        entry (get-in node [:bindings address])
+        actual (get-in entry [:reference :actual-type])
+        field (descriptor/find-node (:configured-contract node) path)]
+    (when (and (uuid? (:fn-id node)) (= (:fn-id node) (:origin-fn-id entry))
+               (false? (:required field)) (type-expression-field? field)
+               (= expected (:type field) (:asserted-read-type entry))
+               (nullable-type-expression? expected actual))
+      (when-let [producer (domain/value-scope analysis expressions address)]
+        (when (and (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+                   (domain/native? analysis scopes producer (ids/fn-id "core.logic" :if)
+                                   '{:test :any :then a :else b} '[:union a b] #{})
+                   (every? (fn [key]
+                             (let [arg [producer (get-in scopes [producer :argument-paths key])]]
+                               (when-let [child (domain/value-scope analysis expressions arg)]
+                                 (= actual (get-in analysis [:scopes (second child) :signature :return])))))
+                           [:then :else]))
+          actual)))))
 
 
-(defn- render-leaf-type
-  "An unclassified form renders with the JSON fallback. Follow only
-   the private list-or-type choice whose descriptor lookup defaults to nil."
+(defn- optional-lookup-type
+  "A type expression selected from a dictionary may fall back to nil."
   [analysis expressions scopes [scope path :as address] expected]
   (let [node (get-in analysis [:scopes (second scope)])]
-    (when (and (= (ids/fn-id "app.forms" :_render-leaf) (:fn-id node)
-                  (get-in node [:bindings address :origin-fn-id]))
+    (when (and (uuid? (:fn-id node)) (= (:fn-id node)
+                                        (get-in node [:bindings address :origin-fn-id]))
                (type-expression-field? (descriptor/find-node (:configured-contract node) path))
                (= expected (types/resolve-alias :type-expression)))
       (let [arg (fn [s k] [s (get-in scopes [s :argument-paths k])])
@@ -263,11 +253,10 @@
                    (domain/native? analysis scopes choice (ids/fn-id "core.logic" :if)
                                    '{:test :any :then a :else b} '[:union a b] #{})
                    (= [:literal :any] (literal choice :then))
-                   (= (ids/fn-id "app.forms" :_render-type) (get-in analysis [:scopes (second getter) :fn-id]))
                    (domain/native? analysis scopes getter get-id
                                    '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
                                    :any #{})
-                   (= [:literal :type] (literal getter :key))
+                   (= :literal (first (literal getter :key))) (keyword? (second (literal getter :key)))
                    (= [:literal nil] (literal getter :default)))
           (types/make-union [:null expected]))))))
 
@@ -291,8 +280,8 @@
               (recur source visited))
 
             :invoke
-            (or (picker-result analysis expressions scopes at expected)
-                (render-leaf-type analysis expressions scopes at expected)
+            (or (nullable-choice analysis expressions scopes at expected)
+                (optional-lookup-type analysis expressions scopes at expected)
                 (when-let [producer (domain/value-scope analysis expressions at)]
                   (when (domain/native? analysis scopes producer const-id '{:value a} 'a #{})
                     (recur [producer (get-in scopes [producer :argument-paths :value])] visited))))
@@ -313,11 +302,6 @@
             nil))))))
 
 
-(def ^:private candidate-map (ids/fn-id "web.crud" :_types-candidates-mapped))
-(def ^:private candidate-expected (ids/fn-id "web.crud" :_types-candidates-apply-expected))
-(def ^:private expected-path [(ids/slot-id (ids/fn-id "web.crud" :_types-candidates-expected-identity?) :expected)])
-
-
 (def ^:private equality (ids/fn-id "core.logic" :equal?))
 
 
@@ -326,35 +310,40 @@
   (let [{:keys [target-id argument-paths]} (scopes scope)
         left (expressions [scope (:a argument-paths)])
         right (expressions [scope (:b argument-paths)])]
-    (and (= target-id (ids/fn-id "web.crud" :_types-candidates-expected-identity?))
+    (and (uuid? target-id) (= target-id (get-in analysis [:scopes (second scope) :fn-id]))
          (domain/native? analysis scopes scope equality '{:a a :b a} :bool #{})
          (some #{path} (vals argument-paths))
-         (= :read (:op left)) (= [scope expected-path] (:source left))
+         (= :read (:op left)) (= scope (first (:source left)))
+         (= (:source left) (get-in analysis [:scopes (second scope) :bindings [scope (:a argument-paths)] :reference :source]))
          (= [:literal :fn-ref] ((juxt :op :value) right)))))
 
 
 (defn- candidate-read?
   [analysis expressions scopes [scope :as address]]
   (let [{:keys [op source]} (expressions address)
-        [parent path] source
-        producer (:scope (expressions source))]
-    (and (= :read op) (= expected-path path)
-         (= candidate-map (get-in scopes [parent :target-id]))
+        producer (when (= :read op) (domain/value-scope analysis expressions source))
+        paths (get-in scopes [producer :argument-paths])]
+    (and producer
          (= source (get-in analysis [:scopes (second scope) :bindings address :reference :source]))
-         (= :invoke (get-in expressions [source :op]))
-         (= candidate-expected (get-in scopes [producer :target-id]))
-         (= get-id (get-in scopes [producer :base-fn-id])))))
+         (domain/native? analysis scopes producer get-id
+                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+                         :any #{})
+         (= :literal (get-in expressions [[producer (:key paths)] :op]))
+         (= [:literal nil] ((juxt :op :value) (expressions [producer (:default paths)]))))))
 
 
 (defn- return-type-lookup?
-  "A generic signature can return a bare type variable. Only the candidate
-   operand of native subtype comparison consumes this lookup as a type."
+  "A native nullable type operand may read a generic signature whose
+   return type is a bare type variable."
   [analysis expressions scopes [scope path :as address]]
   (let [getter (domain/value-scope analysis expressions address)
         paths (get-in scopes [getter :argument-paths])]
     (and getter
-         (= :subtype? (get-in scopes [scope :root-entry :name]))
-         (= path (get-in scopes [scope :argument-paths :candidate]))
+         (some (fn [[arg p]]
+                 (and (= p path)
+                      (nullable-type-expression? (types/resolve-alias :type-expression)
+                                                 (get-in scopes [scope :root-entry :args arg]))))
+               (get-in scopes [scope :argument-paths]))
          (domain/native? analysis scopes getter get-id
                          '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
                          :any #{})

@@ -319,7 +319,7 @@
 ;; The package loader pairs each base-fn declared in this module's
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
-  {:json-to-type {:impl json-to-type-fn :taint-propagate? true}
+  {:json-to-type {:impl json-to-type-fn :taint-propagate? true :decodes-type? true}
    :to-set to-set-fn
    :subtype? {:impl subtype?-fn :taint-propagate? true}
    :fn-type? {:impl fn-type?-fn :taint-propagate? true}
@@ -344,7 +344,7 @@
    :rule-owner-of-id rule-owner-of-id
    :declarable-effect-categories declarable-effect-categories
    :_type-name-entries _type-name-entries
-   :_types-usages-facts _types-usages-facts
+   :_types-usages-facts {:impl _types-usages-facts :materialized-result? true}
    :_apply-create-record-type-body {:impl _apply-create-record-type-body :taint-propagate? true}
    :_apply-create-record-type-rollback {:impl _apply-create-record-type-rollback :taint-propagate? true}
    :_apply-create-list-type-body {:impl _apply-create-list-type-body :taint-propagate? true}

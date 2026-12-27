@@ -22,6 +22,14 @@
             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
 
 
+(defn materialized-output?
+  "Check the registered implementation and the exact domain it materializes."
+  [analysis scopes child expected]
+  (let [{:keys [fn-id args effects materialized-result?]} (get-in scopes [child :root-entry])]
+    (and (true? materialized-result?) (uuid? fn-id)
+         (native? analysis scopes child fn-id args expected effects))))
+
+
 (defn native-input?
   "Match an address to the declared argument of the checked native implementation."
   [analysis expressions scopes [scope path :as address] expected]

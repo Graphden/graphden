@@ -19,7 +19,7 @@
                  :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}}))
         declared [:union :keyword :text [:list :any] [:map :keyword :any]]
         reader (abi "core.logic" :nil? '{:value a} :bool)
-        decoder (abi "web.crud" :json-to-type {:json :jsonb} declared)
+        decoder (assoc-in (abi "sample" :decode {:payload :jsonb} declared) [:root-entry :decodes-type?] true)
         target (:base-fn-id decoder)
         address [scope (get-in reader [:argument-paths :value])]
         scopes {scope reader child decoder}
@@ -41,8 +41,8 @@
       (is (nil? (build (assoc-in analysis [:scopes [] :metadata-proofs edge :type-override-fn-id] (random-uuid))
                        expressions scopes declared)))
       (let [nullable (types/make-union [:null declared])
-            candidate-reader (abi "web.crud" :subtype? {:candidate nullable :expected declared} :bool)
-            candidate [scope (get-in candidate-reader [:argument-paths :candidate])]
+            candidate-reader (abi "sample" :matches-type? {:operand nullable :expected declared} :bool)
+            candidate [scope (get-in candidate-reader [:argument-paths :operand])]
             analysis (-> analysis
                          (assoc-in [:scopes [] :signature-source] candidate-reader)
                          (assoc-in [:scopes [] :bindings candidate] (get-in analysis [:scopes [] :bindings address])))
@@ -56,10 +56,10 @@
         (is (nil? (type-expression/read-check analysis (assoc-in expressions [candidate :op] :supplied)
                                               scopes candidate nullable))))
       (let [nullable (types/make-union [:null declared])
-            reader (abi "web.crud" :subtype? {:candidate nullable :expected declared} :bool)
+            reader (abi "sample" :matches-type? {:operand nullable :expected declared} :bool)
             getter (abi "core.collections" :get
                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any)
-            candidate [scope (get-in reader [:argument-paths :candidate])]
+            candidate [scope (get-in reader [:argument-paths :operand])]
             key-address [child (get-in getter [:argument-paths :key])]
             target (:base-fn-id getter)
             scopes {scope reader child getter}

@@ -4,7 +4,8 @@
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.list-builder :as lists]
     [graphden.input.signatures :as signatures]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.validator :as validator]))
 
 
 (deftest a-refined-conditional-arm-keeps-its-positive-integer-validator
@@ -430,3 +431,41 @@
     (is (not (check (assoc-in graph [:scopes [] :bindings producer :reference :actual-type] nullable))))
     (is (not (check (assoc-in graph [:scopes [edge] :bindings relay :reference :nil-when-absent?] true))))
     (is (not (check (assoc-in graph [:scopes [] :bindings producer :reference :mode] :identity))))))
+
+
+(def ^:private parsed-choice [:union {:ok :bool :error :text} {:root-id :uuid :expansions [:map :text :any]}])
+
+
+(deftest a-record-union-retains-all-arms-at-the-checked-stage
+  (let [owner (random-uuid)
+        stage (random-uuid)
+        scope [owner [(random-uuid)]]
+        address [scope [(random-uuid)]]
+        analysis {:fn-id owner :scopes {(second scope) {:fn-id stage}}}
+        scopes {scope {:target-id stage}}
+        expression {:op :read :type parsed-choice}
+        read-type #(conditional/record-choice-read %1 {address %2} scopes address parsed-choice)
+        check (validator/build (read-type analysis expression))]
+    (doseq [v [{:root-id (random-uuid) :expansions {}} {:ok false :error "empty"}]]
+      (is (= v (check v))))
+    (doseq [v [{:ok false} {:root-id "bad" :expansions {}} nil]]
+      (is (thrown? clojure.lang.ExceptionInfo (check v))))
+    (is (= parsed-choice (read-type (assoc analysis :fn-id stage) expression)))
+    (is (nil? (read-type (assoc-in analysis [:scopes (second scope) :fn-id] owner) expression)))
+    (is (nil? (read-type analysis (assoc expression :type :any))))
+    (is (nil? (read-type analysis (assoc expression :op :literal))))))
+
+
+(deftest record-choices-check-invocation-results-and-projections
+  (let [owner (random-uuid)
+        scope [owner []]
+        address [scope [(random-uuid)]]
+        analysis {:fn-id owner :scopes {[] {:fn-id owner}}}
+        domain [:union {:nodes [:list :jsonb] :edges [:list :jsonb]} (second parsed-choice) (last parsed-choice)]
+        read-type #(conditional/record-choice-read analysis {address {:op %1 :type domain}} {scope {:target-id owner}} address %2)]
+    (doseq [op [:invoke :read]]
+      (let [check (validator/build (read-type op domain))]
+        (is (= {:nodes [] :edges []} (check {:nodes [] :edges []})))
+        (is (thrown? clojure.lang.ExceptionInfo (check {:nodes []})))
+        (is (nil? (read-type op :any)))))
+    (is (nil? (read-type :literal domain)))))

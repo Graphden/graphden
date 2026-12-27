@@ -228,8 +228,7 @@
           child (invoked-scope graph root actual-path)]
       (when (and child (= child (domain/value-scope graph expressions address))
                  (or (shallow-value? expected)
-                     (and (domain/native? graph scopes child (ids/fn-id "app.registry" :parse-graph-edn)
-                                          {:string :text} :any #{})
+                     (and (domain/materialized-output? graph scopes child :any)
                           (every? #(or (shallow-value? %) (= [:list :keyword] %)) (vals expected))))
                  (= :any (get-in actual [:reference :actual-type]) (get-in graph [:scopes (second child) :signature :return]))
                  (= expected (:expected-type actual) (get-in expressions [address :type])

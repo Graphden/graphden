@@ -665,6 +665,22 @@
        (every? #{:bool :uuid :int :numeric :keyword :text [:map :text :any] [:list :any]} (vals type))))
 
 
+(defn record-choice-read
+  "Keep the complete union at the read. Either an earlier stage's error
+   or the next stage's data can reach the same projection."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [{:keys [op type]} (expressions address)
+        id (get-in scopes [scope :target-id])
+        arms (types/union-members expected)]
+    (when (and (#{:invoke :read} op) (= expected type)
+               (uuid? id) (= id (get-in analysis [:scopes (second scope) :fn-id]))
+               (next arms)
+               (every? #(or (record-with-shallow-fields? %)
+                            (and (types/record-type? %) (seq %)
+                                 (every? #{[:list :jsonb]} (vals %)))) arms))
+      expected)))
+
+
 (defn- checked-result-branch
   [analysis expressions scope name]
   (let [address [scope [(ids/slot-id (:if native-ids) name)]]

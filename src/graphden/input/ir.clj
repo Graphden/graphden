@@ -16,7 +16,6 @@
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
     [graphden.input.keyword-lookup :as keyword-lookup]
-    [graphden.input.layout-reads :as layout-reads]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-operand-reads :as operand-reads]
@@ -1907,7 +1906,10 @@
                           (when (validatable-type? type) type)))
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
-                            (layout-reads/read-type analysis expressions scopes address expected-type)
+                            (when (and (types/union-type? expected-type)
+                                       (conditional/record-choice-read analysis expressions scopes address expected-type)
+                                       (validatable-type? expected-type))
+                              expected-type)
                             (vector-input-read analysis expressions scopes address expected-type)
                             (when (and (= :invoke op) (validatable-type? expected-type))
                               (preview/read-type analysis expressions scopes address expected-type))

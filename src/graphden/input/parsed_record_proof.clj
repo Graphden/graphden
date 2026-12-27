@@ -4,11 +4,7 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.zipmap-abi :as zipmap]
-    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
-
-
-(def ^:private facts (ids/fn-id "web.crud" :_types-usages-facts))
 
 
 (defn- lookup-port?
@@ -20,16 +16,6 @@
          (domain/native? analysis scopes scope base-fn-id (:args root-entry) :any #{})
          (or (= path port)
              (and (= address (project actual)) (= :read (get-in expressions [address :op])))))))
-
-
-(defn- inert-native-result?
-  [analysis scopes child expected]
-  ;; types-usages-facts materializes the concealed graph as maps and vectors.
-  ;; Walking typed children here cannot demand a deferred graph computation.
-  (let [arguments (get-in scopes [child :root-entry :args])]
-    (and (= facts (get-in analysis [:scopes (second child) :fn-id]))
-         (= #{:parsed} (set (keys arguments)))
-         (domain/native? analysis scopes child facts arguments expected #{:db}))))
 
 
 (defn lookup-result?
@@ -50,4 +36,4 @@
                       (get-in expressions [at :type]))
                    (or (and (types/subtype? returned expected-type)
                             (zipmap/closed-record-result? analysis expressions scopes child returned))
-                       (and (= returned expected-type) (inert-native-result? analysis scopes child expected-type)))))))))))
+                       (and (= returned expected-type) (domain/materialized-output? analysis scopes child expected-type)))))))))))

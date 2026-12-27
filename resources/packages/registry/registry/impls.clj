@@ -709,7 +709,7 @@
    :_structured-export-fn-defs {:impl structured-export-fn-defs :taint-propagate? true}
    ;; taint-propagate: returns the parsed caller bundle (content passthrough),
    ;; same as core :parse-edn.
-   :parse-graph-edn {:impl parse-graph-edn :taint-propagate? true}
+   :parse-graph-edn {:impl parse-graph-edn :taint-propagate? true :materialized-result? true}
    :encode-unreadable-kws {:impl encode-unreadable-kws-fn :materialized-result? true}
    :_namespace-external-dep-facts _namespace-external-dep-facts
    :current-org-id current-org-id

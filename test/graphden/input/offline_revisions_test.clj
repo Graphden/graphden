@@ -399,3 +399,17 @@
     (is (unchanged? source (assoc-in plan (into path [1 :id]) (random-uuid))))
     (is (unchanged? source (assoc-in plan (into path [0 :ref-fn-id]) (random-uuid))))
     (is (unchanged? source (assoc-in plan (into path [2 :expression-kind]) "ref")))))
+
+
+(deftest child-visibility-uses-branch-precedence-before-time
+  (let [[root branch sibling inherited local deleted foreign] (repeatedly 7 random-uuid)
+        source {:fn (mapv #(hash-map :id %) [inherited local deleted foreign])}
+        parent {:id (random-uuid) :branch-id root :name "parent" :created-at #inst "2026-03-01"}
+        own (assoc parent :id (random-uuid) :branch-id branch :name "local" :created-at #inst "2026-02-01")
+        histories {:fn {inherited [parent] local [own parent]
+                        deleted [(assoc own :deleted-at #inst "2026-02-01") parent]
+                        foreign [(assoc own :branch-id sibling)]}}
+        rows (#'revisions/child-rows source histories root branch)]
+    (is (= {inherited "parent" local "local"} (into {} (map (juxt :id :name)) (:fn rows))))
+    (is (nil? (revisions/child-views source {} root branch)))
+    (is (nil? (revisions/child-views {:branch [{:id branch :base-branch-id root}] :branch-merge [{}]} {} root branch)))))

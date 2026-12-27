@@ -713,3 +713,32 @@
                       row))]
         (update-in plan [:additions :input-binding-version] #(mapv align %)))
       plan)))
+
+
+(defn- child-rows
+  [source histories root child]
+  (let [chain (fn [events]
+                (concat (filter #(= root (:branch-id %)) events)
+                        (filter #(= child (:branch-id %)) events)))]
+    (into {:slot (:slot source)}
+          (for [[kind index] histories]
+            [kind (visible-rows source kind (update-vals index chain) (constantly true))]))))
+
+
+(defn child-views
+  "Resolve an unmerged direct child after live-root has checked the source.
+   Child events shadow the parent even when the parent changed later.
+   Keep the history index for identities absent from both branches."
+  [source plan root child]
+  (when (and (uuid? child) (not= child root) (empty? (:branch-merge source))
+             (= root (:base-branch-id (first (filter #(= child (:id %)) (:branch source))))))
+    (let [[_ target histories] (structured-history source plan)
+          unique? (fn [events]
+                    (let [times (map (juxt :branch-id :created-at) events)]
+                      (and (every? (comp inst? second) times) (= (count times) (count (set times))))))]
+      (when (every? unique? (mapcat vals (vals histories)))
+        (let [live (child-rows source (version-index source kinds) root child)]
+          {:graph (assoc (lookups/build-lookups {:fns (:fn live) :slots (:slot live) :fn-slots (:fn-slot live)
+                                                 :bindings (:binding live) :list-items (:binding-list-item live)})
+                         :namespace-paths (ns-path/path-map (:ns source)))
+           :structured (child-rows target histories root child)})))))

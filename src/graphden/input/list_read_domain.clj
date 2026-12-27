@@ -357,3 +357,19 @@
          (= {:op :literal :value :storage-query}
             (select-keys (expressions [scope preferred]) [:op :value]))
          (query-path? analysis plan anchor start :invoke))))
+
+
+(defn empty-keys-vector-type
+  "Native keys returns nil on an empty map. Native vec realizes that
+   case as an empty vector, while ordinary list checks still apply."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (= [:list :any] expected) (= [(ids/slot-id vec-id :coll)] path))
+    (let [source (value-scope analysis expressions address)
+          binding (get-in analysis [:scopes (second scope) :bindings address])]
+      (when (and source (= expected (:expected-type binding) (get-in expressions [address :type])
+                           (get-in binding [:reference :actual-type])
+                           (get-in analysis [:scopes (second source) :signature :return]))
+                 (native-vec? analysis scopes scope)
+                 (native? analysis scopes source (ids/fn-id "core.collections" :keys)
+                          '{:map [:map k v]} '[:list k] #{}))
+        [:union :null [:list :any]]))))

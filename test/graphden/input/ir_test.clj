@@ -1033,6 +1033,39 @@
       (is (nil? (check expected (assoc-in abi [:root-entry :effects] #{:io})))))))
 
 
+(deftest native-vec-accepts-the-empty-map-result-from-native-keys
+  (let [[owner edge] (repeatedly 2 random-uuid)
+        scope [owner []]
+        child [owner [edge]]
+        native (fn [name args returned]
+                 (let [id (ids/fn-id "core.collections" name)]
+                   {:base-fn-id id
+                    :root-entry {:fn-id id :namespace "core.collections" :name name
+                                 :args args :return returned :effects #{}}
+                    :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
+        vec-entry (native :vec '{:coll [:list a]} '[:list a])
+        keys-entry (native :keys '{:map [:map k v]} '[:list k])
+        keys-id (:base-fn-id keys-entry)
+        address [scope (get-in vec-entry [:argument-paths :coll])]
+        expected [:list :any]
+        result [:list :any]
+        binding {:binding-id edge :expected-type expected :expression {:kind :ref :fn-id keys-id}
+                 :reference {:mode :value :actual-type result}}
+        analysis {:scopes {[] {:bindings {address binding} :signature-source vec-entry}
+                           [edge] {:fn-id keys-id :signature-source keys-entry :signature {:return result}}}}
+        expressions {address {:op :invoke :type expected :scope child :target-id keys-id :binding-id edge}}
+        scopes {scope vec-entry child keys-entry}
+        checked (list-domain/empty-keys-vector-type analysis expressions scopes address expected)]
+    (is (nil? (validator/validate! checked nil)))
+    (is (= [:a] (validator/validate! checked [:a])))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! checked {:a 1})))
+    (is (nil? (list-domain/empty-keys-vector-type analysis expressions
+                                                  (assoc-in scopes [child :root-entry :effects] #{:io}) address expected)))
+    (is (nil? (list-domain/empty-keys-vector-type analysis expressions scopes address [:list :keyword])))
+    (is (nil? (list-domain/empty-keys-vector-type analysis expressions
+                                                  (assoc-in scopes [scope :root-entry :effects] #{:io}) address expected)))))
+
+
 (deftest native-sort-accepts-the-empty-map-result-from-native-keys
   (let [[owner edge] (repeatedly 2 random-uuid)
         scope [owner []]

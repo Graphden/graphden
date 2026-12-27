@@ -333,3 +333,19 @@
         (testing "empty owner-id list short-circuits to {} (no SQL)"
           (is (= {} (junction/read-junction-rows-batch ds :fn :parent-ids []))))
         (finally (sp/close storage))))))
+
+
+(deftest batch-updates-only-junctions
+  (let [storage (setup/create-test-storage)]
+    (try
+      (sp/initialize storage (setup/make-graph-schema))
+      (let [parent (:id (sp/create-entity storage :fn {:name "base"}))
+            other (:id (sp/create-entity storage :fn {:name "other"}))
+            [a b c] (mapv #(:id (sp/create-entity storage :fn {:name % :parent-ids [parent]})) ["a" "b" "c"])
+            changes [{:id a :parent-ids [other parent]} {:id b :parent-ids []} {:id c}]
+            read-parents #(mapv :parent-ids (map (sp/read-entities storage :fn [a b c]) [a b c]))]
+        (is (thrown? clojure.lang.ExceptionInfo (sp/update-entities storage :fn (conj changes {:id (random-uuid)}))))
+        (is (= [[parent] [parent] [parent]] (read-parents)))
+        (is (= [[other parent] [] [parent]] (mapv :parent-ids (sp/update-entities storage :fn changes))))
+        (is (= [[other parent] [] [parent]] (read-parents))))
+      (finally (sp/close storage)))))

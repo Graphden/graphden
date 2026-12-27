@@ -625,16 +625,18 @@
               rows (mapv #(entity->row % fields) columnar-records)
               columns (collect-batch-columns rows)
               update-columns (vec (remove #{:id} columns))]
-          ;; If no columns to update (only :id provided), just verify existence and return
+          ;; A batch may change only junctions, without any SQL columns.
           (if (empty? update-columns)
-            (let [existing (read-entities ds entity-name batch-ids)
-                  missing (vec (remove #(contains? existing %) batch-ids))]
-              (when (seq missing)
-                (throw (ex-info "Entity not found"
-                                {:type :not-found
-                                 :entity-name entity-name
-                                 :missing-ids missing})))
-              (map #(get existing (:id %)) records))
+            (jdbc/with-transaction [conn ds]
+                                   (let [existing (read-entities conn entity-name batch-ids fields)
+                                         missing (vec (remove #(contains? existing %) batch-ids))]
+                                     (when (seq missing)
+                                       (throw (ex-info "Entity not found"
+                                                       {:type :not-found
+                                                        :entity-name entity-name
+                                                        :missing-ids missing})))
+                                     (write-junction-rows! conn entity-name batch-ids ref-many-records fields true)
+                                     (mapv #(merge (existing %1) %2) batch-ids ref-many-records)))
             ;; Normal case: have columns to update. Row batch + junction
             ;; REPLACE (delete-then-insert) must be atomic — a failed insert
             ;; on a separate autocommit connection would leave the ref-many

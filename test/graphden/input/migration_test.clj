@@ -78,37 +78,6 @@
       (is (= (migration/canonical-sha256 data) (migration/canonical-sha256 read-back))))))
 
 
-(deftest target-snapshot-orders-ids-lexically-after-overlays
-  (let [early #uuid "10000000-0000-0000-8000-000000000000"
-        late #uuid "f0000000-0000-0000-0000-000000000000"
-        first-row {:id early :name "changed"}
-        last-row {:id late :name "added"}
-        source {:fn [{:id late} {:id early}] :ns [{:id early}]}
-        plan {:changes {:fn [first-row {:id late :name "superseded"}]}
-              :additions {:fn [last-row]}}]
-    (is (= {:fn [first-row last-row] :ns (:ns source)}
-           (migration/target-snapshot source plan)))))
-
-
-(deftest replay-reuses-only-identical-tables-within-one-plan
-  (let [id (random-uuid)
-        source {:fn [{:id id}] :slot [{:id id}]}
-        plan {:changes {:fn [{:id id :constraint [:a]}] :slot []}}
-        edited (assoc-in plan [:changes :fn 0 :constraint] '(:a))]
-    (binding [migration/*target-tables* (atom {})]
-      (let [first-view (migration/target-snapshot source plan)
-            changed (migration/target-snapshot source edited)]
-        (is (identical? (:slot first-view) (:slot changed)))
-        (is (list? (get-in changed [:fn 0 :constraint])))
-        (is (vector? (get-in first-view [:fn 0 :constraint])))
-        (is (= :new (get-in (migration/target-snapshot (assoc-in source [:slot 0 :name] :new) edited)
-                            [:slot 0 :name])))
-        (is (= :last (get-in (migration/target-snapshot source (assoc-in edited [:additions :fn] [{:id id :name :last}]))
-                             [:fn 0 :name])))
-        (is (= 2 (count @migration/*target-tables*)))))
-    (is (nil? migration/*target-tables*))))
-
-
 (deftest streamed-fingerprints-use-the-original-table-format
   (let [field (random-uuid)
         row {:id (random-uuid) :fn-id (random-uuid) :scope-path [] :target-path [field]

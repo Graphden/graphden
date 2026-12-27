@@ -355,11 +355,6 @@
         x-id (ids/slot-id (:identity parent-plan) :x)
         binding-id (ids/binding-id owner x-id)
         v2 (:v2 child-plan)
-        db-mapping (->> (:definitions report)
-                        (mapcat #(get-in % [:legacy :records]))
-                        (group-by :kind)
-                        migration/plan
-                        :mapping)
         mapping (get-in v2 [:origin-ledger :mapping])
         contract (:contract v2)
         option-field (second (:fields contract))]
@@ -367,10 +362,8 @@
     (is (= :authored-source-equivalent (:verification child-plan)))
     (is (= input-id (:input-type-id v2) (:type-id contract)))
     (is (= {:x :any :options {:flag :bool} :items [:list 'a]} (:type contract)))
-    (is (= {:input-types (select-keys (:input-types db-mapping) [input-id])
-            :memberships (select-keys (:memberships db-mapping) (keys (:memberships mapping)))
-            :binding-origins (:binding-origins db-mapping)}
-           mapping))
+    (is (= owner (get-in mapping [:input-types input-id])))
+    (is (= {[[owner []] [x-id]] binding-id} (:binding-origins mapping)))
     (is (= [x-id (ids/slot-id (:identity parent-plan) :options)
             (ids/slot-id (:identity parent-plan) :items)]
            (mapv :id (:fields contract))))

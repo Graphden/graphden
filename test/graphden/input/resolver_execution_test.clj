@@ -6,10 +6,9 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
-    [graphden.input.migration :as migration]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as types]
     [graphden.types.validator :as validator]))
 
 
@@ -18,27 +17,47 @@
   (ids/fn-id "resolver-test" name))
 
 
+(defn- add-input
+  [graph owner fields]
+  (let [record (if (= owner :row) (id owner) (id (keyword (str (name owner) "-input"))))]
+    (reduce (fn [g [position [field type]]]
+              (let [slot (ids/slot-id (id owner) field)
+                    target (types/resolve-type-ref type {:row (id :row)})]
+                (-> g
+                    (update :fns into (map (juxt :id identity) (types/inline-fn-type-rows-from-form type)))
+                    (assoc-in [:fields slot] {:id slot :name (name field) :required true :type-fn-id target})
+                    (update-in [:members record] conj {:id (ids/fn-slot-id record slot)
+                                                       :fn-id record :slot-id slot :position position}))))
+            (cond-> (-> graph
+                        (assoc-in [:fns record] {:id record :parent-ids []})
+                        (assoc-in [:members record] []))
+              (not= owner :row) (assoc-in [:fns (id owner) :input-type-fn-id] record))
+            (map-indexed vector fields))))
+
+
 (defn- prepared-rows
-  [value resolver-declarations]
-  (let [field (fn [t] {:type t :required true})
-        declarations (into [{:name :observe :args {:left (field :any) :right (field :any)
-                                                   :item (field :any) :read (field :bool)} :return-type :any}
-                            {:name :view :parent :observe :args {:left {:resolver :lookup :value value}
-                                                                 :right {:resolver :lookup :value value}}}] resolver-declarations)
-        raw (group-by :kind (parse/parse-module (mapv #(assoc % :namespace "resolver-test") declarations)))
-        plan (migration/plan raw)
-        _ (is (empty? (:exceptions plan)))
-        snapshot (migration/target-snapshot raw plan)
-        index #(into {} (map (juxt :id identity)) %)]
-    {:fns (index (:fn snapshot)) :fields (index (:slot snapshot))
-     :members (merge (into {} (keep #(when-let [input (:input-type-fn-id %)] [input []])) (:fn snapshot))
-                     (group-by :fn-id (:fn-slot snapshot)))
-     :bindings (index (:input-binding snapshot))}))
+  [value declarations]
+  (let [owners (merge {:observe {:input {:left :any :right :any :item :any :read :bool} :return :any}
+                       :view {:parent :observe}} declarations)
+        rows (reduce-kv (fn [g owner {:keys [input return parent params]}]
+                          (let [row (cond-> {:id (id owner) :name (name owner) :parent-ids (if parent [(id parent)] [])}
+                                      return (assoc :return-type-fn-id (ids/primitive-fn-id return))
+                                      params (assoc :lambda-params params))]
+                            (add-input (assoc-in g [:fns (id owner)] row) owner input)))
+                        {} owners)
+        bind (fn [g owner parent field expression]
+               (let [slot (ids/slot-id (id parent) field)
+                     key-id (ids/binding-id (id owner) slot)]
+                 (assoc-in g [:bindings key-id] (merge {:id key-id :fn-id (id owner) :scope-path [] :target-path [slot]}
+                                                       expression))))
+        literal {:expression-kind "value" :resolver-fn-id (id :lookup) :value-present true :value value}]
+    (cond-> (-> rows (bind :view :observe :left literal) (bind :view :observe :right literal))
+      (:callback declarations) (bind :lookup :apply-one :func {:expression-kind "ref" :ref-fn-id (id :callback)}))))
 
 
 (defn- prepared
   [resolver-args value]
-  (prepared-rows value [{:name :lookup :args resolver-args :return-type :any :effects #{:network}}]))
+  (prepared-rows value {:lookup {:input resolver-args :return :any}}))
 
 
 (defn- natives
@@ -60,7 +79,7 @@
 (deftest resolver-calls-have-their-own-stored-arguments-and-effects
   (doseq [[args stored expected] [[{} "ignored" :no-arg] [{:item :any} nil nil] [{:item :any} false false]
                                   [{:item :text} "same value" "same value"]]]
-    (let [rows (prepared (update-vals args #(hash-map :type % :required true)) stored)
+    (let [rows (prepared args stored)
           calls (atom [])
           trusted (natives args calls)
           root (id :view)
@@ -85,7 +104,7 @@
 
 
 (deftest resolver-read-guards-and-lowering-evidence
-  (let [rows (prepared {:item {:type :text :required true}} "path")
+  (let [rows (prepared {:item :text} "path")
         ctx (context/build-context rows)
         owner (id :view)
         trusted (natives {:item :text} (atom []))
@@ -131,8 +150,7 @@
 (deftest resolver-record-routes-leaves-through-lazy-field-cells
   (let [shape {:flag :bool :payload :text}
         rows (prepared-rows {:flag false :payload "valid"}
-                            [{:name :row :type shape}
-                             {:name :lookup :args {:item {:type :row :required true}} :return-type :any :effects #{:network}}])
+                            {:row {:input shape} :lookup {:input {:item :row} :return :any}})
         seen (atom [])
         trusted (assoc-in (natives {:item shape} seen) [(id :lookup) :impl]
                           (fn [args _]
@@ -149,10 +167,10 @@
 
 (deftest nested-resolver-callback-gets-only-its-invocation-argument
   (let [contract [:fn {:n :text} :text #{} :unknown]
-        rows (prepared-rows "stored" [{:name :apply-one :args {:func {:type contract} :item {:type :text}} :return-type :any}
-                                      {:name :echo :args {:n {:type :text}} :return-type :text}
-                                      {:name :callback :parent :echo :lambda-params [:n]}
-                                      {:name :lookup :parent :apply-one :args {:func :callback}}])
+        rows (prepared-rows "stored" {:apply-one {:input {:func contract :item :text} :return :any}
+                                      :echo {:input {:n :text} :return :text}
+                                      :callback {:parent :echo :params ["n"]}
+                                      :lookup {:parent :apply-one}})
         seen (atom [])
         trusted (-> (natives {} seen)
                     (dissoc (id :lookup))
@@ -172,8 +190,7 @@
 
 (deftest resolver-record-checks-only-the-selected-leaf
   (let [shape {:flag :bool :payload :text}
-        declarations [{:name :row :type shape}
-                      {:name :lookup :args {:item {:type :row :required true}} :return-type :any :effects #{:network}}]
+        declarations {:row {:input shape} :lookup {:input {:item :row} :return :any}}
         rows (prepared-rows {:flag false :payload "leaf-probe"} declarations)
         wrong (prepared-rows {:flag false :payload 1} declarations)
         selected (atom :flag)

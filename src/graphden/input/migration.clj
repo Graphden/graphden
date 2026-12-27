@@ -1,10 +1,7 @@
 (ns graphden.input.migration
-  "Offline v1 snapshot -> additive v2 artifact. No runtime dual writes.
-   Unsupported semantic forms are explicit exceptions, never dropped values."
+  "Stable structured identities and canonical storage fingerprints."
   (:require
-    [clojure.set :as set]
     [clojure.string :as str]
-    [graphden.input.migration-renames :as renames]
     [graphden.input.rows :as input-rows]
     [graphden.schema.graph.schema :as graph-schema])
   (:import
@@ -177,78 +174,6 @@
       (print "]]"))))
 
 
-(defn- closure
-  [fns root]
-  (loop [pending [root] seen #{}]
-    (if-let [id (peek pending)]
-      (recur (into (pop pending) (remove seen (:parent-ids (get fns id)))) (conj seen id))
-      seen)))
-
-
-(defn- executable?
-  [row]
-  (or (seq (:parent-ids row)) (:return-type-fn-id row)))
-
-
-(defn- issue
-  [code entity id]
-  {:code code :entity entity :id id})
-
-
-(defn- exceptions
-  [snapshot fns executable-ids memberships renamed-memberships native-replacements]
-  (let [bindings (concat (:binding snapshot) (:binding-version snapshot))
-        items (set (map :binding-id (concat (:binding-list-item snapshot) (:binding-list-item-version snapshot))))
-        fields (into {} (map (juxt :id identity)) (:slot snapshot))]
-    (vec
-      (distinct
-        (concat
-          (when (or (seq (:input-binding snapshot))
-                    (seq (:input-binding-version snapshot))
-                    (some :input-type-fn-id (:fn snapshot)))
-            [(issue :already-structured-input :snapshot nil)])
-          (for [association (:binding-trait snapshot)]
-            (issue :binding-trait-policy :binding (:binding-id association)))
-          (for [version (:fn-version snapshot)
-                :when (and (:return-type-fn-id version)
-                           (not (contains? executable-ids (:fn-id version))))]
-            (issue :historical-contract-role :fn (:fn-id version)))
-          (for [b bindings
-                :when (or (:list-append b) (:list-closed b)
-                          (contains? items (or (:binding-id b) (:id b))))]
-            (issue :list-builder-required :binding (or (:binding-id b) (:id b))))
-          (for [b bindings
-                :when (not (contains? executable-ids (:fn-id b)))]
-            (issue :non-executable-binding :binding (or (:binding-id b) (:id b))))
-          (for [b bindings
-                :when (or (and (:value-present b) (:ref-fn-id b))
-                          (and (not (:value-present b))
-                               (or (some? (:value b)) (some? (:resolver-fn-id b)))))]
-            (issue :inconsistent-legacy-expression :binding (or (:binding-id b) (:id b))))
-          (for [b bindings
-                :let [available (set (map :slot-id (get memberships (:fn-id b))))]
-                :when (not (contains? available (:slot-id b)))]
-            (issue :cross-reference-input :binding (or (:binding-id b) (:id b))))
-          (for [[owner ms] memberships
-                m ms
-                :when (and (:source-slot-id (get fields (:slot-id m)))
-                           (not (contains? renamed-memberships (:id m)))
-                           (not (contains? (native-replacements owner) (:id m))))]
-            (issue :rename-projection-required :fn owner))
-          (for [[owner ms] memberships
-                [_ same] (group-by :slot-id ms)
-                :when (> (count same) 1)]
-            (issue :multiple-membership-origins :fn owner))
-          (for [version (:fn-slot-version snapshot)
-                :let [origin (some #(when (= (:id %) (:fn-slot-id version)) %) (:fn-slot snapshot))]
-                :when (not= (select-keys origin [:fn-id :slot-id])
-                            (select-keys version [:fn-id :slot-id]))]
-            (issue :historical-membership-move :fn-slot (:fn-slot-id version)))
-          (for [b (:binding snapshot)
-                :when (not= (:org-id b) (:org-id (get fns (:fn-id b))))]
-            (issue :owner-mismatch :binding (:id b))))))))
-
-
 (defn input-type-record
   "Storage row for the declared input of an existing callable identity."
   [owner]
@@ -266,66 +191,6 @@
          :org-id (:org-id owner)))
 
 
-(def ^:private version-stamps
-  [:branch-id :change-id :change-revision :created-at :deleted-at :author-id :author-label])
-
-
-(defn- descriptor-version
-  [version]
-  (assoc (select-keys version version-stamps)
-         :id (derived-id :input-type-version (:id version))
-         :fn-id (derived-id :input-type (:fn-id version))))
-
-
-(defn- membership-copies
-  [fns memberships]
-  (mapcat (fn [[owner ms]]
-            (map #(input-membership-record (get fns owner) %) ms))
-          memberships))
-
-
-(defn- membership-versions
-  [memberships source-versions]
-  (let [by-origin (group-by :fn-slot-id source-versions)]
-    (mapcat (fn [[owner ms]]
-              (mapcat (fn [m]
-                        (map (fn [v]
-                               (assoc v
-                                      :id (derived-id :membership-version owner (:id v))
-                                      :fn-slot-id (derived-id :membership owner (:id m))
-                                      :fn-id (derived-id :input-type owner)))
-                             (get by-origin (:id m)))) ms))
-            memberships)))
-
-
-(defn path-binding
-  "Translate an original binding or version without changing its identity or provenance."
-  [renames row version?]
-  (let [alias-id (get-in renames [(if version? (:binding-id row) (:id row)) :alias-id])]
-    (cond-> (-> row
-                (dissoc :slot-id :list-append :list-closed)
-                (assoc :scope-path [] :target-path [(:slot-id row)]
-                       :expression-kind (cond
-                                          (:value-present row) "value"
-                                          (:ref-fn-id row) "ref"
-                                          :else nil)))
-      alias-id (assoc :expression-kind "projection" :projection-scope-path [] :projection-path [alias-id])
-      version? (-> (assoc :input-binding-id (:binding-id row)) (dissoc :binding-id)))))
-
-
-(defn- binding-versions
-  [renamed rows]
-  (reduce (fn [versions row]
-            (let [id (:binding-id row)
-                  projected (path-binding renamed row true)]
-              (if-let [birth (get-in renamed [id :projection-birth])]
-                (conj versions (path-binding {} row true)
-                      (merge projected (select-keys birth version-stamps)
-                             {:id (derived-id :rename-projection (:id row) (:id birth))}))
-                (conj versions projected))))
-          [] rows))
-
-
 (defn identity-mapping
   "Shared identity mapping for legacy memberships and authored bindings."
   [memberships bindings]
@@ -338,113 +203,10 @@
                       memberships)})
 
 
-(defn- alias-pin
-  [{:keys [pin-source pin-history alias-id]}]
-  (when pin-history
-    (let [id (derived-id :alias-pin (:id pin-source) alias-id)
-          row {:id id :fn-id (:fn-id pin-source) :scope-path [] :target-path [alias-id]
-               :value-present false :type-override-fn-id (:type-override-fn-id pin-source)}]
-      {:row row
-       :versions (mapv (fn [version]
-                         (merge row (select-keys version [:branch-id :change-id :change-revision :created-at
-                                                          :author-id :author-label :type-override-fn-id])
-                                {:id (derived-id :alias-pin-version id (:id version)) :input-binding-id id}))
-                       pin-history)})))
-
-
-(defn plan
-  "Prepare an additive artifact from RAW identity and version rows. Inherited
-   memberships retain each original branch/revision; no latest-only rewrite.
-   Unsupported cases block apply, while still producing an inventory report."
-  [snapshot & [erased-aliases forwards reference-aliases native-replacements]]
-  (let [snapshot (into {} (map (fn [[k records]] [k (vec (sort-by (comp str :id) records))])) snapshot)
-        fns (into {} (map (juxt :id identity)) (:fn snapshot))
-        executable-ids (into #{} (comp (filter executable?) (map :id)) (:fn snapshot))
-        by-owner (group-by :fn-id (:fn-slot snapshot))
-        memberships (into (sorted-map) (map (fn [id] [id (vec (mapcat by-owner (sort-by str (closure fns id))))])) executable-ids)
-        dormant (into {} (map (juxt :membership-id identity)) reference-aliases)
-        native-replacements (or native-replacements {})
-        copies (if (or (seq dormant) (seq native-replacements))
-                 (into (sorted-map)
-                       (map (fn [[owner members]]
-                              (let [hidden (set (vals (native-replacements owner)))]
-                                [owner (filterv #(not (or (dormant (:id %)) (hidden (:slot-id %)))) members)])))
-                       memberships)
-                 memberships)
-        renamed (renames/evidence snapshot fns by-owner erased-aliases)
-        proved-renames (into (into (set (keys dormant)) (map :membership) forwards)
-                             (keep :membership-id) (vals renamed))
-        forwards (into (vec forwards) (keep (comp alias-pin val)) (sort-by key renamed))
-        problems (vec (sort-by stable-edn
-                               (into (exceptions snapshot fns executable-ids memberships proved-renames native-replacements)
-                                     (keep :exception) (vals renamed))))
-        descriptors (mapv #(input-type-record (get fns %)) (sort-by str executable-ids))
-        descriptor-versions (mapv descriptor-version (filter #(contains? executable-ids (:fn-id %)) (:fn-version snapshot)))
-        copied-members (vec (membership-copies fns copies))
-        copied-versions (vec (membership-versions copies (:fn-slot-version snapshot)))
-        changes {:fn (mapv #(assoc (get fns %) :input-type-fn-id (derived-id :input-type %))
-                           (sort-by str executable-ids))
-                 :fn-version (mapv #(assoc % :input-type-fn-id (derived-id :input-type (:fn-id %)))
-                                   (filter #(contains? executable-ids (:fn-id %)) (:fn-version snapshot)))}
-        additions {:fn descriptors :fn-version descriptor-versions
-                   :fn-slot copied-members :fn-slot-version copied-versions
-                   :input-binding (into (mapv #(path-binding renamed % false) (:binding snapshot)) (map :row) forwards)
-                   :input-binding-version (into (binding-versions renamed (:binding-version snapshot)) (mapcat :versions) forwards)}]
-    {:format :graphden/structured-input-storage-v2
-     :source-fingerprint (fingerprint snapshot)
-     :exceptions problems :changes changes :additions additions
-     :mapping (cond-> (update (identity-mapping copies (:binding snapshot)) :binding-origins
-                              #(into % (map (fn [{:keys [row]}] [[[(:fn-id row) (:scope-path row)] (:target-path row)] (:id row)])) forwards))
-                (seq proved-renames) (assoc :proved-rename-memberships proved-renames)
-                (seq dormant) (assoc :occupied-reference-aliases dormant))}))
-
-
 (defn binding-origin
   "Parser callback lookup. Scope is [owner-fn-id use-path], never a global name."
   [migration-plan scope path]
   (get-in migration-plan [:mapping :binding-origins [scope path]]))
-
-
-(defn- compare-row-ids
-  "UUID strings have fixed-width hex groups. Unsigned halves preserve their
-   lexical order without allocating strings at every sort comparison."
-  [a b]
-  (if (and (uuid? a) (uuid? b))
-    (let [high (Long/compareUnsigned (UUID/.getMostSignificantBits a) (UUID/.getMostSignificantBits b))]
-      (if (zero? high)
-        (Long/compareUnsigned (UUID/.getLeastSignificantBits a) (UUID/.getLeastSignificantBits b))
-        high))
-    (compare (str a) (str b))))
-
-
-(def ^:dynamic *target-tables*
-  "One entry per entity for the duration of a single offline replay."
-  nil)
-
-
-(defn- target-table
-  [entity original edits extra]
-  ;; Clojure equality conflates some representations (e.g. lists and
-  ;; vectors). Only the exact immutable inputs can reuse a sorted table.
-  (let [[prior-source prior-edits prior-extra rows] (when *target-tables* (get @*target-tables* entity))]
-    (if (and rows (identical? original prior-source) (identical? edits prior-edits)
-             (identical? extra prior-extra))
-      rows
-      (let [index (fn [acc row] (assoc! acc (:id row) row))
-            merged (persistent! (reduce (fn [acc table] (reduce index acc table))
-                                        (transient {}) [original edits extra]))
-            result (mapv val (sort-by key compare-row-ids merged))]
-        (when *target-tables*
-          (swap! *target-tables* assoc entity [original edits extra result]))
-        result))))
-
-
-(defn target-snapshot
-  "Expected raw rows after apply, used for exact no-op retries and restore."
-  [source {:keys [changes additions]}]
-  (reduce (fn [snapshot entity]
-            (assoc snapshot entity (target-table entity (get source entity) (get changes entity) (get additions entity))))
-          source (set/union (set (keys changes)) (set (keys additions)))))
 
 
 (defn legacy-binding

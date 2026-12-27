@@ -521,3 +521,29 @@
     (is (nil? (inputs (assoc-in plan [:value-obligations b] [:any]))))
     (is (nil? (inputs (assoc-in plan [:expressions b :source] target))))
     (is (nil? (inputs (assoc-in plan [:expressions (addr root)] (get-in plan [:expressions call])))))))
+
+
+(deftest mounted-usage-query-includes-both-envelope-and-parsed-id
+  (let [owner (ids/fn-id "app.routes" :api-secret-delete)
+        scope [owner [(random-uuid)]]
+        child [owner (conj (second scope) (random-uuid))]
+        target [scope [(ids/slot-id (ids/fn-id "web.crud" :_ref-owner-eq?) :target-fn-id)]]
+        alternate (ids/slot-id (ids/fn-id "web.crud" :_ref-owner-where) :target-fn-id)
+        selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+        operand (fn [port] [child [(ids/slot-id selector-id port)]])
+        envelope [[owner []] [(random-uuid)]]
+        parsed [scope [(random-uuid)]]
+        analysis {:scopes {(second scope) {:bindings {target {:callback-selector? true}}}}}
+        plan {:expressions {target {:op :invoke :target-id selector-id :scope child :type :any}
+                            envelope {:op :supplied :type [:map :any :any]}
+                            (operand :envelope) {:op :read :source envelope}
+                            (operand :preferred) {:op :literal :value :target-fn-id}
+                            (operand :secondary) {:op :literal :value alternate}
+                            (operand :fallback) {:op :read :source parsed}}}
+        inputs #(#'memo/selected-target % analysis scope)]
+    (is (= [target parsed [envelope parsed]] (inputs plan)))
+    (is (nil? (#'memo/selected-target plan {} scope)))
+    (is (nil? (inputs (assoc-in plan [:expressions (operand :preferred) :value] alternate))))
+    (is (nil? (inputs (assoc-in plan [:expressions (operand :secondary) :value] (random-uuid)))))
+    (is (nil? (inputs (assoc-in plan [:expressions envelope :op] :invoke))))
+    (is (nil? (inputs (update plan :expressions dissoc (operand :fallback)))))))

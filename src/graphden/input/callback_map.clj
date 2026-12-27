@@ -255,6 +255,18 @@
         [:_ref-owner-bind-owner-index :_resolver-owner-bind-owner-index :_ref-owner-item-owner-fn-index]))
 
 
+(defn installed-usage-reader?
+  "Identify the installed equality predicate's unmodified target relay."
+  [{:keys [id fn-id scope-path target-path public-root] :as row}]
+  (when-let [kind (cond
+                    (reference-index-owners fn-id) :installed-reference-filter
+                    (reference-owner-queries fn-id) :installed-reference-target)]
+    (and (seq scope-path) (not public-root)
+         (= [(ids/slot-id (ids/fn-id "web.crud" :_ref-owner-eq?) :target-fn-id)]
+            target-path (forwarding-source row))
+         (= id (migration/derived-id kind fn-id scope-path target-path)))))
+
+
 (defn- reference-index-reader?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when (reference-index-owners fn-id)
@@ -847,6 +859,8 @@
                                         (when (and (= projection (:id old)) (empty? extra)
                                                    (vector? (:origin-use-path old))
                                                    (or lexical? (generated-forwarding? stored)
+                                                       (and (= origin-fn-id (ids/fn-id "app.secrets" :delete-secret-handler))
+                                                            (installed-usage-reader? stored))
                                                        archived?
                                                        (query-reader (:fields ctx) stored))
                                                    (or lexical? archived? (selector? replacement) (form-data-reader? stored)

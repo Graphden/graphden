@@ -2204,7 +2204,8 @@
           paths (if (#{usage-rows/owner usage-rows/lookup usage-rows/deletion} id)
                   (scopes/partitions frozen id)
                   (or (scopes/validation-partitions frozen id)
-                      (scopes/verified-filter-partitions frozen id)))]
+                      (scopes/verified-filter-partitions frozen id)
+                      (scopes/cleanup-partitions frozen id)))]
       (:analysis (check (cond-> frozen paths (assoc ::scopes/partitions paths)) id trusted)))
     (catch clojure.lang.ExceptionInfo error
       (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
@@ -7809,8 +7810,11 @@
                    :checked? #(= :captured (checked-inputs %1 graph (:target %1) trusted %2)))
         result (secret-commands/installed current plan ops)
         after (if (identical? plan result) current ((:resolve-plan ops) result))]
-    (callback-maps/replay-rotation after result
-                                   (assoc ops :family (partial matched-closure (:target after) (constantly true))))))
+    (reduce (fn [plan operation]
+              (let [current (if (identical? plan result) after ((:resolve-plan ops) plan))
+                    operations (assoc ops :family (partial matched-closure (:target current) (constantly true)))]
+                (callback-maps/replay-secret-route current plan operations operation)))
+            result [:rotate :delete])))
 
 
 (defn- replay-inspector

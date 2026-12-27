@@ -203,26 +203,33 @@
    one request. Reuse identical read programs across those phases."
   [{:keys [root-scope expressions] :as plan} analysis]
   (let [data (secret :_delete-secret-data)
+        root (first root-scope)
+        handler (secret :delete-secret-handler)
+        method (ids/fn-id "app.routes" :api-secret-delete)
         parsed (secret :_delete-secret-parsed)
         branch (ids/fn-id "storage.branches" :current-branch-chain)
         leaf (secret :_list-secrets-leaf-id)
         names (secret :_secret-leaf-names)
         slot (secret :_list-secrets-leaf-slots)
         resolved (secret :_rotate-secret-binding-resolved)]
-    (when (and (= data (first root-scope))
-               (every? package-identity/known? [data parsed branch leaf names slot resolved]))
+    (when (and (#{data handler method} root)
+               (every? package-identity/known? [root data parsed branch leaf names slot resolved]))
       (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             by-target (group-by (comp :target-id val) calls)
             creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
             [[anchor] & more] (by-target parsed)
             query (get-in analysis [:public-input :routes [:storage-query] :address])]
-        (when (and anchor (empty? more) (= root-scope (first anchor))
+        (when (and anchor (empty? more)
+                   (if (= root data) (= root-scope (first anchor))
+                       (= data (get-in plan [:scopes (first anchor) :target-id])))
                    (list-domain/value-scope analysis expressions anchor)
                    (list-domain/direct-query? analysis plan query query))
           (let [aliases (into #{} (keep (fn [[at expr]]
                                           (when (and (= :read (:op expr)) (= query (:source expr))
                                                      (= (secret :_delete-secret-apply-do-vault-cleanup) (get-in plan [:scopes (first at) :target-id]))
-                                                     (list-domain/direct-query? analysis plan query at))
+                                                     (list-domain/direct-query? analysis
+                                                                                (update-in plan [:expressions at] dissoc :public-projection?)
+                                                                                query at))
                                             at))) expressions)
                 canonical (scoped/canonical-plan plan (conj aliases query) query)
                 canonical (update canonical :expressions update-vals

@@ -3055,14 +3055,87 @@
         (installed-route context source scope record (update generated :rows into choice) [])))))
 
 
-(defn- rotation-readers
-  [{:keys [graph functions installed-history]} source cuts]
+(defn- usage-choice
+  [{:keys [rows list-uses] :as context} writer owner {:keys [reader fallback] order :keys}]
+  (let [{:keys [fn-id uses slot-id]} reader
+        predicate (ids/fn-id "web.crud" :_ref-owner-eq?)
+        where (ids/fn-id "web.crud" :_ref-owner-where)
+        predicate? (= predicate fn-id)
+        [via] (scoped/replay-address list-uses [(subvec uses 1) []])
+        physical (if predicate?
+                   (reader-address context writer owner reader)
+                   (when (= (ids/fn-id "core.collections" :assoc-empty) (frame-at context owner via))
+                     [via [(ids/slot-id (ids/fn-id "core.collections" :assoc) :value)]]))
+        {:keys [address steps] :as trace} (when physical (forwarding-path context owner physical))
+        [[site id]] steps
+        source (read-fallback context writer owner fallback)]
+    (when (and (= writer (first uses)) (#{predicate where} fn-id)
+               (= slot-id (ids/slot-id fn-id :target-fn-id))
+               (= order (if predicate? [slot-id :target-fn-id] [:target-fn-id slot-id]))
+               physical (= physical site) (not (:writer trace))
+               (= [(ids/slot-id predicate :target-fn-id)] (second address))
+               (= (ids/fn-id "app.secrets" :_delete-secret-usages) (frame-at context owner (first address)))
+               (= :writer (:kind fallback))
+               (= (first address) (:projection-scope-path source))
+               (= [(ids/slot-id (ids/fn-id "app.secrets" :find-fn-usages) :fn-id)] (:projection-path source))
+               (or (not predicate?) (callback-map/installed-usage-reader? (rows id))))
+      {:site (if predicate? site address) :relay (when predicate? id)
+       :order order :source source :steps steps :root address})))
+
+
+(defn- usage-choices
+  "The where constructor and the equality predicate have different physical keys.
+   Keep the shared lookup for where and split only disjoint predicate reads."
+  [context writer owner field reads]
+  (let [choices (mapv (partial usage-choice context writer owner) reads)
+        {predicates true queries false} (group-by (comp boolean :relay) choices)
+        sites (set (map :site predicates))
+        shared (distinct (map #(dissoc % :steps) queries))]
+    (when (and (every? some? choices) (seq predicates) (= 1 (count shared))
+               (= 1 (count (set (map (juxt :root :source) choices))))
+               (= (count predicates) (count sites))
+               (not-any? (comp sites first) (mapcat :steps queries)))
+      (reduce (fn [generated {:keys [site relay order source]}]
+                (let [rows (ordered-lookup owner field site order source)]
+                  (cond-> (update generated :rows into rows)
+                    relay (assoc-in [:forwarded (:id (first rows))] relay))))
+              {:rows []} (concat shared predicates)))))
+
+
+(defn- deletion-choices
+  [{:keys [graph stored-fields] :as context} {writer :id owner :ref-fn-id :as source} record field scope labels reads]
+  (let [uri (ids/fn-id "web.ring-adapter" :ring-uri)
+        {targets true others false} (group-by #(= :target-fn-id (get-in % [:reader :name])) (filter :keys reads))
+        {branches true direct false}
+        (group-by #(and (= :default (get-in % [:reader :name])) (not= uri (get-in % [:reader :fn-id]))) others)
+        ring (forwarded-dictionary-projections context writer owner field direct)
+        usage (usage-choices context writer owner field targets)
+        address (juxt :scope-path :target-path)
+        occupied (set (map address (:rows ring)))
+        defaults (remove occupied (map address (filter #(= "default" (get-in stored-fields [(first (:target-path %)) :name])) labels)))
+        branch-keys (set (map :keys branches))]
+    (when (and ring usage (= #{:request :default} (set (map (comp :name :reader) direct)))
+               (every? #(= :absent (get-in % [:fallback :kind])) others)
+               (routes/branch-state-keys? graph)
+               (every? #(routes/branch-state-default? graph (:reader %)) branches)
+               (= #{(ids/fn-id "app.secrets" :_delete-secret-apply-do-storage-cleanup)
+                    (ids/fn-id "app.secrets" :_delete-secret-apply-do-vault-cleanup)}
+                  (set (map #(frame-at context owner (first %)) defaults)))
+               (= 2 (count defaults)) (= 1 (count branch-keys))
+               (every? #(= [:default (first (second %))] (first branch-keys)) defaults))
+      (let [fallback {:expression-kind "value" :value-present true :value nil}
+            extra (mapcat #(ordered-lookup owner field % (first branch-keys) fallback) defaults)]
+        (installed-route context source scope record (update (merge-with into ring usage) :rows into extra) [])))))
+
+
+(defn- secret-readers
+  [{:keys [graph functions installed-history]} source cuts parameters]
   (let [owner (:fn-id source)
         type-id (get-in graph [:slot-map handler :type-fn-id])
         observe (fn [g]
                   (let [entry (original-handler-entry g owner source)
                         abi (when entry (routes/callable-writer g owner entry))]
-                    (when (and (= source (:row abi)) (= [:request :default] (:parameters abi)))
+                    (when (and (= source (:row abi)) (= parameters (:parameters abi)))
                       (let [abi (assoc abi ::routes/cleanup? true)]
                         [abi (observed g owner entry abi #{})]))))
         [abi absent :as current] (observe graph)]
@@ -3070,14 +3143,18 @@
       (map-reads graph owner (original-handler-entry graph owner source) abi absent))))
 
 
-(defn replay-rotation
+(defn replay-secret-route
   "Reuse the installed command's public fields for direct calls and
    select request keys only inside its mounted callback."
   [{:keys [target projected root installed original] :as ctx} plan
-   {install-rows :install :keys [trusted family resolve-plan analyze]}]
-  (let [method (ids/fn-id "app.routes" :api-secret-rotate-value)
-        owner (ids/fn-id "app.secrets" :rotate-secret-handler)
-        command (ids/fn-id "app.secrets" :_rotate-secret-data)
+   {install-rows :install :keys [trusted family resolve-plan analyze]} operation]
+  (let [delete? (= operation :delete)
+        method (ids/fn-id "app.routes" (if delete? :api-secret-delete :api-secret-rotate-value))
+        owner (ids/fn-id "app.secrets" (if delete? :delete-secret-handler :rotate-secret-handler))
+        command (ids/fn-id "app.secrets" (if delete? :_delete-secret-data :_rotate-secret-data))
+        parameters (cond-> [:request :default] delete? (conj :target-fn-id))
+        expected (into #{:storage-query :limit} parameters)
+        choices (if delete? deletion-choices rotation-choices)
         [edge & more] (get-in target [:bindings owner])
         ports (filter :public-root (get-in target [:bindings command]))
         names (set (keep :public-name ports))
@@ -3085,7 +3162,7 @@
                                        (= method (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))]
     (or
       (when (and issue (empty? others) (empty? more) (= command (:ref-fn-id edge))
-                 (= #{"request" "default" "limit" "storage-query"} names)
+                 (= (set (map name expected)) names)
                  (every? #(and (original %) (migration/same-edn? (original %) (installed %))) [method owner]))
         (let [{:keys [source-rows callers graph] :as context} (installed-context ctx trusted)
               source (get source-rows (:id issue))
@@ -3101,10 +3178,10 @@
                      (apply = (map (juxt :change-id :change-revision :created-at) events))
                      (installed-scope? context scope stamp active))
             (let [cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at active))
-                  reads (when (= (:created-at active) (first cuts)) (rotation-readers context source cuts))
+                  reads (when (= (:created-at active) (first cuts)) (secret-readers context source cuts parameters))
                   {:keys [field record additions]} (private-input owner (:id source))
                   labels (mapv (partial command-label owner [(:id edge)]) ports)
-                  raw (when reads (rotation-choices context source record field scope labels reads))
+                  raw (when reads (choices context source record field scope labels reads))
                   proposal (when raw (share-public-addresses (assoc raw :source source :relocated {} :borrowed []
                                                                     :activation active :stamp stamp :additions additions) labels))]
               (when-let [mounted-plan (when proposal (install-at-activation plan context proposal))]
@@ -3119,7 +3196,9 @@
                                      fields (get-in a [:public-input :root :fields])]
                                  (and (= :checked (:status a)) (= (count fields) (count expected))
                                       (= expected (set (map :name fields)))
-                                      (= [:storage-query] (mapv :name (filter :required fields))))))]
-                  (when (and after (layout owner #{:request :default :limit :storage-query})
+                                      (= (cond-> #{:storage-query}
+                                           (and delete? (= owner id)) (conj :target-fn-id))
+                                         (set (map :name (filter :required fields)))))))]
+                  (when (and after (layout owner expected)
                              (layout method #{:limit :storage-query})) result)))))))
       plan)))

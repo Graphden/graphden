@@ -4174,3 +4174,24 @@
     (is (= #{handler nested} (dependent (dissoc closure :raw-envelope-parameters) expressions)))
     (is (= #{handler nested} (dependent closure (assoc-in expressions [storage :op] :invoke))))
     (is (= #{handler nested} (dependent closure (assoc-in expressions [limit :default-source] [root [:fallback]]))))))
+
+
+(deftest callback-selector-must-preserve-the-exact-sibling-default
+  (let [scope [(random-uuid) [(random-uuid)]]
+        id (random-uuid)
+        child (conj (second scope) id)
+        fallback [scope [(random-uuid)]]
+        entry {:callback-selector? true :binding-id id :expected-type :any :address [scope [(random-uuid)]]
+               :expression {:kind :ref :fn-id callback-map/selector-id}}
+        at [[(first scope) child] [(ids/slot-id callback-map/selector-id :fallback)]]
+        node {:default-source fallback :type :any}
+        operand {:expression {:kind :projection :scope scope :path (second fallback)}
+                 :reference {:mode :projection :source fallback}}
+        accepts? (fn [candidate value]
+                   (#'ir/selected-sibling-default? {:scopes {child {:bindings {at value}}}} scope candidate node))]
+    (is (accepts? entry operand))
+    (is (not (accepts? (dissoc entry :callback-selector?) operand)))
+    (is (not (accepts? (assoc entry :address fallback) operand)))
+    (is (not (accepts? entry (assoc-in operand [:reference :nil-when-absent?] true))))
+    (is (not (accepts? entry (assoc-in operand [:reference :source] (:address entry)))))
+    (is (not (accepts? entry (assoc-in operand [:expression :path] [(random-uuid)]))))))

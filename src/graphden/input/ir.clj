@@ -3195,6 +3195,21 @@
          (= :value (get-in fallback [:expression :kind])))))
 
 
+(defn- selected-sibling-default?
+  "The selector already reads this exact default when both keys are absent."
+  [analysis [owner path :as scope] entry {:keys [default-source type]}]
+  (when (and (:callback-selector? entry) (= type :any (:expected-type entry))
+             (= scope (first default-source)) (not= default-source (:address entry))
+             (= {:kind :ref :fn-id callback-map/selector-id} (:expression entry)))
+    (let [child (conj path (:binding-id entry))
+          at [[owner child] [(ids/slot-id callback-map/selector-id :fallback)]]
+          fallback (get-in analysis [:scopes child :bindings at])
+          ref (:reference fallback)]
+      (and (= :projection (:mode ref)) (= default-source (:source ref))
+           (= {:kind :projection :scope scope :path (second default-source)} (:expression fallback))
+           (not-any? ref [:presence-source :nil-when-absent?])))))
+
+
 (defn- forwarded-sibling-default?
   "Both cells must be forwarded together. The enclosing field already
    distinguishes an omitted argument from an explicitly supplied nil."
@@ -3235,7 +3250,8 @@
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
     (when (and (:default-source node) (not (#{:supplied :record} (:op expression)))
                (not (and entry (or (overrides-inherited-literal? analysis scope entry node)
-                                   (forwarded-sibling-default? analysis scope entry node)))))
+                                   (forwarded-sibling-default? analysis scope entry node)
+                                   (selected-sibling-default? analysis scope entry node)))))
       (reject! :occupied-field-default {:address address}))
     (into {address (assoc expression :type type)}
           (when (= :record (:op expression))
@@ -3897,7 +3913,7 @@
                                           (ancestor-scope? scope (first target)))))]
                     (when (and scope (= :closure (get-in expressions [at :op]))
                                (or (and (= [] parameters) (= 1 (count external-captures)))
-                                   (and (= [:arg] parameters) (= [:request :default] raw-envelope-parameters)
+                                   (and (= [:arg] parameters) (#{[:request :default] [:request :default :target-fn-id]} raw-envelope-parameters)
                                         (= 2 (count external-captures))))
                                (every? supplied external-captures))
                       (map #(vector (:target %) scope) external-captures)))))

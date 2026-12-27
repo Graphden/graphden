@@ -14,6 +14,9 @@
 (def ^:private lookup (secret :find-fn-usages))
 (def ^:private delete-lookup (secret :_delete-secret-usages))
 (def ^:private delete-command (secret :_delete-secret-data))
+(def ^:private delete-handler (secret :delete-secret-handler))
+(def ^:private delete-method (ids/fn-id "app.routes" :api-secret-delete))
+(def ^:private delete-roots #{delete-command delete-handler delete-method})
 (def ^:private usage-roots #{rows lookup delete-lookup})
 (def ^:private chain (ids/fn-id "storage.branches" :current-branch-chain))
 (def ^:private item (crud :_ref-owner-item-resolved))
@@ -63,7 +66,7 @@
                   (and (or (= actual (effects base-fn-id))
                            (and (or (= validation (:fn-id analysis)) (update-roots (:fn-id analysis))) (= package-reason target-id)
                                 (= (crud :pkg-write-guard-reason) base-fn-id) (= actual #{:db}))
-                           (and (or (usage-roots (:fn-id analysis)) (= delete-command (:fn-id analysis)))
+                           (and (or (usage-roots (:fn-id analysis)) (delete-roots (:fn-id analysis)))
                                 (= target-id (ids/fn-id "app.secrets" :_find-fn-usages-parent-owners))
                                 (= base-fn-id (crud :query-ref-many-owners)) (= actual #{:db})))
                        (or (not (contains? actual :raw-sql)) (version-queries target-id))
@@ -205,7 +208,9 @@
                     (let [[address & extra] (keep (fn [[address expr]]
                                                     (when (and (= scope (first address))
                                                                (= {:op :read :source from :type type} expr)
-                                                               (= [type] (value-obligations address)))
+                                                               (or (= [type] (value-obligations address))
+                                                                   (and (= :any type) (= callback/selector-id (:target-id (expressions from)))
+                                                                        (= [] (value-obligations address)))))
                                                       address)) expressions)]
                       (when (empty? extra) address)))
         target-cell (projected anchor :any)
@@ -240,14 +245,14 @@
 
 (defn- row-reads
   [{:keys [expressions scopes] :as plan} analysis inputs]
-  (when-let [[root-scope anchor source] inputs]
+  (when-let [[root-scope anchor source external] inputs]
     (when (and (every? package-identity/known? (into filters [rows reasons names-index row-ids]))
                (read-only? analysis scopes))
       (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
             creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
             groups (group-by (comp :target-id val) calls)
             shared (reason-scopes root-scope groups)
-            program #(scoped/program analysis plan % #{anchor source} creators (constantly true))
+            program #(scoped/program analysis plan % (into #{anchor source} external) creators (constantly true))
             nested (mapv (comp :scope val) (mapcat groups filters))]
         (when (and shared (= 12 (count nested))
                    (when-let [sample (program (first shared))]
@@ -262,29 +267,55 @@
               (into (zipmap (concat global shared) (repeat anchor)) (mapcat :reads) local))))))))
 
 
+(defn- selected-target
+  "Both physical target keys are read from the same invocation envelope.
+   Include that envelope and the parsed fallback in the comparison."
+  [{:keys [expressions]} analysis scope]
+  (let [anchor [scope [(ids/slot-id (crud :_ref-owner-eq?) :target-fn-id)]]
+        cell (expressions anchor)
+        child (:scope cell)
+        operand #(expressions [child [(ids/slot-id callback/selector-id %)]])
+        envelope (:source (operand :envelope))
+        source (:source (operand :fallback))]
+    (when (and cell (= [:invoke callback/selector-id :any] (mapv cell [:op :target-id :type]))
+               (get-in analysis [:scopes (second scope) :bindings anchor :callback-selector?])
+               (= :read (:op (operand :envelope)) (:op (operand :fallback)))
+               (expressions envelope) (= [:supplied [:map :any :any]] (mapv (expressions envelope) [:op :type]))
+               (= :literal (:op (operand :preferred)) (:op (operand :secondary)))
+               (= :target-fn-id (:value (operand :preferred)))
+               (= (ids/slot-id (crud :_ref-owner-where) :target-fn-id) (:value (operand :secondary))))
+      [anchor source [envelope source]])))
+
+
 (defn- command-row-reads
   "Limit the read-only proof to the usage lookup. Cleanup effects are
    outside that call and must never enter its shared query programs."
-  [{:keys [root-scope expressions] :as plan} analysis]
-  (let [[call & more] (for [[at expr] expressions :when (= delete-lookup (:target-id expr))] at)
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [root (first root-scope)
+        [call & more] (for [[at expr] expressions :when (= delete-lookup (:target-id expr))] at)
         scope (when call (domain/value-scope analysis expressions call))
         target (get-in analysis [:public-input :routes [:target-fn-id]])
-        anchor (:address target)
-        source (:default-source (expressions anchor))
+        [anchor source external] (if (= root delete-method)
+                                   (selected-target plan analysis scope)
+                                   (let [address (:address target)]
+                                     (when (and target (= [:input-field :any true] (mapv target [:kind :type :required]))
+                                                (= :supplied (:op (expressions address))))
+                                       [address (:default-source (expressions address))])))
         producer (expressions source)]
-    (when (and (= [delete-command []] root-scope) (= root-scope (first call)) (empty? more)
+    (when (and (delete-roots root) (empty? more)
+               (if (= root delete-command) (= root-scope (first call))
+                   (= delete-command (get-in scopes [(first call) :target-id])))
                scope (= scope (first anchor) (first source))
-               (= [:input-field :any true] (mapv target [:kind :type :required]))
-               (= :supplied (:op (expressions anchor)))
                (= [:invoke nullable-uuid (secret :_anon-9b3f74d237cc87fa)] (mapv producer [:op :type :target-id]))
                (domain/value-scope analysis expressions source)
-               (every? package-identity/known? [delete-command delete-lookup (:target-id producer)]))
+               (every? package-identity/known? [root delete-command delete-lookup (:target-id producer)]))
       (let [inside? (partial scoped/inside? scope)
             local (-> plan
                       (assoc :root-scope scope)
                       (update :scopes #(into {} (filter (comp inside? key)) %))
                       (update :expressions #(into {} (filter (comp inside? first key)) %)))]
-        (row-reads local analysis (projected-row-inputs local scope anchor source))))))
+        (when-let [inputs (projected-row-inputs local scope anchor source)]
+          (row-reads local analysis (conj inputs external)))))))
 
 
 (def ^:private execution (partial ids/fn-id "app.execution"))
@@ -784,6 +815,6 @@
     (#{mismatch-handler mismatch-endpoint} fn-id) (mismatch-reads plan analysis)
     (= gallery fn-id) (gallery-reads plan analysis)
     (= deletion fn-id) (deletion-reads plan analysis)
-    (= delete-command fn-id) (command-row-reads plan analysis)
+    (delete-roots fn-id) (command-row-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis (row-inputs plan analysis))
     :else (reverse-reads plan analysis)))

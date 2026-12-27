@@ -1,0 +1,4 @@
+{:input-format 2
+ :namespace "inputfixture.native"
+ :fns [{:name :reference-floor :input {:number :numeric} :return-type :int}
+       {:name :reference-power :input {:base :numeric :exponent :numeric} :return-type :numeric}]}

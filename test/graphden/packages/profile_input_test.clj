@@ -4,25 +4,24 @@
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as runtime]
-    [graphden.executor.interface :as exec]
     [graphden.input.browser :as browser]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.route-mounts :as mounts]
     [graphden.packages.owned :as owned]
     [graphden.packages.primitive-input :as primitive]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.sync :as packages]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
-    [graphden.system.init.packages]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.closed-input :as closed]
     [graphden.test-infra.golden-app :as golden]
+    [graphden.test-infra.installed-addition :as addition]
     [graphden.test-infra.lesson-profile :as lesson]
     [graphden.versioning.storage.core :as vs]
-    [graphden.versioning.storage.resolution :as resolution]
-    [integrant.core :as ig]))
+    [graphden.versioning.storage.resolution :as resolution]))
 
 
 (use-fixtures :once (golden/fixture (ns-name *ns*)))
@@ -42,19 +41,17 @@
         input (migration/derived-id :input-type root)
         slot (ids/slot-id root :profile)
         record (ids/anonymous-fn-id (ids/shape-hash (get-in lesson/admission [:record-contract :profile])))
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "lessons"]
-                                             :primitive-input lesson/admission})
-        sync! #(ig/init-key :exec/base-fns {:storage storage :packages packages})
+        packages (addition/load-pinned "lessons" lesson/admission)
+        sync! #(packages/publish-addition! storage packages)
         {:keys [base-fns]} (sync!)
         versions #(resolution/resolve-version-ids (vs/unwrap storage) :fn [root input record] (vs/current-branch-id storage))
         original (versions)
         token (str (random-uuid))
         deny? (atom false)
         guard (fn [_ id] (when (and @deny? (= id root)) (throw (ex-info "Denied" {:type :authz/forbidden}))))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)
-                                  :execute-guard guard})
-        _ (runtime/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (addition/context base-fns) :auth-provider (auth/single-token-provider token)
+                   :execute-guard guard)
+        app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
         request (fn [req]
                   (let [response (router/dispatch app (assoc req :headers {"content-type" "application/json"
                                                                            "authorization" (str "Bearer " token)}))]
@@ -91,9 +88,8 @@
   (let [storage (:storage golden/*bootstrap*)
         root closed/root
         input (migration/derived-id :input-type root)
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "closedinputfixture"]
-                                             :primitive-input closed/admission})
-        sync! #(ig/init-key :exec/base-fns {:storage storage :packages packages})
+        packages (addition/load-pinned "closedinputfixture" closed/admission)
+        sync! #(packages/publish-addition! storage packages)
         {:keys [base-fns]} (sync!)
         payload (sp/read-entity storage :slot (ids/slot-id root :payload))
         record (:type-fn-id payload)
@@ -133,9 +129,8 @@
                    :abi-fn-id (ids/fn-id "nesteddefaultfixture.native" :describe-label-pair)
                    :sha256 "fbef955b4767ede9475d43700b87d60c3d0e6c78e09f079ffc1bb69d698dc8ca"
                    :record-contract {:left shape :right shape}}
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "nesteddefaultfixture"]
-                                             :primitive-input admission})
-        sync! #(ig/init-key :exec/base-fns {:storage storage :packages packages})
+        packages (addition/load-pinned "nesteddefaultfixture" admission)
+        sync! #(packages/publish-addition! storage packages)
         {:keys [base-fns]} (sync!)
         slots (mapv #(ids/slot-id root %) [:left :right])
         types (mapv #(:type-fn-id (sp/read-entity storage :slot %)) slots)
@@ -147,9 +142,8 @@
         versions #(resolution/resolve-version-ids (vs/unwrap storage) :fn-slot (into members shared) (vs/current-branch-id storage))
         before (versions)
         token (str (random-uuid))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
-        _ (runtime/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (addition/context base-fns) :auth-provider (auth/single-token-provider token))
+        app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
         post #(-> (router/dispatch app {:request-method :post :uri "/api/execute"
                                         :headers {"authorization" (str "Bearer " token) "content-type" "application/json"}
                                         :body (json/generate-string {:fn-id root :args % :timeout-ms 20000})})

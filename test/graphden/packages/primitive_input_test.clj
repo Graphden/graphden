@@ -5,12 +5,12 @@
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
-    [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.input.list-builder :as list-builder]
     [graphden.input.migration :as migration]
     [graphden.input.pinned-list :as pinned]
+    [graphden.input.route-mounts :as mounts]
     [graphden.input.stored-implementations :as stored]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
@@ -20,6 +20,7 @@
     [graphden.system.branch-router :as router]
     [graphden.system.init.packages]
     [graphden.test-infra.golden-app :as golden]
+    [graphden.test-infra.installed-addition :as addition]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as resolution]
     [integrant.core :as ig]))
@@ -34,7 +35,7 @@
 
 
 (def ^:private admission
-  {:module ["inputfixture" "numeric"] :fn-id root :abi-fn-id floor
+  {:module ["inputfixture" "numeric"] :fn-id root :abi-fn-id (ids/fn-id "inputfixture.native" :reference-floor)
    :sha256 "b9916eb06942752882460e8503147148878736c384bf5bea081236f470e5ecb2"})
 
 
@@ -43,7 +44,7 @@
 
 
 (def ^:private power-admission
-  {:module ["inputfixture" "power"] :fn-id power-root :abi-fn-id (ids/fn-id "core.arithmetic" :pow)
+  {:module ["inputfixture" "power"] :fn-id power-root :abi-fn-id (ids/fn-id "inputfixture.native" :reference-power)
    :sha256 "c5c6d98fec6e550c00b86bb0fa9f6a4b1242a713dd303d8acf71735c7292fb2e"})
 
 
@@ -59,12 +60,10 @@
 
 
 (defn- post-run
-  [storage base-fns]
+  [base-fns]
   (let [token (str (random-uuid))
-        ctx (exec/create-context {:storage storage :base-fns base-fns
-                                  :auth-provider (auth/single-token-provider token)})
-        _ (runtime/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (addition/context base-fns) :auth-provider (auth/single-token-provider token))
+        app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
         post (fn [id args]
                (let [response (router/dispatch app {:request-method :post :uri "/api/execute"
                                                     :headers {"content-type" "application/json"
@@ -81,14 +80,12 @@
     (with-redefs [io/resource (fn [path]
                                 (resource (if (= path "packages/inputfixture/power/fns.edn")
                                             "packages/inputfixture/power/partial.edn" path)))]
-      (ig/init-key :app/packages {:package-names ["core" "web" "app" "inputfixture"]
-                                  :primitive-inputs [admission pin]}))))
+      (loader/load-packages ["inputfixture"] {:primitive-inputs [admission pin]}))))
 
 
 (deftest prepares-admitted-native-runtime-without-installing-graph-rows
   (let [storage (:storage golden/*bootstrap*)
-        corpus (ig/init-key :app/packages {:package-names ["core" "web" "app" "inputfixture"]
-                                           :primitive-inputs [admission power-admission]})
+        corpus (loader/load-packages ["inputfixture"] {:primitive-inputs [admission power-admission]})
         input (migration/derived-id :input-type root)
         field (ids/slot-id root :number)
         binding-id (ids/binding-id child field)
@@ -106,10 +103,10 @@
                        (is (= (:args signature) (:args (registry/rich-type-of-id root))))
                        (is (= field (get-in signature [:physical-abi :arguments :number :field-id])))
                        (is (= signature (:signature native-root)))
-                       (is (identical? (:impl native-root) (:floor base-fns)))
+                       (is (identical? (:impl native-root) (:reference-floor base-fns)))
                        info)))]
     (is (= before (checkpoint)))
-    (let [installed (ig/init-key :exec/base-fns {:storage storage :packages corpus})]
+    (let [installed (packages/publish-addition! storage corpus)]
       (is (true? (= prepared (select-keys installed [:all-name->id :base-fns]))))
       (is (= (meta (:base-fns prepared)) (meta (:base-fns installed))))
       (is (= input (:input-type-fn-id (sp/read-entity storage :fn root)))))))
@@ -117,11 +114,9 @@
 
 (deftest pinned-classpath-declaration-syncs-and-executes
   (let [storage (:storage golden/*bootstrap*)
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "inputfixture"]
-                                             :primitive-inputs [admission power-admission]})
-        sync! #(ig/init-key :exec/base-fns {:storage storage :packages packages})
-        {:keys [base-fns] :as base-info} (sync!)
-        _ (ig/init-key :exec/fn-entities {:storage storage :packages packages :base-fns base-info})
+        packages (loader/load-packages ["inputfixture"] {:primitive-inputs [admission power-admission]})
+        sync! #(packages/publish-addition! storage packages)
+        {:keys [base-fns]} (sync!)
         input (migration/derived-id :input-type root)
         child-input (migration/derived-id :input-type child)
         number-slot (ids/slot-id root :number)
@@ -136,14 +131,14 @@
         before (version)
         before-binding (binding-version)
         member-ids (mapv :id (memberships))
-        post (post-run storage base-fns)]
+        post (post-run base-fns)]
     (is (= input (:input-type-fn-id (sp/read-entity storage :fn root))))
     (is (= child-input (:input-type-fn-id (sp/read-entity storage :fn child))))
     (is (= [root] (:parent-ids (sp/read-entity storage :fn child))))
-    (is (nil? (:input-type-fn-id (sp/read-entity storage :fn floor))))
+    (is (uuid? (:input-type-fn-id (sp/read-entity storage :fn floor))))
     (is (= [number-slot] (mapv :slot-id (memberships))))
     (is (= [number-slot] (mapv :slot-id (sp/query-entities storage :fn-slot {:fn-id child-input}))))
-    (is (identical? (:fixture-floor base-fns) (:floor base-fns)))
+    (is (identical? (:fixture-floor base-fns) (:reference-floor base-fns)))
     (is (= -4 (:result (post root {:number -3.2}))))
     (is (= -4 (:result (post floor {:number -3.2}))))
     (is (= -8 (:result (post child {}))))
@@ -156,7 +151,7 @@
     (is (= "invalid-structured-arguments" (get-in (post root {:unknown 1}) [:error-data :reason])))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"primitive admission failed"
           (ig/init-key :exec/base-fns {:storage storage :packages packages
-                                       :extra-base-fns {:fixture-floor (:ceil base-fns)}})))
+                                       :extra-base-fns {:fixture-floor (get-in golden/*bootstrap* [:ctx :base-fns :ceil])}})))
     (is (= #{root input child child-input} (set (keys before))))
     (is (= (conj (set power-bindings) binding) (set (keys before-binding))))
     (is (= [(str number-slot)] (:target-path (sp/read-entity storage :input-binding binding))))
@@ -166,7 +161,7 @@
     (is (= member-ids (mapv :id (memberships))))
     (let [partial-packages (partial-power-edition)
           [base exponent] power-bindings]
-      (ig/init-key :exec/base-fns {:storage storage :packages partial-packages})
+      (packages/publish-addition! storage partial-packages)
       (is (== 16 (:result (post two-cubed {:exponent 4}))))
       (is (= (get before-binding base) (get (binding-version) base)))
       (is (nil? (sp/read-entity storage :input-binding exponent)))
@@ -181,16 +176,14 @@
         prefix (owner :difference-prefix)
         complete (owner :difference-complete)
         slot (ids/slot-id base :nums)
-        pin {:module ["listfixture" "numeric"] :fn-id base :abi-fn-id (ids/fn-id "core.arithmetic" :sub)
+        pin {:module ["listfixture" "numeric"] :fn-id base :abi-fn-id (ids/fn-id "listfixture.native" :reference-difference)
              :list-contract {:nums [:list :numeric]}
              :sha256 "69a02c2242fc036d23a8b9f030af7035ccc675abe8364712e9ddd002db6db6e6"}
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "listfixture"] :primitive-input pin})
+        packages (loader/load-packages ["listfixture"] {:primitive-input pin})
         storage (:storage golden/*bootstrap*)
         sync! (fn []
-                (let [info (ig/init-key :exec/base-fns {:storage storage :packages packages})]
-                  (ig/init-key :exec/fn-entities {:storage storage :packages packages :base-fns info})
-                  (:base-fns info)))
-        post (post-run storage (sync!))
+                (:base-fns (packages/publish-addition! storage packages)))
+        post (post-run (sync!))
         [a b :as fragments] (mapv #(list-builder/origin % slot) [prefix complete])
         versions #(resolution/resolve-version-ids (vs/unwrap storage) %1 %2 (vs/current-branch-id storage))
         bindings (mapcat (fn [{:keys [binding-id]}]

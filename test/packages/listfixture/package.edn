@@ -1,1 +1,1 @@
-{:name "listfixture" :version "1.0.0" :dependencies ["core"] :modules ["numeric"]}
+{:name "listfixture" :version "1.0.0" :dependencies [] :modules ["native" "numeric"]}

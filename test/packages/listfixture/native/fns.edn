@@ -1,0 +1,3 @@
+{:input-format 2
+ :namespace "listfixture.native"
+ :fns [{:name :reference-difference :input {:nums {:type [:list :numeric] :required true}} :return-type :numeric}]}

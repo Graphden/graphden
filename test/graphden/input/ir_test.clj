@@ -4373,3 +4373,17 @@
     (is (not (check owner [other parent other child] {})))
     (is (not (check owner via {:required true})))
     (is (not (check owner via {:default nil})))))
+
+
+(deftest detached-dictionary-keys-are-lazy-and-stable-within-one-call
+  (let [root [:root []]
+        handler [:root [:handler]]
+        unused [:root [:handler :other]]
+        scopes {handler {:argument-paths {}} unused {:argument-paths {}}}
+        plan {:root-scope root :expressions {} :scopes scopes
+              ::raw-ring/dictionary-carriers #{[handler [:arg]]}
+              :frame-layouts {handler {:scopes [handler unused] :presence-program [] :parameters #{}}}}
+        keys-for (:input-keys (#'frame/instantiate-frame plan {} handler {} {} nil nil {}))]
+    (is (fn? keys-for))
+    (is (= {} (keys-for handler)))
+    (is (identical? (keys-for handler) (keys-for handler)))))

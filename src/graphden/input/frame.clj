@@ -353,7 +353,11 @@
                 (assoc :root-request-key (or (:root-request-key parent) (Object.))))
         frame (if (:invocation-local-memo? frame)
                 frame
-                (assoc frame :input-keys (if parent
+                ;; A checked dictionary already has an opaque key by cell
+                ;; identity. Other detached inputs still need eager key checks.
+                (assoc frame :input-keys (if (or parent
+                                                 (and (not= scope (:root-scope ir))
+                                                      (some #(= scope (first %)) (::raw-ring/dictionary-carriers ir))))
                                            (memo/scope-key-reader frame)
                                            (memo/scope-keys frame))))]
     (vreset! frozen frame)

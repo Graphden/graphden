@@ -69,7 +69,7 @@
    :description "GET / — the graph-editor HTML page."
    :parent :get-route
    :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}, :method {:type [:union :keyword :null :text], :description "HTTP method literal — e.g. `\"GET\"` / `\"POST\"`. Bound to a concrete value by method shortcuts (`:get-route`, `:post-route`, …).", :required false, :default nil}, :path {:type :any, :description nil, :required false}}
-   :bind {:path [:value "/"], [:items :item-1 :value :handler] [:ref :web.response/html-no-cache-ok-response], [:items :item-1 :value :handler :body] [:ref :app.editor/_editor-rendered-page]}
+   :bind {:path [:value "/"], [:items :item-1 :value :handler] [:ref :app.editor/_shell-response]}
    :expects-effects #{:db}}                    ; override tier: :db lookup; the shipped baseline is a cached :shipped-asset read
 
   ;; The /demo/contact route entry (`:demo-contact`) lives in

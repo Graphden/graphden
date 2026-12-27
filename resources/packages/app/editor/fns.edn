@@ -550,16 +550,19 @@
    :input {:f {:type [:fn {:value v} v :any :unknown], :description "Callable receiving each form under the convention name `:value`, returning the replacement. Same input/output type because postwalk preserves shape; specialise via `:if` on `:map?` / `:vector?` / etc. inside.", :required true}, :tree {:type :any, :description nil, :required false}, :title {:type :any, :description "Document `<title>` text.", :required false, :default nil}, :head {:type :any, :description "Extra `<head>` hiccup elements appended after the base meta tags.", :required false, :default nil}, :coll {:type :any, :description "Root form to walk — map, vector, sequence, scalar.", :required true}, :scripts {:type :any, :description "Sequence of `<script>` hiccup elements appended at the end of `<body>`.", :required false, :default nil}, :body {:type :any, :description nil, :required false, :default nil}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
    :bind {[:head :coll :item :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:head :item :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:scripts :items :item-0 :attrs :value :coll :item-1 :string :s :parts :item-0 :then :string :default] [:project [:default]], [:head :coll :coll :item :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:scripts :items :item-1 :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:head :coll :coll :item :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:scripts :items :item-0 :attrs :value :coll :item-1 :string :s :parts :item-1 :default] [:project [:default]], :scripts [:ref :app.editor/_editor-scripts], :title [:value "Graphden - Graph Editor"], :head [:ref :app.editor/head], [:head :item :attrs :value :coll :item-1 :then :string :default] [:project [:default]], [:head :coll :item :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:scripts :items :item-1 :attrs :value :coll :item-1 :else :string :s :parts :item-0 :string :default] [:project [:default]], [:scripts :items :item-0 :attrs :value :coll :item-1 :string :s :parts :item-2 :default] [:project [:default]], [:scripts :items :item-0 :attrs :value :coll :item-1 :string :s :parts :item-0 :else :string :s :parts :item-0 :string :default] [:project [:default]], :body [:ref :app.editor/body]}}
 
-  ;; Handler — :html-ok-response sets status 200 + html content-type;
-  ;; :render-hiccup converts the hiccup page to an HTML string. With
-  ;; :assoc-fn at the route binding the whole graph is hof-wrap'd into
-  ;; a constant Ring callable.
   {:name :_editor-rendered-page
    :parent :render-hiccup
    :return-type :text
    :input {:hiccup {:type [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]], :description "Hiccup expression — vector of `[tag attrs? & children]`.", :required true}}
    :bind {:hiccup [:ref :app.editor/page]}
    :public-names {[:hiccup :default] :default}}
+
+  ;; Resolve the page inside the request, after route construction.
+  {:name :_shell-response
+   :parent :web.response/html-no-cache-ok-response
+   :lambda-params []
+   :input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
+   :bind {:body [:ref :app.editor/_editor-rendered-page]}}
 
   {:name :client-handler
    :description "Editor shell handler with an ordinary browser root HOF and a protected graph selector for a personal root."

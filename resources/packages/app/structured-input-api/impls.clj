@@ -27,4 +27,4 @@
 (def impls
   {:_structured-binding-type {:impl _structured-binding-type :taint-propagate? true}
    :_structured-input-command {:impl _structured-input-command :taint-propagate? true}
-   :_structured-input-mcp-command {:impl _structured-input-mcp-command :taint-propagate? true}})
+   :_structured-input-mcp-command {:impl _structured-input-mcp-command :once-per-input? true :taint-propagate? true}})

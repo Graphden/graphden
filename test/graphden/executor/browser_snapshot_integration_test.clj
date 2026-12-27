@@ -127,8 +127,12 @@
     (source/with-context-snapshot
       ctx (:storage ctx)
       (fn [storage authorize!]
-        (let [shell (view/collect storage (ids/fn-id "app.routes" :editor) authorize!)
+        (let [route (ids/fn-id "app.routes" :editor)
+              factory (mounts/prepare-stored-factory ctx storage authorize! {:target route} (fn [_ _] {}))
+              handler (get-in (second (factory)) ["get" "handler"])
+              shell (view/collect storage route authorize!)
               functions (:fns shell)]
+          (is (= 200 (:status (handler {:request-method :get :uri "/"}))))
           (is (contains? functions (ids/fn-id "app.editor" :_editor-rendered-page)))
           (is (not (contains? functions (ids/fn-id "app.editor" :_editor-handler))))
           (is (not (contains? functions (ids/fn-id "app.ui-config" :editor-root-resolver)))))))))

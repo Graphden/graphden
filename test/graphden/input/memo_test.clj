@@ -583,122 +583,38 @@
     (is (zero? @calls))))
 
 
-(deftest rollback-journals-use-only-the-direct-installed-input-cell
-  (let [[owner native edge] (repeatedly 3 random-uuid)
-        root [owner []]
-        scope [owner [edge]]
-        path [(ids/slot-id native :journal)]
+(deftest supplied-atoms-use-their-invocation-cell
+  (let [root [(random-uuid) []]
+        path [(random-uuid)]
         address [root path]
-        expressions {address {:op :supplied :type :any}
-                     [scope path] {:op :read :type :any :source address}}
-        fixture (-> (frame expressions {root {:journal path}})
-                    (assoc-in [:supplied address] (atom []))
-                    (assoc-in [:ir :scopes scope] {:base-fn-id native :target-id native :argument-paths {:journal path}
-                                                   :root-entry {:fn-id native :args {:journal :any} :effects #{:db}}}))
-        journals (fn [ir ids]
-                   (package-identity/verify-with-packages {:native-ids ids} #(#'memo/journal-inputs ir owner)))
-        plan (:ir fixture)
-        inputs (journals plan [owner native])
-        checked (assoc-in fixture [:ir ::memo/journals] inputs)
-        key-for #((memo/scope-key-reader %) root)]
-    (is (= #{address} inputs))
-    (is (empty? (journals plan [native])))
-    (is (empty? (journals plan [owner])))
-    (doseq [changed [(assoc-in plan [:scopes scope :root-entry :effects] #{})
-                     (assoc-in plan [:scopes scope :target-id] (random-uuid))
-                     (assoc-in plan [:expressions [scope path] :source] [root [(random-uuid)]])]]
-      (is (empty? (journals changed [owner native]))))
-    (let [prior (key-for checked)]
-      (swap! (get-in checked [:supplied address]) conj :step)
-      (is (= prior (key-for checked)))
-      (is (not= prior (key-for (assoc-in checked [:cells address] (delay :other))))))
-    (doseq [invalid [fixture (assoc-in checked [:supplied address] (Object.))]]
-      (is (= :opaque-input-key-required
-             (try (key-for invalid) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
+        checked (assoc-in (frame {address {:op :supplied :type :any}} {root {:state path}})
+                          [:supplied address] (atom []))
+        key-for #((memo/scope-key-reader %) root)
+        prior (key-for checked)]
+    (swap! (get-in checked [:supplied address]) conj :step)
+    (is (= prior (key-for checked)))
+    (is (not= prior (key-for (assoc-in checked [:cells address] (delay :other)))))
+    (is (= :opaque-input-key-required
+           (try (key-for (assoc-in checked [:supplied address] (Object.))) nil
+                (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
 
 
-(deftest mapped-form-registry-read-stays-inside-its-checked-callback
-  (let [[owner callback reader link caller port] (repeatedly 6 random-uuid)
-        root [owner []]
-        child [owner [callback]]
-        path [callback reader]
-        leaf [owner (conj path link)]
-        address [[owner path] [port]]
-        form #(ids/fn-id "app.forms" %)
-        registry (form :_form-registry)
-        signature {:base-fn-id registry :argument-paths {}
-                   :root-entry {:fn-id registry :namespace "app.forms" :name :_form-registry
-                                :args {} :return [:list :any] :effects #{:db}}}
-        plan {:root-scope root
-              :closures {[root [port]] {:scope child}}
-              :scopes {root {:base-fn-id (ids/fn-id "core.hof" :map)}
-                       child {:target-id (form :_render-branch)} leaf signature}
-              :expressions {address {:op :invoke :target-id registry :scope leaf :binding-id link}}}
-        analysis {:scopes {[callback] {:fn-id (form :_control-leaf-target)}
-                           path {:fn-id caller :bindings {address {:origin-fn-id caller :binding-id link
-                                                                   :expression {:kind :ref :fn-id registry}
-                                                                   :reference {:mode :value}}}}
-                           (second leaf) {:fn-id registry :signature-source signature}}}
-        reads #(package-identity/verify-with-packages {:native-ids %1}
-                                                      (fn [] (#'memo/form-registry-read-scopes %2 analysis)))]
-    (let [renderer (assoc plan :root-scope [(form :build-form) []] :closures {})]
-      (is (= #{leaf} (reads [registry] renderer)))
-      (doseq [id [(form :value-form) (form :_value-form-control)]]
-        (is (= #{leaf} (reads [registry] (assoc renderer :root-scope [id []])))))
-      (is (empty? (reads [] renderer)))
-      (is (empty? (reads [registry] (assoc-in renderer [:scopes leaf :root-entry :effects] #{:io})))))
-    (is (= #{leaf} (reads [registry] plan)))
-    (is (empty? (reads [] plan)))
-    (doseq [changed [(assoc plan :closures {})
-                     (assoc-in plan [:scopes root :base-fn-id] (random-uuid))
-                     (assoc-in plan [:scopes child :target-id] (random-uuid))
-                     (assoc-in plan [:expressions address :binding-id] (random-uuid))
-                     (assoc-in plan [:scopes leaf :root-entry :effects] #{:io})]]
-      (is (empty? (reads [registry] changed))))))
-
-
-(deftest tier-callbacks-share-only-one-parsed-binding-cell
-  (let [query (ids/fn-id "app.forms" :_slot-type-provenance-facts)
-        parsed [(ids/slot-id query :parsed)]
-        domain (zipmap [:binding-id :fn-id :slot-id :item-id] (repeat [:union :null :uuid]))
-        root [(random-uuid) []]
-        left [(first root) [(random-uuid)]]
-        right [(first root) [(random-uuid)]]
-        anchor [root [(random-uuid)]]
-        other [root [(random-uuid)]]
-        read-cell {:op :read :type domain :source anchor}
-        source {:op :invoke :type domain :target-id (ids/fn-id "app.editor" :_partial-binding-parsed)}
-        call {:base-fn-id query :target-id query :effects #{:db}
-              :argument-paths {:parsed parsed} :root-entry {:args {:parsed domain}}}
-        plan {:root-scope root :scopes {left call right call}
-              :frame-layouts {root {:scopes [root]}}
-              :expressions {anchor source other source [left parsed] read-cell [right parsed] read-cell}}
-        reads #'memo/provenance-reads]
-    (with-redefs [package-identity/known? #{query}]
-      (is (= {left anchor right anchor} (reads plan)))
-      (let [a [(first root) [(random-uuid)]]
-            b [(first root) [(random-uuid)]]
-            other-read (assoc read-cell :source other)]
-        (is (= {left anchor right anchor a other b other}
-               (reads (-> plan (update :scopes assoc a call b call)
-                          (update :expressions assoc [a parsed] other-read [b parsed] other-read))))))
-      (is (nil? (reads (assoc-in plan [:expressions [right parsed] :source] other))))
-      (is (nil? (reads (assoc-in plan [:expressions [left parsed] :nil-when-absent?] true))))
-      (is (nil? (reads (assoc-in plan [:expressions anchor :target-id] (random-uuid)))))
-      (is (nil? (reads (assoc-in plan [:scopes right :effects] #{:db :http}))))
-      (is (nil? (reads (assoc-in plan [:frame-layouts root :scopes] [left]))))
-      (let [route [(random-uuid) []]
-            mounted (assoc plan :root-scope route
-                           :closures {:handler {:scope root :parameters [:request] :detachable? true :raw-ring-method? true}}
-                           :frame-layouts {route {:scopes [route]} root {:scopes [root] :parameters #{other}}})]
-        (is (= {left anchor right anchor} (reads mounted)))
-        (is (nil? (reads (assoc-in mounted [:closures :handler :detachable?] false))))
-        (is (nil? (reads (assoc-in mounted [:closures :handler :raw-ring-method?] false))))
-        (is (nil? (reads (assoc-in mounted [:closures :handler :parameters] [:item]))))
-        (is (nil? (reads (assoc-in mounted [:frame-layouts root :parameters] #{}))))
-        (is (nil? (reads (assoc-in mounted [:frame-layouts root :scopes] [left right]))))))
-    (with-redefs [package-identity/known? #{}]
-      (is (nil? (reads plan))))))
+(deftest nullary-reads-require-the-registered-contract
+  (let [id (ids/fn-id "sample.store" :list-colors)
+        scope [(random-uuid) [(random-uuid)]]
+        signature {:base-fn-id id :argument-paths {}
+                   :root-entry {:fn-id id :namespace "sample.store" :name :list-colors :share-read? true
+                                :args {} :effects #{:db} :return [:list :text]}}
+        entry (assoc signature :target-id id)
+        check (fn [node]
+                (#'memo/constant-reads {:scopes {scope node}}
+                                       {:scopes {(second scope) {:signature-source signature}}}))]
+    (is (= #{scope} (check entry)))
+    (doseq [changed [(assoc entry :target-id (random-uuid))
+                     (assoc-in entry [:root-entry :effects] #{:time})
+                     (assoc-in entry [:root-entry :args] {:query :text})
+                     (update entry :root-entry dissoc :share-read?)]]
+      (is (empty? (check changed))))))
 
 
 (deftest projected-host-map-uses-only-the-current-call-cell

@@ -183,7 +183,7 @@
               ;; The native fix state can contain deferred values. Capture its
               ;; identity for this callback without inspecting its fields.
               input-sources (merge (opaque-callback-cells plan supplied) input-sources)
-              parent (when active? (cond-> active-parent (:fix-step? plan) (dissoc :root-request-key)))
+              parent (when active? (cond-> active-parent (:fix-step? plan) (dissoc :root-request-key :constant-read-key)))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               worker (when (and (not active?) (:worker-inputs plan))
                        (worker-parent frame (:worker-inputs plan) ctx))
@@ -241,8 +241,8 @@
                                                     [name (get-in frame [:cells child])])))
                               fields))))
       :invoke (let [{:keys [base-fn-id argument-paths name delayed-list? effects]} (get-in frame [:ir :scopes scope])
-                    shared-key (or (when (contains? (get-in frame [:ir ::memo/form-registry-reads]) scope)
-                                     (:form-registry-key frame))
+                    shared-key (or (when (contains? (get-in frame [:ir ::memo/constant-reads]) scope)
+                                     (:constant-read-key frame))
                                    (when-let [anchor (get-in frame [:ir ::memo/leaf-reads scope])]
                                      (get-in frame [:cells anchor])))
                     local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))]
@@ -338,10 +338,8 @@
                 (::body-readers ir)
                 (assoc :request-bodies (or (:request-bodies parent) (IdentityHashMap.)))
                 (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
-                ;; The authored registry lookup has no arguments. Its reads
-                ;; in recursive form callbacks share their request's memo.
-                (seq (::memo/form-registry-reads ir))
-                (assoc :form-registry-key (or (:form-registry-key parent) (Object.))))
+                (seq (::memo/constant-reads ir))
+                (assoc :constant-read-key (or (:constant-read-key parent) (Object.))))
         ;; A checked read can occur both before and inside a
         ;; callback. Keep its equal compiled arguments within this root call.
         frame (cond-> frame

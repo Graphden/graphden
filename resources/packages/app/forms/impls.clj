@@ -117,6 +117,6 @@
    :_form-union-members {:impl _form-union-members :taint-propagate? true}
    :_form-list-element {:impl _form-list-element :taint-propagate? true}
    :_form-refinement-base {:impl _form-refinement-base :taint-propagate? true}
-   :_form-registry {:impl _form-registry :taint-propagate? true :materialized-result? true}
+   :_form-registry {:impl _form-registry :share-read? true :taint-propagate? true :materialized-result? true}
    :_form-run-target {:impl _form-run-target :taint-propagate? true}
-   :_slot-type-provenance-facts _slot-type-provenance-facts})
+   :_slot-type-provenance-facts {:impl _slot-type-provenance-facts :share-read? true}})

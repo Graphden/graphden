@@ -256,100 +256,17 @@
             scopes))))
 
 
-(defn- form-registry-read-scopes
-  [{:keys [root-scope expressions scopes closures]} analysis]
-  (let [form (partial ids/fn-id "app.forms")
-        registry (form :_form-registry)
-        roots #{(ids/fn-id "app.routes" :api-value-form) (form :value-form-handler)
-                (form :value-form) (form :_value-form-control) (form :build-form) (form :build-value-form)}
-        readers #{(form :_control-leaf-target) (form :_render-exact-target)}
-        branch (form :_render-branch)
-        mapped (into #{} (keep (fn [[[parent _] {:keys [scope]}]]
-                                 (when (and (= branch (get-in scopes [scope :target-id]))
-                                            (= (ids/fn-id "core.hof" :map) (get-in scopes [parent :base-fn-id])))
-                                   (second scope)))) closures)]
-    (when (and (or (roots (first root-scope)) (seq mapped)) (package-identity/known? registry))
-      (into #{}
-            (keep (fn [[[scope :as address] {:keys [target-id]}]]
-                    (when (= registry target-id)
-                      (let [[_ path] scope
-                            child (list-domain/value-scope analysis expressions address)]
-                        (when (and child
-                                   (or (roots (first root-scope))
-                                       (some #(mapped (subvec path 0 %)) (range 1 (inc (count path)))))
-                                   (= (get-in analysis [:scopes path :fn-id])
-                                      (get-in analysis [:scopes path :bindings address :origin-fn-id]))
-                                   (some (fn [length]
-                                           (readers (get-in analysis [:scopes (subvec path 0 length) :fn-id])))
-                                         (range (count path)))
-                                   (list-domain/native? analysis scopes child registry {} [:list :any] #{:db}))
-                          child)))))
-            expressions))))
-
-
-(defn- journal-inputs
-  "An installed write can receive its rollback journal as a direct
-   input. Preserve the invocation cell without reading the atom."
-  [{:keys [scopes expressions]} owner]
-  (when (package-identity/known? owner)
-    (into #{}
-          (keep (fn [[scope {:keys [argument-paths base-fn-id target-id root-entry]}]]
-                  (when-let [path (:journal argument-paths)]
-                    (let [source [[owner []] path]
-                          reader (expressions [scope path])
-                          supplied (expressions source)]
-                      (when (and (= base-fn-id target-id (:fn-id root-entry)) (uuid? base-fn-id)
-                                 (package-identity/known? base-fn-id)
-                                 (= path [(ids/slot-id base-fn-id :journal)])
-                                 (= :any (get-in root-entry [:args :journal]) (:type supplied) (:type reader))
-                                 (set? (:effects root-entry)) (contains? (:effects root-entry) :db)
-                                 (= :supplied (:op supplied)) (= :read (:op reader)) (= source (:source reader)))
-                        source)))))
-          scopes)))
-
-
-(def ^:private provenance-query (ids/fn-id "app.forms" :_slot-type-provenance-facts))
-(def ^:private parsed-binding (ids/fn-id "app.editor" :_partial-binding-parsed))
-
-
-(defn- parsed-source
-  [expressions address domain]
-  (loop [at address depth 0]
-    (let [{:keys [op type source target-id] :as expr} (expressions at)]
-      (when (= domain type)
-        (case op
-          :read (when (and (< depth 2) source (not (:nil-when-absent? expr)))
-                  (recur source (inc depth)))
-          :record (when (pos? depth) at)
-          :invoke (when (and (pos? depth) (= parsed-binding target-id) (not (:resolver-call? expr))) at)
-          nil)))))
-
-
-(defn- provenance-reads
-  "The winner test and its tier callbacks read the same parsed binding.
-   Key the native read by that invocation's cell, never by its value."
-  [{:keys [root-scope scopes expressions frame-layouts closures]}]
-  (let [readers (filter #(= provenance-query (:target-id (val %))) scopes)]
-    (when (and (next readers) (package-identity/known? provenance-query))
-      (let [domain (zipmap [:binding-id :fn-id :slot-id :item-id] (repeat [:union :null :uuid]))
-            parsed [(ids/slot-id provenance-query :parsed)]
-            ;; Mounted Ring handlers own a fresh frame per request. A parsed
-            ;; cell in that frame is also shared by its nested tier callbacks.
-            local (into (set (get-in frame-layouts [root-scope :scopes]))
-                        (mapcat (fn [{:keys [scope detachable? raw-ring-method? parameters]}]
-                                  (when (and detachable? raw-ring-method? (= [:request] parameters)
-                                             (= 1 (count (get-in frame-layouts [scope :parameters]))))
-                                    (get-in frame-layouts [scope :scopes]))))
-                        (vals closures))
-            sources (mapv (fn [[scope {:keys [base-fn-id effects argument-paths root-entry]}]]
-                            (when (and (= base-fn-id provenance-query) (= #{:db} effects)
-                                       (= {:parsed parsed} argument-paths) (= {:parsed domain} (:args root-entry)))
-                              (parsed-source expressions [scope parsed] domain))) readers)
-            repeated (into #{} (keep (fn [[address n]]
-                                       (when (and (< 1 n) (local (first address))) address)))
-                           (frequencies sources))]
-        (when (and (every? some? sources) (seq repeated))
-          (into {} (filter (comp repeated val)) (zipmap (map key readers) sources)))))))
+(defn- constant-reads
+  "Share an opted-in nullary read within a single root invocation.
+   A callback entered after that invocation receives a fresh key."
+  [{:keys [scopes]} analysis]
+  (into #{}
+        (keep (fn [[scope {:keys [target-id root-entry]}]]
+                (when (and (true? (:share-read? root-entry)) (= {} (:args root-entry))
+                           (= target-id (:fn-id root-entry))
+                           (list-domain/native? analysis scopes scope target-id {} (:return root-entry) #{:db}))
+                  scope)))
+        scopes))
 
 
 (defn- mirror-writes-at
@@ -407,20 +324,18 @@
   (let [reference-reads (reference-query/reads plan analysis)
         query-reads (reference-query/gallery-lookups plan analysis reference-reads)
         guarded (repeated/guarded-groups plan analysis (::guarded/required analysis))
-        leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis) (provenance-reads plan))
+        leaf-reads (merge (hof-memo/panel-reads plan analysis) reference-reads (retry/reads plan analysis))
         repeated (repeated/groups plan analysis)
-        journals (journal-inputs plan (:fn-id analysis))
         writes (mirror-writes plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
-        form-registry-reads (form-registry-read-scopes plan analysis)]
+        nullary (constant-reads plan analysis)]
     (cond-> plan
       (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
       (seq guarded) (assoc ::guarded guarded)
       (seq repeated) (assoc ::repeated repeated)
-      (seq journals) (assoc ::journals journals)
       (seq writes) (assoc ::mirror-writes writes)
       (seq registry-reads) (assoc ::registry-reads registry-reads)
-      (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
+      (seq nullary) (assoc ::constant-reads nullary)
       (seq query-reads) (assoc :query-read-keys query-reads))))
 
 
@@ -646,7 +561,7 @@
                                  known]
                                 ;; Large typed callback inputs keep the key of their checked
                                 ;; invocation cell. Nested readers inherit that same cell.
-                                (or (and (= :supplied op) (contains? (::journals ir) address)
+                                (or (and (= :supplied op) (= :any type) (contains? supplied address)
                                          (instance? clojure.lang.Atom known) (get cells address))
                                     (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
                                          (contains? supplied address) (get cells address)

@@ -308,36 +308,6 @@
       (mapv rows/normalize bindings))))
 
 
-(defn collect-execution-projection
-  "Read the bounded executable closure with separately handled metadata
-   edges. The caller supplies the exact authorized rows and contract owners."
-  [storage root authorize! metadata-edges contract-owners]
-  (let [edges (into {} (map (juxt :id identity)) metadata-edges)
-        fields (into #{} (map (comp peek :target-path)) metadata-edges)
-        view (collect* storage [root] authorize! (comp edges :id))
-        contracts (into #{} (keep (comp :input-type-fn-id (:fns view))) contract-owners)]
-    (when-not (= (count contract-owners) (count contracts))
-      (context/reject! :input-metadata-changed {}))
-    (doseq [[id expected] edges
-            :let [found (some-> (get-in view [:bindings id]) rows/normalize)]]
-      (when-not (= expected found) (context/reject! :input-metadata-changed {})))
-    (when (some (fn [row]
-                  (let [{:keys [id scope-path target-path projection-scope-path projection-path]} (rows/normalize row)]
-                    (and (not (edges id))
-                         (or (some edges scope-path) (some edges projection-scope-path)
-                             (some fields target-path) (some fields projection-path)))))
-                (vals (:bindings view)))
-      (context/reject! :input-metadata-still-referenced {}))
-    (-> view
-        (update :bindings #(apply dissoc % (keys edges)))
-        (update :members (fn [members]
-                           (reduce (fn [result contract]
-                                     (update result contract #(filterv (fn [row] (not (fields (:slot-id row)))) %)))
-                                   members contracts)))
-        (dissoc :snapshot-id)
-        context/build-context)))
-
-
 (defn collect-for-removals
   "Read the owner's selected bindings and the graph that remains after
    unlinking them. Follow targets from every other binding."

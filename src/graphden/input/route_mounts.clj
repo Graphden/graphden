@@ -2,7 +2,6 @@
   "Ordered route mount occurrences from the branch's stored V2 constructors."
   (:require
     [clojure.set :as set]
-    [graphden.editor.root-binding :as editor]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.prepared-ring :as prepared]
@@ -24,7 +23,6 @@
 
 
 (def ^:private list-id (ids/fn-id "core.collections" :list))
-(def ^:private editor-route (ids/fn-id "app.routes" :editor))
 (def ^:private router-parent (ids/fn-id "web.ring-adapter" :router-ring-response))
 (def ^:private router-port (ids/slot-id router-parent :func))
 (def ^:private optional-parent (ids/fn-id "web.ring-adapter" :router-result-or-nil))
@@ -317,9 +315,7 @@
   ([ctx storage authorize! occurrence bind-inputs backend]
    (prepare-factory ctx storage authorize! occurrence bind-inputs backend (some? backend)))
   ([ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend application?]
-   (let [frozen (if (= editor-route target)
-                  (:execution (editor/http-execution-view storage authorize!))
-                  (view/collect storage target authorize!))]
+   (let [frozen (view/collect storage target authorize!)]
      (if-let [proof (when application? (ambient/receipt (get-in frozen [:fns target])))]
        (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof)
        (let [cache (when application? (::stock-source/factories (meta authorize!)))

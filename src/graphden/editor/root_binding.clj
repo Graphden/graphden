@@ -67,16 +67,6 @@
     (capture-input storage authorize! handler)))
 
 
-(defn http-execution-view
-  "Keep the editor configuration for browser selection and prepare the HTML
-   route's independent execution view from the same authorized snapshot."
-  [storage authorize!]
-  (let [{:keys [root-row selector-row] :as metadata} (capture! storage authorize!)]
-    {:metadata metadata
-     :execution (view/collect-execution-projection storage (ids/fn-id "app.routes" :editor) authorize!
-                                                   [root-row selector-row] #{handler-id carrier-id})}))
-
-
 (defn selected-root
   "Apply the resolver's personal identity to the handler's static fallback."
   [handler-root choice]

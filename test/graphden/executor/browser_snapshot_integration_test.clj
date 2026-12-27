@@ -122,6 +122,18 @@
                     (get-in result [:plan :functions]))))))
 
 
+(deftest editor-http-shell-has-an-independent-execution-graph
+  (let [ctx (:ctx ga/*bootstrap*)]
+    (source/with-context-snapshot
+      ctx (:storage ctx)
+      (fn [storage authorize!]
+        (let [shell (view/collect storage (ids/fn-id "app.routes" :editor) authorize!)
+              functions (:fns shell)]
+          (is (contains? functions (ids/fn-id "app.editor" :_editor-rendered-page)))
+          (is (not (contains? functions (ids/fn-id "app.editor" :_editor-handler))))
+          (is (not (contains? functions (ids/fn-id "app.ui-config" :editor-root-resolver)))))))))
+
+
 (deftest editor-root-contract-preserves-the-executable-http-router
   (binding [br/*active-router-override* (atom nil)]
     (let [ctx (:ctx ga/*bootstrap*)]

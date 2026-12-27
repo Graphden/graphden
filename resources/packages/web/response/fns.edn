@@ -218,6 +218,7 @@
   {:input {:body {:type [:union :null :text], :description nil, :required false, :default nil}, :map {:type :any, :description "Map to update (nil treated as empty).", :required true}, :key {:type :any, :description "Key to set.", :required true}, :value {:type :any, :description "Value to write.", :required true}}
    :bind {}
    :name :html-no-cache-ok-response
+   :lambda-params []
    :description "200 OK, `text/html`, `Cache-Control: no-cache` — always-revalidated HTML shell (see `:html-no-cache-content-type`)."
    :parents [:html-no-cache-content-type :ok-response]}
 

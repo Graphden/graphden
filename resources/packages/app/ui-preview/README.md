@@ -8,8 +8,9 @@ change another user's preferences. Regenerate the checked-in artifacts with
 source graphs. The generator validates the supported primitive ABI and records
 a source fingerprint; its tests check that the artifacts match the sources.
 
-The editor shell also exposes an ordinary root HOF binding on its
-`app.editor/client-handler` contract. `GET /api/ui/root/plan` selects the stored
+The HTTP route renders the HTML shell independently of browser configuration.
+The `app.editor/client-handler` contract exposes the browser root as an ordinary
+higher-order function binding. `GET /api/ui/root/plan` selects the stored
 binding on the server; request parameters cannot choose a target or captures.
 Export requires execute permission for the root and source visibility for its
 ordinary graph dependencies. Public ABI primitives retain their fixed interface

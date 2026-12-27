@@ -11,6 +11,7 @@
     [graphden.input.callback-storage :as callback-storage]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-query-key :as query-key]
     [graphden.input.offline-revisions :as revisions]
@@ -193,7 +194,11 @@
       (when (visible field)
         (let [target (frame-at context owner scope)]
           (cond
-            (not= fn-id target) (when-not item-id (query-key/moved-reader context scope fn-id target field))
+            (not= fn-id target)
+            (when-not item-id
+              (or (query-key/moved-reader context scope fn-id target field)
+                  (when (execution-items/checked-key-port? context (peek scope) fn-id target field)
+                    [scope [field]])))
             item-id (when (and (= field slot-id) (item-address context owner scope reader))
                       [scope [slot-id]])
             :else [scope [field]]))))))
@@ -509,7 +514,10 @@
           ports (filter #(= (name parameter) (get-in graph [:slot-map % :name])) (slots-at context target))
           [port & several] ports]
       (when (and (empty? several) (= original-edge (peek prefix))
-                 (= target (frame-at context owner prefix))
+                 (let [current (frame-at context owner prefix)]
+                   (or (= target current)
+                       (and (= prefix scope) (= field port) (= :item parameter)
+                            (execution-items/checked-key-port? context original-edge target current field))))
                  (<= (count prefix) (count scope)) (= prefix (subvec scope 0 (count prefix))))
         (let [current (existing-origin context owner address)]
           (if port

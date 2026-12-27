@@ -448,3 +448,22 @@
             plan))
         plan))
     plan))
+
+
+(defn checked-key-port?
+  "The generated UUID check wraps the original grouping callback. Its
+   only argument must still reach the getter through the same item port."
+  [{:keys [functions rows members source-rows]} edge original target field]
+  (when (and (= key-id edge) (= getter original) (= callback target) (= item field)
+             (uuid? (get-in functions [getter :namespace-id]))
+             (= [group-id getter] ((juxt :fn-id :ref-fn-id) (get source-rows edge))))
+    (let [expected (checked-key {:fns functions} {})
+          input (:id (first (:fn expected)))
+          payload #(dissoc % :author-id :author-label)
+          installed #(= %1 (payload (%2 (:id %1))))]
+      (and (= (assoc (payload (migration/path-binding {} (source-rows edge) false)) :ref-fn-id callback)
+              (payload (rows edge)))
+           (every? #(installed % functions) (:fn expected))
+           (= (:fn-slot expected) (mapv payload (members input)))
+           (every? #(installed % rows) (:input-binding expected))
+           (= (count (:input-binding expected)) (count (filter #(= callback (:fn-id %)) (vals rows))))))))

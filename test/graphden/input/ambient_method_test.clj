@@ -109,3 +109,31 @@
     (is (= (:created-at stamp) (get-in result [:additions :fn-version 0 :created-at])))
     (is (nil? (activate (assoc stamp :branch-id (random-uuid)))))
     (is (nil? (activate birth)))))
+
+
+(deftest preview-activation-needs-all-three-request-readers
+  (let [root (random-uuid)
+        plan @#'offline/preview-plan
+        ids (repeatedly 3 random-uuid)
+        stamp (fn [id] {:id (random-uuid) :branch-id root :fn-slot-id id :created-at (java.util.Date. 2000)})
+        target {:bindings {plan (mapv #(hash-map :ref-fn-id %) ids)}
+                :fns (into {} (map #(vector % {:input-type-fn-id %})) ids)
+                :members (into {} (map #(vector % [{:id % :slot-id %}])) ids)
+                :fields (zipmap ids (repeat {:name "request"}))}
+        ctx {:root root :target target :member-events (into {} (map #(vector % [(stamp %)])) ids)}]
+    (is (contains? (set ids) (:fn-slot-id (#'offline/preview-stamp ctx))))
+    (is (nil? (#'offline/preview-stamp (update ctx :member-events dissoc (first ids)))))
+    (is (nil? (#'offline/preview-stamp (assoc-in ctx [:member-events (first ids) 0 :created-at] (java.util.Date. 3000)))))
+    (is (nil? (#'offline/preview-stamp (assoc-in ctx [:target :fields (first ids) :name] "other"))))))
+
+
+(deftest moving-a-preview-writer-keeps-the-previous-revision
+  (let [writer {:id (random-uuid) :scope-path [] :target-path [(random-uuid)] :author-id "creator"}
+        via [(random-uuid)]
+        stamp {:id (random-uuid) :branch-id (random-uuid) :change-revision 3 :author-id "editor" :created-at (java.util.Date. 4000)}
+        frame (#'offline/preview-placement {} writer via stamp)
+        event (:transition frame)]
+    (is (= {:scope-path via} (get-in frame [:edits (:id writer)])))
+    (is (= (:id writer) (:input-binding-id event)))
+    (is (= [via 3 "editor"] (mapv event [:scope-path :change-revision :author-id])))
+    (is (= {} (#'offline/preview-placement {} nil nil stamp)))))

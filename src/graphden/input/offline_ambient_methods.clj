@@ -9,6 +9,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -305,4 +306,124 @@
               (some-> (install target plan [frame] [issue])
                       (activate stamp method-root :constraint constraint)
                       (activate stamp handler :lambda-params []))))))
+      plan)))
+
+
+(def ^:private preview (partial ids/fn-id "app.ui-preview"))
+(def ^:private preview-route (preview :ui-preview-plan-route))
+(def ^:private preview-handler (preview :_ui-preview-plan-handler))
+(def ^:private preview-plan (preview :_ui-preview-plan))
+(def ^:private preview-data (preview :_ui-preview-data))
+
+
+(defn- preview-frame
+  [target analyze owner slot stamp n]
+  (let [a (analyze target owner)
+        input (get-in target [:fns owner :input-type-fn-id])
+        ports (for [[k v] (get-in a [:public-input :routes]) :when (= :request (peek k))]
+                (let [[[_ via] path] (:address v)] [via path]))
+        relay? (#{preview-plan preview-data preview-handler} owner)]
+    (when (and input (= n (count ports) (count (set ports)))
+               (every? (fn [[via path]] (and (seq via) (= 1 (count path)) (= "request" (get-in target [:fields (first path) :name])))) ports)
+               (not-any? #(= slot (:slot-id %)) (get-in target [:members input])))
+      (let [rows (mapv (fn [[via path :as address]]
+                         (if relay?
+                           (paths/project owner slot address)
+                           {:id (migration/derived-id :preview-request owner via path)
+                            :fn-id owner :scope-path via :target-path path :public-root true
+                            :public-name "request" :value-present false})) (sort ports))]
+        (cond-> {:owner owner :input input :routes rows :events [stamp]
+                 :adapter-stamps (zipmap (map :id rows) (repeat stamp))}
+          relay? (assoc :members [{:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position 0}]))))))
+
+
+(defn- preview-port?
+  [{:keys [graph list-paths]} a owner slot status via body]
+  (let [root? (= owner preview-route)
+        method? (or root? (= owner preview-handler))
+        sites (if (= owner preview-plan)
+                (:readers (routes/supplied-reader-ownership graph owner :request))
+                (routes/captured-readers graph owner :request))
+        links (into {} (map (juxt :from :source)) (:projections a))
+        at (get-in a [:public-input :routes [:request] :address])
+        original (if root? (mapv #(update % :uses subvec 1) sites) sites)
+        ;; The public method address already includes the list constructor.
+        readers (if root? (apply dissoc @list-paths (second (first at))) @list-paths)
+        actual (fn [{:keys [uses] :as site}]
+                 (let [path (cond
+                              (= status (first uses)) (into via uses)
+                              (and method? (= (:id body) (first uses))) (assoc uses 0 (:writer body))
+                              :else uses)]
+                   (paths/terminal links readers owner
+                                   (assoc site :uses (if root? (into (second (first at)) path) path)))))]
+    (and (= :checked (:status a)) (= [slot] (second at))
+         (= [[:request true]] (mapv (juxt :name :required) (get-in a [:public-input :root :fields])))
+         (= (if method? 27 9) (count sites))
+         (or (not root?) (every? #(= (peek (second (first at))) (first (:uses %))) sites))
+         (every? #(= at (actual %)) original))))
+
+
+(defn- preview-stamp
+  [{:keys [target root member-events]}]
+  (let [requests (for [r (get-in target [:bindings preview-plan])
+                       :let [input (get-in target [:fns (:ref-fn-id r) :input-type-fn-id])]
+                       m (get-in target [:members input])
+                       :when (= "request" (get-in target [:fields (:slot-id m) :name]))]
+                   (revisions/single-root-event root (member-events (:id m))))]
+    (when (and (= 3 (count requests)) (every? some? requests) (apply = (map :created-at requests)))
+      (first (sort-by :id requests)))))
+
+
+(defn- preview-placement
+  [frame writer path stamp]
+  (if writer
+    (let [moved (assoc (dissoc writer :author-id :author-label) :scope-path path)]
+      (assoc frame :edits {(:id writer) {:scope-path path}}
+             :transition (ordinary/projection-version stamp moved)))
+    frame))
+
+
+(defn installed-preview
+  "Replay the status and route writers, then export one captured request
+   when all three UUID readers have acquired their original inputs."
+  [{:keys [target graph timeline projected root origins list-paths] :as ctx} plan {:keys [analyze install add-frame]}]
+  (let [find-edge (fn [id child] (only (filter #(= child (:ref-fn-id %)) (get-in target [:bindings id]))))
+        status (find-edge preview-handler (preview :_ui-preview-status))
+        route (find-edge preview-route preview-handler)
+        writers (set [(:id status) (:id route)])
+        pending (filterv #(and (= :cross-reference-input (:code %)) (writers (:id %))) (:exceptions plan))]
+    (or
+      (when (and status route (= 2 (count pending)) (= [] (:scope-path route) (:scope-path status))
+                 (nil? (get-in target [:fns preview-handler :lambda-params])))
+        (let [parent (only (get-in target [:fns preview-handler :parent-ids]))
+              label (only (filter #(and (:public-root %) (= "status" (:public-name %))
+                                        (= (:target-path status) (:target-path %))) (get-in target [:bindings parent])))
+              via (:scope-path label)
+              scope (methods/method-scope graph @list-paths preview-route (:id route) preview-handler)
+              json (find-edge preview-handler (preview :_ui-preview-json))
+              body (only (filter #(and (= "projection" (:expression-kind %)) (= [] (:projection-scope-path %))
+                                       (= (:target-path json) (:projection-path %))) (get-in target [:bindings parent])))
+              slot (:slot-id (only (surface/public-free-entries preview-plan graph)))
+              stamp (preview-stamp ctx)
+              owners [preview-plan preview-data (preview :_ui-preview-reason) (preview :_ui-preview-json)
+                      (preview :_ui-preview-status) preview-handler preview-route]
+              edits {preview-handler [status via] preview-route [route scope]}]
+          (when (and stamp slot label json body (seq via) (seq scope)
+                     (every? (:reader-isolated? @timeline) owners)
+                     (every? (fn [[owner [{:keys [id target-path]} path]]]
+                               (let [event (revisions/single-root-event root (projected id))]
+                                 (and event (= id (origins [[owner []] target-path])) (not (origins [[owner path] target-path]))
+                                      (neg? (compare (:created-at event) (:created-at stamp)))))) edits))
+            (loop [trial target frames [] [owner & remaining] owners]
+              (if owner
+                (let [[writer path] (edits owner)
+                      placed (cond-> trial
+                               writer (add-frame {:owner owner :edits {(:id writer) {:scope-path path}}})
+                               (= owner preview-route) (assoc-in [:fns preview-handler :lambda-params] []))]
+                  (when-let [frame (preview-frame placed analyze owner slot stamp (cond (= owner preview-plan) 3 (= owner preview-handler) 2 :else 1))]
+                    (let [next-target (add-frame placed frame)]
+                      (when (and (not-any? #(or (projected (:id %)) (origins [[owner (:scope-path %)] (:target-path %)])) (:routes frame))
+                                 (preview-port? ctx (analyze next-target owner) owner slot (:id status) via (assoc body :writer (:id json))))
+                        (recur next-target (conj frames (preview-placement frame writer path stamp)) remaining)))))
+                (activate (install target plan frames pending) stamp preview-handler :lambda-params []))))))
       plan)))

@@ -552,6 +552,40 @@
           (zipmap uses (repeat anchor)))))))
 
 
+(def ^:private preview (partial ids/fn-id "app.ui-preview"))
+(def ^:private preview-handler (preview :_ui-preview-plan-handler))
+(def ^:private preview-roots #{preview-handler (preview :ui-preview-plan-route)})
+
+
+(defn- preview-reads
+  "Compute the plan once for the status and JSON body of one request.
+   Both try expressions must handle the same checked export."
+  [{:keys [scopes expressions] :as plan} {:keys [fn-id] :as analysis}]
+  (let [data (preview :_ui-preview-data)
+        export (preview :_ui-preview-export-ids)
+        [owner & others] (filter #(= preview-handler (get-in scopes [% :target-id])) (keys scopes))
+        [anchor & more] (for [[[scope path :as at] row] expressions
+                              :when (and (= owner scope) (= :record (:op row)) (= 1 (count path)))]
+                          at)
+        uses (filterv #(= data (get-in scopes [% :target-id])) (keys scopes))
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+        effect? #(seq (get-in scopes [% :root-entry :effects]))
+        allowed? (fn [local]
+                   (let [[read-scope & extra] (filter effect? local)]
+                     (and read-scope (empty? extra)
+                          (domain/native? analysis scopes read-scope export
+                                          (zipmap [:initial :update :view] (repeat [:union :null :uuid])) :jsonb #{:db}))))]
+    (when (and owner (empty? others) anchor (empty? more) (= 2 (count uses))
+               (every? package-identity/known? [fn-id preview-handler data export])
+               (= 2 (count (filter effect? (keys scopes))))
+               (every? #(and (scoped/inside? owner %) (= 1 (count (creators %)))
+                             (= :invoke (:op (expressions (first (creators %)))))) uses))
+      (let [[left right] (mapv #(scoped/program analysis plan % #{anchor} creators allowed?) uses)]
+        (when (and left (= left right))
+          (zipmap uses (repeat anchor)))))))
+
+
 (def ^:private deletion (crud :process-delete-entity))
 
 
@@ -682,6 +716,7 @@
     (some #{lint-section} (get-in analysis [:scopes [] :declaration-order])) (lint-reads plan analysis)
     (contains? #{(editor :_api-lint-ok) (editor :api-lint-handler) (ids/fn-id "app.routes" :api-lint)} fn-id)
     (lint-response-reads plan analysis)
+    (preview-roots fn-id) (preview-reads plan analysis)
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))

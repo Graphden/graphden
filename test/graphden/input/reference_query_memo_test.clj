@@ -455,3 +455,29 @@
     (is (nil? (check plan (last uses))))
     (is (nil? (check (update plan :expressions dissoc anchor) nil)))
     (is (nil? (check (assoc-in plan [:scopes root :target-id] json) nil)))))
+
+
+(deftest preview-status-and-response-must-read-one-checked-export
+  (let [owner (ids/fn-id "app.ui-preview" :_ui-preview-plan-handler)
+        data (ids/fn-id "app.ui-preview" :_ui-preview-data)
+        root [owner []]
+        anchor [root [:request]]
+        left [owner [:status]]
+        right [owner [:body]]
+        child {:target-id data :root-entry {:effects #{:db}}}
+        plan {:scopes {root {:target-id owner} left child right child}
+              :expressions {anchor {:op :record}
+                            [root [:status]] {:op :invoke :scope left}
+                            [root [:body]] {:op :invoke :scope right}}}
+        check (fn [p different?]
+                (with-redefs [package-identity/known? (constantly true)
+                              domain/native? (constantly true)
+                              scoped/program (fn [_ _ scope inputs _ approved?]
+                                               (when (and (= inputs #{anchor}) (approved? [scope]))
+                                                 (if (and different? (= right scope)) :other :export)))]
+                  (memo/reads p {:fn-id owner})))]
+    (is (= {left anchor right anchor} (check plan false)))
+    (is (nil? (check plan true)))
+    (is (nil? (check (update plan :expressions dissoc anchor) false)))
+    (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db}) false)))
+    (is (nil? (check (assoc-in plan [:expressions [root [:body]] :op] :closure) false)))))

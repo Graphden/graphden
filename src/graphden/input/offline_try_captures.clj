@@ -183,3 +183,76 @@
                              (= [owner [] [slot-id] ref-fn-id (when ref-fn-id "ref")]
                                 ((juxt :fn-id :scope-path :target-path :ref-fn-id :expression-kind) row)))) bindings))
         (journal-frame ctx trusted owner annotation journal member stamps)))))
+
+
+(defn- captured-site
+  [graph owner field]
+  (filter #(= field (:slot-id %)) (:readers (routes/absent-reader-ownership graph owner))))
+
+
+(defn- original-site
+  [{:keys [graph root origins timeline histories projected] :as ctx}
+   {:keys [fn-id target-path id] :as row}]
+  (let [[field] target-path
+        writer (get-in graph [:binding-by-fn-slot [fn-id field]])
+        stamp (revisions/single-root-event root (get-in histories [:binding id]))
+        event (revisions/single-root-event root (projected id))]
+    (when (and (= [field] target-path) (= id (:id writer) (origins [[fn-id []] target-path]))
+               event (unchanged? writer stamp row [event])
+               ((:reader-isolated? @timeline) fn-id)
+               (some #(and (= field (:slot-id %)) (:captured? %))
+                     (surface/public-free-entries fn-id graph)))
+      (let [birth ((:graph @timeline) (:created-at stamp))
+            [site & others] (captured-site birth fn-id field)
+            scope (:uses site)
+            stable? (fn [edge]
+                      (let [step (revisions/single-root-event root (projected edge))]
+                        (and (= "ref" (:expression-kind step))
+                             (= (:ref-fn-id step) (get-in ctx [:target :by-id edge :ref-fn-id]))
+                             (not (pos? (compare (:created-at step) (:created-at stamp)))))))]
+        (when (and (seq scope) (empty? others) (nil? (:item-id site))
+                   (every? stable? scope)
+                   (some #{site} (captured-site graph fn-id field))
+                   (not (origins [[fn-id scope] target-path])))
+          {:scope-path scope})))))
+
+
+(defn- capture-frame
+  [ctx analyze target owner rows]
+  (let [edits (into {} (keep (fn [row] (when-let [edit (original-site ctx row)] [(:id row) edit]))) rows)]
+    (when (= (count rows) (count edits))
+      (let [original (get-in target [:bindings owner])
+            strip #(filterv (complement (comp edits :id)) %)
+            base (-> target (update-in [:bindings owner] strip)
+                     (update :by-id #(apply dissoc % (keys edits))))
+            moved (mapv #(merge % (edits (:id %))) original)
+            trial (-> target (assoc-in [:bindings owner] moved)
+                      (update :by-id into (map (juxt :id identity) moved)))
+            before (analyze base owner)
+            after (analyze trial owner)
+            ports (set (keep (fn [[_ r]] (when (= :input-field (:kind r)) (:address r)))
+                             (get-in after [:public-input :routes])))]
+        (when (and (= :checked (:status before) (:status after))
+                   (= (dissoc (:public-input before) :snapshot-id) (dissoc (:public-input after) :snapshot-id))
+                   (every? #(ports [[owner (:scope-path (edits (:id %)))] (:target-path %)]) rows))
+          {:owner owner :edits edits})))))
+
+
+(defn installed-annotations
+  "Retain an inert captured annotation at the unique read present when
+   it was written. Resolve inner owners before enclosing callbacks."
+  [{:keys [target] :as ctx} plan {:keys [analyze add-frame install]}]
+  (let [issues (into {} (keep #(when (= :cross-reference-input (:code %)) [(:id %) %])) (:exceptions plan))
+        candidates (->> (keys issues)
+                        (keep (:by-id target))
+                        (filter #(and (= [] (:scope-path %)) (nil? (:expression-kind %))
+                                      (nil? (:type-override-fn-id %))))
+                        (group-by :fn-id)
+                        (sort-by key))]
+    (loop [left candidates trial target frames []]
+      (let [found (keep (fn [[owner rows]] (capture-frame ctx analyze trial owner rows)) left)
+            done (set (map :owner found))]
+        (cond
+          (seq done) (recur (remove (comp done key) left) (reduce add-frame trial found) (into frames found))
+          (seq frames) (install target plan frames (map issues (mapcat (comp keys :edits) frames)))
+          :else plan)))))

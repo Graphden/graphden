@@ -52,3 +52,22 @@
     (is (= {[[owner scope] [slot]] id} (get-in result [:mapping :binding-origins])))
     (is (= [(assoc row :scope-path scope)] (get-in result [:additions :input-binding])))
     (is (= [(assoc version :scope-path scope)] (get-in result [:additions :input-binding-version])))))
+
+
+(deftest moving-captured-annotations-preserves-the-entire-public-input
+  (let [[owner field edge id] (repeatedly 4 random-uuid)
+        row {:id id :fn-id owner :scope-path [] :target-path [field]}
+        target {:bindings {owner [row]} :by-id {id row}}
+        port {:kind :input-field :address [[owner [edge]] [field]] :required true}
+        check (fn [moved]
+                (#'captures/capture-frame
+                 {} (fn [t _]
+                      {:status :checked
+                       :public-input {:snapshot-id (random-uuid)
+                                      :routes {[:arg] (if (get-in t [:by-id id]) moved port)}}})
+                 target owner [row]))]
+    (with-redefs-fn {#'captures/original-site (fn [_ _] {:scope-path [edge]})}
+      (fn []
+        (is (= {id {:scope-path [edge]}} (:edits (check port))))
+        (is (nil? (check (assoc port :required false))))
+        (is (nil? (check (assoc port :address [[owner []] [field]]))))))))

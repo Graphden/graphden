@@ -255,3 +255,23 @@
       (is (not (check changed))))
     (is (not (#'projections/required-record-lookup? graph [[owner [edge (random-uuid)]] [arg]] domain)))
     (is (not (#'projections/required-record-lookup? graph supplier [:union :null domain])))))
+
+
+(deftest replaced-forwarding-is-local-to-the-use
+  (let [[root owner edge other source target first-use second-use] (repeatedly 8 random-uuid)
+        rows (mapv #(assoc (projection owner target source) :scope-path [%]) [first-use second-use])
+        ctx {::analysis/read-declaration (fn [_] {:bindings rows})}
+        address [[root [edge]] [source]]
+        child (fn [id] [[edge id] {:bindings {[[root [edge id]] [target]] {:binding-id (random-uuid)}}}])
+        node {:fn-id owner :configured-contract {:type {:source :text} :fields [{:id source :name :source}]}}
+        impl {owner {:argument-paths {:arg [target]}}}
+        graph {:required-addresses [address [[root [other]] [source]] [[root []] [source]]]
+               :scopes (into {[] node [edge] node [other] node} (map child [first-use second-use]))}
+        prune #(-> (#'analysis/remove-replaced-sources % ctx impl) :scopes)
+        result (prune graph)]
+    (is (= {:type {} :fields []} (get-in result [[edge] :configured-contract])))
+    (is (= node (result []) (result [other])))
+    (is (= node ((prune (update graph :scopes dissoc [edge first-use])) [edge])))
+    (is (= graph (#'analysis/remove-replaced-sources graph ctx (assoc-in impl [owner :argument-paths :arg] [source]))))
+    (doseq [kind [:projections :input-routes]]
+      (is (= node ((prune (assoc graph kind [{:source (update address 1 conj target)}])) [edge]))))))

@@ -18,7 +18,6 @@
     [graphden.input.keyword-lookup :as keyword-lookup]
     [graphden.input.layout-reads :as layout-reads]
     [graphden.input.lazy-list-abi :as lazy-list]
-    [graphden.input.legacy-lookup-reads :as legacy-lookups]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.list-read-domain :as list-domain]
@@ -1977,8 +1976,6 @@
                             checked)))
                       (when (empty? additional-types)
                         (conditional/projected-literal-result-type analysis expressions scopes address expected-type))
-                      (when (empty? additional-types)
-                        (legacy-lookups/read-type analysis expressions scopes (::input-bindings analysis) address))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (and (empty? additional-types)
                                  (projected-call-record-source analysis expressions scopes address expected-type))

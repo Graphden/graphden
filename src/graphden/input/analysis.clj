@@ -295,6 +295,42 @@
                                    {} by-function)))
 
 
+(defn- remove-replaced-sources
+  "A scoped override can replace every projection from a forwarding field.
+   Drop that field only in this use, after checking every original destination
+   and ruling out other readers, including native arguments and captures."
+  [{:keys [scopes projections input-routes required-addresses] :as graph} ctx implementations]
+  (let [top (fn [[scope path]] [scope [(first path)]])
+        sources (into #{} (keep #(some-> (:source %) top)) (concat projections input-routes))
+        replaced? (fn [[[root path] [field] :as address]]
+                    (let [{:keys [fn-id bindings]} (scopes path)
+                          arguments (get-in implementations [fn-id :argument-paths])]
+                      (when (and (seq path) (map? arguments)
+                                 (not (sources address)) (not (sources [[root path] [nil]]))
+                                 (not-any? #(= field (first %)) (vals arguments))
+                                 (not-any? #(= address (top %)) (keys bindings)))
+                        (let [readers (filter #(and (= "projection" (:expression-kind %))
+                                                    (empty? (:projection-scope-path %))
+                                                    (= field (first (:projection-path %))))
+                                              (:bindings ((::read-declaration ctx) fn-id)))]
+                          (and (seq readers)
+                               (every? (fn [{:keys [id scope-path target-path]}]
+                                         (let [use-path (into path scope-path)
+                                               replacement (get-in scopes [use-path :bindings [[root use-path] target-path] :binding-id])]
+                                           (and replacement (not= id replacement))))
+                                       readers))))))]
+    (reduce (fn [result [[_ path] [field]]]
+              (let [at [:scopes path :configured-contract]
+                    {:keys [fields type]} (get-in result at)
+                    member (some #(when (= field (:id %)) %) fields)]
+                (if (and member (map? type) (contains? type (:name member)))
+                  (-> result
+                      (update-in (conj at :type) dissoc (:name member))
+                      (update-in (conj at :fields) #(filterv (fn [f] (not= field (:id f))) %)))
+                  result)))
+            graph (into #{} (comp (map top) (distinct) (filter replaced?)) required-addresses))))
+
+
 (defn analyze-effective-input
   "Resolve value-producing reference uses into a derived scope graph. Each
    occurrence retains the shared target declaration and binding-ID use path.
@@ -319,6 +355,7 @@
                  (analyze-input ctx target (assoc options :scope scope :additional-rows overlays :incoming incoming
                                                   :defer-reference-checks? infer?))))
              (projections/prepare (:source-optional-renames ctx) ctx (:implementations options))
+             (remove-replaced-sources ctx (:implementations options))
              (projections/apply-demands)
              (as-> graph (if infer?
                            (inference/analyze ctx graph options)

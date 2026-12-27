@@ -510,6 +510,35 @@
           (zipmap uses (repeat anchor)))))))
 
 
+(def ^:private deletion (crud :process-delete-entity))
+
+
+(defn- deletion-reads
+  "The package guard and final existence check read the same pre-delete
+   snapshot. Share only identical get-entity programs over one parsed cell."
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [parsed (crud :_delete-parsed)
+        existing (crud :_delete-apply-existing)
+        entity (crud :get-entity)
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        [anchor & more] (for [[at r] calls :when (and (= root-scope (first at)) (= :invoke (:op r))
+                                                      (= parsed (:target-id r)))] at)
+        places (mapv (comp :scope val) (filter #(= existing (:target-id (val %))) calls))]
+    (when (and (= [deletion []] root-scope) anchor (empty? more) (= 2 (count places) (count (set places)))
+               (every? package-identity/known? [deletion parsed existing])
+               (every? #(domain/native? analysis scopes % entity {:entity-type :text :id :uuid}
+                                        [:union :null [:map :keyword :any]] #{:db}) places))
+      (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            canonical (comparable plan anchor)
+            program (fn [root]
+                      (scoped/program analysis canonical root #{anchor} creators
+                                      (fn [local]
+                                        (every? #(or (= root %) (= #{} (get-in scopes [% :root-entry :effects]))) local))))]
+        (when-let [left (program (first places))]
+          (when (= left (program (second places)))
+            (zipmap places (repeat anchor))))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
@@ -519,5 +548,6 @@
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
+    (= deletion fn-id) (deletion-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis)
     :else (reverse-reads plan analysis)))

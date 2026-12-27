@@ -334,3 +334,33 @@
     (is (nil? (check (update plan :expressions dissoc anchor) false)))
     (is (nil? (check (assoc-in plan [:scopes root :root-entry :effects] #{:db}) false)))
     (is (nil? (check (assoc-in plan [:scopes [owner [2]] :target-id] (random-uuid)) false)))))
+
+
+(deftest deletion-snapshot-needs-identical-reads-of-one-request
+  (let [crud (partial ids/fn-id "web.crud")
+        owner (crud :process-delete-entity)
+        parsed (crud :_delete-parsed)
+        existing (crud :_delete-apply-existing)
+        root [owner []]
+        anchor [root [:parsed]]
+        left [owner [:guard]]
+        right [owner [:apply]]
+        analysis {:fn-id owner}
+        plan {:root-scope root
+              :expressions {anchor {:op :invoke :target-id parsed :scope [owner [:parse]]}
+                            [root [:left]] {:op :invoke :target-id existing :scope left}
+                            [root [:right]] {:op :invoke :target-id existing :scope right}}}
+        compare-reads (fn [right-key]
+                        (fn [_ _ scope inputs _ approved?]
+                          (when (and (= inputs #{anchor}) (approved? [scope]))
+                            (if (= left scope) [:read :target] right-key))))]
+    (with-redefs [package-identity/known? #{owner parsed existing}
+                  domain/native? (constantly true)
+                  scoped/program (compare-reads [:read :target])]
+      (is (= {left anchor right anchor} (memo/reads plan analysis)))
+      (is (nil? (memo/reads (update plan :expressions dissoc anchor) analysis)))
+      (is (nil? (memo/reads (assoc-in plan [:expressions [root [:other]]] (get-in plan [:expressions anchor])) analysis)))
+      (with-redefs [scoped/program (compare-reads [:read :other])]
+        (is (nil? (memo/reads plan analysis))))
+      (with-redefs [domain/native? (constantly false)]
+        (is (nil? (memo/reads plan analysis)))))))

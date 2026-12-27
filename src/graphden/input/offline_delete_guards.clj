@@ -1,15 +1,19 @@
 (ns graphden.input.offline-delete-guards
   "Keep the checked arguments of packaged delete and revive actions."
   (:require
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-action-frames :as actions]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-inputs :as public]
+    [graphden.input.offline-query :as query]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -212,3 +216,163 @@
             (when-not (#{::paths/unsupported ::routes/unsupported} (:type (ex-data error)))
               (throw error)))))
       plan))
+
+
+(def ^:private crud (partial ids/fn-id "web.crud"))
+(def ^:private parent-ids (crud :_delete-target-parent-ids))
+(def ^:private secret-id (crud :_delete-secret-leaf-id))
+(def ^:private nullable-id (ids/fn-id "core.refinements" :nullable-uuid))
+(def ^:private comparison-domain (migration/derived-id :secret-parent-comparison process-delete))
+
+
+(defn- declare-result
+  [{:keys [root histories target]} plan owner type]
+  (let [birth (revisions/single-root-event root (get-in histories [:fn owner]))
+        attach (fn [id rows]
+                 (let [r (one (filter #(= id (:id %)) rows))]
+                   (prove! (nil? (:return-type-fn-id r)))
+                   (mapv #(cond-> % (= id (:id %)) (assoc :return-type-fn-id type)) rows)))]
+    (prove! (and birth (nil? (:return-type-fn-id birth)) (nil? (get-in target [:fns owner :return-type-fn-id]))
+                 (nil? (get-in plan [:mapping :return-type-origins owner]))))
+    (-> plan
+        (update-in [:changes :fn] (partial attach owner))
+        (update-in [:changes :fn-version] (partial attach (:id birth)))
+        (assoc-in [:mapping :return-type-origins owner]
+                  {:source-type-fn-id nil :target-type-fn-id type :source-versions {(:id birth) nil}}))))
+
+
+(defn- comparison-types
+  "The two operands of equal? share one type. The parent vector may be
+   absent and the lookup of a missing secret tag produces [nil]."
+  [{archive :installed :keys [root histories original target] :as ctx} plan]
+  (let [birth (revisions/single-root-event root (get-in histories [:fn parent-ids]))
+        owners [parent-ids secret-id (crud :_delete-target-has-secret-shape?) (crud :_delete-secret-leaf-parent-vec)]
+        descriptor {:id comparison-domain :constraint [:union :null [:list [:union :null :uuid]]]}]
+    (prove! (and birth (not (get-in target [:fns comparison-domain]))
+                 (= [:union :null :uuid] (get-in target [:fns nullable-id :constraint]))
+                 (every? #(and (archive %) (migration/same-edn? (archive %) (original %))
+                               (revisions/single-root-event root (get-in histories [:fn %]))) owners)))
+    (let [typed (declare-result ctx plan parent-ids comparison-domain)]
+      (query/install-request-type (declare-result ctx typed secret-id nullable-id) descriptor birth))))
+
+
+(defn- delete-analysis
+  [target trusted]
+  (let [frozen (view/collect-frozen process-delete target)
+        parts (scopes/deletion-partitions frozen process-delete)]
+    (prove! (seq parts))
+    (let [a (:analysis (compile/analyze-stored (assoc frozen ::scopes/partitions parts) process-delete trusted))]
+      (prove! (= :checked (:status a)))
+      a)))
+
+
+(defn- shared-routes
+  [owner k addresses]
+  (let [[[_ source] field] (first (sort addresses))]
+    (for [[[root via] path] addresses]
+      (do
+        (prove! (and (= owner root) (seq via) (= path field) (= 1 (count path))))
+        (if (= via source)
+          {:id (migration/derived-id :public-root owner via path) :fn-id owner :scope-path via :target-path path
+           :public-root true :public-name (name k) :value-present false}
+          {:id (migration/derived-id :public-reader owner via path) :fn-id owner :scope-path via :target-path path
+           :public-root true :value-present false :expression-kind "projection"
+           :projection-scope-path source :projection-path field})))))
+
+
+(defn- deletion-readers
+  [{:keys [graph list-paths]} target analysis writers]
+  (let [links (into {} (map (juxt :from :source))
+                    (concat (:projections analysis)
+                            (filter (partial public/hidden-dependency? process-delete (:hidden-input-addresses analysis))
+                                    (:input-routes analysis))))
+        terminal (partial paths/terminal links @list-paths process-delete)
+        fields (for [[path r] (get-in analysis [:public-input :routes])
+                     :when (and (= :input-field (:kind r)) (= 1 (count (second (:address r)))))]
+                 [(peek path) (:address r)])
+        groups (update-vals (group-by first fields) #(set (map second %)))
+        ports (into {} (for [r writers :let [slot (one (:target-path r))]]
+                         [(keyword (get-in target [:fields slot :name])) slot]))]
+    (prove! (and (= 4 (count ports)) (= (set (keys groups)) (into #{:request :storage-query} (keys ports)))
+                 (= (count fields) (count (set (map second fields))))))
+    (vec
+      (sort-by :id
+               (mapcat
+                 (fn [[k addresses]]
+                   (if-let [slot (ports k)]
+                     (let [writer (get-in graph [:binding-by-fn-slot [process-delete slot]])
+                           trace (routes/reference-reader-index graph process-delete writer {})
+                           at [[process-delete []] [slot]]]
+                       (prove! (and (:complete? trace) (every? #(= (:id writer) (get-in % [:origin :binding-id])) (:reads trace))
+                                    (= addresses (disj (set (map (comp terminal :reader) (:reads trace))) at))))
+                       (map (fn [[[root via] path]]
+                              (prove! (= root process-delete))
+                              (paths/project process-delete slot [via path])) addresses))
+                     (let [readers (:readers (routes/supplied-reader-ownership graph process-delete k))]
+                       (prove! (= addresses (set (map terminal readers))))
+                       (shared-routes process-delete k addresses))))
+                 groups)))))
+
+
+(defn- branch-default
+  "The branch walker gets both :cur and :chain in its state. Keep the
+   optional default accepted by the original enclosing call."
+  [graph input]
+  (let [entries (surface/public-free-entries process-delete graph)
+        {:keys [slot-id via]} (last entries)
+        readers (routes/captured-readers graph process-delete :default)
+        branch (partial ids/fn-id "storage.branches")]
+    (prove! (and (= [[:storage-query false] [:request false] [:default true]] (mapv (juxt :ext-name :optional?) entries))
+                 (= via (branch :_branch-chain-step))
+                 (= slot-id (ids/slot-id (ids/fn-id "core.collections" :get) :default))
+                 (= (set (map branch [:_branch-chain-cur-chain :_branch-chain-cur-id :_branch-chain-result]))
+                    (set (map :fn-id readers)))
+                 (every? #(and (= 1 (count (:callbacks %))) (= via (get-in % [:callbacks 0 2]))
+                               (= slot-id (:slot-id %))) readers)))
+    {:fn-id input :slot-id slot-id :id (ids/fn-slot-id input slot-id) :position 5}))
+
+
+(defn- restore-process
+  [{:keys [graph target projected origins timeline member-events] :as ctx} plan
+   {:keys [candidate add-frame install resolve-plan route-steps trusted]} issues]
+  (let [writers (mapv #(get-in target [:by-id (:id %)]) issues)
+        {:keys [input members events] :as frame} (candidate process-delete)
+        _ (prove! (and (validated? graph) frame (empty? (:routes frame)) (= 4 (count members))
+                       (= (set (map :slot-id members)) (set (map (comp one :target-path) writers)))
+                       (every? #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %))) writers)))
+        typed (comparison-types ctx plan)
+        base (:target (resolve-plan typed))
+        trial (add-frame base frame)
+        before (delete-analysis trial trusted)
+        extra (branch-default graph input)
+        rows (deletion-readers ctx trial before writers)
+        steps (route-steps rows events false false)
+        stamp (last (sort-by (juxt :created-at :id) (concat events (vals steps))))
+        complete (-> frame (assoc :routes rows :steps steps)
+                     (update :members conj extra) (assoc-in [:births (:slot-id extra)] stamp))]
+    (prove! (and (not (member-events (:id extra))) (seq rows) stamp
+                 (every? #(or (not (get-in graph [:fn-map %])) ((:reader-isolated? @timeline) %))
+                         (map :fn-id (vals (:scopes before))))
+                 (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))) (vals steps))
+                 (not-any? #(or (projected (:id %)) (get-in target [:by-id (:id %)])
+                                (origins [[process-delete (:scope-path %)] (:target-path %)])) rows)))
+    (let [applied (install base typed [complete] issues)
+          after (delete-analysis (:target (resolve-plan applied)) trusted)
+          fields (get-in after [:public-input :root :fields])]
+      (prove! (and (= 3 (count fields)) (= {:request true :storage-query true :default false}
+                                           (into {} (map (juxt :name :required)) fields))))
+      applied)))
+
+
+(defn installed-process
+  [ctx plan ops]
+  (let [issues (filter #(and (= :cross-reference-input (:code %))
+                             (= process-delete (get-in ctx [:target :by-id (:id %) :fn-id]))) (:exceptions plan))]
+    (if (= 4 (count issues))
+      (try (restore-process ctx plan ops issues)
+           (catch clojure.lang.ExceptionInfo e
+             (if (or (#{::paths/unsupported ::routes/unsupported} (:type (ex-data e)))
+                     (contains? #{"input" "compile" "types"} (some-> e ex-data :type namespace)))
+               plan
+               (throw e))))
+      plan)))

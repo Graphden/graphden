@@ -30,3 +30,32 @@
     (is (not (check (assoc-in graph [:items-by-binding id 2 :value] false))))
     (is (not (check (update-in graph [:items-by-binding id] pop))))
     (is (not (check (update-in graph [:items-by-binding id] conj {:position 4 :value nil}))))))
+
+
+(deftest delete-return-history-keeps-the-undeclared-source
+  (let [[owner type root id] (repeatedly 4 random-uuid)
+        birth {:id id :branch-id root :created-at (java.util.Date. 1) :fn-id owner}
+        ctx {:root root :histories {:fn {owner [birth]}}}
+        plan {:changes {:fn [{:id owner}] :fn-version [birth]}}
+        result (#'guards/declare-result ctx plan owner type)]
+    (is (= type (get-in result [:changes :fn 0 :return-type-fn-id])))
+    (is (= (assoc birth :return-type-fn-id type) (get-in result [:changes :fn-version 0])))
+    (is (= {:source-type-fn-id nil :target-type-fn-id type :source-versions {id nil}}
+           (get-in result [:mapping :return-type-origins owner])))
+    (is (thrown? clojure.lang.ExceptionInfo (#'guards/declare-result ctx result owner type)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'guards/declare-result ctx (assoc-in plan [:changes :fn-version] []) owner type)))))
+
+
+(deftest delete-arguments-never-share-unrelated-fields
+  (let [[owner first-edge second-edge field] (repeatedly 4 random-uuid)
+        sites [[[owner [first-edge]] [field]] [[owner [second-edge]] [field]]]
+        rows (vec (#'guards/shared-routes owner :storage-query sites))
+        marker (first (filter :public-name rows))
+        reader (first (filter :projection-path rows))]
+    (is (= 2 (count rows)))
+    (is (every? :public-root rows))
+    (is (= "storage-query" (:public-name marker)))
+    (is (= (:scope-path marker) (:projection-scope-path reader)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (vec (#'guards/shared-routes owner :storage-query (assoc-in sites [1 1 0] (random-uuid))))))))

@@ -5,11 +5,11 @@
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.input.source-callback-instances :as instances]
     [graphden.input.source-callback-readers :as readers]
+    [graphden.input.source-format :as original]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.types.core :as types]))
@@ -162,7 +162,7 @@
               (some (fn [arg]
                       (let [value (get-in definition [:args arg])]
                         (or (keyword? value) (and (map? value) (contains? value :ref))
-                            (some? (format/inline-binding-body value)))))
+                            (some? (original/inline-binding-body value)))))
                     (ports definition #{})))
             (tree-seq #(or (vector? %) (and (map? %) (map? (:args %))))
                       #(if (vector? %) % (vals (:args %))) source)))))

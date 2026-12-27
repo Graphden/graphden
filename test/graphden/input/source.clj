@@ -4,12 +4,15 @@
    supported rewrite is not proof of runtime or whole-corpus equivalence."
   (:require
     [clojure.edn :as edn]
+    [graphden.input.core :as input]
     [graphden.input.format :as format]
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
+    [graphden.input.public-cell-form :as cell-form]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-context :as source-context]
+    [graphden.input.source-format :as original]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-list :as source-list]
     [graphden.input.source-mapping :as mapping]
@@ -81,7 +84,7 @@
         expanded (delay (:args (first (parse/expand-inline-anons-in-module [normalized]))))
         blockers (keep (fn [field]
                          (let [form (get args field)
-                               body (when composed? (format/inline-binding-body form))
+                               body (when composed? (original/inline-binding-body form))
                                expected (cond
                                           body (expected-inline-argument source field form body)
                                           (and composed? (source-list/has-inline-items? form)) (get @expanded field)
@@ -214,7 +217,7 @@
                           (rich/self-pin definition arg rows binding target-type))
                     annotation (annotations/annotation context source rows arg)
                     scoped-annotation (when-not annotation (annotations/reference-annotation context source rows arg))
-                    inline-body (format/inline-binding-body body)
+                    inline-body (original/inline-binding-body body)
                     inline-ref (prepared-inline-ref value)
                     inline-id (when (and inline-body (keyword? inline-ref))
                                 (ids/fn-id (:namespace source) inline-ref))]
@@ -246,7 +249,7 @@
   [value]
   (and (map? value) (format/configuration-type? (:type value))
        (or (contains? #{#{:type :ref} #{:type :value}} (set (keys value)))
-           (format/inline-binding-body value))))
+           (original/inline-binding-body value))))
 
 
 (defn- field-assertions
@@ -261,7 +264,7 @@
 
 (defn- authored-own-field?
   [value]
-  (and (types/own-slot-declaration? value) (not (format/inline-binding-body value))))
+  (and (types/own-slot-declaration? value) (not (original/inline-binding-body value))))
 
 
 (defn- source-argument-blockers
@@ -276,7 +279,7 @@
                       (conj (blocker source :rename-projection-required [:args arg]))
                       (and (authored-own-field? value) (not (source-context/own-field-declaration? value)))
                       (conj (blocker source :own-field-declaration-required [:args arg]))
-                      (and (not (typed-binding? value)) (not (format/legacy-literal-marker? value))
+                      (and (not (typed-binding? value)) (not (original/legacy-literal-marker? value))
                            (some #(contains? value %) [:value :ref])
                            (seq (dissoc value :value :ref)))
                       (conj (blocker source :binding-annotations-required [:args arg]))))))
@@ -296,7 +299,7 @@
         raw (get-in source source-path)
         typed? (or (:self-pin entry) (contains? annotation :type) (contains? scoped-annotation :type)
                    (get-in entry [:rename :pin-id]) (typed-binding? raw))
-        inline-body (format/inline-binding-body raw)
+        inline-body (original/inline-binding-body raw)
         unknown-columns (vec (sort (remove binding-policy-columns (keys policy))))]
     ;; The owner identity is checked separately from the binding's own fn-id:
     ;; binding rows can address free inputs in an arbitrary referenced graph.
@@ -553,7 +556,7 @@
 
 (defn- inline-list-item
   [context source [field position] raw prepared-item]
-  (let [body (format/legacy-inline? raw)
+  (let [body (original/legacy-inline? raw)
         ref (prepared-inline-ref prepared-item)
         ns-id (:namespace source)
         path (cond-> [:args field] (map? (get-in source [:args field])) (conj :append) true (conj position))
@@ -567,18 +570,18 @@
           child (prepared-inline-child context ns-id ref)]
       (when-not (and (= (:name expected) ref) child) (err :inline-list-item-origin-mismatch nil))
       (let [{:keys [proposed arguments blockers legacy-leaf]} (when (contains? raw :args) (inline-child-plan raw child context))
-            v2 (if (contains? raw :args) (when proposed (format/migrate-inline raw proposed)) raw)]
+            v2 (if (contains? raw :args) (when proposed (original/migrate-inline raw proposed)) raw)]
         (when (seq blockers)
           (err :inline-list-item-declaration-required
                (mapv #(merge % (blocker source (:code %) (into path (:source-path %)))) blockers)))
-        (when-not (and v2 (migration/same-edn? raw (format/inline-origin v2))) (err :inline-binding-origin-required nil))
+        (when-not (and v2 (migration/same-edn? raw (original/inline-origin v2))) (err :inline-binding-origin-required nil))
         (cond-> {:ref ref :fn-id (:fn-id child) :inline-body v2 :body raw :arguments arguments}
           legacy-leaf (assoc :legacy-leaf legacy-leaf))))))
 
 
 (defn- lower-inline-argument
   [source prepared context {:keys [source-path expression] :as argument}]
-  (let [body (format/inline-binding-body (get-in source source-path))]
+  (let [body (original/inline-binding-body (get-in source source-path))]
     (if-not (and body (contains? body :args) (= [:ref body] expression))
       argument
       (let [name (prepared-inline-ref (get-in prepared source-path))
@@ -588,12 +591,12 @@
         (if (nil? child)
           (problem :missing-inline-declaration)
           (let [{:keys [proposed arguments blockers legacy-leaf]} (inline-child-plan body child context)
-                v2 (when proposed (format/migrate-inline body proposed))]
+                v2 (when proposed (original/migrate-inline body proposed))]
             (cond
               (seq blockers)
               (assoc argument :blockers
                      (mapv #(merge % (blocker source (:code %) (into source-path (:source-path %)))) blockers))
-              (not (and v2 (migration/same-edn? body (format/inline-origin v2))))
+              (not (and v2 (migration/same-edn? body (original/inline-origin v2))))
               (problem :inline-binding-origin-required)
               :else (cond-> (assoc argument :expression [:ref v2] :inline-arguments arguments :inline-fn-id (:fn-id child))
                       legacy-leaf (assoc :inline-legacy-leaf legacy-leaf)))))))))
@@ -601,7 +604,7 @@
 
 (defn- lower-inlines
   [source definition context plan]
-  (if-not (some #(contains? (format/inline-binding-body %) :args) (vals (:args source)))
+  (if-not (some #(contains? (original/inline-binding-body %) :args) (vals (:args source)))
     plan
     (let [args (mapv #(lower-inline-argument source definition context %) (:arguments plan))
           blockers (into (:blockers plan) (mapcat :blockers) args)]
@@ -786,7 +789,7 @@
   [environment source prepared {:keys [source-path origin inline-arguments list-inline-items]}]
   (let [ns-id (:namespace source)
         slot-id (:slot-id origin)]
-    (if-let [body (format/inline-binding-body (get-in source source-path))]
+    (if-let [body (original/inline-binding-body (get-in source source-path))]
       (let [id (ids/fn-id ns-id (prepared-inline-ref (get-in prepared source-path)))]
         [[[slot-id] (legacy-inline-meaning environment ns-id id body inline-arguments)]])
       (map (fn [[position {:keys [fn-id body arguments]}]]
@@ -860,7 +863,7 @@
   [proofs [path child]]
   (let [proof (get-in proofs [(:fn-id child) :legacy-leaf])
         original (cond-> child (:owner-value? proof) (original-owner-context proof))]
-    [path {:origin (format/inline-origin (:inline-body child))
+    [path {:origin (original/inline-origin (:inline-body child))
            :meaning (v2-authored-meaning (dissoc (:source child) :bind :input :configure) original proof)
            :children (v2-inline-meanings proofs (:fn-id child) (:inline-definitions child))}]))
 
@@ -1026,6 +1029,56 @@
             cells)))
 
 
+(defn- reject-fixture!
+  [code]
+  (throw (ex-info "Invalid fixture" {:type :input/invalid-module :code code})))
+
+
+(defn- normalize-inline-origin
+  [body origin module-namespace normalize-ref]
+  (let [resolve-ref #(normalize-ref module-namespace %)
+        parents (or (:parents origin) [(:parent origin)])]
+    (when-not (every? #(keyword? (resolve-ref %)) parents)
+      (reject-fixture! :unresolved-inline-parent))
+    (doseq [form (vals (:bind body))]
+      (when (and (keyword? form) (resolve-ref form))
+        (reject-fixture! :inline-binding-origin-mismatch))
+      (when (and (vector? form) (= :ref (first form)) (keyword? (second form))
+                 (not (keyword? (resolve-ref (second form)))))
+        (reject-fixture! :unresolved-inline-reference)))
+    (rebase/rewrite-references origin #(or (resolve-ref %) %))))
+
+
+(defn- inline-site
+  [{:keys [contract scope scoped-inputs]} field position]
+  (if (vector? field)
+    (let [{:keys [source-path row]} (get scoped-inputs field)
+          field-name (peek source-path)
+          path (:target-path row)]
+      (when-not (and (nil? position) (= [:args field-name] source-path)
+                     (simple-keyword? field-name) (= field-name (peek field))
+                     (vector? path) (= 1 (count path)) (uuid? (first path))
+                     (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row)))
+        (reject-fixture! :unsupported-scoped-inline-declaration))
+      {:legacy-field field-name :path path :target-id (:ref-fn-id row)})
+    {:legacy-field field :path (:path (input/resolve-address contract scope [field]))}))
+
+
+(defn- expand-fixture
+  [source module-namespace ctx normalize-inline-parent field position body]
+  (let [origin (original/inline-origin body)]
+    (when-not origin (reject-fixture! :unsupported-inline-declaration))
+    (let [{:keys [legacy-field path target-id]} (inline-site ctx field position)
+          normalized (normalize-inline-origin body origin module-namespace normalize-inline-parent)
+          host (cond-> [(:name source) legacy-field] (some? position) (conj position))
+          named (parse/inline-declaration normalized host module-namespace)]
+      (doseq [[helper field] (original/inline-public-cells body)]
+        (when-not (= helper (cell-form/field-name (ids/fn-id module-namespace (:name named)) field))
+          (reject-fixture! :scoped-inline-origin-mismatch)))
+      {:path path :target-id target-id
+       :child (merge (dissoc named :args) (select-keys body [:bind :input :configure]))})))
+
+
 (defn- module-options
   [environment owner proofs origins]
   (let [children (for [[id {:keys [legacy-leaf]}] proofs
@@ -1091,9 +1144,9 @@
         proofs (inline-proof-index definition-id arguments legacy-leaf)
         options (module-options environment definition-id proofs bindings)
         proposed-module {:input-format 2 :namespace (:namespace source) :fns [proposed]}
-        parsed (module/parse-module-v2 proposed-module options)
-        emitted (module/emit-module-v2 parsed options)
-        reread (module/parse-module-v2 (read-emitted emitted) options)
+        parsed (module/read-declarations expand-fixture proposed-module options)
+        emitted (module/emit-declarations expand-fixture parsed options)
+        reread (module/read-declarations expand-fixture (read-emitted emitted) options)
         v2 (first (:definitions reread))
         [lowered] (source-context/lower-declarations environment (assoc (:source v2) :namespace (:namespace v2)))
         legacy-meaning (legacy-authored-meaning prepared legacy-context bindings (:arguments legacy))
@@ -1273,8 +1326,8 @@
                                               (legacy-leaf-context initializer origins))))]
                       {:context-for context-for})
                     (module-options environment owner proofs origins))
-          parsed (module/parse-module-v2 {:input-format 2 :namespace (:namespace source) :fns [proposed]} options)
-          reread (module/parse-module-v2 (read-emitted (module/emit-module-v2 parsed options)) options)
+          parsed (module/read-declarations expand-fixture {:input-format 2 :namespace (:namespace source) :fns [proposed]} options)
+          reread (module/read-declarations expand-fixture (read-emitted (module/emit-declarations expand-fixture parsed options)) options)
           v2 (first (:definitions reread))
           proof (when owner-value?
                   (let [seen (volatile! (set (get-in baseline [:v2 :declaration-records])))

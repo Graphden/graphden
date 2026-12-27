@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-context :as source-context]
+    [graphden.input.source-list-forms :as forms]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
@@ -64,7 +65,7 @@
   [source name->id inline-items]
   (reduce-kv (fn [form position child]
                (assoc-in form [1 :items position] [:ref (:inline-body child)]))
-             (builder/source-form (replace-inline-items source inline-items) name->id)
+             (forms/source-form (replace-inline-items source inline-items) name->id)
              inline-items))
 
 
@@ -150,7 +151,7 @@
                            (not-any? typed? (if (vector? form) form (:append form))) form
                            (vector? form) (mapv normalize form)
                            :else (update form :append #(mapv normalize %)))
-                fragment (builder/source-fragment binding item-rows prepared (field-names name->id (:namespace original) form))
+                fragment (forms/source-fragment binding item-rows prepared (field-names name->id (:namespace original) form))
                 anchors (when (some :source-id (:items fragment)) (positions/inputs owner rows name->id))]
             (when-not (every? (set (map :id (vals anchors))) (keep :source-id (:items fragment)))
               (reject! :positional-list-field-mismatch))

@@ -1,9 +1,9 @@
 (ns graphden.input.source-inline-evidence
   "Read-only evidence for a direct inline declaration at its legacy use-site."
   (:require
-    [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.source :as source]
+    [graphden.input.source-format :as original]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
@@ -53,7 +53,7 @@
     (reject! :direct-inline-source-path-required))
   (let [{ns-id :namespace owner-name :name} authored
         owner (prepared-definition prepared ns-id owner-name)
-        body (format/inline-binding-body (get-in authored path))]
+        body (original/inline-binding-body (get-in authored path))]
     (when-not (and owner (uuid? (:fn-id owner)) (map? body) (contains? body :args))
       (reject! :inline-source-origin-required))
     (let [{:keys [expression inline-fn-id origin]} (original-argument authored prepared owner path)
@@ -66,7 +66,7 @@
           child-id (ids/fn-id ns-id (:name generated))]
       (when-not (and (= :ref operator) (= ref (:name generated))
                      (= child-id inline-fn-id (:fn-id child))
-                     (migration/same-edn? body (format/inline-origin inline-body)))
+                     (migration/same-edn? body (original/inline-origin inline-body)))
         (reject! :inline-declaration-origin-mismatch))
       (let [child-source (merge body (select-keys generated [:name :namespace :description]))
             context (assoc prepared :fn-defs [child])

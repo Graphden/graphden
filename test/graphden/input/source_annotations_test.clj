@@ -1,7 +1,6 @@
 (ns graphden.input.source-annotations-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.format :as format]
     [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
     [graphden.input.source-annotations :as annotations]
@@ -165,48 +164,6 @@
                 {:as :title :type :text :terminal true}
                 {:as :title :type :text :description false}]]
     (is (= :blocked (:status (:entry (fixture {:title spec})))))))
-
-
-(deftest inline-annotation-spelling-and-argument-order-round-trip-test
-  (let [body {:parent :base
-              :args (array-map :head (array-map :description "Head" :type [:list :text] :as :head)
-                               :title (array-map :as :title))}
-        definitions [{:name :base :namespace "fixture" :args {:title :text :head {:type [:list :text]}} :return-type :text}
-                     {:name :sink :namespace "fixture" :args {:value :text} :return-type :text}
-                     {:name :inline :namespace "fixture" :parent :sink :args {:value body}}]
-        context (parse/prepare-module definitions {} {})
-        entry (last (:definitions (source/verify-module (source/plan-module definitions context) context)))
-        migrated (get-in entry [:proposed :bind :value 1])
-        restored (format/inline-origin migrated)]
-    (is (= :authored-source-equivalent (:verification entry)) (:blockers entry))
-    (is (= body restored))
-    (is (= (pr-str (:args body)) (pr-str (:args restored))))
-    (is (= [:head :title] (:legacy-args-order migrated)))
-    (is (nil? (format/inline-origin {:parent :base :legacy-args-order [:head :title]})))
-    (is (nil? (format/inline-origin (assoc migrated :legacy-args-order [:head :head]))))
-    (is (nil? (format/inline-origin (assoc-in migrated [:configure [:head] :required] true))))))
-
-
-(deftest scoped-copies-preserve-the-inline-argument-order-and-id
-  (let [fields [:kind :description :category :tags :payload]
-        body {:parent :listing-normalize :args (into (array-map) (map #(vector % {:value nil})) fields)}
-        primary [:listing :kind]
-        copies (into {} (for [reader [:category :tags :description :error :listing :label]]
-                          [[reader :value :kind] primary]))
-        paths (concat (rest fields) [primary] (keys copies))
-        proposal {:bind (into {} (map #(vector % [:value nil])) paths)
-                  :legacy-scope-names {primary :kind} :legacy-scope-copies copies}
-        migrated (format/migrate-inline body proposal)
-        inline-id (fn [form]
-                    (let [module-ns "app.registry.tests"
-                          host [:listing-normalize-defaults-a-blank-listing :actual]]
-                      (ids/fn-id module-ns (:name (parse/inline-declaration form host module-ns)))))
-        original-id #uuid "c6ef7ade-89a0-52d2-8987-cc649fc2c36e"]
-    (is (= 11 (count (:bind migrated))))
-    (is (= fields (:legacy-args-order migrated)))
-    (is (= original-id (inline-id body) (inline-id (format/inline-origin migrated))))
-    (is (not= original-id (inline-id (format/inline-origin (dissoc migrated :legacy-args-order)))))
-    (is (nil? (format/inline-origin (assoc-in migrated [:bind [:category :value :kind]] [:value "different"]))))))
 
 
 (defn- resource-definitions

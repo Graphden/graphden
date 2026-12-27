@@ -26,6 +26,7 @@
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-composed-readers :as composed]
     [graphden.input.source-context :as source-context]
+    [graphden.input.source-format :as original]
     [graphden.input.source-joint :as joint]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-list-ends :as list-ends]
@@ -106,7 +107,7 @@
    legacy module and visible preparer's package index. Compiling a root
    reuses these authored forms and verifies them in its usual closure."
   [{:keys [originals] :as package} legacy staged]
-  (format/require-legacy! legacy "<original staged module>")
+  (original/require-legacy! legacy "<original staged module>")
   (format/require-v2! staged)
   (let [module-ns (:namespace legacy)
         original (:fns legacy)

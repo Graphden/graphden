@@ -4,6 +4,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.list-builder :as builder]
     [graphden.input.source-list-ends :as list-ends]
+    [graphden.input.source-list-forms :as forms]
     [graphden.input.source-reader-writers :as writers]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
@@ -27,7 +28,7 @@
         fragments (mapv (fn [row]
                           (let [name (keyword (get-in graph [:slot-map (:slot-id row) :name]))
                                 raw (get-in (second source) [:args name])]
-                            (assoc (builder/source-fragment row (get-in graph [:items-by-binding (:id row)]) raw {})
+                            (assoc (forms/source-fragment row (get-in graph [:items-by-binding (:id row)]) raw {})
                                    :scope-path [] :target-path [(:slot-id row)])))
                         (get-in graph [:bindings-by-fn owner]))
         {:keys [builder-id binding-id tail-id] :as fragment} (first fragments)
@@ -62,8 +63,8 @@
         fragments (mapv (fn [owner definition]
                           (let [[row] (get-in graph [:bindings-by-fn owner])
                                 name (keyword (get-in graph [:slot-map (:slot-id row) :name]))]
-                            (assoc (builder/source-fragment row (get-in graph [:items-by-binding (:id row)])
-                                                            (get-in definition [:args name]) {})
+                            (assoc (forms/source-fragment row (get-in graph [:items-by-binding (:id row)])
+                                                          (get-in definition [:args name]) {})
                                    :scope-path [] :target-path [(:slot-id row)])))
                         [ancestor labels symbols] (subvec source 1 4))
         [{:keys [builder-id binding-id tail-id] :as prefix}] fragments

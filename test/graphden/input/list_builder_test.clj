@@ -9,6 +9,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.source :as source]
     [graphden.input.source-list :as source-list]
+    [graphden.input.source-list-forms :as forms]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -24,7 +25,7 @@
         fragments (for [[n form] [[:first-step start] [:last-step end]]
                         :let [binding (some #(when (and (= :binding (:kind %)) (= (ids/fn-id "demo" n) (:fn-id %))) %) rows)
                               items (filterv #(= (:id binding) (:binding-id %)) rows)]]
-                    (builder/source-fragment binding items form (:name->id context)))]
+                    (forms/source-fragment binding items form (:name->id context)))]
     (vec fragments)))
 
 
@@ -190,7 +191,7 @@
         names (:name->id (parse/prepare-module [alpha beta] {} {}))
         original [:read {:value :read} {:ref :read} {:value {:ref :read}}]
         scoped (source-list/field-names names "alpha" original)
-        form (builder/source-form original scoped)
+        form (forms/source-form original scoped)
         fragment (builder/parse-fragment (ids/fn-id "demo" :test) form scoped)]
     (is (= [(ids/fn-id "alpha" :read) :read (ids/fn-id "alpha" :read) {:ref :read}]
            (mapv #(or (:fn-id %) (:value %)) (:items fragment))))))
@@ -201,7 +202,7 @@
         rows (builder/compiler-items fragment)
         binding {:kind :binding :id (:binding-id fragment) :fn-id (:owner-id fragment)
                  :slot-id (:target-id fragment) :list-append true :list-closed nil :value-present false}
-        check (fn [binding rows] (builder/source-fragment binding rows [1N nil] {}))]
+        check (fn [binding rows] (forms/source-fragment binding rows [1N nil] {}))]
     (is (= fragment (check binding rows)))
     (is (= :unsupported-list-binding (reason #(check (assoc binding :new-policy nil) rows))))
     (is (= :unsupported-list-binding (reason #(check (assoc binding :list-closed false) rows))))

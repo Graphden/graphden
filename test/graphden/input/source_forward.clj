@@ -4,6 +4,7 @@
     [graphden.input.format :as format]
     [graphden.input.list-builder :as list-builder]
     [graphden.input.migration :as migration]
+    [graphden.input.source-format :as original]
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
@@ -148,7 +149,7 @@
     (when-not (and (= op :ref)
                    (or (= target-id (get name->id ref))
                        (and (map? ref) (= target-id (:inline-fn-id argument))
-                            (format/inline-origin ref)))
+                            (original/inline-origin ref)))
                    (= owner-id (:fn-id row) (get-in argument [:origin :fn-id]))
                    (= (:slot-id row) (get-in argument [:origin :slot-id]))
                    (uuid? (:slot-id row)) (= (:id row) (ids/binding-id owner-id (:slot-id row)))

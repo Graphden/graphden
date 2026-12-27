@@ -2,11 +2,11 @@
   "Ordinary graph cells preserving an original optional public value."
   (:require
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.format :as format]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.migration :as migration]
     [graphden.input.public-cell-form :as cell-form]
     [graphden.input.rows :as rows]
+    [graphden.input.source-format :as original]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.types.core :as types]))
@@ -71,7 +71,7 @@
    authority to select a different native parent."
   [names source owner cell-plan]
   (let [body (second (:expression cell-plan))
-        origin (format/inline-origin body)
+        origin (original/inline-origin body)
         parent (parse/normalize-ref (:parent origin) names (:namespace source))
         _ (when-not (= (ids/fn-id "core.collections" :get) (get names parent))
             (throw (ex-info "Missing original GET declaration" {:code :public-cell-get-required})))

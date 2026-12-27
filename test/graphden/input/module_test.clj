@@ -2,7 +2,6 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.core :as input]
-    [graphden.input.format :as format]
     [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
@@ -251,7 +250,7 @@
                           (assoc-in parsed [:definitions 0 :inline-definitions path :origin-ledger] {}) options))))))
 
 
-(deftest fresh-inline-single-binding-needs-no-legacy-child-definition
+(deftest inline-identity-preserves-explicit-value-and-reference-forms
   (let [options {:context-for context-for
                  :normalize-inline-parent (fn [_ ref] (get {:fixture/base :base :leaf :leaf} ref))}
         read-form (fn [value]
@@ -299,7 +298,7 @@
            (error-code #(recover (:fn-id left) (remove (fn [row] (= (:id edge) (:id row))) records)))))))
 
 
-(deftest scoped-inline-reference-reuses-the-legacy-host-field
+(deftest scoped-inline-reference-uses-the-entire-binding-path
   (let [namespace-id "fixture"
         owner (ids/fn-id namespace-id :main)
         parent (ids/fn-id namespace-id :base)
@@ -308,13 +307,13 @@
         remote-slot (ids/slot-id remote-fn :remote)
         edge (ids/binding-id owner root-slot)
         body {:parent :fixture/base :bind {:value [:value 42]}}
-        inline (records/inline-declaration (format/inline-origin body) [:main :remote] namespace-id)
+        inline (records/inline-declaration body [:main [:value :remote]] namespace-id)
         inline-id (ids/fn-id namespace-id (:name inline))
         path [:value :remote]
         row {:kind :input-binding :id (ids/binding-id owner remote-slot) :fn-id owner
              :scope-path [edge] :target-path [remote-slot]
              :expression-kind "ref" :ref-fn-id inline-id :value-present false}
-        certificate {:public-path path :source-path [:args :remote] :snapshot-id (random-uuid)
+        certificate {:public-path path :snapshot-id (random-uuid)
                      :address [[owner [edge]] [remote-slot]] :edges [{:from [[owner []] [root-slot]]
                                                                       :name :value :origin-fn-id owner
                                                                       :target-fn-id remote-fn :binding-id edge}]
@@ -432,3 +431,29 @@
               (-> authored (assoc-in [:fns 0 :configure foreign] {:default [:project source]})
                   (assoc-in [:fns 0 :bind copy] [:project foreign]))]]]
       (is (= :scoped-origin-mismatch (error-code #(module/parse-module-v2 changed (options proofs))))))))
+
+
+(deftest nested-inline-v2-retains-each-use-and-literal
+  (let [options {:context-for context-for :normalize-inline-parent (fn [_ ref] ref)}
+        nested (fn [value] [:ref {:parent :fixture/base :bind {:value [:value value]}}])
+        outer (fn [value] [:ref {:parent :fixture/base :bind {:hof (nested value)}}])
+        module (fn [value] (source-module {:bind {:value (outer value) :hof (outer value)}}))
+        parse-uses (fn [source]
+                     (let [parsed (module/parse-module-v2 source options)
+                           root (first (:definitions parsed))
+                           uses (rest (tree-seq :inline-definitions (comp vals :inline-definitions) root))]
+                       (is (= source (module/emit-module-v2 parsed options)))
+                       (is (= 4 (count uses)))
+                       (is (apply distinct? (map :fn-id uses)))
+                       (set (map :fn-id uses))))
+        left (parse-uses (module 42))]
+    (is (= left (parse-uses (module 42))))
+    (is (not= left (parse-uses (module 42.0))))))
+
+
+(deftest inline-v2-refuses-ambiguous-input-and-identity-hints
+  (let [options {:context-for context-for :normalize-inline-parent (fn [_ ref] ref)}]
+    (doseq [hint [:args :legacy-forms :legacy-order :legacy-scope-names :legacy-args-order :legacy-scope-copies]]
+      (let [body {:parent :fixture/base :bind {:value [:value 4]} hint {}}
+            source (source-module {:bind {:hof [:ref body]}})]
+        (is (= :unsupported-inline-declaration (error-code #(module/parse-module-v2 source options))))))))

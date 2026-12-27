@@ -3,10 +3,10 @@
     [clojure.edn :as edn]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
-    [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
+    [graphden.input.source-format :as original]
     [graphden.input.syntax :as syntax]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -25,11 +25,11 @@
         proposed {:bind {primary [:value "again"] copy [:value "again"]}
                   :legacy-scope-names {primary :word}
                   :legacy-scope-copies {copy primary}}
-        migrated (format/migrate-inline raw proposed)]
-    (is (= raw (format/inline-origin migrated)))
+        migrated (original/migrate-inline raw proposed)]
+    (is (= raw (original/inline-origin migrated)))
     (is (= (get-in proposed [:bind copy]) (get-in migrated [:bind copy])))
-    (is (nil? (format/inline-origin (assoc-in migrated [:bind copy] [:value "changed"]))))
-    (is (nil? (format/inline-origin (update migrated :bind dissoc copy))))))
+    (is (nil? (original/inline-origin (assoc-in migrated [:bind copy] [:value "changed"]))))
+    (is (nil? (original/inline-origin (update migrated :bind dissoc copy))))))
 
 
 (deftest inline-reference-default-preserves-the-authored-reference
@@ -40,12 +40,12 @@
                   :configure {reader {:default [:project primary]}}
                   :legacy-scope-names {primary :word}
                   :legacy-scope-copies {reader primary}}
-        migrated (format/migrate-inline raw proposed)]
-    (is (= raw (format/inline-origin migrated)))
+        migrated (original/migrate-inline raw proposed)]
+    (is (= raw (original/inline-origin migrated)))
     (is (= (:configure proposed) (:configure migrated)))
-    (is (nil? (format/inline-origin (assoc-in migrated [:configure reader :default] [:project reader]))))
-    (is (nil? (format/inline-origin (assoc-in migrated [:bind reader] [:project primary]))))
-    (is (nil? (format/inline-origin (dissoc migrated :configure))))))
+    (is (nil? (original/inline-origin (assoc-in migrated [:configure reader :default] [:project reader]))))
+    (is (nil? (original/inline-origin (assoc-in migrated [:bind reader] [:project primary]))))
+    (is (nil? (original/inline-origin (dissoc migrated :configure))))))
 
 
 (def producer
@@ -549,140 +549,6 @@
     (is (= #{:cyclic-parent-input} (set (map :code (:blockers report)))))))
 
 
-(deftest direct-inline-ref-verifies-use-site-and-child-declaration
-  (let [host (assoc base :args {:x :any :y :any})
-        source {:name :child :namespace "demo" :parent :sink
-                :args {:x {:parent :demo/producer} :y {:parent :producer}}}
-        other (assoc source :name :sibling)
-        context (prepared [host producer source other])
-        planned (source/plan-module [source other] context)
-        report (source/verify-module planned context)
-        legacy (into {} (map (juxt :name identity)) (:fn-defs context))
-        child-ids (fn [entry]
-                    (mapv :ref-fn-id (get-in entry [:v2 :bindings])))]
-    (is (= {:supported 2 :blocked 0} (:counts report)))
-    (is (= 4 (count (set (mapcat child-ids (:definitions report))))))
-    (doseq [entry (:definitions report)
-            {:keys [target-path ref-fn-id]} (get-in entry [:v2 :bindings])]
-      (let [owner (get-in entry [:source :name])
-            field (if (= (first target-path) (ids/slot-id (ids/fn-id "demo" :sink) :x)) :x :y)
-            generated (get-in legacy [owner :args field])
-            inline (get-in entry [:v2 :inline-definitions target-path])]
-        (is (= (:fn-id (legacy generated)) ref-fn-id (:fn-id inline)))
-        (is (= (:parent (get-in entry [:source :args field])) (get-in inline [:inline-body :parent])))
-        (is (= [(ids/fn-id "demo" :producer)]
-               (:parent-ids (first (filter #(= ref-fn-id (:id %)) (:declaration-records inline))))))))
-    (doseq [edited [[:ref :producer]
-                    [:ref (get-in legacy [:child :args :x])]
-                    [:ref {:parent :sink}]
-                    [:ref {:parent :producer :args {}}]]]
-      (let [failed (source/verify-module (assoc-in planned [:definitions 0 :proposed :bind :x] edited) context)]
-        (is (= :blocked (:status (result failed :child))))
-        (is (= :supported (:status (result failed :sibling))))))
-    (let [id (first (child-ids (result report :child)))
-          corrupted (update context :fn-defs (fn [defs]
-                                               (mapv #(if (= id (:fn-id %)) (assoc % :description "drift") %) defs)))]
-      (is (contains? (codes (result (source/verify-module planned corrupted) :child))
-                     :inline-declaration-mismatch)))))
-
-
-(deftest unsupported-inline-shapes-stay-at-their-source-field
-  (doseq [body [{:parent :producer :tag :unsupported}
-                [[{:parent :producer}]]]]
-    (let [d {:name :child :namespace "demo" :parent :sink :args {:items body}}
-          entry (result (plan [base producer d]) :child)]
-      (is (= [{:code :inline-identity-or-source-mapping-required :definition ["demo" :child]
-               :source-path [:args :items]}] (:blockers entry)))
-      (is (nil? (:proposed entry))))))
-
-
-(deftest inline-parent-normalization-honors-namespace-ambiguity
-  (let [local {:name :child :namespace "demo" :parent :demo/sink :args {:x {:parent :producer}}}
-        remote (assoc local :namespace "other")
-        sources [local remote]
-        context (prepared (into [base producer (assoc producer :namespace "other")] sources))
-        verified-report (source/verify-module (source/plan-module sources context) context)
-        inlines (mapv #(first (vals (get-in % [:v2 :inline-definitions]))) (:definitions verified-report))]
-    (is (= {:supported 2 :blocked 0} (:counts verified-report)))
-    (is (apply distinct? (map :fn-id inlines)))
-    (doseq [[s child] (map vector sources inlines)]
-      (is (= (keyword (:namespace s) "producer") (get-in child [:source :parent])))
-      (is (= {:parent :producer} (:inline-body child))))))
-
-
-(deftest inline-one-field-preserves-body-spelling-and-binding-origins
-  (let [cases [[:literal false false]
-               [:wrapped {:value false} [:value false]]
-               [:nil nil nil]
-               [:wrapped-nil {:value nil} [:value nil]]
-               [:decimal {:value 1.00M} [:value 1.00M]]
-               [:enum :unknown :unknown]
-               [:known :demo/producer [:ref :demo/producer]]
-               [:literal-name {:value :producer} [:value :producer]]
-               [:dictionary {:value {:parent :producer :value [:ref :producer]}}
-                [:value {:parent :producer :value [:ref :producer]}]]]]
-    (doseq [[label raw expected] cases]
-      (let [body {:parent :demo/sink :args {:x raw}}
-            source {:namespace "demo" :name :host :parent :sink :args {:x body}}
-            context (prepared [base producer source])
-            authored (source/plan-module [source] context)
-            report (source/verify-module authored context)
-            entry (first (:definitions report))
-            inline (first (vals (get-in entry [:v2 :inline-definitions])))
-            [old-host] (filter #(= :host (:name %)) (:fn-defs context))
-            [old-child] (filter #(= (get-in old-host [:args :x]) (:name %)) (:fn-defs context))
-            [old-row] (filter #(= :binding (:kind %)) (parse/parse-prepared-module (assoc context :fn-defs [old-child])))
-            [new-row] (:bindings inline)]
-        (is (= :authored-source-equivalent (:verification entry)) label)
-        (is (= [:ref {:parent :demo/sink :bind {:x expected}}] (get-in entry [:proposed :bind :x])) label)
-        (is (= (:fn-id old-child) (:fn-id inline) (get-in entry [:v2 :bindings 0 :ref-fn-id])) label)
-        (is (= (:id old-row) (:id new-row)) label)
-        (is (= (:slot-id old-row) (first (:target-path new-row))) label)
-        (if (= label :known)
-          (is (= (ids/fn-id "demo" :producer) (:ref-fn-id old-row) (:ref-fn-id new-row)))
-          (is (migration/same-edn? (:value old-row) (:value new-row)) label))))))
-
-
-(deftest changing-inline-origin-or-child-binding-refuses-migration
-  (let [host {:name :host :namespace "demo" :parent :sink
-              :args {:x {:parent :sink :args {:x {:value false}}}}}
-        ctx (prepared [base producer host])
-        planned (source/plan-module [host] ctx)]
-    (doseq [replacement [false [:value nil] [:ref :producer] :producer [:value {:ref :producer}]]]
-      (let [changed (assoc-in planned [:definitions 0 :proposed :bind :x 1 :bind :x] replacement)]
-        (is (= :blocked (get-in (source/verify-module changed ctx) [:definitions 0 :status])))))
-    (let [wrapper (assoc-in host [:args :x :args :x] {:ref :producer})
-          entry (result (verified [base producer wrapper]) :host)]
-      (is (= :authored-source-equivalent (:verification entry)))
-      (is (= {:x :ref-wrapper} (get-in entry [:proposed :bind :x 1 :legacy-forms]))))))
-
-
-(deftest inline-children-preserve-inherited-occupancy-blockers
-  (let [preset {:name :preset :namespace "demo" :parent :sink :args {:x nil}}
-        host {:name :host :namespace "demo" :parent :sink :args {:x {:parent :preset :args {:x false}}}}
-        [blocker] (:blockers (source/plan-module [host] (prepared [base preset host])))]
-    (is (= :inherited-occupancy-required (:code blocker)))
-    (is (= [:args :x :args :x] (:source-path blocker)))))
-
-
-(deftest inline-and-host-hazards-retain-both-source-paths
-  (let [preset {:name :preset :namespace "demo" :parent :sink :args {:x nil}}
-        host {:name :host :namespace "demo" :parent :preset :args {:x {:parent :preset :args {:x false}}}}
-        blockers (:blockers (source/plan-module [host] (prepared [base preset host])))]
-    (is (= #{[[:args :x] :inherited-occupancy-required]
-             [[:args :x :args :x] :inherited-occupancy-required]}
-           (set (map (juxt :source-path :code) blockers))))))
-
-
-(deftest changing-inline-numeric-representation-changes-the-legacy-origin
-  (let [host {:name :host :namespace "demo" :parent :sink :args {:x {:parent :sink :args {:x 1}}}}
-        ctx (prepared [base host])
-        planned (source/plan-module [host] ctx)
-        changed (assoc-in planned [:definitions 0 :proposed :bind :x 1 :bind :x] 1N)]
-    (is (= :supported (get-in (source/verify-module planned ctx) [:definitions 0 :status])))
-    (is (= :blocked (get-in (source/verify-module changed ctx) [:definitions 0 :status])))))
-
-
 (deftest rename-origin-must-match-the-declaring-ancestor-field
   (let [sink {:namespace "demo" :name :sink :args {:x {:type :text} :taken {:type :text}} :return-type :text}
         relay {:namespace "demo" :name :relay :parent :sink}
@@ -917,107 +783,6 @@
                    :rename-projection-required))))
 
 
-(deftest nested-inline-declarations-retain-order-and-all-use-sites
-  (let [host-base (assoc base :args {:x :any :y :any :z :any})
-        inner (array-map :args (array-map :y {:ref :producer} :x {:example [1 2]}) :parent :sink)
-        outer (array-map :args (array-map :z inner :y {:parent :producer :args {}} :x false)
-                         :return-type :any :parents [:sink])
-        host {:name :host :namespace "demo" :parent :sink :args {:x outer}}
-        context (prepared [host-base producer host])
-        planned (source/plan-module [host] context)
-        checked (result (source/verify-module planned context) :host)
-        root (:v2 checked)
-        nodes (rest (tree-seq :inline-definitions (comp vals :inline-definitions) root))
-        legacy-owners (remove #{(ids/fn-id "demo" :host) (ids/fn-id "demo" :sink) (ids/fn-id "demo" :producer)}
-                              (map :fn-id (:fn-defs context)))
-        edited (update-in planned [:definitions 0 :proposed :bind :x 1 :bind]
-                          #(into (array-map) (reverse %)))]
-    (is (= :authored-source-equivalent (:verification checked)))
-    (is (= 3 (count nodes)))
-    (is (= (set legacy-owners) (set (map :fn-id nodes))))
-    (is (= :blocked (:status (result (source/verify-module edited context) :host))))))
-
-
-(deftest inline-type-assertions-retain-wrapper-order-and-rich-types
-  (let [host-base (assoc base :args {:x :any :y :any})
-        child {:parent :sink :args {:x (array-map :type [:list :int] :ref :producer)
-                                    :y (array-map :value nil :type :text)}}
-        host {:name :host :namespace "demo" :parent :sink :args {:x child}}
-        ctx (prepared [host-base producer host])
-        planned (source/plan-module [host] ctx)
-        entry (result (source/verify-module planned ctx) :host)
-        inline (first (vals (get-in entry [:v2 :inline-definitions])))
-        rewritten (get-in entry [:proposed :bind :x 1])
-        changed (update-in planned [:definitions 0 :proposed :bind :x 1 :legacy-forms] dissoc :x)]
-    (is (= :authored-source-equivalent (:verification entry)))
-    (is (= {[:x] {:type [:list :int]} [:y] {:type :text}} (:configure rewritten)))
-    (is (= {:x :type-first} (:legacy-forms rewritten)))
-    (is (= {[:x] [:list :int] [:y] :text} (update-vals (:configurations inline) :type)))
-    (is (= :blocked (:status (result (source/verify-module changed ctx) :host))))))
-
-
-(deftest inline-scalar-rename-preserves-the-own-alias-slot
-  (let [sink (assoc-in base [:args :x] :text)
-        child {:parent :sink :args {:x (array-map :type :text :as :alias)}}
-        host {:name :host :namespace "demo" :parent :sink :args {:x child}}
-        entry (result (verified [sink host]) :host)
-        inline (first (vals (get-in entry [:v2 :inline-definitions])))
-        alias-id (ids/slot-id (:fn-id inline) :alias)
-        original (ids/slot-id (ids/fn-id "demo" :sink) :x)
-        [binding] (:bindings inline)]
-    (is (= :authored-source-equivalent (:verification entry)))
-    (is (= {:alias {:type :text :required false}} (get-in entry [:proposed :bind :x 1 :input])))
-    (is (= {:x [:project [:alias]]} (get-in entry [:proposed :bind :x 1 :bind])))
-    (is (= [original] (:target-path binding)))
-    (is (= [alias-id] (:projection-path binding)))))
-
-
-(deftest described-inline-aliases-preserve-the-anonymous-id-and-key-order
-  (doseq [raw [(array-map :description "Exposed field" :type :text :as :alias)
-               (array-map :as :alias :description "Exposed field")]]
-    (let [sink (assoc-in base [:args :x] (get raw :type :any))
-          child {:parent :sink :args {:x raw}}
-          host {:name :host :namespace "demo" :parent :sink :args {:x child}}
-          entry (result (verified [sink host]) :host)
-          body (get-in entry [:proposed :bind :x 1])
-          restored (format/inline-origin body)]
-      (is (= :authored-source-equivalent (:verification entry)))
-      (is (= [:rename (vec (keys raw))] (get-in body [:legacy-forms :x])))
-      (is (= (seq raw) (seq (get-in restored [:args :x]))))
-      (is (nil? (format/inline-origin (update-in body [:configure [:x]] dissoc :description))))
-      (is (nil? (format/inline-origin (assoc-in body [:legacy-forms :x] [:rename [:as :description :description]]))))
-      (is (nil? (format/inline-origin (assoc-in body [:bind :x] [:value "other"])))))))
-
-
-(deftest an-inline-callable-pin-matches-its-own-projected-field
-  (let [type [:fn {} :text]
-        source {:parent :call-noargs :args {:func {:as :render :type type :description "Render"}}}
-        proposal {:bind {:func [:project [:render]]} :input {:render {:type type :required false}}
-                  :configure {[:func] {:type type :description "Render"}}}
-        body (format/migrate-inline source proposal)]
-    (is (= source (format/inline-origin body)))
-    (is (nil? (format/inline-origin (assoc-in body [:input :render :type] [:fn {} :int]))))
-    (is (nil? (format/inline-origin (-> body (assoc-in [:configure [:func] :type] '[:fn {} a])
-                                        (assoc-in [:input :render :type] '[:fn {} a])))))
-    (is (nil? (format/inline-origin (assoc-in body [:bind :func] [:ref :other]))))))
-
-
-(deftest nested-inline-order-survives-the-array-map-threshold
-  (let [inner (array-map :args {:x (array-map :type :any :ref :producer)} :parent :sink
-                         :return-type :any :return-type-wide? true :description "Metadata"
-                         :effects #{} :expects-effects [] :lambda-params [])
-        outer {:parent :sink :args {:x inner}}
-        host {:name :host :namespace "demo" :parent :sink :args {:x outer}}
-        context (prepared [base producer host])
-        planned (source/plan-module [host] context)
-        nested-path [:definitions 0 :proposed :bind :x 1 :bind :x 1]
-        dropped (update-in planned nested-path dissoc :legacy-order)]
-    (is (= (vec (keys inner)) (:legacy-order (get-in planned nested-path))))
-    (is (= :authored-source-equivalent (get-in (source/verify-module planned context)
-                                               [:definitions 0 :verification])))
-    (is (= :blocked (get-in (source/verify-module dropped context) [:definitions 0 :status])))))
-
-
 (deftest binding-type-retains-records-inside-collections
   (let [type [:list {:label :text :details [:map :keyword {:valid :bool}]}]
         child {:name :child :namespace "demo" :parent :sink
@@ -1042,59 +807,6 @@
       (is (= :authored-source-equivalent (:verification entry)))
       (is (= type (get-in entry [:proposed :input :rows :type])))
       (is (= [:project [:rows]] (get-in entry [:proposed :bind :x]))))))
-
-
-(deftest an-inline-type-pin-belongs-to-its-enclosing-binding
-  (let [inner (array-map :parent :producer :type :text :args {})
-        outer (array-map :type :keyword :args {:x inner} :parent :sink)
-        host {:name :host :namespace "demo" :parent :sink :args {:x outer}}
-        entry (result (verified [base producer host]) :host)
-        outer-v2 (first (vals (get-in entry [:v2 :inline-definitions])))
-        inner-v2 (first (vals (:inline-definitions outer-v2)))
-        unpinned (update-in host [:args :x] dissoc :type)
-        unpinned-plan (result (verified [base producer unpinned]) :host)
-        unpinned-outer (first (vals (get-in unpinned-plan [:v2 :inline-definitions])))]
-    (is (= :authored-source-equivalent (:verification entry)))
-    (is (= {:x [:inline-type 1]} (get-in entry [:proposed :bind :x 1 :legacy-forms])))
-    (is (= {:parent :producer :bind {}} (:inline-body inner-v2)))
-    (is (= (:fn-id outer-v2) (:fn-id unpinned-outer)))
-    (is (= (ids/primitive-fn-id :keyword) (get-in entry [:v2 :bindings 0 :type-override-fn-id])))
-    (is (= (ids/primitive-fn-id :text) (get-in outer-v2 [:bindings 0 :type-override-fn-id])))))
-
-
-(deftest inline-list-items-retain-parent-field-and-position
-  (let [body {:parent :sink :args {:x {:ref :producer}}}
-        host {:name :host :namespace "demo" :parent :sink :args {:items [nil body body]}}
-        child {:name :child :namespace "demo" :parent :host
-               :args {:items {:append [body] :closed true}}}
-        context (prepared [base producer host child])
-        planned (source/plan-module [base producer host child] context)
-        checked (source/verify-module planned context)
-        slot (ids/slot-id (ids/fn-id "demo" :sink) :items)
-        owner (result checked :host)
-        inherited (result checked :child)
-        host-inlines (get-in owner [:v2 :inline-definitions])
-        own-child (get-in inherited [:v2 :inline-definitions [slot 0]])
-        fragments (get-in inherited [:v2 :list-builders [slot] :fragments])
-        expected-ids (mapv (fn [[name position]]
-                             (let [origin (parse/inline-declaration body [name :items position] "demo")]
-                               (ids/fn-id "demo" (:name origin))))
-                           [[:host 1] [:host 2] [:child 0]])
-        changed (update-in planned [:definitions 2 :proposed :bind :items 1 :items]
-                           #(into [[:value 0]] %))]
-    (is (= {:supported 4 :blocked 0} (:counts checked)))
-    (is (= expected-ids [(get-in host-inlines [[slot 1] :fn-id])
-                         (get-in host-inlines [[slot 2] :fn-id]) (:fn-id own-child)]))
-    (is (= expected-ids (into [] (comp (mapcat :items) (keep :fn-id)) fragments)))
-    (is (= :closed (:tail (peek fragments))))
-    (is (= :blocked (:status (result (source/verify-module changed context) :host))))))
-
-
-(deftest inline-items-in-a-legacy-literal-vector-stay-blocked
-  (let [host {:name :host :namespace "demo" :parent :sink :args {:x [{:parent :producer}]}}
-        entry (result (plan [base producer host]) :host)]
-    (is (= #{:inline-list-item-origin-required} (codes entry)))
-    (is (nil? (:proposed entry)))))
 
 
 (deftest descendants-bind-an-inherited-alias-using-the-declaring-slot
@@ -1122,55 +834,3 @@
     (is (= :authored-source-equivalent (:verification entry)))
     (is (= {:type :types/shape} (get-in entry [:legacy :arguments 0 :spec])))
     (is (= {:type :types/shape} (get-in entry [:proposed :input :exact])))))
-
-
-(deftest nested-inline-list-builders-recover-their-legacy-list-wrappers
-  (let [inner {:args {:x false} :parent :sink}
-        marker (array-map :type :text :as :pin :description "Element")
-        body {:parent :sink :args {:items (array-map :closed false
-                                                     :append [{:value nil} {:ref :producer} inner marker])}}
-        host {:name :host :namespace "demo" :parent :sink :args {:items [body]}}
-        context (prepared [base producer host])
-        planned (source/plan-module [host] context)
-        entry (result (source/verify-module planned context) :host)
-        child (first (vals (get-in entry [:v2 :inline-definitions])))
-        grandchild (first (vals (:inline-definitions child)))
-        slot (ids/slot-id (ids/fn-id "demo" :sink) :items)
-        provenance-path [:definitions 0 :proposed :bind :items 1 :items 0 1 :legacy-forms :items]
-        altered (assoc-in planned (conj provenance-path 1) [:append :closed])]
-    (is (= :authored-source-equivalent (:verification entry)))
-    (is (= [:list-origin [:closed :append] {0 :value-wrapper 1 :ref-wrapper
-                                            3 [:position [:type :as :description]]}]
-           (get-in planned provenance-path)))
-    (is (= {:pin {:type :text :required false}} (get-in child [:inline-body :input])))
-    (is (= (:fn-id grandchild) (get-in child [:list-builders [slot] :fragments 0 :items 2 :fn-id])))
-    (is (= :blocked (:status (result (source/verify-module altered context) :host))))))
-
-
-(deftest inline-origin-retains-the-authored-policy-of-a-proven-closed-list
-  (doseq [raw [[7 1] {:append [7 1]} (array-map :closed false :append [7 1])]]
-    (let [body {:parent :sub :args {:nums raw}}
-          proposal {:bind {:nums [:list-builder {:tail :closed :items [[:value 7] [:value 1]]}]}}
-          migrated (format/migrate-inline body proposal)]
-      (is (= :closed (get-in migrated [:bind :nums 1 :tail])))
-      (is (= body (format/inline-origin migrated)))
-      (is (nil? (format/inline-origin (assoc-in migrated [:legacy-forms :nums 3] :closed))))
-      (is (nil? (format/inline-origin (assoc-in migrated [:bind :nums 1 :tail] :open))))))
-  (is (nil? (format/migrate-inline
-              {:parent :sub :args {:nums {:closed true :append [7 1]}}}
-              {:bind {:nums [:list-builder {:tail :open :items [[:value 7] [:value 1]]}]}}))))
-
-
-(deftest imported-inherited-field-proof-can-plan-an-inline-list-operand
-  (let [ancestor {:name :ancestor :namespace "demo" :parent :sink
-                  :args {:x {:as :public-x}
-                         :items [{:parent :sink :args {:x false}}]}}
-        host {:name :host :namespace "demo" :parent :sink
-              :args {:x {:parent :ancestor :args {:public-x {:value nil}}}}}
-        definitions [base ancestor host]
-        originals (group-by #(ids/fn-id (:namespace %) (:name %)) definitions)
-        context (assoc (prepared definitions) ::source/originals-by-id originals)
-        entry (result (source/verify-module (source/plan-module [host] context) context) :host)]
-    (is (= :authored-source-equivalent (:verification entry)) (:blockers entry))
-    (is (= (ids/fn-id "demo" :host) (:identity entry)))
-    (is (= [:value nil] (get-in entry [:proposed :bind :x 1 :bind :public-x])))))

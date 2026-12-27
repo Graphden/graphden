@@ -8,12 +8,10 @@
     [graphden.input.format :as format]
     [graphden.input.list-records :as list-records]
     [graphden.input.persisted-type :as persisted]
-    [graphden.input.public-cell-form :as cell-form]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.syntax :as syntax]
-    [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -272,56 +270,64 @@
 (declare ^:private parse-definition)
 
 
-(defn- normalize-inline-origin
-  [body origin module-namespace normalize-ref]
-  (let [resolve-ref #(normalize-ref module-namespace %)
-        parents (or (:parents origin) [(:parent origin)])]
-    (when-not (every? #(keyword? (resolve-ref %)) parents)
-      (reject! :unresolved-inline-parent))
-    (doseq [form (vals (:bind body))]
-      (when (and (keyword? form) (resolve-ref form))
-        (reject! :inline-binding-origin-mismatch))
-      (when (and (vector? form) (= :ref (first form)) (keyword? (second form))
-                 (not (keyword? (resolve-ref (second form)))))
-        (reject! :unresolved-inline-reference)))
-    (rebase/rewrite-references origin #(or (resolve-ref %) %))))
+(defn- normalize-inline
+  [body module-namespace normalize-ref]
+  (let [resolve-ref (fn [id code]
+                      (let [resolved (normalize-ref module-namespace id)]
+                        (when-not (keyword? resolved) (reject! code))
+                        resolved))
+        parent #(resolve-ref % :unresolved-inline-parent)
+        normalize (fn [form]
+                    (when (and (keyword? form) (normalize-ref module-namespace form))
+                      (reject! :inline-binding-origin-mismatch))
+                    (if (and (vector? form) (= :ref (first form)) (keyword? (second form)))
+                      (assoc form 1 (resolve-ref (second form) :unresolved-inline-reference))
+                      form))]
+    (cond-> body
+      (:parent body) (update :parent parent)
+      (:parents body) (update :parents #(mapv parent %))
+      (:bind body) (update :bind update-vals normalize))))
 
 
 (defn- inline-site
   [{:keys [contract scope scoped-inputs]} field position]
   (if (vector? field)
-    (let [{:keys [source-path row]} (get scoped-inputs field)
-          field-name (peek source-path)
+    (let [{:keys [public-path row]} (get scoped-inputs field)
           path (:target-path row)]
-      (when-not (and (nil? position) (= [:args field-name] source-path)
-                     (simple-keyword? field-name) (= field-name (peek field))
+      (when-not (and (nil? position) (= field public-path) (seq field)
                      (vector? path) (= 1 (count path)) (uuid? (first path))
                      (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row)))
         (reject! :unsupported-scoped-inline-declaration))
-      {:legacy-field field-name :path path :target-id (:ref-fn-id row)})
-    {:legacy-field field :path (:path (input/resolve-address contract scope [field]))}))
+      {:path path :target-id (:ref-fn-id row)})
+    {:path (:path (input/resolve-address contract scope [field]))}))
+
+
+(defn- expand-inline
+  [source module-namespace ctx normalize-inline-parent field position body]
+  (when-not (and (format/inline-shape? body #{:parent :parents :bind :input :configure})
+                 (every? #(or (not (contains? body %)) (map? (get body %))) [:bind :input :configure])
+                 (every? field-configuration? (:configure body)))
+    (reject! :unsupported-inline-declaration))
+  (let [{:keys [path target-id]} (inline-site ctx field position)
+        normalized (normalize-inline body module-namespace normalize-inline-parent)
+        host (cond-> [(:name source) field] (some? position) (conj position))
+        named (parse/inline-declaration normalized host module-namespace)]
+    {:path path :target-id target-id
+     :child (merge named (select-keys body [:bind :input :configure]))}))
 
 
 (defn- inline-definition
   [source module-namespace ctx {:keys [normalize-inline-parent] :as options} [field position expression]]
   (when (and (vector? expression) (= :ref (first expression)) (map? (second expression)))
+    (when-not (and (= 2 (count expression)) (or (:parent source) (:parents source)))
+      (reject! :unsupported-inline-declaration))
+    (when-not (ifn? normalize-inline-parent) (reject! :inline-parent-resolver-required))
     (let [body (second expression)
-          origin (format/inline-origin body)]
-      (when-not (and (= 2 (count expression)) origin (or (:parent source) (:parents source)))
-        (reject! :unsupported-inline-declaration))
-      (when-not (ifn? normalize-inline-parent) (reject! :inline-parent-resolver-required))
-      (let [{:keys [legacy-field path target-id]} (inline-site ctx field position)
-            normalized (normalize-inline-origin body origin module-namespace normalize-inline-parent)
-            host (cond-> [(:name source) legacy-field] (some? position) (conj position))
-            named (parse/inline-declaration normalized host module-namespace)
-            child (merge (dissoc named :args) (select-keys body [:bind :input :configure]))]
-        (doseq [[helper field] (format/inline-public-cells body)]
-          (when-not (= helper (cell-form/field-name (ids/fn-id module-namespace (:name named)) field))
-            (reject! :scoped-inline-origin-mismatch)))
-        (when (and target-id (not= target-id (ids/fn-id module-namespace (:name named))))
-          (reject! :scoped-inline-origin-mismatch))
-        [(cond-> path (some? position) (conj position))
-         (assoc (parse-definition child module-namespace options) :inline-body body)]))))
+          {:keys [path target-id child]} ((::expand options) source module-namespace ctx normalize-inline-parent field position body)]
+      (when (and target-id (not= target-id (ids/fn-id module-namespace (:name child))))
+        (reject! :scoped-inline-origin-mismatch))
+      [(cond-> path (some? position) (conj position))
+       (assoc (parse-definition child module-namespace options) :inline-body body)])))
 
 
 (defn- inline-sites
@@ -459,13 +465,28 @@
           (mapcat definition-records (vals (:inline-definitions parsed)))))
 
 
+(defn read-declarations
+  "Lower declarations with a fixed expander for nested calls. All levels share
+   one name table validator and are checked together for duplicate identities."
+  [expand module {:keys [context-for] :as options}]
+  (validate-source! module)
+  (when-not (ifn? context-for) (reject! :context-provider-required))
+  (let [options (assoc options ::expand expand ::valid-names? (per-name-table valid-names?))
+        definitions (mapv #(parse-definition % (:namespace module) options) (:fns module))
+        records (unique-records (mapcat definition-records definitions))
+        owners (map :fn-id (mapcat #(tree-seq :inline-definitions (comp vals :inline-definitions) %) definitions))]
+    (when-not (= (count owners) (count (set owners))) (reject! :duplicate-definition))
+    (rows/state (filter #(= :input-binding (:kind %)) records))
+    {:input-format 2 :module (dissoc module :fns) :definitions definitions :records records}))
+
+
 (defn parse-module-v2
   "Parse an explicitly versioned module against caller-verified DECLARED input
    contexts. Each callback receives the original definition with module
    namespace attached. Contexts supply source-derived :fn-id, :scope [id []],
    :input-type-id, :contract, resolved :name->id, :binding-id, declaration rows
    and an opaque :origin-ledger. For direct inline refs, :normalize-inline-parent
-   resolves semantic refs in the child to their canonical legacy spelling,
+   resolves semantic refs in the child to their canonical spelling,
    and context-for also receives the derived child declaration. Type-only
    contexts need no callable input.
 
@@ -473,16 +494,8 @@
    rich :input declarations are retained; no refs execute and no records are
    written. This does not establish type compatibility or residual interfaces.
    All definitions and rows validate before a result can be returned."
-  [module {:keys [context-for] :as options}]
-  (validate-source! module)
-  (when-not (ifn? context-for) (reject! :context-provider-required))
-  (let [options (assoc options ::valid-names? (per-name-table valid-names?))
-        definitions (mapv #(parse-definition % (:namespace module) options) (:fns module))
-        records (unique-records (mapcat definition-records definitions))
-        owners (map :fn-id (mapcat #(tree-seq :inline-definitions (comp vals :inline-definitions) %) definitions))]
-    (when-not (= (count owners) (count (set owners))) (reject! :duplicate-definition))
-    (rows/state (filter #(= :input-binding (:kind %)) records))
-    {:input-format 2 :module (dissoc module :fns) :definitions definitions :records records}))
+  [module options]
+  (read-declarations expand-inline module options))
 
 
 (defn- id->name
@@ -510,20 +523,26 @@
       source)))
 
 
-(defn emit-module-v2
-  "Export validated offline output using the same frozen identities. Reparse
-   verifies callback-produced binding origins and row contents before returning
-   the source. Formatting/comments belong to the separate CST writer."
-  [parsed {:keys [context-for] :as options}]
+(defn emit-declarations
+  "Recheck the emitted source using the same declaration expander."
+  [expand parsed {:keys [context-for] :as options}]
   (when-not (and (= 2 (:input-format parsed)) (map? (:module parsed))
                  (vector? (:definitions parsed)) (ifn? context-for))
     (reject! :invalid-export))
   (let [index-for (per-name-table id->name)
         valid? (per-name-table valid-names?)
         module (assoc (:module parsed) :fns (mapv #(emit-definition % context-for index-for valid?) (:definitions parsed)))
-        reparsed (parse-module-v2 module options)]
+        reparsed (read-declarations expand module options)]
     (when-not (and (= (:records parsed) (:records reparsed))
                    (= (mapv #(select-keys % [:configurations :inline-definitions :list-builders :binding-domains]) (:definitions parsed))
                       (mapv #(select-keys % [:configurations :inline-definitions :list-builders :binding-domains]) (:definitions reparsed))))
       (reject! :export-origin-drift))
     module))
+
+
+(defn emit-module-v2
+  "Export validated offline output using the same frozen identities. Reparse
+   verifies callback-produced binding origins and row contents before returning
+   the source. Formatting/comments belong to the separate CST writer."
+  [parsed options]
+  (emit-declarations expand-inline parsed options))

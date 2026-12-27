@@ -381,6 +381,12 @@
   {:doc "Regression tests for native inventory registration, lexical resolution and bounded helper paths."
    :task (shell "bb" "scripts/native_inventory_test.clj")}
 
+  structured-input-release-test
+  {:doc "Validate pinned test releases and the V2 package inventory."
+   :task (do (shell "bb" "-cp" "scripts" "scripts/structured_input_test_releases_test.clj")
+             (shell "bb" "-cp" "test" "-e"
+                    "(require 'graphden.packages.input-source-guard-test) (let [r (clojure.test/run-tests 'graphden.packages.input-source-guard-test)] (System/exit (+ (:fail r) (:error r))))"))}
+
   structured-input-module-test
   {:doc "Pure offline v2 reader/export checks; no JVM, loader or registry writes."
    :task (shell "bb" "--classpath" "src:test" "-e"

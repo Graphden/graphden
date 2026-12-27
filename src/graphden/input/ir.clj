@@ -2300,16 +2300,17 @@
   [analysis expressions scopes {:keys [address expected-type additional-types kind trigger]}]
   (let [[scope path] address
         native (get scopes scope) owner (get-in analysis [:scopes (second scope)])
-        projected (record-projection analysis expressions address expected-type)
         origin (expression-origin expressions address)]
     (when (and (= [:container-type :container-materialization] [kind trigger])
-               (empty? additional-types) projected (validatable-record? expected-type)
-               (= (:base-fn-id native) (ids/fn-id "core.collections" :get))
-               (= #{} (get-in native [:root-entry :effects]))
-               (= {:argument :coll :path path} (lookup-abi/collection-argument (:root-entry native) 'a))
-               (= path (get-in native [:argument-paths :coll]))
-               (= (select-keys native [:base-fn-id :root-entry :argument-paths])
-                  (select-keys (:signature-source owner) [:base-fn-id :root-entry :argument-paths])))
+               (empty? additional-types) (validatable-record? expected-type)
+               (or (= address origin)
+                   (and (record-projection analysis expressions address expected-type)
+                        (= (:base-fn-id native) (ids/fn-id "core.collections" :get))
+                        (= #{} (get-in native [:root-entry :effects]))
+                        (= {:argument :coll :path path} (lookup-abi/collection-argument (:root-entry native) 'a))
+                        (= path (get-in native [:argument-paths :coll]))
+                        (= (select-keys native [:base-fn-id :root-entry :argument-paths])
+                           (select-keys (:signature-source owner) [:base-fn-id :root-entry :argument-paths])))))
       (looked-up-record analysis expressions scopes origin expected-type))))
 
 

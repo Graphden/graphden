@@ -4006,3 +4006,41 @@
     (doseq [changed [(update-in rows [1 :value] dissoc :headers) (assoc-in rows [1 :resolver-fn-id] (random-uuid))
                      (conj rows (first rows)) (assoc-in rows [0 :expression-kind] "projection")]]
       (is (= changed (supply handler changed))))))
+
+
+(deftest direct-record-lookup-keeps-the-supplied-field-validators
+  (let [[owner target call] (repeatedly 3 random-uuid)
+        root [owner []]
+        address [root [(random-uuid)]]
+        scope [owner [call]]
+        id (ids/fn-id "core.collections" :get)
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        paths (into {} (map (fn [k] [k [(ids/slot-id id k)]]) (keys args)))
+        native {:base-fn-id id :argument-paths paths
+                :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any :effects #{}}}
+        coll [scope (:coll paths)]
+        keyed [scope (:key paths)]
+        selected [scope [(random-uuid)]]
+        leaf [scope [(random-uuid)]]
+        expected {:rows [:list :text]}
+        analysis {:scopes {[] {:bindings {address {:binding-id call :reference {:mode :value}
+                                                   :expression {:kind :ref :fn-id target}}}}
+                           [call] {:fn-id target :signature-source native
+                                   :bindings {keyed {:expression {:kind :value :value :inputs}}}}}}
+        expressions {address {:op :invoke :scope scope :binding-id call :target-id target :type expected}
+                     coll {:op :record :type {:inputs expected} :fields [[:inputs selected]] :required-fields [selected]}
+                     keyed {:op :literal :value :inputs}
+                     selected {:op :record :type expected :fields [[:rows leaf]]}
+                     leaf {:op :supplied :type [:list :text]}}
+        entry {:kind :container-type :trigger :container-materialization :address address :expected-type expected}
+        fixture [analysis expressions {scope native} entry]
+        check #(apply #'ir/whole-record-lookup-source %)]
+    (is (= selected (check fixture)))
+    (doseq [[at changed] [[[1 coll :required-fields] []]
+                          [[1 keyed :value] :other]
+                          [[1 leaf :type] [:list :any]]
+                          [[1 leaf :optional-native-read?] true]
+                          [[1 address :binding-id] (random-uuid)]
+                          [[2 scope :root-entry :effects] #{:db}]
+                          [[3 :additional-types] [:jsonb]]]]
+      (is (nil? (check (assoc-in fixture at changed)))))))

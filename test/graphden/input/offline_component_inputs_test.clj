@@ -56,3 +56,21 @@
           (#'components/menu-builder (assoc-in index [:bindings builder 1] (first items)))))
     (is (thrown? clojure.lang.ExceptionInfo
           (#'components/menu-builder (assoc-in index [:bindings owner 0 :ref-fn-id] (random-uuid)))))))
+
+
+(deftest component-envelope-labels-must-belong-to-the-original-getter
+  (let [[owner target getter carrier input fallback] (repeatedly 6 random-uuid)
+        writer {:id getter :ref-fn-id target}
+        label (fn [k slot]
+                {:id (random-uuid) :fn-id owner :scope-path [getter] :target-path [slot]
+                 :public-name k :public-root true :value-present false})
+        labels [(label "input" input) (label "default" fallback)]
+        stock {:bindings {owner (conj labels writer)}
+               :fns {target {:input-type-fn-id carrier}}
+               :members {carrier [{:slot-id input} {:slot-id fallback}]}
+               :fields {input {:name "input"} fallback {:name "default"}}}
+        check #(#'components/envelope-labels % owner writer)]
+    (is (= labels (check stock)))
+    (doseq [[k v] [[:public-name "default"] [:scope-path []] [:target-path [fallback]]
+                   [:expression-kind "ref"] [:public-root false]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in stock [:bindings owner 0 k] v)))))))

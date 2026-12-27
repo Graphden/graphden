@@ -24,10 +24,10 @@
    (targets/account :_root-base-view) #{"state" "theme"}})
 
 
-(defn- catalog-run
+(defn- catalog-edit
   "Each chapter receives one run from partition-by. The inner map must
    consume that run instead of the collection of all runs."
-  [plan graph]
+  [graph]
   (let [owner (targets/catalog :_section-rows)
         slot (ids/slot-id owner :run)
         coll (ids/slot-id (ids/fn-id "core.hof" :map) :coll)
@@ -40,6 +40,12 @@
                (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [slot]))]
     (prove! (and (= coll (:source-slot-id field)) (= (targets/catalog :_catalog-lessons) (:type-fn-id field))
                  (= [owner slot [] []] (mapv reader [:fn-id :slot-id :uses :callbacks]))))
+    [id edit]))
+
+
+(defn- catalog-run
+  [plan graph]
+  (let [[id edit] (catalog-edit graph)]
     (-> plan
         (update-in [:additions :input-binding] changes/revise :id id edit)
         (update-in [:additions :input-binding-version] changes/revise :input-binding-id id edit))))
@@ -270,6 +276,45 @@
     (last (sort-by order (concat births (revisions/closure-events ctx family))))))
 
 
+(defn- section-frame
+  [{:keys [target stock graph list-paths]} stamp]
+  (let [owner (targets/catalog :_section-rows)
+        input (get-in target [:fns owner :input-type-fn-id])
+        coll (ids/slot-id (ids/fn-id "core.hof" :map) :coll)
+        writer (paths/local-row target owner coll)
+        run (paths/slot target owner "run")
+        slot (paths/slot stock owner "inputs")
+        member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot
+                :position (inc (reduce max -1 (map :position (get-in target [:members input]))))}
+        {:keys [uses slot-id]} (one (routes/captured-readers graph owner :inputs))
+        port (scoped/replay-address @list-paths [uses [slot-id]])
+        route (paths/project owner slot port)
+        edit {:expression-kind "projection" :projection-scope-path [] :projection-path [run]}
+        proof (one (projected-reads stock owner slot))]
+    (prove! (and (= slot slot-id) (= port ((juxt :scope-path :target-path) proof))
+                 (= run (ids/slot-id owner :run))
+                 (= (:id writer) (ids/binding-id owner coll))
+                 (empty? (get-in graph [:children-by-fn owner]))
+                 (= [slot] (:projection-path proof))
+                 (= edit (select-keys (get-in stock [:by-id (:id writer)]) (keys edit)))))
+    (let [[id change] (catalog-edit graph)]
+      (prove! (= id (:id writer)))
+      (change writer))
+    {:owner owner :input input :members [member] :routes [route] :events [stamp]
+     :adapter-stamps {(:id route) stamp} :edits {(:id writer) edit}
+     :transition (ordinary/projection-version stamp (merge (dissoc writer :author-id :author-label) edit))}))
+
+
+(defn- section-port
+  [target section [via port :as address]]
+  (let [route (first (:routes section))
+        n (- (count via) (count (:scope-path route)))]
+    (if (and (pos? n) (= (:owner section) (get-in target [:by-id (nth via (dec n)) :ref-fn-id]))
+             (= port (:target-path route)) (= (subvec via n) (:scope-path route)))
+      [(subvec via 0 n) (:projection-path route)]
+      address)))
+
+
 (defn- envelope-frames
   [{:keys [graph stock target root projected member-events list-paths origins] :as ctx}
    {:keys [closure analyze add-frame]} {owner :fn-id [field] :target-path :as writer}]
@@ -282,17 +327,20 @@
         stamp (envelope-stamp ctx owner family)
         sites (paths/original-reads graph writer)
         ports (mapv (fn [{:keys [uses slot-id]}] (scoped/replay-address @list-paths [uses [slot-id]])) sites)
-        reads (mapv #(paths/project parent field %) (distinct ports))
+        section (when (= owner (targets/catalog :root-view)) (section-frame ctx stamp))
+        getter (when section (getter-fields target owner [writer]))
+        reads (mapv #(paths/project parent field (if section (section-port target section %) %)) (distinct ports))
         stock-field (paths/slot stock parent "inputs")
         lexical? (not= field stock-field)
-        labels (if lexical?
-                 (lexical-labels stock owner writer stock-field)
-                 (do (prove! (= [field] (get-in stock [:by-id (:id writer) :target-path])))
-                     (envelope-labels stock owner writer)))
+        labels (cond
+                 section (mapcat :rows getter)
+                 lexical? (lexical-labels stock owner writer stock-field)
+                 :else (do (prove! (= [field] (get-in stock [:by-id (:id writer) :target-path])))
+                           (envelope-labels stock owner writer)))
         entries (surface/public-free-entries parent graph)
         names (mapv :ext-name entries)
         extra (when lexical? (envelope-captures ctx parent family (:slot-id (second entries)) (inc (:position member))))
-        rows (concat reads labels (:routes extra))
+        rows (concat reads labels (:routes extra) (:routes section))
         shape (juxt :scope-path :target-path :projection-path :projection-scope-path)
         expected (projected-reads stock parent stock-field)]
     (prove! (and (= #{owner} (get-in graph [:children-by-fn parent]))
@@ -303,7 +351,11 @@
                  (= field (:slot-id (first entries)))
                  (= (select-keys (get-in stock [:fields stock-field]) [:type-fn-id :required])
                     (select-keys (get-in target [:fields field]) [:type-fn-id :required]))
-                 (not (member-events (:id member)))
+                 (not-any? #(member-events (:id %)) (concat [member] (map :member getter) (:members section)))
+                 (every? (fn [id]
+                           (when-let [event (revisions/single-root-event root (projected id))]
+                             (neg? (compare (:created-at event) (:created-at stamp)))))
+                         (keys (:edits section)))
                  (not-any? #(= field (:slot-id %)) (get-in target [:members input]))
                  (seq sites) (= (frequencies (map #(shape (assoc % :projection-path [stock-field])) reads)) (frequencies (map shape expected)))
                  (revisions/single-root-event root [stamp])
@@ -315,8 +367,9 @@
     (let [base {:owner parent :input input :members [member] :routes reads :events [stamp]
                 :adapter-stamps (zipmap (map :id reads) (repeat stamp))}
           child {:owner owner :input (get-in target [:fns owner :input-type-fn-id])
-                 :routes labels :events [stamp] :adapter-stamps (zipmap (map :id labels) (repeat stamp))}
+                 :members (mapv :member getter) :routes labels :events [stamp] :adapter-stamps (zipmap (map :id labels) (repeat stamp))}
           frames (cond-> [base child]
+                   section (conj section)
                    extra (conj (assoc extra :events [stamp]
                                       :adapter-stamps (zipmap (map :id (:routes extra)) (repeat stamp)))))
           candidate (reduce add-frame target frames)
@@ -327,6 +380,8 @@
       (prove! (and (= :checked (:status a) (:status b))
                    (= names (public a)) (= [:input :default] (public b))
                    (every? #(= [[parent []] [field]] (paths/terminal links @list-paths parent %)) sites)))
+      (when section
+        (prove! (= [:run :inputs] (public (analyze candidate (:owner section))))))
       frames)))
 
 
@@ -339,7 +394,13 @@
                        (= "ref" (:expression-kind row)) (= [] (:scope-path row))
                        (= (shape row) (shape (get-in stock [:by-id id]))))
                 (try
-                  (install target result (envelope-frames ctx ops row) [issue])
+                  (let [frames (envelope-frames ctx ops row)
+                        lifted (if (= (targets/catalog :root-view) (:fn-id row))
+                                 [issue (one (filter #(and (= :rename-projection-required (:code %))
+                                                           (= (targets/catalog :_section-rows) (:id %)))
+                                                     (:exceptions result)))]
+                                 [issue])]
+                    (install target result frames lifted))
                   (catch clojure.lang.ExceptionInfo e
                     (if (= ::paths/unsupported (:type (ex-data e))) result (throw e))))
                 result)))

@@ -109,3 +109,13 @@
       (is (= birth (check versions)))
       (let [edit (event owner 3)]
         (is (= edit (check (conj versions edit))))))))
+
+
+(deftest catalog-section-only-forwards-the-matching-inner-reader
+  (let [[owner step nested field source] (repeatedly 5 random-uuid)
+        target {:by-id {step {:ref-fn-id owner}}}
+        section {:owner owner :routes [{:scope-path [nested] :target-path [field] :projection-path [source]}]}
+        shorten #(#'components/section-port target section %)]
+    (is (= [[step] [source]] (shorten [[step nested] [field]])))
+    (doseq [address [[[step step] [field]] [[nested nested] [field]] [[step nested] [source]] [[nested] [field]]]]
+      (is (= address (shorten address))))))

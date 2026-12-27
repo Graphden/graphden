@@ -18,7 +18,7 @@
      branches — a versioned-wrapper write would land on one branch
      only).
    - `purge-fn-subgraph!` — after repoint nothing references the
-     ghost; its own subgraph (bindings, list-items, fn-slots, version
+     ghost; its own subgraph (input bindings, fn-slots, version
      rows, the fn row) is removed at the base plane.
 
    OPERATIONAL NOTE: the in-place fills bypass NOTIFY/delta
@@ -27,6 +27,8 @@
    caller must restart executors after."
   (:require
     [clojure.tools.logging :as log]
+    [graphden.input.access :as access]
+    [graphden.input.references :as refs]
     [graphden.storage.protocol.core :as sp]))
 
 
@@ -37,15 +39,8 @@
 
 
 (def ^:private ref-fields
-  {:binding [:ref-fn-id :type-override-fn-id :resolver-fn-id]
-   ;; Conservative retention during the offline transition: even owned v2
-   ;; rows pin their owner until explicitly removed. No legacy cascade may
-   ;; silently drop a structured contract or a reference-use scope.
-   :input-binding [:fn-id :ref-fn-id :type-override-fn-id :resolver-fn-id]
-   :input-binding-version [:fn-id :ref-fn-id :type-override-fn-id :resolver-fn-id]
-   :binding-list-item [:ref-fn-id]
-   :binding-version [:ref-fn-id :type-override-fn-id :resolver-fn-id]
-   :binding-list-item-version [:ref-fn-id]
+  {:input-binding [:ref-fn-id :type-override-fn-id :resolver-fn-id]
+   :input-binding-version [:ref-fn-id :type-override-fn-id :resolver-fn-id]
    ;; The :fn-version mirror carries VERSIONED fn-type refs that can
    ;; diverge from the identity row on a branch — without this row a
    ;; branch-divergent return/element/base ref was invisible to every
@@ -96,31 +91,11 @@
 
 
 (defn inbound-refs
-  "Rows OUTSIDE `fn-id`'s own owned subgraph that reference `fn-id`.
-   Returns a seq of `{:entity :id :field}` descriptors — EMPTY means the
-   fn is unreferenced and can be purged safely. Mirrors the exact ref
-   surface `repoint-refs!` fills, minus the fn's own rows (which vanish
-   with the purge and so are not real inbound refs):
-
-   - `:binding`/`:binding-version` owned iff `:fn-id` == fn-id;
-   - list-item (+ version) owned iff its `:binding-id` is one of fn-id's
-     own bindings;
-   - `:slot` is globally shared — never owned, always an external ref;
-   - other `:fn` rows' type-FKs + `:parent-ids` (the fn's own outbound
-     refs, i.e. the row with `:id` == fn-id, are skipped).
-
-   Conservative by construction: it errs toward REPORTING a ref (leave
-   the fn) rather than missing one (which would purge a live target)."
+  "External function references across identities and branch versions.
+   Owned bindings disappear with their owner. Shared fields remain external."
   [storage fn-id]
   (let [base (base-of storage)
-        own-binding-ids (into #{} (map :id)
-                              (sp/query-entities base :binding {:fn-id fn-id}))
-        owned? (fn [entity row]
-                 (case entity
-                   (:binding :binding-version :fn-version) (= fn-id (:fn-id row))
-                   (:binding-list-item :binding-list-item-version)
-                   (contains? own-binding-ids (:binding-id row))
-                   false))
+        owned? (fn [entity row] (and (not= :slot entity) (= fn-id (:fn-id row))))
         hits (volatile! [])]
     (doseq [[entity fields] ref-fields
             row (sp/query-entities base entity {})
@@ -153,79 +128,40 @@
 
 
 (defn- live-version-index
-  "What `:live-only?` reads: the live version ids of the three
-   versioned ref planes, plus which identity rows have versions at all."
+  "Versioned references contribute their live values on each existing branch."
   [base]
   (let [branches (into #{} (map :id) (sp/query-entities base :branch {}))
-        bv (sp/query-entities base :binding-version {})
-        liv (sp/query-entities base :binding-list-item-version {})
+        bv (sp/query-entities base :input-binding-version {})
         fv (sp/query-entities base :fn-version {})]
-    {:live-binding-versions (newest-live-ids bv :binding-id branches)
-     :live-item-versions (newest-live-ids liv :item-id branches)
+    {:live-binding-versions (newest-live-ids bv :input-binding-id branches)
      :live-fn-versions (newest-live-ids fv :fn-id branches)
-     :versioned-bindings (into #{} (map :binding-id) bv)
-     :versioned-items (into #{} (map :item-id) liv)
+     :versioned-bindings (into #{} (map :input-binding-id) bv)
      :versioned-fns (into #{} (map :fn-id) fv)}))
 
 
 (defn- live-row?
-  "Under `:live-only?`: is this row one the current graph follows?"
   [live entity row]
   (case entity
-    :binding-version (contains? (:live-binding-versions live) (:id row))
-    :binding-list-item-version (contains? (:live-item-versions live) (:id row))
+    :input-binding-version (contains? (:live-binding-versions live) (:id row))
     :fn-version (contains? (:live-fn-versions live) (:id row))
-    :binding (not (contains? (:versioned-bindings live) (:id row)))
-    :binding-list-item (not (contains? (:versioned-items live) (:id row)))
+    :input-binding (not (contains? (:versioned-bindings live) (:id row)))
     :fn (not (contains? (:versioned-fns live) (:id row)))
     true))
 
 
 (defn inbound-refs-many
-  "Batch `inbound-refs` for a SET of fn-ids in ONE pass over the ref
-   surface. Returns `{fn-id → [{:entity :id :field :owner-fn-id}]}`
-   (ids absent from the map have no inbound refs). `:owner-fn-id` is
-   the fn OWNING the referencing row (binding/list-item/version →
-   their fn; another fn row → itself; a shared `:slot` → nil), so a
-   caller removing a whole SET can tell internal refs (owner in the
-   set — gone once the owner is purged) from external ones.
-
-   Exists because the per-fn `inbound-refs` re-scans every table per
-   call: a boot that reconciles N removed package fns paid N full
-   scans (~1 s each against a remote managed PG), which blew the
-   deploy health window when a large fn-def section was retired
-   . Same conservative surface as `inbound-refs`.
-
-   `opts` `:live-only?` — count only refs the CURRENT graph can still
-   follow: for the versioned planes, the newest non-deleted version of
-   each (row, branch) on a branch that still exists; the identity rows
-   of `:binding` / `:binding-list-item` and the fn type-FKs only when
-   the row has NO version rows at all (a versionless storage — tests).
-   Identity rows are create-time values (a re-sync writes a new version
-   and leaves them), and superseded versions are history: both kept
-   every retired package fn a live fn had EVER referenced alive, so the
-   boot reconciler's removal set stayed pinned for good (the lint sweep: 472 retired identities on a two-month-old instance, 175
-   of them «referenced» only through such rows). `:parent-ids` (an
-   unversioned junction) and `:slot` type refs always count."
+  "Index references by target, including the owning function so retirement
+   can distinguish internal edges from surviving consumers. With :live-only?
+   only the latest non-deleted version on each branch contributes. Shared
+   fields and unversioned parent edges always count."
   ([storage fn-ids] (inbound-refs-many storage fn-ids nil))
   ([storage fn-ids {:keys [live-only?]}]
    (let [base (base-of storage)
          targets (set fn-ids)
          live (when live-only? (live-version-index base))
-         ;; binding-id → owning fn-id. Both list-item planes key on the
-         ;; IDENTITY binding's id (version rows carry :binding-id of the
-         ;; identity row), so one :binding scan is the whole map.
-         binding-owner (into {}
-                             (map (juxt :id :fn-id))
-                             (sp/query-entities base :binding {}))
          hits (volatile! {})
          hit! (fn [target m] (vswap! hits update target (fnil conj []) m))
-         owner-of (fn [entity row]
-                    (case entity
-                      (:binding :binding-version :fn-version) (:fn-id row)
-                      (:binding-list-item :binding-list-item-version)
-                      (get binding-owner (:binding-id row))
-                      (:slot :input-binding :input-binding-version) nil))]
+         owner-of (fn [entity row] (when-not (= :slot entity) (:fn-id row)))]
      (doseq [[entity fields] ref-fields
              row (sp/query-entities base entity {})
              :when (or (nil? live) (live-row? live entity row))
@@ -253,16 +189,8 @@
 
 
 (defn purge-fn-subgraphs-many!
-  "Batch `purge-fn-subgraph!` for a SET of fn-ids: one scan per table
-   instead of four unfiltered scans per fn (the per-fn cascade re-read
-   :binding-list-item(-version)/:binding-version/:fn-slot-version in
-   full for every removal — ~4×N scans on the first boot after a large
-   retirement, the same class as the deploy blowup).
-   Returns the number of rows removed. Also removes slots that the
-   purge fully ORPHANS (every fn-slot exposing the slot belonged to
-   the set AND no surviving binding/binding-version row references it)
-   — the per-fn variant leaves them behind to pin their type-fns
-   forever."
+  "Purge an unreferenced set under the graph writer. Retain every field
+   reached by a surviving declaration, target path or projection path."
   [storage fn-ids]
   (let [base (base-of storage)
         targets (set fn-ids)
@@ -271,19 +199,20 @@
                (doseq [r rows]
                  (vswap! n inc)
                  (sp/delete-entity base entity (:id r))))
-        all-bindings (sp/query-entities base :binding {})
-        own-binding-ids (into #{} (comp (filter #(contains? targets (:fn-id %)))
-                                        (map :id))
-                              all-bindings)
-        by-binding (fn [entity]
-                     (filter #(contains? own-binding-ids (:binding-id %))
-                             (sp/query-entities base entity {})))]
-    (zap! :binding-list-item-version (by-binding :binding-list-item-version))
-    (zap! :binding-list-item (by-binding :binding-list-item))
-    (zap! :binding-version
-          (filter #(contains? targets (:fn-id %))
-                  (sp/query-entities base :binding-version {})))
-    (zap! :binding (filter #(contains? targets (:fn-id %)) all-bindings))
+        bindings (sp/query-entities base :input-binding {})
+        versions (sp/query-entities base :input-binding-version {})
+        owned? #(contains? targets (:fn-id %))
+        own (filterv owned? bindings)
+        own-ids (into #{} (map :id) own)
+        history (filterv #(contains? own-ids (:input-binding-id %)) versions)
+        retained (remove owned? (concat bindings versions))]
+    (when (seq (refs/retained-path-ids :input-binding own-ids retained))
+      (throw (ex-info "A surviving input still uses this scope" {:type :graph-write/functions-in-use})))
+    (access/with-branch-binding-deletes
+      own-ids (map :id history)
+      (fn []
+        (zap! :input-binding-version history)
+        (zap! :input-binding own)))
     (let [all-fn-slots (sp/query-entities base :fn-slot {})
           own-fn-slots (filter #(contains? targets (:fn-id %)) all-fn-slots)
           own-fs-ids (into #{} (map :id) own-fn-slots)
@@ -292,10 +221,7 @@
           surviving-slot-ids (into #{} (comp (remove #(contains? own-fs-ids (:id %)))
                                              (map :slot-id))
                                    all-fn-slots)
-          bound-slot-ids (into #{} (comp (remove #(contains? targets (:fn-id %)))
-                                         (map :slot-id))
-                               (concat all-bindings
-                                       (sp/query-entities base :binding-version {})))
+          bound-slot-ids (refs/retained-path-ids :slot touched-slot-ids retained)
           ;; A rename-view slot points at its declaring slot through
           ;; `source-slot-id` — deleting the source out from under a
           ;; SURVIVING view slot dangles the rename chain (the rename
@@ -338,7 +264,7 @@
 
 (defn purge-fn-subgraph!
   "Remove `fn-id`'s whole owned subgraph at the base plane: its
-   bindings (+ their list-items and version rows), fn-slots (+
+   bindings and their versions, fn-slots (+
    versions), fn-versions, and the fn row itself. Assumes inbound
    refs were repointed first. Returns the number of rows removed;
    `plan!`/`dry-run?` as in `repoint-refs!`."
@@ -353,15 +279,14 @@
                   (vswap! n inc)
                   (when-not dry-run?
                     (sp/delete-entity base entity (:id r)))))
-         own-bindings (sp/query-entities base :binding {:fn-id fn-id})
-         own-binding-ids (into #{} (map :id) own-bindings)
-         by-binding (fn [entity key-field]
-                      (owned-rows base entity key-field own-binding-ids))]
-     (zap! :binding-list-item-version
-           (by-binding :binding-list-item-version :binding-id))
-     (zap! :binding-list-item (by-binding :binding-list-item :binding-id))
-     (zap! :binding-version (by-binding :binding-version :binding-id))
-     (zap! :binding own-bindings)
+         own-bindings (sp/query-entities base :input-binding {:fn-id fn-id})
+         own-ids (into #{} (map :id) own-bindings)
+         history (owned-rows base :input-binding-version :input-binding-id own-ids)]
+     (access/with-branch-binding-deletes
+       own-ids (map :id history)
+       (fn []
+         (zap! :input-binding-version history)
+         (zap! :input-binding own-bindings)))
      (let [own-fn-slots (sp/query-entities base :fn-slot {:fn-id fn-id})
            own-fs-ids (into #{} (map :id) own-fn-slots)]
        (zap! :fn-slot-version

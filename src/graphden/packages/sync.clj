@@ -30,6 +30,7 @@
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.registry.interface :as registry]
     [graphden.input.access :as input-access]
+    [graphden.input.references :as input-refs]
     [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.loader :as pkg]
@@ -1154,11 +1155,7 @@
                                   {}
                                   (sp/query-entities base :fn-slot {}))
             in-set-slot-ids
-            (let [slot-binders (into #{}
-                                     (comp (remove #(contains? removal-ids (:fn-id %)))
-                                           (map :slot-id))
-                                     (concat (sp/query-entities base :binding {})
-                                             (sp/query-entities base :binding-version {})))]
+            (let [slot-binders (input-refs/retained-ids base :slot (keys slot-exposers))]
               (into #{}
                     (keep (fn [[slot-id exposers]]
                             (when (and (seq exposers)

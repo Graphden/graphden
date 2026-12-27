@@ -13,6 +13,7 @@
    reverse."
   (:require
     [clojure.tools.logging :as log]
+    [graphden.input.access :as access]
     [graphden.input.references :as input-refs]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.identity-repair :as idrepair]
@@ -42,27 +43,15 @@
    rows — the identity row keeps the create-time NULL — so an
    identity-plane probe alone would purge a fn that a binding's
    current version still references."
-  {:binding [[:binding-list-item :binding-id]]
-   :slot    [[:fn-slot :slot-id] [:binding :slot-id]
-             [:fn-slot-version :slot-id] [:binding-version :slot-id]
-             [:slot :source-slot-id]]
+  {:slot    [[:fn-slot :slot-id] [:fn-slot-version :slot-id] [:slot :source-slot-id]]
    :fn      [[:input-binding :fn-id]
              [:input-binding :ref-fn-id] [:input-binding :resolver-fn-id]
              [:input-binding :type-override-fn-id]
              [:input-binding-version :fn-id] [:input-binding-version :ref-fn-id]
              [:input-binding-version :resolver-fn-id] [:input-binding-version :type-override-fn-id]
              [:fn :input-type-fn-id] [:fn-version :input-type-fn-id]
-             [:fn-slot :fn-id] [:binding :fn-id]
-             [:binding :ref-fn-id] [:binding :type-override-fn-id]
-             [:binding :resolver-fn-id]
-             [:binding-list-item :ref-fn-id]
-             [:slot :type-fn-id]
-             [:fn :base-fn-id] [:fn :element-fn-id]
-             [:fn :return-type-fn-id]
-             [:binding-version :ref-fn-id]
-             [:binding-version :type-override-fn-id]
-             [:binding-version :resolver-fn-id]
-             [:binding-list-item-version :ref-fn-id]
+             [:fn-slot :fn-id] [:slot :type-fn-id]
+             [:fn :base-fn-id] [:fn :element-fn-id] [:fn :return-type-fn-id]
              [:fn-version :base-fn-id] [:fn-version :element-fn-id]
              [:fn-version :return-type-fn-id]]})
 
@@ -228,33 +217,15 @@
   "Hard-purge one dead entity and everything it owns."
   [base-storage entity-name id]
   (case entity-name
-    ;; A fn OWNS a subgraph (its bindings + their list-items, fn-slots, all
-    ;; version rows). A bare identity+version delete reclaims only the fn
-    ;; row and orphans the rest — a monotonic storage leak on
-    ;; create/delete churn, plus a dangling `binding.fn-id` /
-    ;; `binding-list-item.binding-id` at the purged fn. Purge the whole
-    ;; subgraph (the fn is unreferenced from outside — the inbound-refs
-    ;; guard in `purgeable-dead-ids`).
     :fn (idrepair/purge-fn-subgraph! base-storage id)
-    ;; A binding OWNS its list-items. A user delete tombstones only the
-    ;; binding, so its items stay live-orphaned; purging the binding without
-    ;; them dangles `binding-list-item.binding-id` (invisible to the
-    ;; dangling-refs detector, which checks only `.ref-fn-id`). Cascade the
-    ;; items (+ versions), then the binding's own version rows + identity.
-    ;; (Filtered in SQL on `:binding-id` — this used to read both list-item
-    ;; tables whole, once per purged binding.)
-    :binding
-    (let [liv (sp/query-entities base-storage :binding-list-item-version {:binding-id id})
-          li (sp/query-entities base-storage :binding-list-item {:binding-id id})]
-      (when (seq liv)
-        (sp/delete-entities base-storage :binding-list-item-version (mapv :id liv)))
-      (when (seq li)
-        (sp/delete-entities base-storage :binding-list-item (mapv :id li)))
-      (purge-own-versions! base-storage entity-name id)
-      (sp/delete-entity base-storage entity-name id))
-    ;; :fn-slot / :binding-list-item — nothing outside their own
-    ;; (co-purged) version rows references them by id (verified vs
-    ;; `ref-fields` / `identity-child-refs`). Bare purge is safe.
+    :input-binding
+    (let [versions (mapv :id (sp/query-entities base-storage :input-binding-version {:input-binding-id id}))]
+      (access/with-branch-binding-deletes
+        [id] versions
+        (fn []
+          (when (seq versions)
+            (sp/delete-entities base-storage :input-binding-version versions))
+          (sp/delete-entity base-storage :input-binding id))))
     (do (purge-own-versions! base-storage entity-name id)
         (sp/delete-entity base-storage entity-name id))))
 

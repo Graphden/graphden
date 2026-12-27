@@ -48,12 +48,19 @@
        (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
 
 
-(defn- make-list-binding!
-  [v label]
-  (let [owner (sp/create-entity v :fn {:name (str label "-fn") :parent-ids [] :description "h"})
-        slot (sp/create-entity v :slot {:name (str label "-xs") :type-fn-id (:id owner)})]
-    (sp/create-entity v :fn-slot {:fn-id (:id owner) :slot-id (:id slot) :position 0})
-    (sp/create-entity v :binding {:fn-id (:id owner) :slot-id (:id slot) :list-append true})))
+(defn- bind-field!
+  [v owner field data]
+  (let [input (:id (sp/create-entity v :fn {:name (str "input-" (random-uuid))}))
+        id (random-uuid)]
+    (sp/create-entity v :fn-slot {:fn-id input :slot-id field :position 0})
+    (binding [access/*package-input-types* {owner input}]
+      (sp/update-entity v :fn owner {:input-type-fn-id input}))
+    (access/with-binding-write
+      owner id
+      #(sp/create-entity v :input-binding
+                         (merge {:id id :fn-id owner :scope-path [] :target-path [field]
+                                 :expression-kind "value" :value-present true}
+                                data)))))
 
 
 (defn- fn-fields
@@ -117,34 +124,19 @@
                                                          {:path "x.css" :content "b{}"}))))))))
 
 
-(deftest an-ancestor-list-append-is-never-refused-and-the-merge-asks-for-the-fix
-  ;; List positions take the other side of the trade-off
-  ;; (docs/CONSTRAINTS.md): refusing main's append because some branch
-  ;; holds that position would leave main's author no way out — they may
-  ;; not even see that branch. The branch shows both items until its author
-  ;; moves one, and merging it back is refused until then.
-  (with-versioned (fn [_base v]
-                    (let [b (make-list-binding! v "anc")
-                          child (fork v "li-first")
-                          own (sp/create-entity child :binding-list-item
-                                                {:binding-id (:id b) :position 0 :value "child"})]
-                      (is (nil? (refusal #(sp/create-entity v :binding-list-item
-                                                            {:binding-id (:id b) :position 0 :value "main"})))
-                          "main's append goes through")
-                      (is (= #{"child" "main"}
-                             (set (map :value (sp/query-entities child :binding-list-item {:binding-id (:id b)}))))
-                          "the branch sees both")
-                      (is (= :constraint-violation/position-collision
-                             (refusal #(vs/merge-branch! v (vs/current-branch-id child))))
-                          "the merge refuses the duplicate position")
-                      (sp/update-entity child :binding-list-item (:id own) {:position 1})
-                      (is (nil? (refusal #(vs/merge-branch! v (vs/current-branch-id child))))
-                          "once the branch moved its item, the merge goes through")))))
+(deftest a-child-edit-keeps-its-branch-local-input
+  (with-versioned
+    (fn [_ v]
+      (let [owner (sp/create-entity v :fn (assoc (fn-fields v) :name "example"))
+            slot (sp/create-entity v :slot {:name "field" :type-fn-id (:id owner)})
+            b (bind-field! v (:id owner) (:id slot) {:value "initial"})
+            child (fork v "edits")]
+        (doseq [[branch value] [[child "child"] [v "parent"]]]
+          (access/with-binding-write (:id owner) (:id b)
+                                     #(sp/update-entity branch :input-binding (:id b) {:value value})))
+        (is (= ["parent" "child"]
+               (mapv #(:value (sp/read-entity % :input-binding (:id b))) [v child])))))))
 
-
-;; ============================================================================
-;; Merge
-;; ============================================================================
 
 (deftest a-merge-surfacing-a-taken-override-path-is-refused
   (with-versioned (fn [_base v]
@@ -161,18 +153,6 @@
 ;; ============================================================================
 ;; Revival
 ;; ============================================================================
-
-(deftest a-revival-onto-a-taken-position-is-refused
-  (with-versioned (fn [_base v]
-                    (let [b (make-list-binding! v "rv")
-                          gone (sp/create-entity v :binding-list-item {:binding-id (:id b) :position 0 :value "old"})]
-                      (binding [vs/*tombstone-delete?* true]
-                        (sp/delete-entity v :binding-list-item (:id gone)))
-                      (sp/create-entity v :binding-list-item {:binding-id (:id b) :position 0 :value "new"})
-                      (is (= :constraint-violation/position-collision
-                             (refusal #(vs/revive-entity! v :binding-list-item (:id gone)))))
-                      (is (= ["new"] (mapv :value (sp/query-entities v :binding-list-item {:binding-id (:id b)}))))))))
-
 
 (deftest a-revival-onto-a-taken-override-path-is-refused
   (with-versioned (fn [_base v]
@@ -200,8 +180,7 @@
                                                                :return-type-fn-id (:id ret)))
                           slot (sp/create-entity vb :slot {:name "xs" :type-fn-id (:id kept)})
                           fs (sp/create-entity vb :fn-slot {:fn-id (:id made) :slot-id (:id slot) :position 0})
-                          b (sp/create-entity vb :binding {:fn-id (:id made) :slot-id (:id slot) :list-append true})
-                          item (sp/create-entity vb :binding-list-item {:binding-id (:id b) :position 0 :value 1})
+                          b (bind-field! vb (:id made) (:id slot) {:value 1})
                           raw (fn [entity id] (seq (sp/query-entities base entity {:id id})))]
                       (sp/update-entity vb :fn (:id kept) {:description "edited on the branch"})
                       (is (true? (vs/delete-branch! v (vs/current-branch-id vb))))
@@ -209,8 +188,8 @@
                         (is (nil? (raw :fn (:id made))))
                         (is (nil? (raw :fn (:id ret))) "including one only the branch's own fn referenced")
                         (is (nil? (raw :fn-slot (:id fs))))
-                        (is (nil? (raw :binding (:id b))))
-                        (is (nil? (raw :binding-list-item (:id item))))
+                        (is (nil? (raw :input-binding (:id b))))
+                        (is (empty? (sp/query-entities base :input-binding-version {:input-binding-id (:id b)})))
                         (is (nil? (raw :slot (:id slot))) "and the slot its fn-slot exposed"))
                       (testing "a row main still versions stays, with main's content"
                         (is (raw :fn (:id kept)))
@@ -259,8 +238,8 @@
                           owner (sp/create-entity v :fn (assoc (fn-fields v) :name "db"))
                           slot (sp/create-entity v :slot {:name "pw" :type-fn-id (:id owner)})
                           vb (fork v "secrets")
-                          _ (sp/create-entity vb :binding {:fn-id (:id owner) :slot-id (:id slot)
-                                                           :value "branch/pw" :resolver-fn-id (:id resolver)})
+                          _ (bind-field! vb (:id owner) (:id slot)
+                                         {:value "branch/pw" :resolver-fn-id (:id resolver)})
                           handed (atom nil)]
                       (vs/delete-branch! v (vs/current-branch-id vb)
                                          {:reclaim-secrets! #(reset! handed %)})

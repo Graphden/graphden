@@ -1414,8 +1414,7 @@
    pass then runs once more for the fns those slots released."
   [st branch-id own-ids-by-entity own-fn-slot-rows]
   (let [own (fn [e] (vec (get own-ids-by-entity e)))
-        _ (doseq [e [:input-binding :binding-list-item :binding]]
-            (purge-versionless! st branch-id e (own e)))
+        _ (purge-versionless! st branch-id :input-binding (own :input-binding))
         purged-fs (purge-versionless! st branch-id :fn-slot (own :fn-slot))
         _ (purge-versionless! st branch-id :resource-override (own :resource-override))
         purged-fns (purge-versionless! st branch-id :fn (own :fn))
@@ -1495,7 +1494,7 @@
         (when (seq ids)
           (sp/delete-entities st entity ids))))
     (sp/delete-entity st :branch branch-id)
-    (into (vec (:binding own)) (filter :resolver-fn-id) (:input-binding own))))
+    (filterv :resolver-fn-id (:input-binding own))))
 
 
 (defn- delete-branch-rows!

@@ -4,22 +4,29 @@
     [graphden.storage.protocol.core :as sp]))
 
 
-(defn retained-ids
-  [storage entity candidates]
+(defn retained-path-ids
+  "Both UUIDs and the strings returned by JSONB paths denote the same field."
+  [entity candidates bindings]
   (let [paths (case entity
                 :slot [:target-path :projection-path]
                 :input-binding [:scope-path :projection-scope-path]
-                nil)]
-    (if (and paths (seq candidates))
-      (let [ids-by-string (into {} (map (juxt str identity)) candidates)
-            entities (sp/current-entities storage)]
-        (into #{}
-              (comp (mapcat (fn [row] (mapcat #(get row %) paths)))
-                    (keep #(get ids-by-string (str %))))
-              (mapcat #(when (contains? entities %)
-                         (sp/query-entities storage % {}))
-                      [:input-binding :input-binding-version])))
-      #{})))
+                nil)
+        ids-by-string (into {} (map (juxt str identity)) candidates)]
+    (into #{}
+          (comp (mapcat (fn [row] (mapcat #(get row %) paths)))
+                (keep #(get ids-by-string (str %))))
+          bindings)))
+
+
+(defn retained-ids
+  [storage entity candidates]
+  (if (and (#{:slot :input-binding} entity) (seq candidates))
+    (let [entities (sp/current-entities storage)]
+      (retained-path-ids entity candidates
+                         (mapcat #(when (contains? entities %)
+                                    (sp/query-entities storage % {}))
+                                 [:input-binding :input-binding-version])))
+    #{}))
 
 
 (defn live-input-use?

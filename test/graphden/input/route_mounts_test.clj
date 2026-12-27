@@ -279,3 +279,23 @@
     (is (false? (call (constantly false))))
     (is (= {:body :test} (call (fn [request] {:body request}))))
     (is (thrown? IllegalStateException (call (fn [_] (throw (IllegalStateException.))))))))
+
+
+(deftest extending-the-registry-preserves-only-authorized-unchanged-factories
+  (let [id (random-uuid)
+        source {:fns {id {:name "operation"}}}
+        signature {:fn-id id :effects #{}}
+        switches (Object.)
+        entry {:trusted {id {:impl identity :signature signature}} :switches switches}
+        base (with-meta {:operation identity :other inc}
+               {::owned/native-signatures {id signature} ::defaults/switches switches})
+        valid? (fn [runtime] (#'mounts/same-runtime? runtime source entry))]
+    (with-redefs [owned/owned-impl? (constantly true)]
+      (is (valid? base))
+      (is (valid? (assoc base :another dec)))
+      (is (not (valid? (assoc base :operation inc))))
+      (is (not (valid? (vary-meta base assoc ::defaults/switches (Object.)))))
+      (is (not (valid? (vary-meta base assoc ::owned/native-signatures {id (into {} signature)}))))
+      (is (not (valid? (vary-meta base dissoc ::owned/native-signatures)))))
+    (with-redefs [owned/owned-impl? (constantly false)]
+      (is (not (valid? base))))))

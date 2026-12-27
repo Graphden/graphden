@@ -16,6 +16,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
     [graphden.input.stock-source :as stock-source]
+    [graphden.input.stored-implementations :as stored]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.tenancy.context :as tenancy]))
@@ -240,6 +241,27 @@
           #(runtime/execute factory-ctx owner inputs))))))
 
 
+(defn- same-native?
+  [original current]
+  (or (identical? original current)
+      (and (= #{:impl :signature} (set (keys original)) (set (keys current)))
+           (identical? (:impl original) (:impl current))
+           (identical? (:signature original) (:signature current)))))
+
+
+(defn- same-runtime?
+  "An addition can extend a registry without changing any implementation
+   reachable from this route. Recheck ownership and require the very same
+   implementation and signature objects, including generated list metadata."
+  [base frozen {:keys [trusted switches] :as entry}]
+  (if (seq trusted)
+    (and (identical? switches (::defaults/switches (meta base)))
+         (let [current (stored/boot-native-roots base frozen)]
+           (and (= (count current) (count trusted))
+                (every? (fn [[id original]] (same-native? original (current id))) trusted))))
+    (identical? base (:base entry))))
+
+
 (defn- factory-program
   "Share code only after collecting and authorizing the full factory again.
    A stock installation owns one entry per route target. Bind the branch,
@@ -247,15 +269,17 @@
   [base frozen target cache application?]
   (let [source (when cache (dissoc frozen :snapshot-id))
         entry (when cache (get @cache target))]
-    (if (and entry (identical? base (:base entry))
+    (if (and entry (= application? (:application? entry))
+             (same-runtime? base frozen entry)
              (= source (:source entry))
              (migration/same-edn? source (:source entry)))
       (:program entry)
-      (let [{:keys [analysis invoke]} (compile/compile-boot-stored base frozen target)
+      (let [{:keys [analysis invoke trusted]} (compile/compile-boot-stored base frozen target)
             program {:invoke invoke :input (:public-input analysis)
                      :handlers (when application? (method-handler-abis (assoc analysis ::defaults/switches (::defaults/switches (meta base)))))}]
         (when cache
-          (swap! cache assoc target {:base base :source source :program program}))
+          (swap! cache assoc target {:base (when-not (seq trusted) base) :source source :program program
+                                     :application? application? :trusted trusted :switches (::defaults/switches (meta base))}))
         program))))
 
 

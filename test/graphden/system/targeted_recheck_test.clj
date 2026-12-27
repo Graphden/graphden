@@ -10,7 +10,6 @@
     [graphden.executor.browser-source :as source]
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as input-compile]
-    [graphden.input.migration :as migration]
     [graphden.input.read-view :as input-view]
     [graphden.input.stored-implementations :as implementations]
     [graphden.storage.protocol.core :as sp]
@@ -179,32 +178,6 @@
         (is (= 2 @captures))))))
 
 
-(deftest imported-inputs-and-editor-descriptors-use-different-readers
-  (let [owner {:id (random-uuid) :namespace-id (random-uuid)}
-        descriptor (migration/input-type-record owner)
-        row (assoc owner :input-type-fn-id (:id descriptor))
-        current (atom descriptor)]
-    (with-redefs [sp/read-entity (fn [_ kind id]
-                                   (is (= [:fn (:id descriptor)] [kind id]))
-                                   @current)]
-      (is (true? (#'recheck/structured-input? {} {} row)))
-      (reset! current (assoc descriptor :namespace-id (:namespace-id owner)))
-      (is (not (#'recheck/structured-input? {} {} row)))
-      (reset! current nil)
-      (is (not (#'recheck/structured-input? {} {} row))))))
-
-
-(deftest inherited-inputs-from-a-parent-added-after-boot
-  (let [parent (random-uuid)
-        descriptor (random-uuid)
-        row {:id (random-uuid) :parent-ids [parent] :input-type-fn-id descriptor}]
-    (with-redefs [sp/read-entity (fn [_ kind id]
-                                   (is (= [:fn parent] [kind id]))
-                                   {:id parent :input-type-fn-id descriptor})]
-      (is (true? (#'recheck/structured-input? {:fns {}} {} row)))
-      (is (not (#'recheck/structured-input? {:fns {}} {} (assoc row :input-type-fn-id (random-uuid))))))))
-
-
 (deftest branch-recovery-publishes-only-checked-remaining-inputs
   (let [[parent child ns-id] (repeatedly 3 random-uuid)
         row {:id child :name "local" :namespace-id ns-id :parent-ids [parent] :input-type-fn-id (random-uuid)}
@@ -223,7 +196,11 @@
                                 :public-input {:root {:fields [{:name :default :type :text}]}}}})
                   registry/record-rich-types-raw! (fn [& args] (swap! calls conj (vec args)))]
       (is (nil? (record! parent)))
-      (is (nil? (#'recheck/record-structured! (assoc ctx :stock-application-source {:fns {parent {}}}) child nil)))
+      (testing "a local descriptor gets the same checker as a shared installed descriptor"
+        (is (true? (#'recheck/record-structured! (assoc ctx :stock-application-source {:fns {parent {}}})
+                                                 child (delay {ns-id "test.space"}))))
+        (is (= 1 (count @calls)))
+        (reset! calls []))
       (is (true? (record! child)))
       (reset! status :rejected)
       (is (thrown? clojure.lang.ExceptionInfo (record! child)))

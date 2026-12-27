@@ -27,7 +27,6 @@
     [graphden.executor.compile.deps :as deps]
     [graphden.executor.registry.core :as registry-core]
     [graphden.input.compile :as input-compile]
-    [graphden.input.migration :as migration]
     [graphden.input.read-view :as input-view]
     [graphden.input.stored-implementations :as implementations]
     [graphden.packages.owned :as owned]
@@ -185,21 +184,6 @@
       (f storage))))
 
 
-(defn- structured-input?
-  "Extend can share a descriptor with a parent installed after boot.
-   Imported modules can also own an unnamed,
-   unnamespaced input type. Editor components put their descriptors in
-   their own namespace and require the projection-aware reader."
-  [installed snapshot {:keys [input-type-fn-id parent-ids] :as owner}]
-  (or (contains? (:fns installed) input-type-fn-id)
-      (and (= 1 (count parent-ids))
-           (not (contains? (:fns installed) (first parent-ids)))
-           (= input-type-fn-id (:input-type-fn-id (sp/read-entity snapshot :fn (first parent-ids)))))
-      (and (= input-type-fn-id (:id (migration/input-type-record owner)))
-           (when-let [descriptor (sp/read-entity snapshot :fn input-type-fn-id)]
-             (and (nil? (:name descriptor)) (nil? (:namespace-id descriptor)))))))
-
-
 (defn- record-structured!
   "Recover an authored function from the same authorized input graph as Run.
    An open template can have a checked signature before it is runnable."
@@ -208,9 +192,8 @@
     (call-with-read-snapshot
       storage
       (fn [snapshot]
-        (let [{:keys [name parent-ids input-type-fn-id] :as row} (sp/read-entity snapshot :fn id)]
-          (when (and name input-type-fn-id (seq parent-ids)
-                     (structured-input? (source/installed-catalog ctx) snapshot row))
+        (let [{:keys [name parent-ids input-type-fn-id]} (sp/read-entity snapshot :fn id)]
+          (when (and name input-type-fn-id (seq parent-ids))
             (let [frozen (input-view/collect snapshot id (tenancy/browser-source-policy snapshot))
                   owner (get-in frozen [:fns id])
                   trusted (implementations/boot-native-roots base-fns frozen)

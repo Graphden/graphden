@@ -5,9 +5,8 @@
     [graphden.auth.provider :as auth]
     [graphden.crud.fn-execution :as fn-execution]
     [graphden.crud.structured-run :as run]
-    [graphden.executor.compile-runtime :as executor]
-    [graphden.executor.interface :as exec]
     [graphden.input.access :as access]
+    [graphden.input.route-mounts :as mounts]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
@@ -88,15 +87,11 @@
       (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe result))))))
 
 
-(defn- migrate-floor!
+(defn- floor-child!
   [storage floor]
-  (binding [access/*offline?* true]
-    (let [input (:id (sp/create-entity storage :fn {:name "stored-floor-arguments"}))
-          child (:id (sp/create-entity storage :fn {:name "stored-floor-child" :parent-ids [floor]
-                                                    :input-type-fn-id input}))]
-      (sp/create-entity storage :fn-slot {:fn-id input :slot-id (ids/slot-id floor :number) :position 0})
-      (sp/update-entity storage :fn floor {:input-type-fn-id input})
-      child)))
+  (let [input (:id (sp/create-entity storage :fn {:name "stored-floor-arguments"}))]
+    (:id (sp/create-entity storage :fn {:name "stored-floor-child" :parent-ids [floor]
+                                        :input-type-fn-id input}))))
 
 
 (defn- projected-child!
@@ -139,18 +134,16 @@
 
 
 (deftest ordinary-run-selects-the-stored-input-contract
-  (let [{:keys [storage base-fns]} golden/*bootstrap*
+  (let [{:keys [storage]} golden/*bootstrap*
         floor (ids/fn-id "core.arithmetic" :floor)
         ceil (ids/fn-id "core.arithmetic" :ceil)
-        child (migrate-floor! storage floor)
+        child (binding [access/*offline?* true] (floor-child! storage floor))
         [projected-child config] (projected-child! storage floor)
         token (str (random-uuid))
         denied (atom nil)
         guard (fn [_ id] (when (= @denied id) (throw (ex-info "Denied" {:type :authz/forbidden}))))
-        ctx (exec/create-context {:storage storage :base-fns base-fns :execute-guard guard
-                                  :auth-provider (auth/single-token-provider token)})
-        _ (executor/rebuild! ctx)
-        app (router/create-router ctx "_app-ring-response")
+        ctx (assoc (:ctx golden/*bootstrap*) :execute-guard guard :auth-provider (auth/single-token-provider token))
+        app (router/create-router ctx "_app-ring-response" {:prepare-ring mounts/prepare-stock-application})
         post (fn [id args & [options]]
                (let [response (router/dispatch app {:request-method :post :uri "/api/execute"
                                                     :headers {"content-type" "application/json"

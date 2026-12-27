@@ -1014,3 +1014,15 @@
   (let [marker (Object.)
         supplied (surface/translate-arguments (surface/surface-entries owner graph) {field marker})]
     (:readers (reader-ownership* graph owner nil marker supplied))))
+
+
+(defn filter-readers
+  "Trace the public request through an installed search filter.
+   The caller verifies the installed filter chain and supplies its checked
+   scope count. Keep the ordinary archived reader budget unchanged."
+  [graph owner scope-count]
+  (when (<= 1 scope-count 16384)
+    (let [marker (Object.)
+          supplied
+          (surface/translate-arguments (surface/surface-entries owner graph) {:request marker})]
+      (:readers (bounded-reader-ownership* graph owner nil marker supplied scope-count nil)))))

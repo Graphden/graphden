@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.offline-public-inputs :as inputs]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as env]
     [graphden.packages.records.ids :as ids]))
 
@@ -792,3 +793,23 @@
     (is (nil? (labels readers (update analysis :projections pop))))
     (is (nil? (labels (assoc-in readers [0 :callbacks] [[:nested]]) analysis)))
     (is (nil? (labels readers (assoc-in analysis [:public-input :routes [:result :request] :whole-bindable?] false))))))
+
+
+(deftest filter-request-starts-at-the-first-stable-public-revision
+  (let [[owner predicate slot] (repeatedly 3 random-uuid)
+        events (mapv #(hash-map :created-at % :id (random-uuid) :change-id (random-uuid)) [1 2 3])
+        reader {:fn-id predicate :slot-id slot}
+        recover (fn [names sites history]
+                  (with-redefs [revisions/closure-events (constantly history)
+                                surface/surface-names (fn [_ cut] {:accepted (names cut)})
+                                surface/public-free-entries (fn [_ _] [{:slot-id slot :ext-name :q}])
+                                env/filter-readers (fn [cut _ _] (sites cut))]
+                    (#'inputs/filter-activation {:timeline (delay {:graph identity})} #{owner} owner 1 reader 12)))
+        accepted {1 #{:value} 2 #{:request} 3 #{:request}}
+        reads {2 #{reader} 3 #{reader}}]
+    (is (= [(second events) #{reader}] (recover accepted reads events)))
+    (is (nil? (recover (assoc accepted 3 #{}) reads events)))
+    (is (nil? (recover accepted (assoc reads 3 #{(assoc reader :slot-id (random-uuid))}) events)))
+    (is (nil? (recover accepted reads (conj events (assoc (second events) :change-id (random-uuid))))))
+    (is (nil? (recover accepted {} events)))
+    (is (nil? (env/filter-readers {} owner 16385)))))

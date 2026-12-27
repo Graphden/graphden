@@ -253,7 +253,8 @@
 
 (defn- supplied-group
   [owner original uses links analysis routes {:keys [ext-name slot-id]}]
-  (let [sites (:readers (env/supplied-reader-ownership original owner ext-name))
+  (let [sites (or (get-in analysis [::filter-sites ext-name])
+                  (:readers (env/supplied-reader-ownership original owner ext-name)))
         exposed (set (map :address routes))
         found (set (map (partial aliases/terminal links uses owner) sites))
         [targets hidden] (cond
@@ -1485,3 +1486,82 @@
                              (shared-item-frame ctx ops owner reader))))
                        (sort-by key (:items-by-binding graph))))]
     (if (seq frames) (install target plan frames []) plan)))
+
+
+(defn- filter-activation
+  [{:keys [timeline] :as ctx} family owner start reader size]
+  (let [events (group-by :created-at (revisions/closure-events ctx family))
+        at (:graph @timeline)
+        cuts (sort (filter #(not (neg? (compare % start))) (keys events)))
+        accepts? #(contains? (:accepted (surface/surface-names owner (at %))) :request)
+        active (drop-while (complement accepts?) cuts)
+        stamps (events (first active))
+        sites (fn [g] (env/filter-readers g owner size))
+        reads (when (seq active) (sites (at (first active))))]
+    (when (and (seq reads)
+               (= 1 (count (set (map (juxt :change-id :change-revision :author-id :author-label) stamps))))
+               (every? (fn [cut]
+                         (some #(= [:q (:slot-id reader)] ((juxt :ext-name :slot-id) %))
+                               (surface/public-free-entries (:fn-id reader) (at cut)))) cuts)
+               (every? (fn [cut]
+                         (let [g (at cut)]
+                           (and (= #{:request} (:accepted (surface/surface-names owner g)))
+                                (= reads (sites g))))) active))
+      [(first (sort-by :id stamps)) reads])))
+
+
+(defn- filter-frame
+  [{:keys [target stock graph projected list-paths] :as ctx} {:keys [analyze add-frame]} family row]
+  (let [owner (:fn-id row)
+        slot (first (:target-path row))
+        input (get-in target [:fns owner :input-type-fn-id])
+        member (paths/one (filter #(= slot (:slot-id %)) (get-in stock [:members input])))
+        reader (paths/one (paths/original-reads graph row))
+        edge (paths/one (:uses reader))
+        stamp (paths/one (projected (:id row)))
+        predicate (paths/one (projected edge))
+        route (paths/project owner slot [[edge] [slot]])
+        frame {:owner owner :input input :members [(select-keys member [:id :fn-id :slot-id :position])]
+               :events [stamp] :routes [route]}]
+    (when (and (= slot (:slot-id reader)) (= :q (:name reader))
+               (= (ids/fn-id "app.marketplace" :_mkf-q?) (:fn-id reader) (:ref-fn-id predicate))
+               (= [[owner (ids/slot-id (ids/fn-id "core.hof" :filter) :pred) (:fn-id reader) edge]] (:callbacks reader))
+               (= (:created-at stamp) (:created-at predicate))
+               (= (:position member) (count (get-in target [:members input])))
+               (not-any? #(= slot (:slot-id %)) (get-in target [:members input])))
+      (let [a (analyze (add-frame target frame) owner)
+            size (count (:scopes a))]
+        (when-let [[activation reads] (and (= :checked (:status a))
+                                           (filter-activation ctx family owner (:created-at stamp) reader size))]
+          (let [entries (surface/public-free-entries owner graph)
+                markers (supplied-labels owner entries (assoc a ::filter-sites {:request reads}) graph @list-paths)
+                complete (assoc frame :routes (into [route] markers)
+                                :adapter-stamps (assoc (zipmap (map :id markers) (repeat activation)) (:id route) stamp))]
+            (when (and (seq markers) (not-any? #(get-in target [:by-id (:id %)]) (conj markers route))
+                       (= [[:request false]]
+                          (mapv (juxt :name :required)
+                                (get-in (analyze (add-frame target complete) owner) [:public-input :root :fields]))))
+              complete)))))))
+
+
+(defn installed-filter-request
+  "Keep the predicate capture from the filter's birth. Publish its shared
+   request only once the archived call accepts that argument."
+  [{:keys [target installed original] :as ctx} plan {:keys [closure install] :as ops}]
+  (reduce
+    (fn [current {:keys [code id] :as issue}]
+      (let [row (get-in target [:by-id id])
+            owner (:fn-id row)]
+        (if (and (= :cross-reference-input code)
+                 (= (ids/fn-id "app.marketplace" :_mkq-q) (:ref-fn-id row))
+                 (= ["ref" []] ((juxt :expression-kind :scope-path) row))
+                 (= [(ids/fn-id "core.hof" :filter)] (get-in target [:fns owner :parent-ids]))
+                 (installed owner) (migration/same-edn? (installed owner) (original owner)))
+          (try
+            (if-let [frame (when-let [family (closure owner)] (filter-frame ctx ops family row))]
+              (install target current [frame] [issue])
+              current)
+            (catch clojure.lang.ExceptionInfo e
+              (if (#{::paths/unsupported ::env/unsupported} (:type (ex-data e))) current (throw e))))
+          current)))
+    plan (:exceptions plan)))

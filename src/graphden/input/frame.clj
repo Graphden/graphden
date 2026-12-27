@@ -12,6 +12,7 @@
     [graphden.input.memo :as memo]
     [graphden.input.package-identity :as package-identity]
     [graphden.input.raw-ring-lookup :as raw-ring]
+    [graphden.input.ring-arguments :as ring]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids])
   (:import
@@ -77,9 +78,7 @@
 (declare ^:private instantiate-frame ^:private invoke-frame)
 
 
-(def ^:private ring-request
-  [:union :null {:request-method :keyword :uri :text :query-string [:union :null :text]
-                 :headers [:map :text :text] :body [:union :input-stream :jsonb] :async-channel :any}])
+(def ^:private ring-request [:union :null ring/request-type])
 
 
 (defn- ring-arguments
@@ -87,8 +86,8 @@
    Preserve supplied values, including opaque channel and routing objects."
   [{:keys [raw-ring-method? parameters type]} {:keys [request] :as args}]
   (if (and raw-ring-method? (= [:request] parameters) (= ring-request (get-in type [1 :arg]))
-           (map? request) (not (every? #(contains? request %) [:query-string :body :async-channel])))
-    (assoc args :request (merge {:query-string nil :body nil :async-channel nil} request))
+           (map? request))
+    (assoc args :request (ring/complete request))
     args))
 
 

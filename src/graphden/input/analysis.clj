@@ -18,6 +18,7 @@
     [graphden.input.obligations :as obligations]
     [graphden.input.projections :as projections]
     [graphden.input.resolvers :as resolvers]
+    [graphden.input.ring-arguments :as ring]
     [graphden.input.rows :as rows]
     [graphden.input.scopes :as scopes]
     [graphden.input.surface :as surface]
@@ -185,7 +186,8 @@
                         (filterv #(empty? (:scope-path %)))
                         (mapv (partial nested-alias-binding ctx contract (second scope)))
                         (callback-map/with-forwarding ctx scope)
-                        (alias-reads/with-precedence ctx scope))
+                        (alias-reads/with-precedence ctx scope)
+                        (ring/literal-call implementations implementation))
              terminal-overridden? (when terminal
                                     (some #(and (= (:target-path terminal) (:target-path %))
                                                 (or (nil? append-only-tail) (rows/occupied? %))) local))

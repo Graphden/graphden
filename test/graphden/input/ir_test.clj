@@ -15,6 +15,7 @@
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.migration :as migration]
+    [graphden.input.ring-arguments :as ring]
     [graphden.input.runtime :as input]
     [graphden.input.surface :as surface]
     [graphden.input.text-record :as text-record]
@@ -3983,3 +3984,25 @@
     (is (not (verify (assoc-in expressions [record :default-source] leaf) #{record leaf})))
     (is (not (verify (assoc-in expressions [record :fields] []) #{record leaf})))
     (is (not (#'ir/supplied-route-record? expressions #{record leaf} [:owner []] record)))))
+
+
+(deftest only-an-actual-ring-producer-completes-the-literal-envelope
+  (let [implementation (fn [module op args result]
+                         (let [id (ids/fn-id module op)]
+                           {:base-fn-id id :root-entry {:fn-id id :namespace module :name op :args args :return result :effects #{}}
+                            :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
+        invoke (implementation "core.system" :invoke '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b)
+        handler (implementation "web.reitit" :ring-handler {:router :any :default-handler :any}
+                                [:fn {:request ring/request-type} :any :any :unknown])
+        producer (random-uuid)
+        request {:uri "/nope" :request-method :get :headers {} :body "supplied"}
+        rows [{:target-path (get-in invoke [:argument-paths :func]) :expression-kind "ref" :ref-fn-id producer}
+              {:target-path (get-in invoke [:argument-paths :arg]) :expression-kind "value" :value-present true :value request}]
+        supply (fn [native rs] (ring/literal-call {producer native} invoke rs))]
+    (is (= (assoc request :query-string nil :async-channel nil) (:value (second (supply handler rows)))))
+    (is (= request (:value (second rows))))
+    (is (= rows (supply (assoc handler :base-fn-id (random-uuid)) rows)))
+    (is (= rows (supply (assoc-in handler [:root-entry :return 1] {:request :any}) rows)))
+    (doseq [changed [(update-in rows [1 :value] dissoc :headers) (assoc-in rows [1 :resolver-fn-id] (random-uuid))
+                     (conj rows (first rows)) (assoc-in rows [0 :expression-kind] "projection")]]
+      (is (= changed (supply handler changed))))))

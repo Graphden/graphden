@@ -422,7 +422,9 @@
           swap (when (and (not reader) (= 1 (count chain)) (= 1 (count old-edges)) (= 1 (count batches))
                           (> (count old-items) (count (:items (first chain)))))
                  (or (permutations/replay ctx chain field names old-items)
-                     (permutations/replay-promotions ctx chain field names old-items)))
+                     (permutations/replay-promotions ctx chain field names old-items)
+                     (when (:restore-retired? ctx)
+                       (permutations/replay-retired-reference ctx chain field names old-items))))
           rows (or (:rows swap) (records/materialize-chain chain field names))]
       (or (replaced-empty-list root-branch chain rows old-edges old-items batches)
           (historical-close root-branch chain field names old-edges old-items batches)
@@ -471,6 +473,24 @@
   [ctx ids]
   (or (when (= 2 (count ids)) (later-prefix ctx ids))
       (lower-fragments ctx ids)))
+
+
+(defn restored-operand-rows
+  "Replay an isolated constructor only when its caller also verifies
+   the replacement reader and the callback that supplies it."
+  [{:keys [graph root histories]} binding items field]
+  (when (revisions/single-root-event root (get-in histories [:binding (:id binding)]))
+    (try
+      (let [edge (:id binding)
+            local (builder/resolved-fragment binding (vec (sort-by :position items)))
+            context {:fragments {edge local} :fields {(:id field) field} :names {}
+                     :graph graph :root-branch root :binding-versions (:binding histories)
+                     :member-events (:fn-slot histories) :item-versions (:item histories)
+                     :restore-retired? true}]
+        (vec (lower-chain context [edge])))
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (= :input/list-builder (:type (ex-data error)))
+          (throw error))))))
 
 
 (defn- unique-rows

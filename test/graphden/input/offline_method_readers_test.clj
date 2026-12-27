@@ -205,3 +205,23 @@
                      (assoc-in local [1 :id] (random-uuid))
                      (assoc-in local [1 :public-root] false)]]
       (is (= changed (resolve-rows ctx changed))))))
+
+
+(deftest public-default-only-replaces-the-inherited-namespace-omission
+  (let [[owner parent step slot] (repeatedly 4 random-uuid)
+        path [step]
+        id (migration/derived-id :archived-ns-path-default parent [] slot)
+        raw {:id id :fn-id parent :scope-path [] :target-path [slot]
+             :expression-kind "value" :value-present true :value nil}
+        omission (assoc raw :origin-fn-id parent :origin-use-path path)
+        forward {:id (migration/derived-id :exposed-lookup-default owner path slot id)
+                 :origin-fn-id owner :origin-use-path [] :target-path [slot]
+                 :public-root true :public-name "default"}
+        apply-rows #(alias-reads/with-precedence {:bindings {id raw}} [owner path] %)]
+    (is (= [forward] (apply-rows [omission forward])))
+    (doseq [rows [[omission]
+                  [(assoc omission :value false) forward]
+                  [(assoc omission :origin-fn-id (random-uuid)) forward]
+                  [omission (dissoc forward :public-root)]
+                  [omission forward forward]]]
+      (is (= rows (apply-rows rows))))))

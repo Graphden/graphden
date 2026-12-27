@@ -220,3 +220,34 @@
                         [row]))]
         {:rows (mapcat restore rows)
          :ordinary (remove #(promoted (:item-id %)) versions)}))))
+
+
+(defn replay-retired-reference
+  "An archived operand can point to an identity absent from the snapshot.
+   Keep the UUID on its version, where refs are UUID columns. Only the
+   proven live projection can occupy the foreign-key constrained base row."
+  [{:keys [graph root-branch] :as ctx} [{:keys [items binding-id owner-id] :as fragment}] field names versions]
+  (let [history (group-by :item-id versions)
+        [{:keys [id position fn-id] :as operand} & extra] (filter #(next (history (:id %))) items)
+        [start end & more] (sort-by :created-at (history id))
+        key (get-in end [:value :as])]
+    (when (and operand (empty? extra) end (empty? more) (uuid? fn-id)
+               (= :ref (:kind operand)) (nil? (:type operand)) (nil? (get-in graph [:fn-map fn-id]))
+               (simple-keyword? key) (= {:as key} (:value end)) (nil? (:ref-fn-id end))
+               (nil? (:value start)) (= fn-id (:ref-fn-id start))
+               (uuid? (:change-id end)) (pos-int? (:change-revision end))
+               (every? #(and (revisions/single-root-event root-branch [%])
+                             (= [binding-id id position] (mapv % [:binding-id :item-id :position]))
+                             (not-any? some? (map % [:literal :org-id :projection-slot-id]))) [start end])
+               (neg? (compare (:created-at start) (:created-at end))))
+      (when-let [slot (optional-port ctx owner-id key (:created-at start))]
+        (when-not (get-in graph [:binding-by-fn-slot [owner-id slot]])
+          (let [replacement (-> operand (dissoc :fn-id) (assoc :kind :projection :source-id slot :source-marker (:value end)))
+                shape (assoc-in fragment [:items position] replacement)
+                rows (records/materialize-chain [shape] field names)
+                current (first (filter #(= id (:id %)) rows))
+                prior (-> current (dissoc :projection-scope-path :projection-path)
+                          (assoc :expression-kind "ref" :ref-fn-id fn-id :required true))]
+            (when (and (= operand (get items position)) (= "projection" (:expression-kind current)))
+              {:rows (concat rows [(version prior start (:id start)) (version current end (:id end))])
+               :ordinary (remove #(= id (:item-id %)) versions)})))))))

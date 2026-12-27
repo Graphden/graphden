@@ -509,3 +509,38 @@
                          [:position 5] [:created-at (:created-at start)] [:deleted-at #inst "2026-03-01"]
                          [:change-revision 1] [:value false] [:literal true] [:ref-fn-id nil]]]
       (is (nil? (check [start (assoc end key value)] :trace?))))))
+
+
+(deftest retired-reference-stays-on-its-original-version
+  (let [[owner target root edge retired operand] (repeatedly 6 random-uuid)
+        slot (ids/slot-id owner :item)
+        member (ids/fn-slot-id owner slot)
+        link {:id member :fn-id owner :slot-id slot :position 0}
+        field {:id target :type [:list :any] :type-id (types/resolve-type-ref [:list :any] {})}
+        binding {:id edge :fn-id owner :slot-id target :list-append true}
+        item {:id operand :position 0 :binding-id edge :ref-fn-id retired}
+        event (fn [t row] (assoc row :branch-id root :id (random-uuid) :created-at (java.util.Date. t)))
+        start (event 3 (assoc item :item-id operand))
+        end (event 4 (assoc start :ref-fn-id nil :value {:as :item} :change-id (random-uuid) :change-revision 1))
+        ctx {:graph {:fn-slots-by-fn {owner [link]}
+                     :slot-map {slot {:id slot :name "item" :type-fn-id (ids/primitive-fn-id :any) :required false}}}
+             :root root
+             :histories {:binding {edge [(event 2 (assoc binding :binding-id edge))]}
+                         :item {operand [start end]}
+                         :fn-slot {member [(event 1 (assoc link :fn-slot-id member))]}}}
+        replay #(lists/restored-operand-rows % binding [item] field)
+        rows (replay ctx)
+        by-id (into {} (map (juxt :id identity)) rows)
+        prior (by-id (:id start))
+        current (by-id (:id end))]
+    (is (= [operand retired true] (mapv prior [:input-binding-id :ref-fn-id :required])))
+    (is (= [operand [slot] 1] (mapv current [:input-binding-id :projection-path :change-revision])))
+    (is (= "projection" (:expression-kind (by-id operand))))
+    (is (= [prior] (filter #(= retired (:ref-fn-id %)) rows)))
+    (is (nil? (lists/restored-operand-rows ctx (assoc binding :value-present true) [item] field)))
+    (doseq [changed [(assoc-in ctx [:graph :fn-map retired] {:id retired})
+                     (assoc-in ctx [:histories :item operand 1 :branch-id] (random-uuid))
+                     (assoc-in ctx [:histories :item operand 1 :position] 1)
+                     (assoc-in ctx [:histories :item operand 1 :value] {:as :other})
+                     (assoc-in ctx [:histories :item operand 1 :deleted-at] (:created-at end))]]
+      (is (nil? (replay changed))))))

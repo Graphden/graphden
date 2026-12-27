@@ -5,7 +5,9 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-form-captures :as forms]
+    [graphden.input.offline-lists :as lists]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -188,4 +190,105 @@
           (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
             plan
             (throw error))))
+      plan)))
+
+
+(defn- install-constructor
+  [plan edge event rows]
+  (let [replaceable {:input-binding #{edge} :input-binding-version #{(:id event)}}
+        by-kind (group-by :kind rows)
+        additions (:additions plan)]
+    (when (and (seq rows)
+               (every? (fn [[kind entries]]
+                         (let [ids (set (map :id entries))
+                               existing (filter #(ids (:id %)) (additions kind))]
+                           (and (= (count entries) (count ids))
+                                (= (get replaceable kind #{}) (set (map :id existing)))
+                                (every? #(not-any? % [:expression-kind :value-present :ref-fn-id :projection-path
+                                                      :resolver-fn-id :type-override-fn-id :terminal :required]) existing))))
+                       by-kind))
+      (reduce-kv (fn [out kind entries]
+                   (let [drop-ids (get replaceable kind #{})]
+                     (update-in out [:additions kind]
+                                #(into (filterv (comp not drop-ids :id) %) (map (fn [r] (dissoc r :kind))) entries))))
+                 plan by-kind))))
+
+
+(defn- card-defaults
+  [target]
+  (let [namespace-path (ids/fn-id "app.lookups" :fn-ns-path)
+        field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        parent (get-in target [:by-id path-entry :ref-fn-id])
+        edge (ids/binding-id card (ids/slot-id (ids/fn-id "core.collections" :zipmap) :vals))
+        defaults (sort-by :scope-path (filter #(= [field] (:target-path %)) (get-in target [:bindings namespace-path])))
+        prefix [edge path-entry]
+        leader (into prefix (:scope-path (first defaults)))]
+    (when (and (= [namespace-path] (get-in target [:fns parent :parent-ids]))
+               (= 8 (count defaults))
+               (every? #(and (= (:id %) (migration/derived-id :archived-ns-path-default namespace-path (:scope-path %) field))
+                             (= ["value" true nil] (mapv % [:expression-kind :value-present :value]))) defaults))
+      (mapv (fn [{:keys [scope-path id]}]
+              (let [via (into prefix scope-path)]
+                (merge {:id (migration/derived-id :exposed-lookup-default card via field id)
+                        :fn-id card :scope-path via :target-path [field] :public-root true :value-present false}
+                       (if (= via leader) {:public-name "default"}
+                           {:expression-kind "projection" :projection-scope-path leader :projection-path [field]}))))
+            defaults))))
+
+
+(defn- restored-card
+  [{:keys [graph list-paths timeline] :as ctx} plan edge stamp items {:keys [closure resolve-plan analyze add-frame] publish :install} issue]
+  (let [{:keys [target origins projected]} (resolve-plan plan)
+        owner (get-in target [:by-id path-entry :ref-fn-id])
+        writer (ids/binding-id owner (ids/slot-id (ids/fn-id "app.lookups" :FnNsPathInput) :ns-id))
+        paths (into @list-paths (map (fn [{:keys [id]}] [id {:path [edge id]}])) items)
+        sites (item-readers graph writer)
+        reads (mapv (partial projection (:by-id target) paths) sites)
+        defaults (card-defaults target)
+        required {:id (migration/derived-id :card-item-required card item)
+                  :fn-id card :target-path [item] :scope-path [] :required true :value-present false}
+        routes (into (conj reads required) defaults)
+        family (closure card)
+        cuts (when family (revisions/closure-cuts ctx family))
+        check (fn [g] [(item-readers g writer) (set (routes/captured-readers g card :default))])
+        proof (check graph)]
+    (when (and sites defaults (every? some? reads) (= 10 (count (second proof)))
+               (contains? cuts (:created-at stamp))
+               (every? #(= proof (check ((:graph @timeline) %))) (subseq cuts >= (:created-at stamp)))
+               (not-any? #(or (origins [[card (:scope-path %)] (:target-path %)])
+                              (projected (:id %)) (get-in target [:by-id (:id %)])) routes))
+      (let [frame {:owner card :routes routes :adapter-stamps (zipmap (map :id routes) (repeat stamp))}
+            checked (analyze (add-frame target frame) card)]
+        (when (and (= :checked (:status checked))
+                   (= [[:item true] [:default false]]
+                      (mapv (juxt :name :required) (get-in checked [:public-input :root :fields]))))
+          (publish target plan [frame] [issue]))))))
+
+
+(defn installed-card
+  "Restore the last list item and its supplying callback together. A historical
+   dangling UUID remains on the original version only."
+  [{:keys [source graph root histories] :as ctx} plan {:keys [trusted] :as ops}]
+  (let [zip-id (ids/fn-id "core.collections" :zipmap)
+        field (ids/slot-id zip-id :vals)
+        edge (ids/binding-id card field)
+        issue {:entity :binding :id edge :code :list-item-structure-history-required}]
+    (or
+      (when (some #{issue} (:exceptions plan))
+        (let [binding (get-in graph [:binding-by-fn-slot [card field]])
+              items (sort-by :position (filter #(= edge (:binding-id %)) (:binding-list-item source)))
+              event (revisions/single-root-event root (get-in histories [:binding edge]))
+              [start stamp & more] (sort-by :created-at (get-in histories [:item (:id (last items))]))
+              signature (get-in trusted [zip-id :signature])
+              descriptor (get-in signature [:physical-abi :arguments :vals])]
+          (when (and event (= edge (:id binding)) (= 6 (count items)) (= [zip-id] (get-in graph [:fn-map card :parent-ids]))
+                     start stamp (empty? more) (uuid? (:ref-fn-id start)) (nil? (get-in graph [:fn-map (:ref-fn-id start)]))
+                     (not-any? #(= (:ref-fn-id start) (:id %)) (:fn source))
+                     (= (:ref-fn-id start) (:ref-fn-id (last items))) (= {:as :item} (:value stamp))
+                     (= field (:field-id descriptor)) (= '[:list v] (get-in signature [:args :vals]))
+                     (= (:type-id descriptor) (get-in graph [:slot-map field :type-fn-id])))
+            (let [domain {:id field :type-id (:type-id descriptor) :type (get-in signature [:args :vals])}
+                  rows (lists/restored-operand-rows ctx binding items domain)]
+              (when-let [candidate (install-constructor plan edge event rows)]
+                (restored-card ctx candidate edge stamp items ops issue))))))
       plan)))

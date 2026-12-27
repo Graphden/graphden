@@ -758,13 +758,13 @@
 
 (defn jsonb-reader-domain
   "Close only the private map-key binder of a JSONB projection into native
-   get or count. The caller must retain both the JSON and collection checks."
+   get, contains? or count. The caller must retain both the JSON and collection checks."
   [graph [[_ scope :as owner] path :as address]]
   (let [node (get-in graph [:scopes scope])
         {:keys [root-entry base-fn-id]} (:signature-source node)
         {:keys [reference expression expected-type]} (get-in node [:bindings address])
         implementation (variables/implementation-scope base-fn-id owner)]
-    (when (and (#{:get :count} (:name root-entry))
+    (when (and (#{:get :contains? :count} (:name root-entry))
                (= :projection (:mode reference) (:kind expression))
                (= :jsonb (:actual-type reference) expected-type)
                (= (:source reference) ((juxt :scope :path) expression))

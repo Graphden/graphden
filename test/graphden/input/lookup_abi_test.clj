@@ -676,3 +676,21 @@
     (is (not (check (assoc-in plan [:scopes [k] :signature :resolved-bindings :b] (literal :first)) :first nil)))
     (is (not (check (assoc-in plan [:scopes [v] :signature :resolved-bindings :tail] (literal [false])) :last (literal nil))))
     (is (not (check (update plan :dependencies pop) :first nil)))))
+
+
+(deftest json-membership-retains-the-native-collection-check
+  (let [source (native-source "core.collections" :contains?
+                              '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool)
+        scope [(random-uuid) []]
+        address [scope (get-in source [:argument-paths :coll])]
+        field [(random-uuid)]
+        binding {:reference {:mode :projection :actual-type :jsonb :source [scope field]}
+                 :expression {:kind :projection :scope scope :path field} :expected-type :jsonb}
+        node {:signature-source source :signature {:return :bool} :bindings {address binding}}
+        check #(lookup/jsonb-reader-domain {:scopes {[] %} :substitution {}} address)]
+    (is (= [:union :null [:list :any] [:map :any :any] [:set :any]] (check node)))
+    (doseq [changed [(assoc-in node [:bindings address :reference :actual-type] :any)
+                     (assoc-in node [:bindings address :expression :path] [(random-uuid)])
+                     (assoc-in node [:signature-source :root-entry :effects] #{:db})
+                     (assoc-in node [:signature-source :root-entry :return] :any)]]
+      (is (nil? (check changed))))))

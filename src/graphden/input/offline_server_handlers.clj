@@ -7,9 +7,11 @@
     [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
     [graphden.input.offline-inherited-writers :as inherited]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-middleware-inputs :as middleware-inputs]
     [graphden.input.offline-native-links :as links]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -328,3 +330,90 @@
                   (inherited/remove-copies [{:shadow shadow}])
                   (update :exceptions #(filterv (complement (set issues)) %))))))
         plan)))
+
+
+(defn- inherited-request
+  "The wrapper now forwards its public request into the private call.
+   Restore the caller's original request above that projection."
+  [{:keys [target root projected origins stock graph]} owner]
+  (let [parent (paths/one (get-in target [:fns owner :parent-ids]))
+        call ({secure secure-call realize-body realized} parent)
+        rows (get-in target [:bindings owner])
+        relay (paths/one (filter #(= "projection" (:expression-kind %)) rows))
+        path (:scope-path relay)
+        step (get-in target [:by-id (paths/one path)])
+        port (:target-path relay)
+        shared (paths/one (filter #(and (= path (:scope-path %)) (= port (:target-path %)))
+                                  (get-in target [:bindings parent])))
+        dest (:projection-path shared)
+        lexical (:projection-path relay)
+        writer (paths/one (filter #(= lexical (:target-path %)) rows))
+        id (:id writer)
+        stamp #(revisions/single-root-event root (projected (:id %)))
+        current (stamp relay)
+        field (paths/one lexical)
+        source-reader (get-in graph [:binding-by-fn-slot [owner (paths/one port)]])]
+    (paths/prove! (and call (= call (:ref-fn-id step)) (= parent (:fn-id step))
+                       (= "projection" (:expression-kind shared))
+                       (= [] (:projection-scope-path shared) (:projection-scope-path relay) (:scope-path writer))
+                       (= dest (get-in stock [:by-id id :target-path]))
+                       (= "request" (get-in target [:fields (paths/one dest) :name]))
+                       (= ring-shape (get-in target [:fields (first dest) :type-fn-id]))
+                       (= id (:id source-reader)) (= (:ref-fn-id writer) (:ref-fn-id source-reader) (ids/fn-id "web.tests" :_wt-ring-request))
+                       (= field (migration/derived-id :lexical-field id))
+                       (= (:id relay) (origins [[owner path] port]))
+                       (not (origins [[owner []] dest]))
+                       current (= (:created-at current) (:created-at (stamp writer)))
+                       (every? #(when-let [event (stamp %)] (neg? (compare (:created-at event) (:created-at current))))
+                               [step shared])))
+    {:owner owner :field field :edits {(:id relay) {:scope-path [] :target-path dest}}}))
+
+
+(defn- checked-wrappers
+  [{:keys [target stock installed original timeline graph root projected] :as ctx} plan
+   {:keys [analyze install resolve-plan]} owners]
+  (let [frames (mapv #(inherited-request ctx %) owners)
+        readers (set owners)
+        callers (for [{:keys [id code]} (:exceptions plan)
+                      :when (and (= :rename-projection-required code)
+                                 (some #(readers (:ref-fn-id %)) (get-in target [:bindings id])))] id)
+        all (into readers callers)
+        matches (filter (fn [{:keys [id code]}]
+                          (case code
+                            :rename-projection-required (all id)
+                            :cross-reference-input (readers (get-in target [:by-id id :fn-id]))
+                            false)) (:exceptions plan))
+        stable-edges? (fn [id]
+                        (let [edges (get-in stock [:bindings id])]
+                          (and (seq edges) (installed id) (migration/same-edn? (installed id) (original id))
+                               ((:reader-isolated? @timeline) id) (empty? (surface/public-free-entries id graph))
+                               (every? #(and (= "ref" (:expression-kind %))
+                                             (= (:ref-fn-id %) (get-in target [:by-id (:id %) :ref-fn-id]))
+                                             (revisions/single-root-event root (projected (:id %)))) edges))))
+        refine (fn [field]
+                 (paths/prove! (and (not (:required field))
+                                    (contains? #{ring-shape (ids/primitive-fn-id :any)} (:type-fn-id field))))
+                 (assoc field :type-fn-id ring-shape))]
+    (paths/prove! (and (= (count all) (count matches)) (every? stable-edges? all)))
+    (let [typed (reduce #(update-in %1 [:additions :slot] changes/revise :id (:field %2) refine) plan frames)
+          candidate (install target typed frames matches)
+          after (:target (resolve-plan candidate))]
+      (doseq [id all]
+        (let [a (analyze after id)]
+          (paths/prove! (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields]))))))
+      candidate)))
+
+
+(defn installed-requests
+  "Reconnect closed middleware calls whose former request path is now inherited."
+  [{:keys [target] :as ctx} plan ops]
+  (let [owners (into (sorted-set)
+                     (keep (fn [{:keys [id code]}]
+                             (let [i (if (= code :cross-reference-input) (get-in target [:by-id id :fn-id]) id)]
+                               (when (#{[secure] [realize-body]} (get-in target [:fns i :parent-ids])) i))))
+                     (:exceptions plan))]
+    (if (seq owners)
+      (try (checked-wrappers ctx plan ops owners)
+           (catch clojure.lang.ExceptionInfo e
+             (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e))))
+      plan)))

@@ -795,6 +795,20 @@
           (throw error))))))
 
 
+(defn supplied-addresses
+  "Return physical readers, including hidden defaults, only after every
+   captured call on the original paths has been resolved."
+  [owner original uses analysis key]
+  (let [ports (fields analysis)
+        sites (:readers (env/supplied-reader-ownership original owner key))
+        links (supplied-field-links owner analysis ports)]
+    (when (supplied-sites? analysis owner sites uses)
+      (let [visible (set (map :address (filter #(= key (peek (:path %))) ports)))
+            found (set (map (partial aliases/terminal links uses owner) sites))]
+        (when (and (seq visible) (every? found visible) (not (contains? found nil)))
+          {:visible visible :found found})))))
+
+
 (defn supplied-labels
   "Recover a single public argument read by several distinct nested fields.
    Require exact addresses from the archived call. A typed reader can supply

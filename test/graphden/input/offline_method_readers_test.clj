@@ -225,3 +225,25 @@
                   [omission (dissoc forward :public-root)]
                   [omission forward forward]]]
       (is (= rows (apply-rows rows))))))
+
+
+(deftest nested-namespace-default-requires-the-declaring-call-path
+  (let [[root owner parent slot step via] (repeatedly 6 random-uuid)
+        path [step via]
+        id (migration/derived-id :archived-ns-path-default parent [] slot)
+        raw {:id id :fn-id parent :scope-path [] :target-path [slot]
+             :expression-kind "value" :value-present true :value nil}
+        omission (assoc raw :origin-fn-id parent :origin-use-path path)
+        key (migration/derived-id :forwarded-lookup-default owner [via] slot id)
+        stored {:id key :fn-id owner :scope-path [via] :target-path [slot]
+                :expression-kind "projection" :projection-scope-path [] :projection-path [slot]}
+        forward (assoc stored :scope-path [] :origin-fn-id owner :origin-use-path [step])
+        local [omission forward]
+        apply-rows #(alias-reads/with-precedence {:bindings {id raw key %}} [root path] local)]
+    (is (= [forward] (apply-rows stored)))
+    (doseq [changed [(assoc stored :scope-path path)
+                     (assoc stored :fn-id root)
+                     (assoc stored :projection-path [(random-uuid)])
+                     (assoc stored :projection-scope-path [step])
+                     nil]]
+      (is (= local (apply-rows changed))))))

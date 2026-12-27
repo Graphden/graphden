@@ -143,24 +143,79 @@
           [(vec labels) stamp])))))
 
 
+(defn- gallery-routes
+  [owner analysis readers]
+  (let [{requests :visible supplied :found} (readers :request)
+        {defaults :visible all :found} (readers :default)]
+    (when (and (= 4 (count requests)) (= requests supplied)
+               (= 8 (count defaults)) (= 32 (count all)))
+      (let [rows (for [[[_ via] [slot] :as address] (sort (concat requests all))
+                       :let [hidden (and (all address) (not (defaults address)))
+                             writer (get-in analysis [:scopes via :bindings address])
+                             source (if (requests address) request fallback)
+                             row (paths/project owner source [via [slot]])]]
+                   (if hidden
+                     (when (and (= slot fallback) (= {:kind :value :value nil} (:expression writer))
+                                (= (ids/fn-id "app.lookups" :fn-ns-path) (:origin-fn-id writer)))
+                       (assoc row :id (migration/derived-id :forwarded-lookup-default owner via slot (:binding-id writer))))
+                     (mounted/forwarded row)))]
+        (when (every? some? rows) (vec rows))))))
+
+
+(defn- gallery-frame
+  [{:keys [graph target histories root list-paths origins projected] :as ctx} owner
+   {:keys [analyze add-frame closure route-steps]}]
+  (let [card (editor :_pvg-enrich-cb)
+        edge (ids/binding-id card (ids/slot-id (ids/fn-id "core.collections" :zipmap) :vals))
+        items (mapv #(ids/binding-list-item-id edge %) (range 6))
+        uses (into @list-paths (map (fn [id] [id {:path [edge id]}])) items)
+        [prior stamp & more] (sort-by :created-at (get-in histories [:item (peek items)]))
+        input (get-in target [:fns owner :input-type-fn-id])
+        members (get-in target [:members input])
+        family (closure owner)]
+    (when (and family prior stamp (empty? more) (pos-int? (:change-revision stamp))
+               (= "projection" (get-in target [:by-id (peek items) :expression-kind])) (= {:as :item} (:value stamp))
+               (revisions/single-root-event root [stamp])
+               (= (:created-at stamp) (last (revisions/closure-cuts ctx family)))
+               (= [[:request false] [:default true]] (mapv (juxt :ext-name :optional?) (surface/public-free-entries owner graph)))
+               (= 3 (count members)) (every? #(<= 0 (:position %) 2) members) (not-any? #{request fallback} (map :slot-id members)))
+      (let [analysis (analyze target owner)
+            readers (partial inputs/supplied-addresses owner graph uses analysis)]
+        (when-let [routes (gallery-routes owner analysis readers)]
+          (let [steps (route-steps routes [] true true)
+                added (mapv (fn [slot pos] {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position pos})
+                            [request fallback] [3 4])
+                frame {:owner owner :input input :members added :events [stamp]
+                       :routes routes :adapter-stamps (zipmap (map :id routes) (repeat stamp))}]
+            (when (and (not-any? #(or (origins [[owner (:scope-path %)] (:target-path %)])
+                                      (projected (:id %)) (get-in target [:by-id (:id %)])) routes)
+                       (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))
+                                     (not (pos? (compare (:created-at %) (:created-at stamp))))) (vals steps))
+                       (= [[:request true] [:default false]]
+                          (mapv (juxt :name :required) (get-in (analyze (add-frame target frame) owner) [:public-input :root :fields]))))
+              frame)))))))
+
+
 (defn- installed-frame
   [{:keys [target installed original origins projected] :as ctx} owner {:keys [analyze closure route-steps add-frame]}]
   (when (and (installed owner) (migration/same-edn? (installed owner) (original owner))
              (inherited-options? ctx owner))
-    (when-let [family (closure owner)]
-      (when-let [[labels stamp] (stable-labels ctx owner (prefer-whole-request (analyze target owner)) family)]
-        (let [steps (route-steps labels [] true true)
-              frame {:owner owner :routes labels :adapter-stamps (zipmap (map :id labels) (repeat stamp))}
-              checked (analyze (add-frame target frame) owner)]
-          (when (and (every? :public-root labels)
-                     (not-any? #(or (origins [[owner (:scope-path %)] (:target-path %)])
-                                    (projected (:id %)) (get-in target [:by-id (:id %)])) labels)
-                     (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))
-                                   (not (pos? (compare (:created-at %) (:created-at stamp))))) (vals steps))
-                     (= :checked (:status checked))
-                     (= [[:request true] [:default false]]
-                        (mapv (juxt :name :required) (get-in checked [:public-input :root :fields]))))
-            frame))))))
+    (if (= owner (editor :_anon-24960ac77e7ca3c7))
+      (gallery-frame ctx owner {:analyze analyze :add-frame add-frame :closure closure :route-steps route-steps})
+      (when-let [family (closure owner)]
+        (when-let [[labels stamp] (stable-labels ctx owner (prefer-whole-request (analyze target owner)) family)]
+          (let [steps (route-steps labels [] true true)
+                frame {:owner owner :routes labels :adapter-stamps (zipmap (map :id labels) (repeat stamp))}
+                checked (analyze (add-frame target frame) owner)]
+            (when (and (every? :public-root labels)
+                       (not-any? #(or (origins [[owner (:scope-path %)] (:target-path %)])
+                                      (projected (:id %)) (get-in target [:by-id (:id %)])) labels)
+                       (every? #(and (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %))
+                                     (not (pos? (compare (:created-at %) (:created-at stamp))))) (vals steps))
+                       (= :checked (:status checked))
+                       (= [[:request true] [:default false]]
+                          (mapv (juxt :name :required) (get-in checked [:public-input :root :fields]))))
+              frame)))))))
 
 
 (defn installed

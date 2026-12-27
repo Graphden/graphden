@@ -539,6 +539,59 @@
             (zipmap places (repeat anchor))))))))
 
 
+(def ^:private gallery (editor :_anon-24960ac77e7ca3c7))
+
+
+(defn- gallery-reads
+  "The count, overflow notice and cards use one sorted snapshot. The
+   card callback can run in a separate frame of the same request."
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [sorted-rows (editor :_pvg-sorted)
+        request (get-in analysis [:public-input :routes [:request]])
+        anchor (:address request)
+        fallback (get-in analysis [:public-input :routes [:default] :address])
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        places (mapv (comp :scope val) (filter #(= sorted-rows (:target-id (val %))) calls))
+        reads #{(crud :get-entity) (ids/fn-id "app.layout" :_load-graph-cached)}
+        allowed? (fn [local]
+                   (every? (fn [scope]
+                             (let [{:keys [base-fn-id root-entry]} (scopes scope)]
+                               (or (empty? (:effects root-entry))
+                                   (and (= #{:db} (:effects root-entry)) (= base-fn-id (:fn-id root-entry))
+                                        (reads base-fn-id))))) local))]
+    (when (and (= [gallery []] root-scope (first anchor) (first fallback))
+               (:required request) (:required-now? request)
+               (= :record (:op (expressions anchor))) (= :supplied (:op (expressions fallback)))
+               (= 3 (count places) (count (set places))) (every? package-identity/known? [gallery sorted-rows]))
+      (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            programs (mapv #(scoped/program analysis plan % #{anchor fallback} creators allowed?) places)]
+        (when (and (first programs) (apply = programs))
+          (zipmap places (repeat anchor)))))))
+
+
+(defn gallery-lookups
+  "Share reads across cards in the same snapshot. The namespace UUID
+   participates in the key, so different namespaces stay independent."
+  [{:keys [scopes expressions]} {:keys [fn-id] :as analysis} shared]
+  (when (= gallery fn-id)
+    (let [anchor (get-in analysis [:public-input :routes [:request] :address])
+          branch (ids/fn-id "storage.branches" :current-branch-id)
+          namespace-row (ids/fn-id "app.lookups" :_nsp-row)]
+      (when (and anchor (= 3 (count shared)) (every? #{anchor} (vals shared)))
+        (into {}
+              (keep (fn [[scope {:keys [target-id argument-paths]}]]
+                      (cond
+                        (and (= branch target-id) (domain/native? analysis scopes scope branch {} :uuid #{:db}))
+                        [scope {:anchor anchor :arguments []}]
+
+                        (and (= namespace-row target-id) (some #(scoped/inside? % scope) (keys shared))
+                             (= {:op :literal :value "ns"} (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
+                             (domain/native? analysis scopes scope (crud :get-entity) {:entity-type :text :id :uuid}
+                                             [:union :null [:map :keyword :any]] #{:db}))
+                        [scope {:anchor anchor :arguments [[scope (:id argument-paths)]]}])))
+              scopes)))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
@@ -548,6 +601,7 @@
     (= inspector fn-id) (inspector-reads plan analysis)
     (= validation fn-id) (validation-reads plan analysis)
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
+    (= gallery fn-id) (gallery-reads plan analysis)
     (= deletion fn-id) (deletion-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis)
     :else (reverse-reads plan analysis)))

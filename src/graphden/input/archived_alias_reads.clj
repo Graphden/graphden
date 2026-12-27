@@ -83,22 +83,32 @@
 
 (defn- namespace-omission
   [{:keys [bindings]} [owner path] local]
-  (when (some :public-root local)
+  (when (and (seq path) (next local) (some #(and (= "value" (:expression-kind %)) (:value-present %) (nil? (:value %))) local))
     (some (fn [{:keys [id origin-fn-id origin-use-path target-path] :as row}]
             (when (and (= "value" (:expression-kind row)) (:value-present row) (nil? (:value row)))
               (let [raw (some-> (bindings id) rows/normalize)
                     slot (first target-path)
                     replacement (migration/derived-id :exposed-lookup-default owner path slot id)
                     peers (filter #(= target-path (:target-path %)) local)
-                    forward (some #(when (= replacement (:id %)) %) peers)]
+                    forward (some #(when (not= id (:id %)) %) peers)
+                    origin (:origin-fn-id forward)
+                    prefix (:origin-use-path forward)
+                    stored (bindings (:id forward))]
                 (when (and raw forward (= 2 (count peers)) (= [slot] target-path)
                            (= origin-fn-id (:fn-id raw)) (= path (into origin-use-path (:scope-path raw)))
                            (= id (migration/derived-id :archived-ns-path-default origin-fn-id (:scope-path raw) slot))
                            (not-any? some? (map raw [:required :terminal :resolver-fn-id :type-override-fn-id :public-name]))
-                           (= [owner [] true] (mapv forward [:origin-fn-id :origin-use-path :public-root]))
-                           (or (= "default" (:public-name forward))
-                               (and (= "projection" (:expression-kind forward))
-                                    (= target-path (:projection-path forward)))))
+                           (or (and (= replacement (:id forward))
+                                    (= [owner [] true] (mapv forward [:origin-fn-id :origin-use-path :public-root]))
+                                    (or (= "default" (:public-name forward))
+                                        (and (= "projection" (:expression-kind forward))
+                                             (= target-path (:projection-path forward)))))
+                               (and stored (not (:public-root forward)) (vector? prefix)
+                                    (= "projection" (:expression-kind forward))
+                                    (= [origin [] target-path target-path]
+                                       (mapv stored [:fn-id :projection-scope-path :projection-path :target-path]))
+                                    (= path (into prefix (:scope-path stored)))
+                                    (= (:id forward) (migration/derived-id :forwarded-lookup-default origin (:scope-path stored) slot id)))))
                   id)))) local)))
 
 

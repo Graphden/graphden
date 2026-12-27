@@ -364,3 +364,46 @@
         (is (nil? (memo/reads plan analysis))))
       (with-redefs [domain/native? (constantly false)]
         (is (nil? (memo/reads plan analysis)))))))
+
+
+(deftest gallery-snapshot-is-shared-only-inside-the-same-request
+  (let [owner (ids/fn-id "app.editor" :_anon-24960ac77e7ca3c7)
+        sorted-rows (ids/fn-id "app.editor" :_pvg-sorted)
+        root [owner []]
+        anchor [root [:request]]
+        fallback [root [:default]]
+        analysis {:fn-id owner :public-input {:routes {[:request] {:address anchor :required true :required-now? true}
+                                                       [:default] {:address fallback}}}}
+        sites (mapv #(vector owner [%]) [:test :count :cards])
+        plan {:root-scope root
+              :expressions (into {anchor {:op :record} fallback {:op :supplied}}
+                                 (map (fn [scope] [[root (second scope)] {:op :invoke :target-id sorted-rows :scope scope}]) sites))
+              :scopes (zipmap sites (repeat {:root-entry {:effects #{}}}))}
+        compare-rows (fn [_ p scope inputs _ approved?]
+                       (when (and (= inputs #{anchor fallback}) (approved? [scope]))
+                         [:sort (get-in p [:scopes scope :order])]))]
+    (with-redefs [package-identity/known? #{owner sorted-rows}
+                  scoped/program compare-rows]
+      (is (= (zipmap sites (repeat anchor)) (memo/reads plan analysis)))
+      (is (nil? (memo/reads (update plan :expressions dissoc fallback) analysis)))
+      (is (nil? (memo/reads (assoc-in plan [:scopes (first sites) :order] :reverse) analysis)))
+      (is (nil? (memo/reads (assoc-in plan [:scopes (last sites) :root-entry :effects] #{:db :time}) analysis)))
+      (is (nil? (memo/reads plan (assoc-in analysis [:public-input :routes [:request] :required] false)))))))
+
+
+(deftest gallery-namespace-key-includes-the-id-read-by-the-card
+  (let [owner (ids/fn-id "app.editor" :_anon-24960ac77e7ca3c7)
+        anchor [[owner []] [:request]]
+        shared (zipmap (map #(vector owner [%]) [:test :count :cards]) (repeat anchor))
+        analysis {:fn-id owner :public-input {:routes {[:request] {:address anchor}}}}
+        scope [owner [:cards :row]]
+        entity [scope [:entity]]
+        plan {:scopes {scope {:target-id (ids/fn-id "app.lookups" :_nsp-row)
+                              :argument-paths {:entity-type [:entity] :id [:id]}}}
+              :expressions {entity {:op :literal :value "ns"}}}]
+    (with-redefs [domain/native? (constantly true)]
+      (is (= {scope {:anchor anchor :arguments [[scope [:id]]]}} (memo/gallery-lookups plan analysis shared)))
+      (is (empty? (memo/gallery-lookups (assoc-in plan [:expressions entity :value] "fn") analysis shared)))
+      (is (empty? (memo/gallery-lookups plan analysis {}))))
+    (with-redefs [domain/native? (constantly false)]
+      (is (empty? (memo/gallery-lookups plan analysis shared))))))

@@ -66,3 +66,22 @@
     (is (not (check (assoc-in ctx [:projected link 0 :change-id] (random-uuid)) [site])))
     (is (not (check ctx [(assoc site :uses [(random-uuid)])])))
     (is (not (check ctx [site site])))))
+
+
+(deftest a-declared-alias-needs-one-optional-reader-at-the-inherited-list-address
+  (let [[owner edge item slot] (repeatedly 4 random-uuid)
+        site {:uses [item] :slot-id slot :callbacks []}
+        paths {item {:path [edge item]}}
+        valid? (fn [sites fields]
+                 (with-redefs [routes/supplied-reader-ownership (fn [_ _ _] {:readers sites})
+                               surface/public-free-entries (fn [_ _] fields)]
+                   (#'writers/alias-reader? {} owner :value [[edge item] [slot]] paths)))
+        optional [{:ext-name :value :optional? true}]]
+    (is (valid? [site] optional))
+    (doseq [sites [[] [site site] [(assoc site :slot-id (random-uuid))]
+                   [(assoc site :callbacks [[owner]])] [(assoc site :item-id item)]
+                   [(assoc site :uses [edge])] [(assoc site :uses [item item])]]]
+      (is (not (valid? sites optional))))
+    (doseq [fields [[] [{:ext-name :value :optional? false}]
+                    [{:ext-name :source :optional? true}] (into optional optional)]]
+      (is (not (valid? [site] fields))))))

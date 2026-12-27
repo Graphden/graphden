@@ -4,8 +4,11 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forwarded-defaults :as forwarded]
+    [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-native-links :as links]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -217,3 +220,80 @@
         covered (set (map first (remove second pairs)))
         result (if (seq moved) (install target plan (map second moved) (map first moved)) plan)]
     (if (seq covered) (update result :exceptions #(filterv (complement covered) %)) result)))
+
+
+(defn- alias-reader?
+  [graph owner label address uses]
+  (let [site (only (:readers (routes/supplied-reader-ownership graph owner label)))]
+    (and site (empty? (:callbacks site)) (nil? (:item-id site))
+         (= address (scoped/replay-address uses [(:uses site) [(:slot-id site)]]))
+         (= [[label true]] (mapv (juxt :ext-name :optional?) (surface/public-free-entries owner graph))))))
+
+
+(defn- delayed-alias
+  [{:keys [graph stock target root projected histories member-events origins list-paths timeline
+           installed original] :as ctx}
+   {owner :fn-id :keys [id target-path type-override-fn-id] :as row}
+   {:keys [analyze add-frame closure]}]
+  (let [parent (only (get-in target [:fns owner :parent-ids]))
+        {:keys [scope-path projection-path] :as template} (get-in stock [:by-id id])
+        port (only projection-path)
+        field (get-in target [:fields port])
+        label (keyword (:name field))
+        input (get-in target [:fns owner :input-type-fn-id])
+        member (only (filter #(= port (:slot-id %)) (get-in target [:members input])))
+        destination [scope-path target-path]
+        source (revisions/single-root-event root (get-in histories [:binding id]))
+        stamp (revisions/single-root-event root (projected id))
+        declared (revisions/single-root-event root (member-events (:id member)))
+        reader (only (filter #(= destination (mapv % [:scope-path :target-path])) (get-in target [:bindings parent])))
+        activation (revisions/single-root-event root (projected (:id reader)))]
+    (when (and source stamp declared activation parent (seq scope-path)
+               (uuid? type-override-fn-id) (= type-override-fn-id (:type-fn-id field))
+               (false? (:required field)) (= [(:source-slot-id field)] target-path [(:slot-id source)])
+               (simple-keyword? label) (= [] (:scope-path row) (:projection-scope-path template))
+               (= "projection" (:expression-kind template)) (nil? (:expression-kind row))
+               (= (assoc (dissoc row :author-id :author-label) :scope-path scope-path :expression-kind "projection"
+                         :projection-path projection-path :projection-scope-path []) template)
+               (:public-root reader) (= (:public-name reader) (get-in target [:fields (first target-path) :name]))
+               (= id (origins [[owner []] target-path]))
+               (migration/same-edn? (migration/path-binding {} source true) stamp)
+               (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [owner parent])
+               (neg? (compare (:created-at declared) (:created-at stamp)))
+               (neg? (compare (:created-at stamp) (:created-at activation)))
+               (alias-reader? graph owner label destination @list-paths))
+      (when-let [family (closure owner)]
+        (let [route (mounted/forwarded (paths/project owner port destination))
+              frame {:owner owner :input input :edits {id {:target-path projection-path}}
+                     :routes [route] :events [activation] :adapter-stamps {(:id route) activation}}
+              address [[owner []] projection-path]
+              trial (add-frame target frame)
+              a (analyze trial owner)
+              cuts (subseq (revisions/closure-cuts ctx family) >= (:created-at stamp))]
+          (when (and (not (or (projected (:id route)) (get-in target [:by-id (:id route)])
+                              (origins address) (origins [[owner scope-path] target-path])))
+                     (some #{(:created-at activation)} cuts)
+                     (every? (fn [cut]
+                               (let [g ((:graph @timeline) cut)]
+                                 (if (neg? (compare cut (:created-at activation)))
+                                   (empty? (:readers (routes/supplied-reader-ownership g owner label)))
+                                   (alias-reader? g owner label destination @list-paths)))) cuts)
+                     (= [[label false]] (mapv (juxt :name :required) (get-in a [:public-input :root :fields])))
+                     (= address (get-in a [:public-input :routes [label] :address]))
+                     (some #(and (= address (:source %)) (= [[owner scope-path] target-path] (:from %))) (:projections a)))
+            frame))))))
+
+
+(defn installed-aliases
+  "Keep a typed alias on its declared field. Forward it into the inherited
+   list only when the parent actually introduces the matching reader."
+  [{:keys [target] :as ctx} plan {:keys [install] :as ops}]
+  (let [pending (group-by #(get-in target [:by-id (:id %) :fn-id])
+                          (filter #(= :cross-reference-input (:code %)) (:exceptions plan)))
+        pairs (keep (fn [{:keys [id code] :as issue}]
+                      (when (and (= :rename-projection-required code) (uuid? id))
+                        (when-let [writer (only (pending id))]
+                          (when-let [frame (delayed-alias ctx (get-in target [:by-id (:id writer)]) ops)]
+                            [frame [issue writer]]))))
+                    (:exceptions plan))]
+    (if (seq pairs) (install target plan (map first pairs) (mapcat second pairs)) plan)))

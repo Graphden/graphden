@@ -224,36 +224,21 @@
                   nominal-element? (= element-id (ids/fn-id "web.html" :hiccup-node)))))))
 
 
-(defn- copied-list
-  "The service index specializes an existing query. Verify the pinned
-   copy against the original constructor and its canonical first operand.
-   The second operand is supplied by the caller."
-  [{:keys [bindings fns] :as ctx} {:keys [owner-id target-id binding-id builder-id required]}]
-  (let [[_ label] (get (::generated-labels ctx) owner-id)
-        source (when label (some-> (re-matches #"_private-service-([0-9a-f-]{36})" (name label)) second parse-uuid))]
-    (when (and source (= owner-id (migration/derived-id :service-index-instance source))
-               (= required [true true]))
-      (let [link (ids/binding-id source target-id)
-            original (bindings link)
-            builder (:ref-fn-id original)
-            constraint (:constraint (fns builder))
-            item-id (ids/binding-list-item-id link 0)
-            item (bindings item-id)
-            copy-id (migration/derived-id :service-index-edge item-id)
-            copy (bindings copy-id)
-            port #(vector (ids/slot-id % :item-0))
-            expected (builder/origin owner-id target-id binding-id)]
-        (when (and (= binding-id (migration/derived-id :service-index-edge link))
-                   (= link (:id original)) (= item-id (:id item)) (= copy-id (:id copy))
-                   (= builder-id (:builder-id expected))
-                   (= builder (:builder-id (builder/origin source target-id)))
-                   (= [source [] [target-id] "ref"] ((juxt :fn-id :scope-path :target-path :expression-kind) original))
-                   (vector? constraint) (= 8 (count constraint)) (= (str link) (peek constraint))
-                   (= (assoc constraint 1 (str owner-id) 7 (str binding-id)) (:constraint (fns builder-id)))
-                   (= [builder [] (port builder) "ref"] ((juxt :fn-id :scope-path :target-path :expression-kind) item))
-                   (= (assoc (binding-record item) :id copy-id :fn-id builder-id :target-path (port builder-id))
-                      (when copy (binding-record copy))))
-          copy)))))
+(defn- partial-list-item
+  "An append-only pair can leave its second input to the caller.
+   Its first reference and the constructor must belong to this exact
+   occurrence. The module reader verifies the complete materialized rows."
+  [{:keys [bindings by-owner]} {:keys [owner-id target-id binding-id builder-id required append-only?]}]
+  (when (and append-only? (= [true true] required))
+    (let [edge (some-> (bindings binding-id) rows/normalize)
+          [item & more] (map rows/normalize (get by-owner builder-id))]
+      (when (and (empty? more)
+                 (= [owner-id [] [target-id] "ref" builder-id]
+                    ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) edge))
+                 (= [builder-id [] [(ids/slot-id builder-id :item-0)] "ref"]
+                    ((juxt :fn-id :scope-path :target-path :expression-kind) item))
+                 (uuid? (:id item)) (= item (some-> (bindings (:id item)) rows/normalize)) (uuid? (:ref-fn-id item)))
+        item))))
 
 
 (defn- partial-use
@@ -331,7 +316,7 @@
           (if (and (not (scoped-list-target? row origin)) (or (empty? scope-path) (not= path target-path)))
             (do
               (when (contains? uses path) (reject! :unsupported-export-list))
-              (assoc uses path (if-let [item (copied-list ctx origin)]
+              (assoc uses path (if-let [item (partial-list-item ctx origin)]
                                  (partial-use ctx row origin item)
                                  (list-use ctx row origin))))
             uses))
@@ -356,16 +341,16 @@
         (reject! :export-list-drift)))))
 
 
-(defn- copied-edge?
+(defn- partial-list-edge?
   [{:keys [fns bindings] :as ctx} {:keys [from binding-id origin-fn-id target-fn-id]}]
   (let [prefix (second (first from))
         prior (peek prefix)
         direct (receipt/parsed-origin ctx (:constraint (fns target-fn-id)))
         parent (when prior (receipt/parsed-origin ctx (:constraint (fns origin-fn-id))))]
     (or (and direct (= binding-id (:binding-id direct)) (= origin-fn-id (:owner-id direct))
-             (= (second from) [(:target-id direct)]) (some? (copied-list ctx direct)))
+             (= (second from) [(:target-id direct)]) (some? (partial-list-item ctx direct)))
         (and parent (= prior (:binding-id parent)) (= origin-fn-id (:ref-fn-id (bindings prior)))
-             (when-let [item (copied-list ctx parent)]
+             (when-let [item (partial-list-item ctx parent)]
                (= [binding-id target-fn-id (second from)] ((juxt :id :ref-fn-id :target-path) item)))))))
 
 
@@ -378,8 +363,8 @@
         position (when (and parent (re-matches #"item-[0-9]+" (name label)))
                    (parse-long (subs (name label) 5)))]
     (cond-> edge
-      (and fragment (not (copied-list ctx fragment)) (= [target-fn-id origin-fn-id binding-id (second from)]
-                                                        [(:builder-id fragment) (:owner-id fragment) (:binding-id fragment) [(:target-id fragment)]]))
+      (and fragment (not (partial-list-item ctx fragment)) (= [target-fn-id origin-fn-id binding-id (second from)]
+                                                              [(:builder-id fragment) (:owner-id fragment) (:binding-id fragment) [(:target-id fragment)]]))
       (assoc :source-list-fragment (assoc fragment :scope-path [] :target-path (second from)))
       (and position (true? (get (:required parent) position))
            (= binding-id (ids/binding-list-item-id (:binding-id parent) position)))
@@ -750,7 +735,7 @@
      ;; its constructor receipt and positional item proof instead.
      ::scoped/installed-edge? (fn [{:keys [from binding-id origin-fn-id] :as edge}]
                                 (and (= edge (peek (reference-chain ctx (conj (second (first from)) binding-id))))
-                                     (or (continuation-item? ctx edge) (copied-edge? ctx edge)
+                                     (or (continuation-item? ctx edge) (partial-list-edge? ctx edge)
                                          (some? (qualified-name ctx origin-fn-id)))))
      ::scoped/snapshot-id snapshot-id
      ::scoped/installed-contract (fn [snapshot child path]

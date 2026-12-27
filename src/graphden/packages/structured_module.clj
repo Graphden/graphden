@@ -660,7 +660,7 @@
                          (not (some #{id} prefix)))
             (reject! :unverified-scoped-input))
           (recur ref-fn-id (conj prefix id)
-                 (conj edges (codec/reference-edge graph (peek edges)
+                 (conj edges (codec/reference-edge (assoc graph :by-owner (::by-owner graph)) (peek edges)
                                                    {:name label :from [scope slot] :binding-id id :target-fn-id ref-fn-id :origin-fn-id fn-id}))
                  (next labels)))
         (do

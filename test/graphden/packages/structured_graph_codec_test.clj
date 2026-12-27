@@ -167,6 +167,26 @@
                (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
 
 
+(deftest partial-list-export-follows-the-actual-operand
+  (let [edge-id (random-uuid)
+        item (random-uuid)
+        label (keyword module-path "consumer")
+        form [:list-builder {:tail :append-only :items [[:ref label] [:input :item-1]]}]
+        template {:owner-id source :target-id field :binding-id edge-id :item-id item :ref-fn-id consumer}
+        fragment (builder/partial-fragment template form {label consumer})
+        list-type {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        records (lists/materialize-chain [fragment] list-type {})
+        data (-> (graph)
+                 (assoc-in [:slot 0 :type-fn-id] (:type-id list-type))
+                 (assoc :input-binding []))
+        snapshot (frozen (reduce (fn [g row] (update g (:kind row) conj (dissoc row :kind))) data records))]
+    (is (= form (get-in (codec/checked-body snapshot paths source) [:bind :value])))
+    (doseq [changed [(update snapshot :bindings dissoc item)
+                     (assoc-in snapshot [:bindings item :target-path] [(random-uuid)])
+                     (assoc-in snapshot [:bindings item :scope-path] [edge-id])]]
+      (is (thrown? clojure.lang.ExceptionInfo (codec/checked-body changed paths source))))))
+
+
 (deftest list-constructor-retains-rich-type-and-physical-identity
   (let [fragment (merge (builder/origin source field)
                         (builder/parse-fragment source-binding [:list-builder {:tail :append-only :items [[:value "Ada"]]}] {})

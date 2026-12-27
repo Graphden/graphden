@@ -26,6 +26,7 @@
     [graphden.input.offline-install-worklist :as worklist]
     [graphden.input.offline-marketplace-items :as market-items]
     [graphden.input.offline-marketplace-readers :as market-readers]
+    [graphden.input.offline-mismatch :as mismatch]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-nested-aliases :as nested-aliases]
@@ -5180,3 +5181,29 @@
         advance (fn [s] (#'worklist/advance t s links :owner [:wrapper] :reader))]
     (is (= [:wrapper :writer] (advance scopes)))
     (is (thrown? clojure.lang.ExceptionInfo (advance (dissoc scopes [:wrapper :writer]))))))
+
+
+(deftest parsed-type-reader-moves-both-reference-versions-together
+  (let [[root id via field retired] (repeatedly 5 random-uuid)
+        owner (ids/fn-id "app.editor" :_partial-mismatch-expected-type)
+        parent (ids/fn-id "app.forms" :resolve-slot-effective-type)
+        target (ids/fn-id "app.forms" :_slot-effective-type-resolved)
+        parsed (ids/fn-id "app.editor" :_partial-binding-parsed)
+        row {:id id :fn-id owner :scope-path [] :target-path [field] :expression-kind "ref" :ref-fn-id parsed}
+        event {:id (random-uuid) :branch-id root :created-at (java.util.Date. 1)}
+        first-ref (merge event (assoc row :input-binding-id id :ref-fn-id retired))
+        last-ref (assoc first-ref :id (random-uuid) :created-at (java.util.Date. 2) :ref-fn-id parsed)
+        versions [last-ref first-ref]
+        ctx {:root root :origins {}
+             :target {:fns {owner {:parent-ids [parent]}} :fields {field {:name "parsed"}}
+                      :bindings {owner [row] parent [{:id via :scope-path [] :ref-fn-id target}]}}
+             :histories {:binding {id (mapv #(assoc % :binding-id id :slot-id field) versions)}}
+             :projected {id versions via [(assoc event :id (random-uuid))]}}
+        move #'mismatch/parsed-move]
+    (is (= [row (assoc row :scope-path [via])] (move ctx)))
+    (doseq [changed [(assoc-in ctx [:projected id 0 :deleted-at] (java.util.Date. 3))
+                     (assoc-in ctx [:projected id 1 :branch-id] (random-uuid))
+                     (assoc-in ctx [:histories :binding id 1 :ref-fn-id] parsed)
+                     (assoc-in ctx [:origins [[owner [via]] [field]]] (random-uuid))
+                     (assoc-in ctx [:projected via 0 :created-at] (java.util.Date. 2))]]
+      (is (nil? (move changed))))))

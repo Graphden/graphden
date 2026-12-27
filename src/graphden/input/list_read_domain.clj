@@ -173,7 +173,9 @@
   [analysis expressions scopes [scope path :as address] expected]
   (when (and (= path [(ids/slot-id vec-id :coll)]) (types/list-type? expected)
              (types/record-type? (types/list-elem expected))
-             (every? #{:any :text :int :bool :uuid :keyword :numeric} (vals (types/list-elem expected)))
+             (every? #(every? #{:any :null :text :int :bool :uuid :keyword :numeric}
+                              (or (types/union-members %) [%]))
+                     (vals (types/list-elem expected)))
              (native-vec? analysis scopes scope))
     (when-let [source (checked-list-result-scope analysis expressions address expected expected)]
       (when (native-filter? analysis scopes source) expected))))

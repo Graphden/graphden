@@ -126,6 +126,9 @@
                   (domain/filtered-records-for-vec analysis {address invocation} scopes address t)))
         row {:message :any :summary :text}]
     (is (= [:list row] (check scopes row)))
+    (let [optional {:finished-at [:union :null :text]}]
+      (is (= [:list optional] (check scopes optional))))
+    (is (nil? (check scopes {:messages [:union :null [:list :text]]})))
     (is (nil? (check scopes {:messages [:list :text]})))
     (is (nil? (check (assoc-in scopes [child :root-entry :effects] #{:db}) row)))
     (is (nil? (check (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]) row)))))

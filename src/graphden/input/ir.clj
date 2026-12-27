@@ -11,7 +11,6 @@
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.execution-trace-abi :as execution-trace]
     [graphden.input.generic-runtime :as generic]
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
@@ -24,6 +23,7 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.materialized-choice :as materialized-choice]
+    [graphden.input.materialized-list :as materialized-list]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
@@ -36,7 +36,6 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.record-write :as record-write]
     [graphden.input.recursion-abi :as recursion]
-    [graphden.input.registry-bundle-reads :as registry-bundle]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
     [graphden.input.stack-frames :as stack-frames]
@@ -1914,9 +1913,7 @@
                                      (validatable-type? expected-type))
                             expected-type)))
                       (when (empty? additional-types)
-                        (execution-trace/mcp-read-type analysis expressions scopes address expected-type))
-                      (when (empty? additional-types)
-                        (registry-bundle/read-type analysis expressions scopes address expected-type))
+                        (materialized-list/read-type analysis expressions scopes address expected-type checked-projection-source))
                       (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
                       (when (empty? additional-types)
                         (native-prepend-tail-type analysis expressions scopes address expected-type))

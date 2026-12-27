@@ -76,5 +76,5 @@
     (with-redefs [fn-exec/trace-read-facts (fn [_ _] {:found? false :rows []})]
       (let [result (installed/execute-with-named-args
                      (:ctx *graph*) (ids/fn-id "app.execution" :execute-trace-rows) {:id nil})]
-        (is (= {:found? false :rows []} result))
+        (is (= {:found? false :rows [] :truncated? nil :values-dropped? nil} result))
         (is (vector? (:rows result)))))))

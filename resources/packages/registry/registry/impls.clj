@@ -736,7 +736,7 @@
    :_mirror-store-outcome {:impl mirror-store-outcome :taint-propagate? true}
    :remote-auth-value remote-auth-value
    ;; taint-propagate: a filtered sub-vector of the caller's own bundle.
-   :drop-orphan-anon-defs {:impl drop-orphan-anon-defs :taint-propagate? true}
+   :drop-orphan-anon-defs {:impl drop-orphan-anon-defs :taint-propagate? true :materialized-result? true}
    :branch-by-name branch-by-name
    :_request-public-actor-facts request-public-actor-facts
    :_create-request-branch {:impl create-request-branch! :taint-propagate? true}

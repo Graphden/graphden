@@ -273,7 +273,7 @@
    read-shaping algorithm — the §3.3 invariant carve-out)."
   [id]
   (cr/record-effect! :db)
-  (fn-exec/trace-read-facts ctx id))
+  (merge {:truncated? nil :values-dropped? nil} (fn-exec/trace-read-facts ctx id)))
 
 
 (defbase viewer-path-trace

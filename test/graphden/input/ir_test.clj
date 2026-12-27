@@ -155,27 +155,27 @@
         (is (nil? (follow (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db}))))))))
 
 
-(deftest nested-query-reader-keeps-the-enclosing-request-for-both-published-pins
+(deftest nested-record-readers-use-only-declared-inputs
   (let [[owner handler callback reader field] (repeatedly 5 random-uuid)
         frame [owner [handler]]
         scope [owner [handler callback]]
         target [[owner [handler callback reader]] [field]]
         request-type [:union :null {:query-string [:union :null :text]}]
-        published (ids/fn-id "web.ring-adapter" :ring-request-shape)
-        migrated (migration/derived-id :query-request-type published)
-        analysis {:scopes {[handler callback reader]
-                           {:configured-contract {:fields [{:id field :name :request :type request-type}]}}}}
-        owners {target [{:frame frame :parameter :request :value-path []}]}
+        published (random-uuid)
+        alternate (random-uuid)
+        analysis {::ir/declarations {published {:id published} alternate {:id alternate}} :scopes {[handler callback reader]
+                                                                                                   {:configured-contract {:fields [{:id field :name :payload :type request-type}]}}}}
+        owners {target [{:frame frame :parameter :payload :value-path []}]}
         expressions {target {:op :supplied :type request-type}}
-        capture {:target target :value-path [:request]}
+        capture {:target target :value-path [:payload]}
         check (fn [id owners]
-                (#'ir/enclosing-query-request
+                (#'ir/enclosing-record-reader
                  (assoc-in analysis [:scopes [handler callback reader] :configured-contract :fields 0 :type-id] id)
                  owners expressions {} scope capture))]
     (is (= [target frame] (check published owners)))
-    (is (= [target frame] (check migrated owners)))
+    (is (= [target frame] (check alternate owners)))
     (is (nil? (check (random-uuid) owners)))
-    (is (nil? (check published (update owners target conj {:frame frame :parameter :request :value-path []}))))))
+    (is (nil? (check published (update owners target conj {:frame frame :parameter :payload :value-path []}))))))
 
 
 (deftest a-whole-parameter-remains-in-its-supplying-callback-frame
@@ -3447,11 +3447,12 @@
         check #(#'ir/projected-checked-read-type %1 %2 {} address domain)
         receiver [:scopes [right] :declared-contract :fields 0]]
     (is (= domain (check analysis expressions)))
-    (let [published (ids/fn-id "web.ring-adapter" :ring-request-shape)
-          derived (migration/derived-id :query-request-type published)
+    (let [published (random-uuid)
+          derived (random-uuid)
           site [[owner []] [(random-uuid)]]
           call {:binding-id right :reference {:mode :graph-callable :capture-resolved? true}}
           shared (-> analysis
+                     (assoc ::ir/declarations {published {:id published} derived {:id derived}})
                      (assoc-in [:scopes [left] :declared-contract :fields 0 :type-id] published)
                      (assoc-in (conj receiver :type-id) derived)
                      (assoc-in (conj receiver :description) nil))
@@ -3969,13 +3970,14 @@
 (deftest mandatory-request-can-feed-a-nil-default-of-the-same-field
   (let [[owner left right field] (repeatedly 4 random-uuid)
         domain [:union :null {:name :text}]
-        request {:name :request :id field :type domain :required false
-                 :type-id (ids/fn-id "web.ring-adapter" :ring-request-shape)}
-        port [:public-input :routes [:request]]
+        nominal (random-uuid)
+        request {:name :payload :id field :type domain :required false
+                 :type-id nominal}
+        port [:public-input :routes [:payload]]
         receiver [:scopes [right] :declared-contract :fields 0]
-        analysis {:fn-id owner :scopes {[left] {:declared-contract {:fields [request]}}
-                                        [right] {:declared-contract {:fields [(assoc request :default nil)]}}}
-                  :public-input {:routes {[:request] {:address [[owner [left]] [field]]
+        analysis {::ir/declarations {nominal {:id nominal}} :fn-id owner :scopes {[left] {:declared-contract {:fields [request]}}
+                                                                                  [right] {:declared-contract {:fields [(assoc request :default nil)]}}}
+                  :public-input {:routes {[:payload] {:address [[owner [left]] [field]]
                                                       :required true :required-now? true}}}}
         cell {:op :supplied :type domain}
         matches? #(#'ir/matching-optional-records? %1 [right] [field] [left] [field] domain %2)]
@@ -3990,17 +3992,19 @@
       (is (not (matches? changed cell))))))
 
 
-(deftest whole-ring-record-can-supply-its-nullable-query-port
+(deftest whole-record-can-supply-its-nullable-port
   (let [[left right a b] (repeatedly 4 random-uuid)
-        request (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        request (random-uuid)
+        alternate (random-uuid)
         actual {:uri :text}
         domain [:union :null actual]
-        source {:id a :name :request :type-id request :type actual :required false}
-        reader {:id b :name :request :type-id (migration/derived-id :query-request-type request)
+        source {:id a :name :payload :type-id request :type actual :required false}
+        reader {:id b :name :payload :type-id alternate
                 :type domain :required false}
         matches? (fn [from to]
                    (#'ir/required-public-record?
-                    {:scopes {[left] {:declared-contract {:fields [from]}}
+                    {::ir/declarations {request {:id request} alternate {:id alternate}}
+                     :scopes {[left] {:declared-contract {:fields [from]}}
                               [right] {:declared-contract {:fields [to]}}}}
                     [right] [b] [left] [a] domain actual))]
     (is (matches? source reader))
@@ -4263,16 +4267,19 @@
 
 (deftest shared-public-projections-need-their-exact-source-label
   (let [[owner via field from port] (repeatedly 5 random-uuid)
-        anchor (migration/derived-id :public-root owner [from] [port])
-        row {:id (migration/derived-id :public-reader owner [via] [field])
+        anchor (random-uuid)
+        row {:id (random-uuid)
              :scope-path [via] :target-path [field] :projection-scope-path [from] :projection-path [port]}
         label {:id anchor :fn-id owner :scope-path [from] :target-path [port]
                :public-name "request" :public-root true :value-present false}
-        accepts? #(#'ir/shared-public-reader? {::ir/input-bindings {anchor %1}} owner %2)]
+        check #(#'ir/shared-public-reader? {::ir/public-markers (#'ir/public-markers %1)} owner %2)
+        accepts? #(check {anchor %1} %2)
+        other (random-uuid)]
     (is (accepts? label row))
     (is (not (accepts? (assoc label :public-root false) row)))
     (is (not (accepts? (assoc label :expression-kind "ref") row)))
-    (is (not (accepts? label (assoc row :target-path [port]))))
+    (is (not (check {anchor label other (assoc label :id other)} row)))
+    (is (not (accepts? label (assoc row :projection-path [field]))))
     (is (not (accepts? label (assoc row :projection-scope-path [via]))))))
 
 

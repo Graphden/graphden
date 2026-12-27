@@ -26,7 +26,6 @@
     [graphden.input.materialized-list :as materialized-list]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.metadata :as metadata]
-    [graphden.input.migration :as migration]
     [graphden.input.native-cell :as cell]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
@@ -628,26 +627,24 @@
 (declare ^:private enclosing-callback)
 
 
-(def ^:private query-request-type-ids
-  (let [published (ids/fn-id "web.ring-adapter" :ring-request-shape)]
-    #{published (migration/derived-id :query-request-type published)}))
+(defn- known-record-field?
+  "Resolve the record in this snapshot before comparing its checked shape."
+  [analysis {:keys [type-id name type]}]
+  (and (simple-keyword? name) (uuid? type-id)
+       (= type-id (get-in analysis [::declarations type-id :id]))
+       (or (types/record-type? type) (nullable-record-member type))))
 
 
-(defn- query-record?
-  [field]
-  (and (= :request (:name field)) (contains? query-request-type-ids (:type-id field))))
-
-
-(defn- captured-query-reader?
-  "A resolved nullary or item callback can read an outer public request.
-   Do not cross a second callback or accept a parameter as the request."
+(defn- captured-record-reader?
+  "A resolved nullary or item callback can read an outer public record.
+   Do not cross a second callback or accept a parameter as the outer record."
   [analysis callbacks [owner path] receiver-path field]
   (when (seq path)
     (let [parent (pop path)
           node (get-in analysis [:scopes parent])
           receiver (descriptor/find-node (get-in analysis [:scopes receiver-path :declared-contract]) field)]
       (and (not (enclosing-callback callbacks [owner parent]))
-           (query-record? receiver)
+           (known-record-field? analysis receiver)
            (some (fn [[address binding]]
                    (and (= (peek path) (:binding-id binding))
                         (= :graph-callable (get-in binding [:reference :mode]))
@@ -658,9 +655,8 @@
 
 (defn- matching-optional-records?
   "Independent declarations can share a projected public record only
-   when their nominal type, shape and omission behavior coincide.
-   The query adapter has a derived ID for the same Ring request. A
-   mandatory public request cannot be omitted, so a receiver's nil
+   when their resolved shape and omission behavior coincide. A
+   mandatory public input cannot be omitted, so a receiver's nil
    fallback is unreachable when both uses share the same declaration."
   [analysis via field path target domain source]
   (let [lookup #(descriptor/find-node (get-in analysis [:scopes %1 :declared-contract]) %2)
@@ -670,12 +666,12 @@
          (= field [(:id receiver)]) (= target [(:id supplied)])
          (false? (:required receiver)) (= domain (:type receiver)) (nullable-record-member domain)
          (or (and (or (= (dissoc receiver :id) (dissoc supplied :id))
-                      (and (query-record? receiver) (query-record? supplied)
+                      (and (known-record-field? analysis receiver) (known-record-field? analysis supplied)
                            (= (dissoc receiver :id :type-id :description) (dissoc supplied :id :type-id :description))))
                   (contains? receiver :default) (nil? (:default receiver))
                   (contains? source :default) (nil? (:default source)))
-             (let [port (get-in analysis [:public-input :routes [:request]])]
-               (and (query-record? receiver) (query-record? supplied)
+             (let [port (get-in analysis [:public-input :routes [(:name supplied)]])]
+               (and (known-record-field? analysis receiver) (known-record-field? analysis supplied)
                     (= (dissoc receiver :id :type-id :description :default)
                        (dissoc supplied :id :type-id :description))
                     (not (contains? supplied :default)) (nil? (:default receiver))
@@ -694,25 +690,32 @@
          (simple-keyword? (:name supplied)) (= (:name supplied) (:name receiver))
          (not (contains? supplied :default)) (nil? (:default receiver))
          (or (and (true? (:required supplied)) (false? (:required receiver)) (contains? receiver :default))
-             ;; A whole Ring record becomes mandatory through its children.
+             ;; A whole record can become mandatory through its children.
              ;; same-public-field? also checks the effective public port.
-             (and (query-record? supplied) (query-record? receiver)
+             (and (known-record-field? analysis supplied) (known-record-field? analysis receiver)
                   (boolean? (:required supplied)) (boolean? (:required receiver))))
          (= domain (:type receiver)) (= actual (:type supplied) (nullable-record-member domain)))))
 
 
+(defn- public-markers
+  [bindings]
+  (group-by (fn [{:keys [fn-id scope-path target-path]}]
+              [fn-id (rows/uuid-path scope-path) (rows/uuid-path target-path)])
+            (keep (fn [[id row]]
+                    (when (and (true? (:public-root row)) (uuid? id) (= id (:id row))
+                               (nil? (:expression-kind row)))
+                      row))
+                  bindings)))
+
+
 (defn- shared-public-reader?
-  "A mounted reader is also used inside its callback. On a direct call
-   require the same public source marker and exact generated addresses."
-  [analysis owner row]
-  (let [{:keys [id scope-path target-path projection-scope-path projection-path]} row]
-    (when (and (nil? (:public-root row)) (seq scope-path) (seq projection-scope-path)
-               (= id (migration/derived-id :public-reader owner scope-path target-path)))
-      (let [anchor (migration/derived-id :public-root owner projection-scope-path projection-path)
-            marker (get (::input-bindings analysis) anchor)]
-        (and (true? (:public-root marker)) (string? (:public-name marker))
-             (= [anchor owner projection-scope-path projection-path false nil]
-                (mapv marker [:id :fn-id :scope-path :target-path :value-present :expression-kind])))))))
+  "Follow an unambiguous public label at the exact projected address.
+   The caller verifies the projection's own binding and destination."
+  [analysis owner {:keys [public-root scope-path projection-scope-path projection-path]}]
+  (when (and (nil? public-root) (seq scope-path) (seq projection-scope-path) (seq projection-path))
+    (let [source [owner (rows/uuid-path projection-scope-path) (rows/uuid-path projection-path)]
+          [marker & more] (get (force (::public-markers analysis)) source)]
+      (and (empty? more) (string? (:public-name marker)) (false? (:value-present marker))))))
 
 
 (defn- same-public-field?
@@ -738,7 +741,7 @@
          (not (enclosing-callback callbacks source-scope))
          (or (not callback)
              (and (or required-record? (= actual domain))
-                  (captured-query-reader? analysis callbacks callback via field)))
+                  (captured-record-reader? analysis callbacks callback via field)))
          (if required-record?
            (and (required-public-record? analysis via field path target domain actual)
                 (supplied-record? expressions source actual))
@@ -4108,20 +4111,20 @@
           records)))
 
 
-(defn- enclosing-query-request
-  "Keep a whole query request in its one supplying ancestor invocation."
+(defn- enclosing-record-reader
+  "Keep a whole nullable record in its one supplying ancestor invocation."
   [analysis parameter-owners expressions by-address scope {:keys [target value-path]}]
   (let [[reader fields] target
         [{:keys [frame parameter] outer-path :value-path} & others] (get parameter-owners target)
         {:keys [op type default default-source]} (expressions target)]
-    (when (and frame (empty? others) (= :request parameter) (= [] outer-path)
-               (= :request (peek value-path)) (= 1 (count fields))
+    (when (and frame (empty? others) (simple-keyword? parameter) (= [] outer-path)
+               (= parameter (peek value-path)) (= 1 (count fields))
                (ancestor-scope? frame scope) (ancestor-scope? scope reader)
                (= :supplied op) (nil? default) (nil? default-source) (empty? (by-address target)))
       (let [field (descriptor/find-node (get-in analysis [:scopes (second reader) :configured-contract]) fields)
             variants (when (types/union-type? type) (types/union-members type))]
-        (when (and (= fields [(:id field)]) (uuid? (:id field)) (= :request (:name field))
-                   (contains? query-request-type-ids (:type-id field)) (= type (:type field))
+        (when (and (= fields [(:id field)]) (uuid? (:id field)) (= parameter (:name field))
+                   (known-record-field? analysis field) (= type (:type field))
                    (= 2 (count variants)) (some #{:null} variants) (some types/record-type? variants))
           [target frame])))))
 
@@ -4419,10 +4422,10 @@
                          ;; A caller-owned initializer can sit below this
                          ;; callback while consuming an enclosing parameter.
                          ;; Its exact reader already belongs to that frame.
-                         enclosing-requests (into {} (keep (partial enclosing-query-request analysis parameter-owners
-                                                                    expressions by-address scope)) external-captures)
+                         enclosing-readers (into {} (keep (partial enclosing-record-reader analysis parameter-owners
+                                                                   expressions by-address scope)) external-captures)
                          enclosing-inputs (into (into (enclosing-record-parameters parameter-owners expressions scope external-captures)
-                                                      enclosing-requests)
+                                                      enclosing-readers)
                                                 (keep (partial enclosing-supplied-parameter analysis parameter-owners
                                                                expressions by-address scope)) external-captures)
                          external (remove (fn [{:keys [target] :as capture}]
@@ -4481,7 +4484,6 @@
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (or (seq external) (seq retained)) (assoc :external-addresses (into retained external))
                                 (seq enclosing-inputs) (assoc :enclosing-inputs enclosing-inputs)
-                                (seq enclosing-requests) (assoc :enclosing-requests enclosing-requests)
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 worker (assoc :worker-inputs worker)
                                 (seq literals) (assoc :literal-addresses literals)
@@ -4772,6 +4774,7 @@
         analysis (assoc analysis ::declarations declarations ::scoped-references scoped-references
                         ::recursion/state-constructors (recursion/state-constructors analysis)
                         ::input-bindings input-bindings
+                        ::public-markers (delay (public-markers input-bindings))
                         ::projection-sources (into #{} (map :source) (concat (:projections analysis) (:input-routes analysis)))
                         ::callback-scopes (into #{} (comp (filter #(= :graph-callable (:mode %))) (map :to))
                                                 (:dependencies analysis)))

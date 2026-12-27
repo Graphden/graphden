@@ -36,12 +36,11 @@
   "Native implementations use :value for a field fallback. Preserve absent,
    nil and false. A field without a default is passed through unchanged."
   [definition]
-  (if-let [fields (:input definition)]
+  (let [fields (:input definition)]
     (update-vals fields (fn [field]
                           (if (and (map? field) (contains? field :default))
                             (assoc (dissoc field :default) :value (:default field))
-                            field)))
-    (:args definition)))
+                            field)))))
 
 
 (defn migration-source

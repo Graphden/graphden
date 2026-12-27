@@ -71,10 +71,10 @@
 
 (deftest base-fn?-test
   (testing "returns true for fn without :parent"
-    (is (true? (#'loader/base-fn? {:name :add :args {:a :int} :return-type :int}))))
+    (is (true? (#'loader/base-fn? {:name :add :input {:a :int} :return-type :int}))))
 
   (testing "returns false for fn with :parent"
-    (is (false? (#'loader/base-fn? {:name :add-10 :parent :add :args {:a 10}}))))
+    (is (false? (#'loader/base-fn? {:name :add-10 :parent :add :bind {:a [:value 10]}}))))
 
   (testing "a marker-def is a type-row, NOT a base-fn — otherwise it is
             misclassified, dropped as impl-less, and never registered"
@@ -93,7 +93,7 @@
 
 (deftest fn-def->base-fn-def-test
   (testing "normalizes args, preserves :return-type, passes impl through"
-    (let [fn-def {:name :add :args {:a :int :b :int} :return-type :int}
+    (let [fn-def {:name :add :input {:a :int :b :int} :return-type :int}
           impl-fn (fn [{:keys [a b]} _ctx]
                     (+ (if (instance? clojure.lang.IDeref a) @a a)
                        (if (instance? clojure.lang.IDeref b) @b b)))
@@ -106,7 +106,7 @@
           "loader no longer wraps impl-fn")))
 
   (testing "ctx is threaded through untouched — impl body can read it"
-    (let [fn-def {:name :ctx-fn :args {:x :int} :return-type :int}
+    (let [fn-def {:name :ctx-fn :input {:x :int} :return-type :int}
           impl-fn (fn [{:keys [x]} ctx]
                     (+ (if (instance? clojure.lang.IDeref x) @x x)
                        (:offset ctx)))
@@ -177,12 +177,12 @@
       (is (= '[any differs] (problems [broken]))))
     (testing "a symbol key in an arg spec"
       (is (= '[io] (problems [(read-string
-                                "{:name :f :args {:x {:type :text :description \"`\" io \" nope \"}}}")]))))
-    (testing "an inline fn-def under :args is checked too"
-      (is (= '[io] (problems [{:name :f :args {:x {:parent :g :args {:y {:type :int 'io "?"}}}}}]))))
+                                "{:name :f :input {:x {:type :text :description \"`\" io \" nope \"}}}")]))))
+    (testing "field names must be keywords"
+      (is (= '[io] (problems [{:name :f :input {'io {:type :int}}}]))))
     (testing "literal maps with string keys stay legal"
-      (is (nil? (problems [{:name :f :args {:headers {"Content-Type" "text/html"}
-                                            :maps [{:value {"type" "t"}}]}}]))))))
+      (is (nil? (problems [{:name :f :input {:headers {:type :any :default {"Content-Type" "text/html"}}}
+                            :bind {:maps [:value [{"type" "t"}]]}}]))))))
 
 
 (deftest load-package-meta-test

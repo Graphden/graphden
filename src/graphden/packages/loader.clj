@@ -25,7 +25,7 @@
 
    ## Function Types
 
-   1. Base functions: Have :args, :return-type, and implementation in impls.clj
+   1. Base functions: Have :input, :return-type, and implementation in impls.clj
    2. Fn-defs (compositions): Have :parent key, no implementation needed
 
    ## Usage
@@ -40,7 +40,7 @@
    (:base-fn-defs result)  ; {fn-name -> {:args ... :return-type ... :impl fn}}
 
    ;; Get fn-defs for composition
-   (:fn-defs result)  ; [{:name :foo :parent :bar :args {...}} ...]
+   (:fn-defs result)  ; [{:name :foo :parent :bar :bind {...}} ...]
    ```"
   (:require
     [clojure.edn :as edn]
@@ -156,48 +156,26 @@
         fn-defs))
 
 
-(def ^:private arg-spec-keys
-  "Keys that mark an `:args` value as an arg SPEC rather than a literal
-   map (a literal map, e.g. `:headers {\"Content-Type\" …}`, may carry
-   string keys)."
-  #{:type :description :as :required})
-
-
-(declare fn-def-key-problems)
-
-
-(defn- arg-map-key-problems
-  "Non-keyword keys in one `:args` value map: an inline fn-def recurses;
-   an arg spec must be all keywords; ANY map may not carry a symbol key.
-   A symbol key is the signature of an unescaped `\"` inside a
-   description — the string ends early, the stray words read as symbols
-   and the file still parses."
-  [m where]
-  (cond
-    (or (:parent m) (:parents m)) (fn-def-key-problems m where)
-    (some arg-spec-keys (keys m)) (for [k (keys m) :when (not (keyword? k))]
-                                    {:where where :key k})
-    :else (for [k (keys m) :when (symbol? k)] {:where where :key k})))
+(defn- key-problems
+  [record where]
+  (for [k (keys record) :when (not (keyword? k))]
+    {:where where :key k}))
 
 
 (defn- fn-def-key-problems
-  "Every non-keyword key in `fn-def`'s own map and in its `:args` value
-   maps (list elements included), as `{:where [...] :key k}`."
-  [fn-def where]
-  (concat
-    (for [k (keys fn-def) :when (not (keyword? k))] {:where where :key k})
-    (when (map? (:args fn-def))
-      (for [[arg v] (:args fn-def)
-            m (cond (map? v) [v]
-                    (sequential? v) (filter map? v)
-                    :else nil)
-            problem (arg-map-key-problems m (conj where arg))]
-        problem))))
+  "Validate declaration keys without descending into opaque values or defaults."
+  [definition where]
+  (let [fields (:input definition)]
+    (concat (key-problems definition where)
+            (when (map? fields)
+              (concat (key-problems fields (conj where :input))
+                      (mapcat (fn [[field spec]]
+                                (when (map? spec) (key-problems spec (conj where :input field))))
+                              fields))))))
 
 
 (defn validate-fn-def-keys!
-  "Throw `:package-error/malformed-fn-def` when a fn-def (or an arg spec
-   under it) carries a non-keyword key — see `arg-map-key-problems`."
+  "Reject malformed declaration and field keys before loading implementations."
   [fn-defs path]
   (doseq [fd fn-defs
           :when (map? fd)
@@ -368,7 +346,7 @@
 (defn- fn-def->base-fn-def
   "Converts a fns.edn entry + impl entry to registry format.
 
-   Input:  {:name :add :args {:nums :jsonb} :return-type :numeric}
+   Input:  {:name :add :input {:nums :jsonb} :return-type :numeric}
    Impl:   (defbase add [nums] (apply + nums))
    Output: {:args {:nums {:type :jsonb :required true}}
             :return-type :numeric
@@ -910,7 +888,7 @@
 
    Returns:
    {:base-fn-defs {fn-name -> {:args ... :return-type ... :impl fn}}
-    :fn-defs [{:name :foo :parent :bar :args {...}} ...]
+    :fn-defs [{:name :foo :parent :bar :bind {...}} ...]
     :packages [{:name \"core\" :version \"1.0.0\" ...} ...]
     :base-fn-counts {\"core\" 120 ...}
     :seeded-services [{:package-name \"app\"

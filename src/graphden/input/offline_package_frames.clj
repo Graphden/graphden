@@ -5993,6 +5993,31 @@
         (when (every? some? events) events)))))
 
 
+(defn- update-aliases?
+  "Every declared input must feed its own source under the atomic writer."
+  [fields rows writer]
+  (let [aliases (set (map :id fields))
+        links (filter #(aliases (first (:projection-path %))) rows)
+        expected (map (juxt :id :source-slot-id) fields)]
+    (and (= 5 (count fields) (count aliases) (count links) (count (set (map :source-slot-id fields))))
+         (every? #(and (uuid? (:source-slot-id %)) (true? (:required %))) fields)
+         (every? #(and (= writer (first (:scope-path %))) (= "projection" (:expression-kind %))
+                       (= [] (:projection-scope-path %))) links)
+         (= (set (map (partial mapv vector) expected))
+            (set (map (juxt :projection-path :target-path) links))))))
+
+
+(defn- update-alias-plan
+  [{:keys [installed original target stock]} plan owner writer]
+  (let [issue {:code :rename-projection-required :entity :fn :id owner}
+        definition (installed owner)]
+    (if (and definition (migration/same-edn? definition (original owner))
+             (migration/same-edn? (contract stock owner) (contract target owner))
+             (update-aliases? (nth definition 2) (get-in target [:bindings owner]) writer))
+      (update plan :exceptions #(filterv (partial not= issue) %))
+      plan)))
+
+
 (defn- replay-update-writers
   [{:keys [target stock graph source projected root] :as ctx} plan trusted]
   (let [owner (ids/fn-id "web.crud" :try-apply-update)
@@ -6019,7 +6044,7 @@
                     (let [current (:target actual)]
                       (when (and (same-nested-call? stock current owner)
                                  (= :ordered (checked-inputs actual graph current trusted owner)))
-                        result))))))))
+                        (update-alias-plan actual result owner (:input-binding-id (first (filter :ref-fn-id writers))))))))))))
         plan)))
 
 

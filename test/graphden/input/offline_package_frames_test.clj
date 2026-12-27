@@ -5356,3 +5356,18 @@
     (is (= ::paths/unsupported (stamp (update ctx :projected dissoc b))))
     (is (= ::paths/unsupported (stamp (assoc-in ctx [:projected b] [early late]))))
     (is (= ::paths/unsupported (stamp (assoc-in ctx [:origins [[owner [a]] [port]]] x))))))
+
+
+(deftest update-aliases-follow-the-original-atomic-arguments
+  (let [writer (random-uuid)
+        fields (vec (repeatedly 5 #(hash-map :id (random-uuid) :source-slot-id (random-uuid) :required true)))
+        rows (mapv (fn [{:keys [id source-slot-id]}]
+                     {:expression-kind "projection" :scope-path [writer (random-uuid)] :projection-scope-path []
+                      :projection-path [id] :target-path [source-slot-id]}) fields)
+        matches? #(#'frames/update-aliases? fields % writer)]
+    (is (matches? (reverse rows)))
+    (is (not (matches? (assoc-in rows [2 :target-path] (:target-path (first rows))))))
+    (is (not (matches? (assoc-in rows [0 :scope-path] [(random-uuid)]))))
+    (is (not (matches? (pop rows))))
+    (is (not (matches? (conj rows (first rows)))))
+    (is (not (#'frames/update-aliases? (assoc-in fields [0 :required] false) rows writer)))))

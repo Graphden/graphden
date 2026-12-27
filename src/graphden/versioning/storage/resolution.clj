@@ -28,6 +28,7 @@
     [graphden.storage.grouped-read :as grouped]
     [graphden.storage.postgres.graph-epoch :as epoch]
     [graphden.storage.protocol.core :as sp]
+    [graphden.storage.protocol.graph :as graph]
     [graphden.tenancy.context :as tc]
     [graphden.versioning.branch-local :as bl]))
 
@@ -963,29 +964,6 @@
           all-identities)))
 
 
-(defn- extract-fn-refs-from-bindings
-  "Extracts fn-ids referenced via binding rows."
-  [bindings]
-  (->> bindings
-       (mapcat (fn [b]
-                 (cond-> []
-                   (some? (:ref-fn-id b)) (conj (:ref-fn-id b))
-                   (some? (:type-override-fn-id b)) (conj (:type-override-fn-id b))
-                   ;; :resolved-value bindings reference the resolver fn only via
-                   ;; :resolver-fn-id — mirrors the CTE + executor.compile.deps
-                   ;; so the resolver's closure isn't dropped.
-                   (some? (:resolver-fn-id b)) (conj (:resolver-fn-id b)))))
-       (remove nil?)
-       set))
-
-
-(defn- extract-fn-refs-from-list-items
-  [items]
-  (->> items
-       (keep :ref-fn-id)
-       set))
-
-
 (defn- index-by
   [k coll]
   (reduce (fn [acc r]
@@ -1056,16 +1034,13 @@
 
 (defn- load-branch-graph
   "Every resolved row of `branch-id`, indexed for the closure walk:
-   `:all-fns` `{id → fn}`, fn-slots / bindings by owning fn, list items by
-   binding, and the slots (list + by id)."
+   functions, junctions, fields and structured inputs."
   [base-storage branch-id]
   (let [;; Slots are immutable so they're not versioned — query directly.
         slots (sp/query-entities base-storage :slot {})]
     {:all-fns (load-all-resolved base-storage :fn branch-id)
      :fn-slots-by-fn (index-by :fn-id (vals (load-all-resolved base-storage :fn-slot branch-id)))
-     :bindings-by-fn (index-by :fn-id (vals (load-all-resolved base-storage :binding branch-id)))
-     :items-by-binding (index-by :binding-id
-                                 (vals (load-all-resolved base-storage :binding-list-item branch-id)))
+     :input-bindings-by-fn (index-by :fn-id (vals (load-all-resolved base-storage :input-binding branch-id)))
      :slots slots
      :slot-by-id (into {} (map (juxt :id identity)) slots)}))
 
@@ -1102,45 +1077,21 @@
 
 
 (defn resolve-execution-graph-batch
-  "Batch resolves execution graph using in-memory BFS over the
-   slot/fn-slot/binding model. Loads fn / fn-slot / binding /
-   binding-list-item identities + their version overlays in a
-   constant number of queries, then walks the parent-ids and
-   ref-fn-id graph from `fn-id`.
-
-   Returns
-     {:fns        {fn-id → fn-row}
-      :slots      [slot-row …]            — all slots (small set)
-      :fn-slots   [fn-slot-row …]         — junctions for visited fns
-      :bindings   [binding-row …]         — bindings for visited fns
-      :list-items [item-row …]            — items of visited bindings}"
+  "Walk a branch snapshot loaded in a constant number of queries."
   [base-storage fn-id branch-id]
   (call-with-merges-memo #(resolve-execution-graph-batch* base-storage fn-id branch-id)))
-
-
-(defn execution-references
-  "Function IDs reached by one resolved execution node, including identity refs."
-  [fn-rec fn-fs fn-bs fn-items slot-by-id]
-  (reduce into #{}
-          [(extract-fn-refs-from-bindings fn-bs)
-           (extract-fn-refs-from-list-items fn-items)
-           (set (remove nil? (:parent-ids fn-rec)))
-           (into #{} (keep #(get fn-rec %))
-                 [:base-fn-id :element-fn-id :return-type-fn-id])
-           (into #{} (keep #(:type-fn-id (slot-by-id (:slot-id %)))) fn-fs)]))
 
 
 (defn execution-graph-from-index
   "Walk resolved, owner-indexed rows with the execution resolver's edge rules.
    Callers choose whole-branch or bounded acquisition; no values are read here."
-  [fn-id {:keys [all-fns fn-slots-by-fn bindings-by-fn items-by-binding
+  [fn-id {:keys [all-fns fn-slots-by-fn input-bindings-by-fn
                  slots slot-by-id]}]
   (loop [to-visit #{fn-id}
          visited #{fn-id}
          fns {}
          fn-slots-acc []
          bindings-acc []
-         items-acc []
          iter-count 0]
     (when (> iter-count 10000)
       (throw (ex-info "Execution graph resolution exceeded maximum iterations"
@@ -1149,30 +1100,27 @@
                        :iteration-count iter-count})))
     (if (empty? to-visit)
       {:fns fns :slots slots :fn-slots fn-slots-acc
-       :bindings bindings-acc :list-items items-acc}
+       :input-bindings bindings-acc}
       (let [current (first to-visit)
             rest-to-visit (disj to-visit current)]
         (if-let [fn-rec (get all-fns current)]
           (let [fn-fs (get fn-slots-by-fn current [])
-                fn-bs (get bindings-by-fn current [])
-                fn-binding-ids (set (map :id fn-bs))
-                fn-items (mapcat #(get items-by-binding % []) fn-binding-ids)
+                fn-bs (get input-bindings-by-fn current [])
                 new-to-visit (set/difference
-                               (execution-references fn-rec fn-fs fn-bs fn-items slot-by-id)
+                               (graph/execution-references fn-rec fn-fs fn-bs slot-by-id)
                                visited)]
             (recur (set/union rest-to-visit new-to-visit)
                    (set/union visited new-to-visit)
                    (assoc fns current fn-rec)
                    (into fn-slots-acc fn-fs)
                    (into bindings-acc fn-bs)
-                   (into items-acc fn-items)
                    (inc iter-count)))
           (recur rest-to-visit visited fns fn-slots-acc bindings-acc
-                 items-acc (inc iter-count)))))))
+                 (inc iter-count)))))))
 
 
 (defn- resolve-execution-graph-batch*
-  "One merge-record memo is shared by the four whole-branch entity loads."
+  "One merge-record memo is shared by the whole-branch entity loads."
   [base-storage fn-id branch-id]
   (execution-graph-from-index fn-id (branch-graph base-storage branch-id)))
 

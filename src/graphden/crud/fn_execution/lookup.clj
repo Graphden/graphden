@@ -160,8 +160,7 @@
     (l/build-lookups {:fns (vec (vals (merge fns-by-id type-fn-rows)))
                       :slots (vec (:slots g))
                       :fn-slots (vec (:fn-slots g))
-                      :bindings (vec (:bindings g))
-                      :list-items (vec (:list-items g))})))
+                      :input-bindings (vec (:input-bindings g))})))
 
 
 (defn- entries->slot-map
@@ -301,7 +300,7 @@
   (let [storage (request/require-storage ctx)
         g (sp/resolve-execution-graph storage fn-id)
         rows (concat (vals (:fns g)) (:slots g) (:fn-slots g)
-                     (:bindings g) (:list-items g))
+                     (:input-bindings g))
         canon (->> rows
                    (map #(into (sorted-map) (apply dissoc % volatile-row-keys)))
                    (sort-by (comp str :id))

@@ -24,15 +24,8 @@
 
    ## ExecutionGraphResult Structure
 
-   The record contains all data needed to execute a function under
-   the slot/binding model:
-   - :fns        - Map of fn-id -> fn record
-   - :slots      - vector of slot rows reachable from the target
-   - :fn-slots   - vector of (fn-id, slot-id, position) junction rows
-   - :bindings   - vector of binding rows (per-fn slot customizations)
-   - :list-items - vector of binding-list-item rows
-   plus by-key convenience indexes (`fn-slots-by-fn`,
-   `bindings-by-fn`, `items-by-binding`).
+   ExecutionGraphResult carries functions, slots, junctions and structured
+   input rows, plus owner indexes for junctions and inputs.
 
    Note: This namespace does NOT define protocols to avoid circular
    deps. Protocol surface lives alongside `StorageCRUD` /
@@ -79,13 +72,9 @@
 
 ;; === ExecutionGraphResult record ===
 ;;
-;; Slot/fn-slot/binding model: each field carries the corresponding
-;; entity collection plus convenience indexes. The legacy `:args`
-;; field is dropped — there is no `arg` table anymore.
-
 (defrecord ExecutionGraphResult
-  [fns slots fn-slots bindings list-items
-   fn-slots-by-fn bindings-by-fn items-by-binding])
+  [fns slots fn-slots input-bindings
+   fn-slots-by-fn input-bindings-by-fn])
 
 
 (defn- index-by-key
@@ -95,9 +84,9 @@
 
 (defn ->execution-graph
   "Creates an ExecutionGraphResult record from a map carrying the
-   slot/fn-slot/binding entities. Builds convenience indexes."
-  [{:keys [fns slots fn-slots bindings list-items]
-    :or {slots [] fn-slots [] bindings [] list-items []}}]
+   structured input graph. Builds convenience indexes."
+  [{:keys [fns slots fn-slots input-bindings]
+    :or {slots [] fn-slots [] input-bindings []}}]
   (when-not (map? fns)
     (throw (ex-info "ExecutionGraphResult requires :fns map"
                     {:type :invalid-data :received (type fns)})))
@@ -108,11 +97,9 @@
     fns
     (vec slots)
     (vec fn-slots)
-    (vec bindings)
-    (vec list-items)
+    (vec input-bindings)
     (index-by-key :fn-id fn-slots)
-    (index-by-key :fn-id bindings)
-    (index-by-key :binding-id list-items)))
+    (index-by-key :fn-id input-bindings)))
 
 
 (defn execution-graph?
@@ -126,78 +113,49 @@
 ;; These functions take loader-specific functions as parameters to avoid
 ;; protocol dependencies. Storage backends provide the loader functions.
 
-(defn- extract-fn-refs-from-bindings
-  [bindings]
-  (into #{}
-        (mapcat (fn [b]
-                  (cond-> []
-                    (some? (:ref-fn-id b)) (conj (:ref-fn-id b))
-                    (some? (:type-override-fn-id b)) (conj (:type-override-fn-id b))
-                    ;; A `:resolved-value` binding references its resolver fn only
-                    ;; through :resolver-fn-id — omitting it drops the resolver's
-                    ;; closure (fn-not-found on first force). Mirrors the CTE +
-                    ;; executor.compile.deps.
-                    (some? (:resolver-fn-id b)) (conj (:resolver-fn-id b)))))
-        bindings))
-
-
-(defn- extract-fn-refs-from-items
-  [items]
-  (into #{} (keep :ref-fn-id) items))
+(defn execution-references
+  "All referenced functions, including identities that are never executed."
+  [row junctions inputs slot-by-id]
+  (into (set (remove nil? (:parent-ids row)))
+        (remove nil?)
+        (concat (map row [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])
+                (mapcat (juxt :ref-fn-id :type-override-fn-id :resolver-fn-id) inputs)
+                (map #(get-in slot-by-id [(:slot-id %) :type-fn-id]) junctions))))
 
 
 (defn process-fn-node
-  "Process one fn during BFS. Loaders return: fn record, fn-slot
-   junctions, bindings, and per-binding items. Returns
-   {:fns :fn-slots :bindings :list-items :new-fn-refs}."
-  [{:keys [load-fn-record load-fn-slots-for-fn
-           load-bindings-for-fn load-items-for-binding]}
+  [{:keys [load-fn-record load-fn-slots-for-fn load-inputs-for-fn slot-by-id]}
    current-fn-id state]
-  (let [{:keys [fns fn-slots bindings list-items]} state]
-    (if-let [fn-rec (load-fn-record current-fn-id)]
-      (let [fs   (load-fn-slots-for-fn current-fn-id)
-            bs   (load-bindings-for-fn current-fn-id)
-            items (mapcat (fn [b] (load-items-for-binding (:id b))) bs)
-            ref-from-bs (extract-fn-refs-from-bindings bs)
-            ref-from-items (extract-fn-refs-from-items items)
-            parent-refs (into #{} (remove nil?) (:parent-ids fn-rec))
-            type-refs (into #{}
-                            (keep #(get fn-rec %))
-                            [:base-fn-id :element-fn-id :return-type-fn-id])]
-        {:fns        (assoc fns current-fn-id fn-rec)
-         :fn-slots   (into fn-slots fs)
-         :bindings   (into bindings bs)
-         :list-items (into list-items items)
-         :new-fn-refs (reduce into #{}
-                              [ref-from-bs ref-from-items parent-refs type-refs])})
-      (assoc state :new-fn-refs #{}))))
+  (if-let [row (load-fn-record current-fn-id)]
+    (let [junctions (load-fn-slots-for-fn current-fn-id)
+          inputs (load-inputs-for-fn current-fn-id)]
+      (-> state
+          (assoc-in [:fns current-fn-id] row)
+          (update :fn-slots into junctions)
+          (update :input-bindings into inputs)
+          (assoc :new-fn-refs (execution-references row junctions inputs slot-by-id))))
+    (assoc state :new-fn-refs #{})))
 
 
 (defn resolve-execution-graph-bfs
-  "Shared BFS resolution for the slot/fn-slot/binding model. Loaders:
-     :load-fn-record         (fn [fn-id] → fn-row)
-     :load-fn-slots-for-fn   (fn [fn-id] → [fn-slot-row …])
-     :load-bindings-for-fn   (fn [fn-id] → [binding-row …])
-     :load-items-for-binding (fn [binding-id] → [item-row …])
-     :load-all-slots         (fn [] → [slot-row …])
-
-   Slots are pulled in bulk (no per-fn lookup) since they're a small
-   immutable set that's shared across fns via fn-slot junctions."
+  "Walk the same edges as the branch and PostgreSQL readers."
   [{:keys [load-all-slots] :as loaders} fn-id]
-  (loop [to-visit #{fn-id}
-         visited #{fn-id}
-         state {:fns {} :fn-slots [] :bindings [] :list-items []}
-         iter-count 0]
-    (check-graph-iteration-limit! iter-count fn-id)
-    (if (empty? to-visit)
-      (->execution-graph (assoc state :slots (load-all-slots)))
-      (let [current-id (first to-visit)
-            rest-to-visit (disj to-visit current-id)
-            {:keys [new-fn-refs] :as state'}
-            (process-fn-node loaders current-id state)
-            new-to-visit (set/difference new-fn-refs visited)
-            new-visited (set/union visited new-to-visit)]
-        (recur (set/union rest-to-visit new-to-visit)
-               new-visited
-               (dissoc state' :new-fn-refs)
-               (inc iter-count))))))
+  (let [slots (load-all-slots)
+        loaders (assoc loaders :slot-by-id (into {} (map (juxt :id identity)) slots))]
+    (loop [to-visit #{fn-id}
+           visited #{fn-id}
+           state {:fns {} :fn-slots [] :input-bindings []}
+           iter-count 0]
+      (check-graph-iteration-limit! iter-count fn-id)
+      (if (empty? to-visit)
+        (->execution-graph (assoc state :slots slots))
+        (let [current-id (first to-visit)
+              rest-to-visit (disj to-visit current-id)
+              {:keys [new-fn-refs] :as state'}
+              (process-fn-node loaders current-id state)
+              new-to-visit (set/difference new-fn-refs visited)
+              new-visited (set/union visited new-to-visit)]
+          (recur (set/union rest-to-visit new-to-visit)
+                 new-visited
+                 (dissoc state' :new-fn-refs)
+                 (inc iter-count)))))))

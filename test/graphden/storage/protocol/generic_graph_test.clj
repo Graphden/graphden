@@ -30,7 +30,8 @@
               _      (setup/attach-slot! storage (:id base) (:id slot) 0)
               target (setup/create-base-fn! storage "gg-target")
               composed (setup/create-composed-fn! storage "gg-composed" (:id base))
-              _      (setup/bind-ref! storage (:id composed) (:id slot) (:id target))
+              _      (setup/create-input! storage (:id composed) [(:id slot)]
+                                          {:expression-kind "ref" :value-present false :ref-fn-id (:id target)})
               result (gg/resolve-execution-graph storage (:id composed))]
           (is (graph/execution-graph? result))
           (let [fn-ids (set (keys (:fns result)))]

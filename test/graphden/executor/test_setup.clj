@@ -15,6 +15,7 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.runtime :as rt]
+    [graphden.input.access :as access]
     [graphden.input.route-mounts :as mounts]
     [graphden.packages.loader :as loader]
     [graphden.packages.records :as records]
@@ -283,6 +284,16 @@
                      :slot-id slot-id
                      :value value
                      :value-present true}))
+
+
+(defn create-input!
+  "Write one input row under the exact owner and identity authorized by the fixture."
+  [storage owner path expression]
+  (let [id (random-uuid)]
+    (access/with-binding-write owner id
+                               #(sp/create-entity storage :input-binding
+                                                  (merge {:id id :fn-id owner :scope-path [] :target-path path}
+                                                         expression)))))
 
 
 (defn bind-ref!

@@ -18,14 +18,9 @@
   (sp/query-entities storage :fn-slot {:fn-id fn-id}))
 
 
-(defn- load-bindings-for-fn
+(defn- load-inputs-for-fn
   [storage fn-id]
-  (sp/query-entities storage :binding {:fn-id fn-id}))
-
-
-(defn- load-items-for-binding
-  [storage binding-id]
-  (sp/query-entities storage :binding-list-item {:binding-id binding-id}))
+  (sp/query-entities storage :input-binding {:fn-id fn-id}))
 
 
 (defn- load-all-slots
@@ -35,7 +30,7 @@
 
 (defn resolve-execution-graph
   "Resolve the complete graph reachable from `fn-id` via parent-ids,
-   ref-fn-id (binding & list-item), and type-fn-id traversal."
+   structured input references, and type-fn-id traversal."
   [storage fn-id]
   (when-not (sp/read-entity storage :fn fn-id)
     (throw (ex-info "Function not found"
@@ -44,7 +39,6 @@
   (graph/resolve-execution-graph-bfs
     {:load-fn-record         (partial load-fn-record storage)
      :load-fn-slots-for-fn   (partial load-fn-slots-for-fn storage)
-     :load-bindings-for-fn   (partial load-bindings-for-fn storage)
-     :load-items-for-binding (partial load-items-for-binding storage)
+     :load-inputs-for-fn (partial load-inputs-for-fn storage)
      :load-all-slots         #(load-all-slots storage)}
     fn-id))

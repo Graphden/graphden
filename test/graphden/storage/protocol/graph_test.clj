@@ -106,8 +106,7 @@
                 {:fns        {fa {:id fa :name "f"}}
                  :slots      [{:id slot-id :name "s"}]
                  :fn-slots   [{:fn-id fa :slot-id slot-id :position 0}]
-                 :bindings   [{:id bind-id :fn-id fa :value 1}]
-                 :list-items [{:binding-id bind-id :position 0 :value 9}]})]
+                 :input-bindings   [{:id bind-id :fn-id fa :value [9]}]})]
 
     (testing "the result is an ExecutionGraphResult"
       (is (g/execution-graph? graph))
@@ -117,14 +116,13 @@
       (is (= {fa {:id fa :name "f"}} (:fns graph)))
       (is (= 1 (count (:slots graph))))
       (is (= 1 (count (:fn-slots graph))))
-      (is (= 1 (count (:bindings graph))))
-      (is (= 1 (count (:list-items graph)))))
+      (is (= 1 (count (:input-bindings graph)))))
 
-    (testing "the per-fn / per-binding indexes are O(1) and keyed correctly"
+    (testing "the per-fn indexes are O(1) and keyed correctly"
       (is (= 1 (count (get-in graph [:fn-slots-by-fn fa]))))
-      (is (= 1 (count (get-in graph [:bindings-by-fn fa]))))
-      (is (= 9 (:value (first (get-in graph [:items-by-binding bind-id])))))
-      (is (nil? (get-in graph [:bindings-by-fn (random-uuid)]))))))
+      (is (= 1 (count (get-in graph [:input-bindings-by-fn fa]))))
+      (is (= [9] (:value (first (get-in graph [:input-bindings-by-fn fa])))))
+      (is (nil? (get-in graph [:input-bindings-by-fn (random-uuid)]))))))
 
 
 (deftest execution-graph-rejects-bad-fns-test
@@ -147,14 +145,13 @@
         bind-id (random-uuid)
         loaders {:load-fn-record         {fa {:id fa :parent-ids []}}
                  :load-fn-slots-for-fn   (constantly [])
-                 :load-bindings-for-fn   {fa [{:id bind-id :fn-id fa :ref-fn-id fb}]}
-                 :load-items-for-binding (constantly [])}
-        empty-state {:fns {} :fn-slots [] :bindings [] :list-items []}]
+                 :load-inputs-for-fn   {fa [{:id bind-id :fn-id fa :ref-fn-id fb}]}}
+        empty-state {:fns {} :fn-slots [] :input-bindings []}]
 
     (testing "a loaded fn contributes its rows and surfaces its ref edges"
       (let [r (g/process-fn-node loaders fa empty-state)]
         (is (contains? (:fns r) fa))
-        (is (= 1 (count (:bindings r))))
+        (is (= 1 (count (:input-bindings r))))
         (is (contains? (:new-fn-refs r) fb))))
 
     (testing "a fn that fails to load leaves state untouched, no new refs"
@@ -179,8 +176,7 @@
           bindings {fa [{:id (random-uuid) :fn-id fa :ref-fn-id fb}]}
           loaders {:load-fn-record         fns
                    :load-fn-slots-for-fn   (constantly [])
-                   :load-bindings-for-fn   #(get bindings % [])
-                   :load-items-for-binding (constantly [])
+                   :load-inputs-for-fn   #(get bindings % [])
                    :load-all-slots         (constantly [])}
           result (g/resolve-execution-graph-bfs loaders fa)]
       (is (g/execution-graph? result))

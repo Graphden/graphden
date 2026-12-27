@@ -6,6 +6,7 @@
     [graphden.executor.compile.deps :as deps]
     [graphden.storage.bounded-query :as bounded]
     [graphden.storage.protocol.core :as sp]
+    [graphden.storage.protocol.graph :as graph]
     [graphden.versioning.storage.resolution :as resolution]))
 
 
@@ -76,27 +77,21 @@
         (let [fns (read-resolved storage branch :fn pending)
               owners (set (keys fns))
               junctions (owner-rows storage branch :fn-slot :fn-id owners budget)
-              bindings (owner-rows storage branch :binding :fn-id owners budget)
-              items (owner-rows storage branch :binding-list-item :binding-id
-                                (set (map :id bindings)) budget)
-              slots (read-slots storage (into #{} (keep :slot-id) (concat junctions bindings))
+              inputs (owner-rows storage branch :input-binding :fn-id owners budget)
+              slots (read-slots storage (into #{} (keep :slot-id) junctions)
                                 (:slot-by-id index))
               junction-groups (group-by :fn-id junctions)
-              binding-groups (group-by :fn-id bindings)
-              item-groups (group-by :binding-id items)
+              input-groups (group-by :fn-id inputs)
               refs (into #{} (mapcat (fn [[id row]]
-                                       (let [bs (get binding-groups id)]
-                                         (resolution/execution-references
-                                           row (get junction-groups id) bs
-                                           (mapcat #(get item-groups (:id %)) bs) slots)))) fns)
+                                       (graph/execution-references
+                                         row (get junction-groups id) (get input-groups id) slots))) fns)
               seen (into seen pending)]
           (recur (set/difference refs seen) seen
                  (-> index
                      (update :all-fns into fns)
                      (assoc :slot-by-id slots)
                      (update :fn-slots-by-fn merge junction-groups)
-                     (update :bindings-by-fn merge binding-groups)
-                     (update :items-by-binding merge item-groups))
+                     (update :input-bindings-by-fn merge input-groups))
                  (inc rounds)))))))
 
 

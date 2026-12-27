@@ -65,47 +65,41 @@
   "Index an `ExecutionGraphResult` for the in-memory dependency walk."
   [g]
   {:fns-by-id (or (:fns g) {})
-   :bindings-by-fn (group-by :fn-id (:bindings g))
-   :items-by-binding (group-by :binding-id (:list-items g))
+   :input-bindings-by-fn (group-by :fn-id (:input-bindings g))
    :slots-by-id (into {} (map (juxt :id identity)) (:slots g))})
 
 
 (defn- merge-index
   [a b]
   {:fns-by-id (merge (:fns-by-id a) (:fns-by-id b))
-   :bindings-by-fn (merge (:bindings-by-fn a) (:bindings-by-fn b))
-   :items-by-binding (merge (:items-by-binding a) (:items-by-binding b))
+   :input-bindings-by-fn (merge (:input-bindings-by-fn a) (:input-bindings-by-fn b))
    :slots-by-id (merge (:slots-by-id a) (:slots-by-id b))})
 
 
 (defn- fn-dependency-edges
   "The immediate DEPENDENCY targets of `fn-id` read off the index —
    parent-ids, the fn-row type FKs, ref / type-override / resolver
-   bindings, list-item refs — plus the constraint-vector type NAMES the
+   inputs — plus the constraint-vector type NAMES the
    walk still has to resolve. An IDENTITY edge (a ref into a `:fn-ref`
    slot: the target is named, never evaluated) is not a dependency, so
    a cycle that closes only through one is legal — two services may
    each hold the other's identity."
-  [{:keys [fns-by-id bindings-by-fn items-by-binding slots-by-id]} fn-id]
+  [{:keys [fns-by-id input-bindings-by-fn slots-by-id]} fn-id]
   (let [fn-rec (get fns-by-id fn-id)
-        bindings (get bindings-by-fn fn-id)
+        bindings (get input-bindings-by-fn fn-id)
         binding-refs (into #{}
                            (comp (mapcat (fn [b]
                                            [(when-not (ids/identity-edge?
-                                                        b (get slots-by-id (:slot-id b)))
+                                                        b (get slots-by-id (some-> b :target-path peek str parse-uuid)))
                                               (:ref-fn-id b))
                                             (:type-override-fn-id b)
                                             (:resolver-fn-id b)]))
                                  (filter some?))
                            bindings)
-        item-refs (into #{}
-                        (comp (mapcat #(get items-by-binding (:id %)))
-                              (keep :ref-fn-id))
-                        bindings)
         parent-ids (remove nil? (:parent-ids fn-rec))
         type-refs (keep #(get fn-rec %)
-                        [:base-fn-id :element-fn-id :return-type-fn-id])]
-    {:ids (reduce into #{} [binding-refs item-refs parent-ids type-refs])
+                        [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])]
+    {:ids (reduce into #{} [binding-refs parent-ids type-refs])
      :constraint-names (some-> fn-rec :constraint constraint-type-ref-names)}))
 
 

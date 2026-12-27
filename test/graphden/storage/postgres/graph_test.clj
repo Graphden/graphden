@@ -13,7 +13,7 @@
      - `fn.return_type_fn_id`          (declared return)
      - `binding.ref_fn_id`             (call-site refs)
      - `binding.type_override_fn_id`   (per-binding type)
-     - `binding_list_item.ref_fn_id`   (sequence refs)
+     - `input_binding.resolver_fn_id`   (resolver refs)
 
    Reached via `sp/resolve-execution-graph` — the PG storage dispatch
    forwards into `pg-graph/resolve-execution-graph`, so the same
@@ -22,6 +22,7 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as access]
     [graphden.storage.postgres.graph :as pg-graph]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.generic-graph :as gg]
@@ -96,7 +97,8 @@
               slot     (setup/create-slot! storage "callee" :any)
               _        (setup/attach-slot! storage (:id base) (:id slot) 0)
               composed (setup/create-composed-fn! storage "ref-composed" (:id base))
-              _        (setup/bind-ref! storage (:id composed) (:id slot) (:id target))
+              _        (setup/create-input! storage (:id composed) [(:id slot)]
+                                            {:expression-kind "ref" :value-present false :ref-fn-id (:id target)})
               result   (sp/resolve-execution-graph storage (:id composed))
               fn-ids   (set (keys (:fns result)))]
           (is (contains? fn-ids (:id composed)) "seed")
@@ -105,31 +107,24 @@
         (finally (sp/close storage))))))
 
 
-(deftest binding-list-item-ref-edge-test
-  (testing "binding_list_item.ref_fn_id pulls sequence-item refs in"
-    (let [storage (setup/create-test-storage)]
-      (try
-        (let [item-target (setup/create-base-fn! storage "list-item-target")
-              base        (setup/create-base-fn! storage "list-base")
-              slot        (setup/create-slot! storage "items" :any)
-              _           (setup/attach-slot! storage (:id base) (:id slot) 0)
-              composed    (setup/create-composed-fn! storage "list-composed" (:id base))
-              ;; Empty-value binding so we can hang a list-item under it.
-              ;; `:value` is required for the binding row; use nil to
-              ;; mark the slot as sequence-bearing.
-              binding     (sp/create-entity storage :binding
-                                            {:fn-id (:id composed)
-                                             :slot-id (:id slot)})
-              _           (sp/create-entity storage :binding-list-item
-                                            {:binding-id (:id binding)
-                                             :position 0
-                                             :ref-fn-id (:id item-target)})
-              result      (sp/resolve-execution-graph storage (:id composed))
-              fn-ids      (set (keys (:fns result)))]
-          (is (contains? fn-ids (:id composed)))
-          (is (contains? fn-ids (:id item-target))
-              "sequence-item ref target is in the closure"))
-        (finally (sp/close storage))))))
+(deftest resolver-and-contract-edge-test
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [resolver (setup/create-base-fn! storage "input-resolver")
+            contract (setup/create-base-fn! storage "contract")
+            owner-id (random-uuid)
+            owner (binding [access/*package-input-types* {owner-id (:id contract)}]
+                    (sp/create-entity storage :fn {:id owner-id :name "owner" :input-type-fn-id (:id contract)}))
+            field (setup/create-slot! storage "field" :any)]
+        (setup/attach-slot! storage (:id contract) (:id field) 0)
+        (setup/create-input! storage (:id owner) [(:id field)]
+                             {:expression-kind "value" :value-present true :value "key"
+                              :resolver-fn-id (:id resolver)})
+        (doseq [walk [gg/resolve-execution-graph sp/resolve-execution-graph]]
+          (let [result (walk storage (:id owner))]
+            (is (every? (:fns result) [(:id resolver) (:id contract) (:type-fn-id field)]))
+            (is (= 1 (count (:input-bindings result)))))))
+      (finally (sp/close storage)))))
 
 
 (deftest pg-matches-generic-test
@@ -137,7 +132,7 @@
     (let [storage (setup/create-test-storage)]
       (try
         ;; Build a small graph touching every edge category the
-        ;; recursive CTE walks (inheritance + ref + sequence-item ref)
+        ;; recursive CTE walks (inheritance + ref + resolver)
         ;; so divergence between the two resolvers would surface.
         (let [target1   (setup/create-base-fn! storage "shape-target1")
               target2   (setup/create-base-fn! storage "shape-target2")
@@ -148,14 +143,11 @@
               _         (setup/attach-slot! storage (:id root) (:id slot2) 1)
               middle    (setup/create-composed-fn! storage "shape-middle" (:id root))
               leaf      (setup/create-composed-fn! storage "shape-leaf" (:id middle))
-              _         (setup/bind-ref! storage (:id leaf) (:id slot1) (:id target1))
-              binding2  (sp/create-entity storage :binding
-                                          {:fn-id (:id leaf)
-                                           :slot-id (:id slot2)})
-              _         (sp/create-entity storage :binding-list-item
-                                          {:binding-id (:id binding2)
-                                           :position 0
-                                           :ref-fn-id (:id target2)})
+              _         (setup/create-input! storage (:id leaf) [(:id slot1)]
+                                             {:expression-kind "ref" :value-present false :ref-fn-id (:id target1)})
+              _ (setup/create-input! storage (:id leaf) [(:id slot2)]
+                                     {:expression-kind "value" :value "key" :value-present true
+                                      :resolver-fn-id (:id target2)})
               pg-result      (sp/resolve-execution-graph storage (:id leaf))
               generic-result (gg/resolve-execution-graph storage (:id leaf))]
           (is (= (set (keys (:fns pg-result)))
@@ -169,10 +161,10 @@
                  (set (map (juxt :fn-id :slot-id)
                            (:fn-slots generic-result))))
               "same fn-slot junctions")
-          (is (= (set (map (juxt :fn-id :slot-id)
-                           (:bindings pg-result)))
-                 (set (map (juxt :fn-id :slot-id)
-                           (:bindings generic-result))))
+          (is (= (set (map (juxt :fn-id :target-path)
+                           (:input-bindings pg-result)))
+                 (set (map (juxt :fn-id :target-path)
+                           (:input-bindings generic-result))))
               "same bindings"))
         (finally (sp/close storage))))))
 

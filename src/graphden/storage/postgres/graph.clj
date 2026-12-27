@@ -1,39 +1,6 @@
 (ns graphden.storage.postgres.graph
-  "ExecutionGraph resolution for PostgreSQL — recursive-CTE seed, then
-   bulk-load.
-
-   The generic BFS in `storage.protocol.generic-graph` issues 4
-   queries per fn-node visited (fn / fn-slot / binding / per-binding
-   items), so a graph of N reachable fns costs ~4N round-trips. For
-   anything but tiny graphs this dominates `read-graph` latency, and
-   `read-graph` runs on every `invalidate-graph-cache!` (every
-   mutation through CRUD).
-
-   Strategy here:
-
-     1. ONE recursive CTE walks every outgoing edge from the root in
-        a single SQL statement and returns the set of reachable
-        `fn.id`s. The traversal mirrors `process-fn-node`'s BFS:
-          - `fn_parent_ids` junction               (parent inheritance)
-          - `fn.base_fn_id`                        (refinement)
-          - `fn.element_fn_id`                     (list-type)
-          - `fn.return_type_fn_id`                 (declared return)
-          - `binding.ref_fn_id`                    (call-site refs)
-          - `binding.type_override_fn_id`          (per-binding type)
-          - `binding_list_item.ref_fn_id`          (sequence refs)
-        Slot.type-fn-id is intentionally NOT chased here — the
-        generic BFS doesn't either; both backends compensate by
-        bulk-loading all slot rows at the end.
-
-     2. With the reachable id-set in hand, every entity table is
-        loaded with a single `WHERE id IN (…)` (or `fn_id IN (…)` /
-        `binding_id IN (…)`) query — five queries total instead of
-        ~4N. Decoding goes through `sp/query-entities` so codec /
-        junction / field-spec handling stays identical to the rest
-        of CRUD.
-
-   Net: O(1) round-trips against the database for any graph size,
-   plus one round-trip per ref-many junction (fn.parent-ids only)."
+  "Resolve function, field-type and input references in one recursive CTE,
+   then bulk-load each entity type through the normal storage codecs."
   (:require
     [graphden.storage.postgres.util :as util]
     [graphden.storage.protocol.core :as sp]
@@ -73,13 +40,17 @@
     "    SELECT f.return_type_fn_id"
     "      FROM fn f WHERE f.id = r.fn_id AND f.return_type_fn_id IS NOT NULL"
     "    UNION ALL"
-    ;;     binding outgoing refs (ref + type-override)
+    "    SELECT f.input_type_fn_id FROM fn f WHERE f.id = r.fn_id"
+    "    UNION ALL"
+    "    SELECT s.type_fn_id FROM fn_slot fs JOIN slot s ON s.id = fs.slot_id"
+    "      WHERE fs.fn_id = r.fn_id"
+    "    UNION ALL"
     "    SELECT b.ref_fn_id"
-    "      FROM binding b"
+    "      FROM input_binding b"
     "      WHERE b.fn_id = r.fn_id AND b.ref_fn_id IS NOT NULL"
     "    UNION ALL"
     "    SELECT b.type_override_fn_id"
-    "      FROM binding b"
+    "      FROM input_binding b"
     "      WHERE b.fn_id = r.fn_id AND b.type_override_fn_id IS NOT NULL"
     "    UNION ALL"
     ;;     binding resolver refs — a `:resolved-value` binding references its
@@ -88,14 +59,8 @@
     ;;     execution graph → fn-not-found when the arg first forces (matches the
     ;;     invalidation closure in executor.compile.deps).
     "    SELECT b.resolver_fn_id"
-    "      FROM binding b"
+    "      FROM input_binding b"
     "      WHERE b.fn_id = r.fn_id AND b.resolver_fn_id IS NOT NULL"
-    "    UNION ALL"
-    ;;     binding-list-item refs (sequence elements)
-    "    SELECT bli.ref_fn_id"
-    "      FROM binding_list_item bli"
-    "      JOIN binding b ON bli.binding_id = b.id"
-    "      WHERE b.fn_id = r.fn_id AND bli.ref_fn_id IS NOT NULL"
     "  ) child"
     "  WHERE child.fn_id IS NOT NULL"
     ")"
@@ -116,16 +81,7 @@
 
 
 (defn resolve-execution-graph
-  "PostgreSQL-optimised resolver. Two phases:
-
-     1. CTE walk → set of reachable fn-ids.
-     2. Bulk-load fn / fn-slot / binding / binding-list-item via
-        `sp/query-entities` with `{:id [...]}` (or `{:fn-id [...]}` /
-        `{:binding-id [...]}`) IN-clauses. Slot rows are loaded in
-        bulk too — matches the generic resolver's behaviour. Codec /
-        junction / field-spec handling all flow through the standard
-        CRUD path so the returned `ExecutionGraphResult` is
-        bit-identical to the generic version."
+  "Load a bounded, reachable structured input graph."
   [ds storage fn-id]
   (when-not (sp/read-entity storage :fn fn-id)
     (throw (ex-info "Function not found"
@@ -153,12 +109,7 @@
       (generic/resolve-execution-graph storage fn-id)
       (let [fns          (sp/query-entities storage :fn        {:id fn-ids})
             fn-slots     (sp/query-entities storage :fn-slot   {:fn-id fn-ids})
-            bindings     (sp/query-entities storage :binding   {:fn-id fn-ids})
-            binding-ids  (into #{} (map :id) bindings)
-            list-items   (if (seq binding-ids)
-                           (sp/query-entities storage :binding-list-item
-                                              {:binding-id binding-ids})
-                           [])
+            inputs (sp/query-entities storage :input-binding {:fn-id fn-ids})
             ;; Slot rows the closure can REACH = those named by the
             ;; loaded fn-slots' :slot-id. Every downstream consumer
             ;; (lookups/build-lookups, executor/composition) looks
@@ -175,5 +126,4 @@
           {:fns fns-map
            :slots slots
            :fn-slots fn-slots
-           :bindings bindings
-           :list-items list-items})))))
+           :input-bindings inputs})))))

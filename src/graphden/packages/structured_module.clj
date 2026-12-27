@@ -9,13 +9,13 @@
     [graphden.input.list-records :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
+    [graphden.input.native-context :as native-context]
     [graphden.input.native-declaration :as native]
     [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
-    [graphden.input.source-context :as source-context]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.field-history :as history]
@@ -514,10 +514,8 @@
         rows (mapv (fn [row]
                      (if-let [spec (and (= :slot (:kind row)) (get fields (keyword (:name row))))]
                        (history/immutable-slot row resolve-type (if (map? spec) (:type spec) spec))
-                       row)) rows)
-        environment (assoc (source-context/environment {:name->id names :fn-defs [source]})
-                           :records-of (constantly rows))]
-    (source-context/declaration-context environment source rows [])))
+                       row)) rows)]
+    (native-context/native source rows names)))
 
 
 (defn- declaration-context

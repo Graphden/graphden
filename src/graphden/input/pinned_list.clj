@@ -1,11 +1,12 @@
 (ns graphden.input.pinned-list
   "Prepare concrete list fragments from a pinned, parent-ordered v2 module."
   (:require
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as list-records]
     [graphden.input.list-signature :as signature]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
-    [graphden.input.source-context :as source-context]
+    [graphden.input.native-context :as native-context]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -33,12 +34,9 @@
         rows (if (= id root)
                (module/unique-records (parse/base-declaration-records authored (:input authored) {}))
                [(parse/composed-declaration-record authored [(get-in parent [:parsed :fn-id])] nil)])
-        environment (assoc (source-context/environment {:name->id {}})
-                           :definition-by-id (into {} (map (fn [{:keys [authored parsed]}] [(:fn-id parsed) authored])) (vals entries))
-                           :records-of #(get-in entries [(:name %) :rows]))
-        binding-id (ids/binding-id id slot)
-        context (assoc (source-context/declaration-context environment authored rows
-                                                           (if parent [{:fn-id id :slot-id slot :id binding-id}] []))
+        context (assoc (if parent
+                         (native-context/child (first rows) (:parsed parent))
+                         (native-context/native authored rows {}))
                        :list-history {[slot] (get-in parent [:trace :fragments] [])})
         parsed (first (:definitions (module/parse-module-v2 (assoc source :fns [definition]) {:context-for (constantly context)})))
         trace (get-in parsed [:list-builders [slot]])]
@@ -48,14 +46,15 @@
 
 (defn- retain-list-type
   [slot list-id builders row]
-  ;; Legacy list FKs erase the element to :sequence. Only these witnessed
-  ;; return/tail/receiver fields receive the pinned concrete descriptor.
+  ;; Pin the constructor receipt and both sides of the list edge together.
   (let [sequence-id (ids/primitive-fn-id :sequence)]
     (cond
       (and (= :fn (:kind row)) (contains? builders (:id row)))
-      (if (= sequence-id (:return-type-fn-id row)) (assoc row :return-type-fn-id list-id) (reject!))
+      (if (= sequence-id (:return-type-fn-id row))
+        (assoc row :return-type-fn-id list-id :constraint (builders (:id row)))
+        (reject!))
       (and (= :slot (:kind row))
-           (or (= slot (:id row)) (some #(= (:id row) (ids/slot-id % :tail)) builders)))
+           (or (= slot (:id row)) (some #(= (:id row) (ids/slot-id % :tail)) (keys builders))))
       (if (= sequence-id (:type-fn-id row)) (assoc row :type-fn-id list-id) (reject!))
       :else row)))
 
@@ -84,9 +83,15 @@
                                           entry (signature/entry owner {} trace)]
                                       [(get-in entry [:owner :id]) entry]))) traces)
           list-id (migration/derived-id :list-type element)
+          receipts (into {} (for [trace traces
+                                  :let [fragment (peek (:fragments trace))]]
+                              [(:builder-id fragment) (receipt/receipt fragment (ids/primitive-fn-id element) list-id type)]))
+          pin (partial retain-list-type slot list-id receipts)
           records (module/unique-records
                     (concat (mapcat :declaration-records definitions) (mapcat :bindings definitions)
                             (mapcat list-records/authored-records traces)))
           rows (into [{:kind :fn :id list-id :parent-ids [] :element-fn-id (ids/primitive-fn-id element)}]
-                     (map (partial retain-list-type slot list-id (set (keys generated)))) records)]
-      {:definitions definitions :records rows :generated generated :list-type-id list-id})))
+                     (map pin) records)]
+      {:definitions definitions :records rows :list-type-id list-id
+       :generated (update-vals generated #(-> % (update :owner pin)
+                                              (update :declaration-records (partial mapv pin))))})))

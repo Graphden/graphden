@@ -4,7 +4,7 @@
     [graphden.input.field-default :as field-default]
     [graphden.input.format :as format]
     [graphden.input.module :as module]
-    [graphden.input.source-context :as source-context]
+    [graphden.input.native-context :as native-context]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -127,7 +127,7 @@
 
 
 (defn- base-context
-  [environment layouts authored]
+  [layouts authored]
   (let [owner (ids/fn-id (:namespace authored) (:name authored))
         defaults (into {} (keep (fn [[field spec]]
                                   (when (and (map? spec) (contains? spec :default))
@@ -140,7 +140,7 @@
                                                                     {:core.refinements/nullable-text field-default/nullable-text-id}))
         rows (mapv #(if (and (= :slot (:kind %)) (contains? defaults (:id %)))
                       (assoc % :type-fn-id field-default/nullable-text-id) %) rows)
-        ctx (source-context/declaration-context environment authored rows [])]
+        ctx (native-context/native authored rows {})]
     (update ctx :declaration-records
             (fn [records]
               (mapv (fn [{:keys [kind fn-id slot-id] :as row}]
@@ -161,9 +161,8 @@
          layouts (when (and record-contract (map? (:input definition)))
                    (into {} (keep (fn [[k v]] (when-let [layout (occurrence-layout v)] [k layout]))) (:input definition)))]
      (require-primitive! definition record-contract layouts)
-     (let [environment (source-context/environment {:name->id {}})
-           parsed (first (:definitions (module/parse-module-v2 (assoc source :fns [definition])
-                                                               {:context-for (partial base-context environment layouts)})))]
+     (let [parsed (first (:definitions (module/parse-module-v2 (assoc source :fns [definition])
+                                                               {:context-for (partial base-context layouts)})))]
        (cond-> parsed (seq layouts) (assoc :occurrence-fields (set (keys layouts))))))))
 
 
@@ -212,17 +211,11 @@
       (reject! :staged-literal-field-unknown))
     (let [parent-source (assoc parent :namespace module-ns)
           parent-rows (parse/base-declaration-records parent-source (:input parent-source) {})
-          environment (assoc (source-context/environment {:name->id {}})
-                             :definition-by-id {parent-id parent-source}
-                             :records-of (constantly parent-rows))
-          origins (mapv (fn [field]
-                          (let [slot (ids/slot-id parent-id field)]
-                            {:fn-id root :slot-id slot :id (ids/binding-id root slot)}))
-                        fields)
+          parent-context (native-context/native parent-source parent-rows {})
           context-for (fn [authored]
                         (if (= parent-name (:name authored))
-                          (source-context/declaration-context environment authored parent-rows [])
-                          (let [owner (parse/composed-declaration-record authored [parent-id] nil)]
-                            (source-context/declaration-context environment authored [owner] origins))))]
+                          parent-context
+                          (native-context/child (parse/composed-declaration-record authored [parent-id] nil)
+                                                parent-context)))]
       (:definitions (module/parse-module-v2 (assoc source :fns [parent definition])
                                             {:context-for context-for})))))

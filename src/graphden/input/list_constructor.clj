@@ -32,6 +32,17 @@
              (= target (ids/slot-id base :items))))))
 
 
+(defn- compatible-result?
+  [ctx id element-id list-type]
+  (let [node (descriptor/resolve-descriptor ctx id)
+        element (types/list-elem list-type)]
+    (or (native/compatible? ctx node list-type)
+        (and (= list-type (:type node))
+             (contains? (ids/primitive-fn-ids) element)
+             (= element-id (ids/primitive-fn-id element) (get-in ctx [:fns id :element-fn-id]))
+             (= id (migration/derived-id :list-type element))))))
+
+
 (defn implementation
   [ctx base]
   (when-let [{:keys [builder-id owner-id target-id element-id return-id required list-type nominal-element? append-only?]}
@@ -61,7 +72,7 @@
                      (every? #(if nominal-element?
                                 (= (:type %) (types/list-elem list-type))
                                 (native/compatible? ctx % (types/list-elem list-type))) (pop fields))
-                     (native/compatible? ctx (descriptor/resolve-descriptor ctx return-type-fn-id) list-type))
+                     (compatible-result? ctx return-type-fn-id element-id list-type))
         (context/reject! :invalid-list-constructor {:fn-id base}))
       (let [return-type (types/resolve-alias list-type)
             element (types/list-elem return-type)

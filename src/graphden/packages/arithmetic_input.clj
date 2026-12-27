@@ -4,7 +4,7 @@
     [clojure.java.io :as io]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
-    [graphden.input.source-context :as context]
+    [graphden.input.native-context :as native-context]
     [graphden.input.staged-module :as staged]
     [graphden.packages.implementation :as impl]
     [graphden.packages.owned :as owned]
@@ -50,7 +50,7 @@
                            row))
                        row))
                    rows)]
-    (context/declaration-context (context/environment {:name->id names}) definition rows [])))
+    (native-context/native definition rows names)))
 
 
 (defonce ^:private seal (Object.))

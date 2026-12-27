@@ -4,10 +4,9 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.field-default :as field-default]
-    [graphden.input.source :as source]
+    [graphden.input.migration :as migration]
     [graphden.input.source-primitive :as primitive]
-    [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.ids :as ids]))
 
 
 (def ^:private module
@@ -20,18 +19,23 @@
 (def ^:private root (ids/fn-id "fixture" :rounding))
 
 
-(deftest primitive-preparation-retains-every-legacy-declaration-identity
-  (let [authored (first (:fns module))
-        original (-> authored
-                     (assoc :namespace (:namespace module) :args (:input authored))
-                     (dissoc :input))
-        prepared (parse/prepare-module [original] {} {})
-        proof (first (:definitions (source/verify-module (source/plan-module [original] prepared) prepared)))
-        result (primitive/prepare module root)
-        identity-keys [:fn-id :input-type-id :contract :declaration-records :origin-ledger]]
-    (is (= :authored-source-equivalent (:verification proof)))
-    (is (= (select-keys (:v2 proof) identity-keys) (select-keys result identity-keys)))
-    (is (= (ids/slot-id root :label) (get-in result [:contract :fields 1 :id])))
+(defn- check-declaration
+  [{:keys [fn-id input-type-id contract declaration-records origin-ledger]} owner source names]
+  (let [slots (mapv #(ids/slot-id source %) names)
+        members (filter #(and (= :fn-slot (:kind %)) (= input-type-id (:fn-id %))) declaration-records)]
+    (is (= owner fn-id (:source-owner origin-ledger)))
+    (is (= (migration/derived-id :input-type owner) input-type-id (:type-id contract)))
+    (is (= [input-type-id] (mapv :input-type-fn-id (filter #(= owner (:id %)) declaration-records))))
+    (is (= slots (mapv :id (:fields contract)) (mapv :slot-id members)))
+    (is (= (mapv #(migration/derived-id :membership owner (ids/fn-slot-id source %)) slots)
+           (mapv :id members)))))
+
+
+(deftest primitive-preparation-retains-native-field-identities
+  (let [result (primitive/prepare module root)]
+    (check-declaration result root root [:value :label])
+    (is (= {:value :numeric :label :text} (get-in result [:contract :type])))
+    (is (= "Number" (get-in result [:contract :fields 0 :description])))
     (is (false? (get-in result [:contract :fields 1 :required])))))
 
 
@@ -85,19 +89,14 @@
 (def ^:private visible #{composed-root composed-parent})
 
 
-(deftest literal-root-has-the-legacy-binding-and-inherited-field-identities
+(deftest literal-root-retains-bindings-and-inherited-fields
   (doseq [bound [{} {:left 12} (array-map :right 1 :left 12)]]
-    (let [original [{:namespace "fixture" :name :subtract
-                     :args (array-map :left :int :right :int) :return-type :int}
-                    {:namespace "fixture" :name :from-12 :parent :subtract :args bound}]
-          prepared (parse/prepare-module original {} {})
-          proof (second (:definitions (source/verify-module (source/plan-module original prepared) prepared)))
-          staged (assoc-in composed-module [:fns 1 :bind] (update-vals bound #(vector :value %)))
+    (let [staged (assoc-in composed-module [:fns 1 :bind] (update-vals bound #(vector :value %)))
           actual (second (primitive/prepare-literal-root staged composed-root visible))
-          identity-keys [:fn-id :input-type-id :contract :declaration-records :origin-ledger :bindings]
           slots (map #(ids/slot-id composed-parent %) (keys bound))]
-      (is (= :authored-source-equivalent (:verification proof)))
-      (is (= (select-keys (:v2 proof) identity-keys) (select-keys actual identity-keys)))
+      (check-declaration actual composed-root composed-parent [:left :right])
+      (is (= (zipmap slots (vals bound))
+             (into {} (map (juxt (comp first :target-path) :value)) (:bindings actual))))
       (is (= (set (map #(ids/binding-id composed-root %) slots)) (set (map :id (:bindings actual)))))
       (is (= (set (map vector slots)) (set (map :target-path (:bindings actual))))))))
 

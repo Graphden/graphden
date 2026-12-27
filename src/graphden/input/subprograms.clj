@@ -7,7 +7,8 @@
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
     [graphden.input.scopes :as scopes]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (defn- expansion
@@ -69,16 +70,33 @@
        :signature (select-keys signature [:return :effects :call-time-effects :execution])})))
 
 
+(defn- input-record
+  "Project the original field domains onto the new membership IDs. A
+   physical slot alone can erase a nullable or structural type."
+  [context owner record slots]
+  (let [source (get-in context [:fns owner :input-type-fn-id])
+        original (into {} (map (juxt :slot-id identity)) (get-in context [:members source]))
+        domains (into {} (map (juxt :field-id identity))
+                      (receipt/entries (get-in context [:fns source :constraint])))
+        members (mapv (fn [position slot]
+                        (assoc (select-keys (original slot) [:input-default])
+                               :id (random-uuid) :fn-id record :slot-id slot :position position))
+                      (range) slots)
+        entries (into [] (keep (fn [{:keys [id slot-id position]}]
+                                 (when-let [{:keys [type-id type]} (domains slot-id)]
+                                   [(str slot-id) (str type-id) (str id) position type]))) members)]
+    (-> context
+        (assoc-in [:fns record] (cond-> {:id record :parent-ids [] :org-id (get-in context [:fns source :org-id])}
+                                  (seq entries) (assoc :constraint [receipt/tag entries])))
+        (assoc-in [:members record] members))))
+
+
 (defn- install
   [{:keys [context trusted targets]} id {:keys [invoke analysis]} {:keys [slots args signature]}]
   (let [record (random-uuid)
         result (random-uuid)
-        members (mapv (fn [position slot]
-                        {:id (random-uuid) :fn-id record :slot-id slot :position position})
-                      (range) slots)
         prepared (-> context
-                     (assoc-in [:fns record] {:id record :parent-ids []})
-                     (assoc-in [:members record] members)
+                     (input-record id record slots)
                      (assoc-in [:fns result] {:id result :parent-ids []})
                      (assoc-in [:type-bodies result] (:return signature))
                      (update-in [:fns id] assoc :parent-ids [] :input-type-fn-id record :return-type-fn-id result)

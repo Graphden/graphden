@@ -3,7 +3,8 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.context :as context]
     [graphden.input.subprograms :as programs]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (deftest shared-program-does-not-share-results-or-force-unused-inputs
@@ -64,3 +65,24 @@
     (is (= (str id) (impl {} {})))
     (is (empty? (get-in context [:fns id :parent-ids])))
     (is (= [base] (get-in ctx [:fns id :parent-ids])))))
+
+
+(deftest factoring-retains-the-precise-type-and-default-of-the-selected-field
+  (let [[owner source member slot org] (repeatedly 5 random-uuid)
+        physical (ids/primitive-fn-id :any)
+        domain [:union :null [:list :text]]
+        constraint [receipt/tag [[(str slot) (str physical) (str member) 3 domain]]]
+        ctx (context/build-context
+              {:fns {owner {:id owner :name "example" :input-type-fn-id source}
+                     source {:id source :org-id org :parent-ids [] :constraint constraint}}
+               :members {source [{:id member :fn-id source :position 3 :slot-id slot :input-default {:value nil}}]}
+               :fields {slot {:id slot :name "values" :type-fn-id physical :required false}}})
+        result (#'programs/install {:context ctx :trusted {}} owner {:invoke identity}
+                                   {:signature {:return :text} :slots [slot] :args {:values domain}})
+        record (get-in result [:context :fns owner :input-type-fn-id])
+        projected (first (get-in result [:context :members record]))]
+    (is (= {:values domain} (get-in result [:trusted owner :signature :args])))
+    (is (= org (get-in result [:context :fns record :org-id])))
+    (is (= {:value nil} (:input-default projected)))
+    (is (not= member (:id projected)))
+    (is (= 0 (:position projected)))))

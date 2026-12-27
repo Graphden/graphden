@@ -813,3 +813,21 @@
     (is (nil? (recover accepted reads (conj events (assoc (second events) :change-id (random-uuid))))))
     (is (nil? (recover accepted {} events)))
     (is (nil? (env/filter-readers {} owner 16385)))))
+
+
+(deftest a-local-source-lasts-only-until-inheritance
+  (let [[owner parent input inherited slot member writer root] (repeatedly 8 random-uuid)
+        birth {:id (random-uuid) :branch-id root :created-at (java.util.Date. 1)}
+        stamp (assoc birth :id (random-uuid) :created-at (java.util.Date. 2))
+        ctx {:root root :projected {writer [birth]} :member-events {member [stamp]}
+             :target {:fields {slot {:name "source" :required false}}
+                      :fns {owner {:input-type-fn-id input} parent {:input-type-fn-id inherited}}
+                      :members {input [{:slot-id (random-uuid) :position 2}]
+                                inherited [{:id member :slot-id slot}]}}}
+        recover (fn [c] (#'inputs/local-source c parent {:fn-id owner :target-path [slot] :id writer}))]
+    (is (= {:member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position 3}
+            :birth birth :stamp stamp} (recover ctx)))
+    (is (nil? (recover (assoc-in ctx [:member-events member] [birth]))))
+    (is (nil? (recover (assoc-in ctx [:target :fields slot :required] true))))
+    (is (nil? (recover (assoc-in ctx [:target :members input 0 :slot-id] slot))))
+    (is (nil? (recover (assoc-in ctx [:member-events (ids/fn-slot-id input slot)] [birth]))))))

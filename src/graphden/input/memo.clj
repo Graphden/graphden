@@ -464,7 +464,10 @@
                        (let [address [[root []] (get-in scopes [[root []] :argument-paths :else])]
                              child (list-domain/value-scope analysis expressions address)]
                          (when (= compatibility (get-in scopes [child :target-id])) child)))
-        install? (and (hof-memo/installers root)
+        ;; Direct package specializations also execute the same fix step.
+        install? (and (or (hof-memo/installers root)
+                          (= [(registry :install-package) root]
+                             (take-last 2 (get-in analysis [:scopes [] :declaration-order]))))
                       (package-identity/known? root) (package-identity/known? fix))
         handlers
         (when (or install? direct? expansion updates fork? direct-check (owned/owned-fn-id? root))

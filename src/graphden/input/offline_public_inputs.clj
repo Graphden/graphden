@@ -1565,3 +1565,69 @@
               (if (#{::paths/unsupported ::env/unsupported} (:type (ex-data e))) current (throw e))))
           current)))
     plan (:exceptions plan)))
+
+
+(defn- local-source
+  [{:keys [target projected member-events root]} parent {:keys [fn-id target-path id]}]
+  (let [slot (first target-path)
+        input (get-in target [:fns fn-id :input-type-fn-id])
+        members (get-in target [:members input])
+        inherited (get-in target [:fns parent :input-type-fn-id])
+        [source & more] (filter #(= slot (:slot-id %)) (get-in target [:members inherited]))
+        local (ids/fn-slot-id input slot)
+        birth (revisions/single-root-event root (projected id))
+        stamp (when source (revisions/single-root-event root (member-events (:id source))))]
+    (when (and birth stamp (empty? more) (uuid? input)
+               (= ["source" false] ((juxt :name :required) (get-in target [:fields slot])))
+               (neg? (compare (:created-at birth) (:created-at stamp)))
+               (empty? (member-events local)) (not-any? #(= slot (:slot-id %)) members))
+      {:member {:id local :fn-id input :slot-id slot :position (inc (reduce max -1 (map :position members)))}
+       :birth birth :stamp stamp})))
+
+
+(defn- local-install-frame
+  [{:keys [target graph list-paths] :as ctx} {:keys [analyze add-frame closure]} parent row]
+  (let [owner (:fn-id row)
+        retirement (local-source ctx parent row)
+        family (when retirement (closure owner))
+        stamp (:stamp retirement)
+        entries (surface/public-free-entries owner graph)]
+    (when (and family (= (:created-at stamp) (last (revisions/closure-cuts ctx family)))
+               (= #{[:request nil] [:default true]} (set (map (juxt :ext-name :captured?) entries)))
+               (= 2 (count entries)))
+      (let [a (analyze target owner)
+            fallback (get-in a [:public-input :routes [:default]])
+            names (supplied-labels owner (filter #(= :request (:ext-name %)) entries)
+                                   (update-in a [:public-input :routes] dissoc [:default]) graph @list-paths)
+            frame {:owner owner :retirement retirement :routes names
+                   :adapter-stamps (zipmap (map :id names) (repeat stamp))}]
+        (when (and (= [:input-field :any false] ((juxt :kind :type :required) fallback))
+                   (= 2 (count names)) (not-any? #(get-in target [:by-id (:id %)]) names)
+                   (= [[:request false] [:default false]]
+                      (mapv (juxt :name :required)
+                            (get-in (analyze (add-frame target frame) owner) [:public-input :root :fields]))))
+          ;; The member needs a base identity to resolve its history, but
+          ;; is already retired in the checked current frame.
+          (assoc frame :members [(:member retirement)] :events [(:birth retirement)]))))))
+
+
+(defn installed-local-install
+  "An explicit nil selects local installation. Its slot belongs to the
+   specialization until the parent acquires it. Both package parameters
+   then use the same request, leaving the inherited default untouched."
+  [{:keys [installed original target] :as ctx} plan {:keys [install] :as ops}]
+  (let [parent (ids/fn-id "app.registry" :install-package)]
+    (reduce
+      (fn [current {:keys [code id] :as issue}]
+        (let [row (get-in target [:by-id id])
+              owner (:fn-id row)]
+          (if (and (= :cross-reference-input code)
+                   (= ["value" true nil []] ((juxt :expression-kind :value-present :value :scope-path) row))
+                   (= [parent] (get-in target [:fns owner :parent-ids]))
+                   (= 1 (count (:target-path row)))
+                   (installed owner) (migration/same-edn? (installed owner) (original owner)))
+            (if-let [frame (local-install-frame ctx ops parent row)]
+              (install target current [frame] [issue])
+              current)
+            current)))
+      plan (:exceptions plan))))

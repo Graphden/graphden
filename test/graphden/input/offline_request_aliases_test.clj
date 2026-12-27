@@ -4,6 +4,7 @@
     [graphden.input.callback-map :as callback]
     [graphden.input.migration :as migration]
     [graphden.input.offline-request-aliases :as aliases]
+    [graphden.input.projections :as projections]
     [graphden.input.stored-request-program :as program]
     [graphden.packages.records.ids :as ids]))
 
@@ -48,3 +49,82 @@
                                        #{callee} [row])]
     (is (= {owner {id projection}} (proof (packed preferred secondary))))
     (is (thrown? clojure.lang.ExceptionInfo (proof (packed secondary preferred))))))
+
+
+(deftest prepared-extractor-only-retires-its-generated-request-relay
+  (let [[owner edge other] (repeatedly 3 random-uuid)
+        request (ids/slot-id (ids/fn-id "web.crud" :extract-entity-params) :request)
+        id (migration/derived-id :installed-request-reader owner [edge] request)
+        row {:id id :fn-id owner :scope-path [edge] :target-path [request] :value-present false
+             :expression-kind "projection" :projection-scope-path [] :projection-path [request]}
+        bindings {edge {:id edge :fn-id owner :ref-fn-id (ids/fn-id "web.crud" :_create-extracted)} id row}
+        profiles {[other edge] {}}
+        removed #(#'program/extracted-request-relays % profiles)]
+    (is (= #{id} (removed bindings)))
+    (is (= #{} (#'program/extracted-request-relays bindings {[other] {}})))
+    (doseq [changed [(assoc-in bindings [id :public-root] true)
+                     (assoc-in bindings [id :projection-path] [other])
+                     (assoc-in bindings [id :scope-path] [other edge])
+                     (assoc-in bindings [edge :ref-fn-id] other)
+                     (assoc-in bindings [edge :fn-id] other)]]
+      (is (empty? (removed changed))))))
+
+
+(deftest optional-form-end-is-limited-to-the-original-selector-fallback
+  (let [handler (ids/fn-id "web.crud" :create-entity-handler)
+        end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
+        via [(random-uuid)]
+        root (random-uuid)
+        prefix [(random-uuid)]
+        id (migration/derived-id :callback-envelope-lookup handler via [end])
+        op #(migration/derived-id :callback-envelope-operand id %)
+        path #(vector (ids/slot-id callback/selector-id %))
+        literal (fn [key value]
+                  {:fn-id handler :scope-path (conj via id) :target-path (path key)
+                   :expression-kind "value" :value-present true :value value})
+        bindings {id {:fn-id handler :ref-fn-id callback/selector-id :scope-path via :target-path [end]}
+                  (op :preferred) (literal :preferred end)
+                  (op :secondary) (literal :secondary :end)}
+        node {:fn-id callback/selector-id
+              :signature-source {:base-fn-id callback/selector-id :root-entry {:fn-id callback/selector-id}
+                                 :argument-paths {:fallback (path :fallback)}}}
+        entry {:origin-fn-id handler :binding-id (op :fallback)
+               :address [[root (conj (into prefix via) id)] (path :fallback)]}
+        optional? (fn [rows child field]
+                    (#'projections/optional-form-end? {:bindings rows} node child [[root prefix] [end]]
+                                                      field {:name :fallback :type :any}))
+        field {:name :end :type :int :required false}]
+    (is (optional? bindings entry field))
+    (is (not (optional? bindings entry (assoc field :required true))))
+    (is (not (optional? bindings entry (assoc field :default 1))))
+    (is (not (optional? bindings (assoc entry :origin-fn-id (random-uuid)) field)))
+    (is (not (optional? (assoc-in bindings [(op :secondary) :value] :start) entry field)))
+    (is (not (optional? (dissoc bindings (op :preferred)) entry field)))))
+
+
+(deftest standalone-parser-omission-requires-a-matching-captured-end
+  (let [[owner edge outer] (repeatedly 3 random-uuid)
+        end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
+        parser (ids/fn-id "web.crud" :_parse-fn-form-effects-strip-colon)
+        handler (ids/fn-id "web.crud" :create-entity-handler)
+        reader (migration/derived-id :public-reader handler [edge] [end])
+        choice (migration/derived-id :callback-envelope-lookup handler [edge] [end])
+        operand #(migration/derived-id :callback-envelope-operand choice %)
+        direct {:id reader :fn-id handler :public-root true :scope-path [edge]
+                :target-path [end] :projection-scope-path [] :projection-path [end]
+                :expression-kind "projection" :value-present false}
+        seal {:terminal true :target-path [end] :required false :origin-fn-id owner
+              :id (migration/derived-id :omitted-callback-input owner edge end)}
+        rows {reader direct edge {:fn-id owner :ref-fn-id parser}
+              choice {:id choice :fn-id handler :expression-kind "ref" :ref-fn-id callback/selector-id
+                      :value-present false :scope-path [edge] :target-path [end]}
+              (operand :preferred) {:value end} (operand :secondary) {:value :end}
+              (operand :fallback) (dissoc direct :public-root)}
+        selected (assoc direct :origin-use-path [outer] :origin-fn-id handler)
+        covered? #(#'callback/captured-form-end? {:bindings %1} [outer edge] %2 %3)]
+    (is (covered? rows [seal selected] seal))
+    (is (not (covered? rows [seal] seal)))
+    (is (not (covered? rows [seal selected] (assoc seal :id (random-uuid)))))
+    (is (not (covered? rows [seal selected] (assoc seal :description "local seal"))))
+    (is (not (covered? (dissoc rows choice) [seal selected] seal)))
+    (is (not (covered? (assoc-in rows [(operand :secondary) :value] :start) [seal selected] seal)))))

@@ -840,6 +840,53 @@
                  (exact-projection-fallback? (subvec site (count prefix)) [label] fallback))))))))
 
 
+(def ^:private action-handlers
+  #{(ids/fn-id "web.crud" :create-entity-handler)
+    (ids/fn-id "web.crud" :update-entity-handler)})
+
+
+(defn form-projection?
+  "Only the form handler may supply these generated parser projections."
+  [handler {:keys [fn-id id scope-path target-path public-root] :as row}]
+  (and (action-handlers handler) (seq scope-path) (not public-root)
+       (forwarding-source row)
+       (or (= id (migration/derived-id :entity-parser-input fn-id scope-path target-path))
+           (and (= id (migration/derived-id :inherited-reader fn-id scope-path target-path))
+                (or (and (= fn-id (ids/fn-id "web.crud" :parse-service-from-form))
+                         (= [(ids/slot-id fn-id :form-data)] (:projection-path row)))
+                    (and (= fn-id (ids/fn-id "web.crud" :extract-entity-params))
+                         (= [(ids/slot-id fn-id :request)] (:projection-path row))))))))
+
+
+(def ^:private form-end (ids/slot-id (ids/fn-id "core.strings" :subs) :end))
+
+
+(defn- captured-form-end?
+  "The generated omission belongs to the standalone unary map. At a
+   proved handler occurrence the same port has an explicit outer capture."
+  [{:keys [bindings]} path local {:keys [id origin-fn-id target-path terminal required] :as omission}]
+  (when (and terminal (false? required) (seq path) (= [form-end] target-path)
+             (= id (migration/derived-id :omitted-callback-input origin-fn-id (peek path) form-end))
+             (not-any? some? (map omission [:expression-kind :value :public-name :public-root :description
+                                            :projection-path :projection-scope-path :type-override-fn-id]))
+             (= origin-fn-id (:fn-id (bindings (peek path))))
+             (= (ids/fn-id "web.crud" :_parse-fn-form-effects-strip-colon) (:ref-fn-id (bindings (peek path)))))
+    (some (fn [{owner :origin-fn-id prefix :origin-use-path :as row}]
+            (when (and (action-handlers owner) (= target-path (:target-path row))
+                       (vector? prefix) (< (count prefix) (count path)) (= prefix (subvec path 0 (count prefix))))
+              (let [via (subvec path (count prefix))
+                    reader (migration/derived-id :public-reader owner via target-path)
+                    selection (migration/derived-id :callback-envelope-lookup owner via target-path)
+                    direct (bindings reader)
+                    operand #(bindings (migration/derived-id :callback-envelope-operand selection %))]
+                (and (true? (:public-root direct)) (= owner (:fn-id direct)) (= via (:scope-path direct))
+                     (= target-path (:target-path direct) (forwarding-source direct))
+                     (some-> (bindings selection) (plain-reference? owner via target-path selector-id))
+                     (= form-end (:value (operand :preferred))) (= :end (:value (operand :secondary)))
+                     (= target-path (forwarding-source (operand :fallback)))
+                     (or (= reader (:id row)) (= selection (:id row))))))) local)))
+
+
 (defn- forwarded-rows
   [structural? ctx [_ path] local]
   (let [claims (into {} (keep (fn [row]
@@ -858,7 +905,7 @@
                                                           (and stored (preview-fallback? ctx replacement old stored)))]
                                         (when (and (= projection (:id old)) (empty? extra)
                                                    (vector? (:origin-use-path old))
-                                                   (or lexical? (generated-forwarding? stored)
+                                                   (or lexical? (generated-forwarding? stored) (form-projection? origin-fn-id stored)
                                                        (and (= origin-fn-id (ids/fn-id "app.secrets" :delete-secret-handler))
                                                             (installed-usage-reader? stored))
                                                        archived?
@@ -886,7 +933,10 @@
 (defn with-forwarding
   "An executable callback requires a live, matching incoming route."
   [ctx scope local]
-  (forwarded-rows false ctx scope local))
+  (forwarded-rows false ctx scope
+                  (if (some :terminal local)
+                    (filterv #(not (captured-form-end? ctx (second scope) local %)) local)
+                    local)))
 
 
 (defn effective-action-rows

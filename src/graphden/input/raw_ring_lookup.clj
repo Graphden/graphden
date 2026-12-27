@@ -122,12 +122,12 @@
 
 
 (defn- selector?
-  [analysis expressions scopes carrier expression]
+  [analysis expressions scopes carrier expression secondary]
   (when-let [scope (call analysis scopes expression compact-selector compact-selector)]
     (let [arg #(get expressions (argument scopes scope %))]
       (and (= {:op :read :source carrier} (select-keys (arg :envelope) [:op :source]))
            (literal? (arg :preferred) :request)
-           (literal? (arg :secondary) (first request-field))
+           (literal? (arg :secondary) secondary)
            (literal? (arg :fallback) nil)))))
 
 
@@ -157,7 +157,7 @@
                 (when (and (or (= request-field (second current))
                                (= [(ids/slot-id (:fn-id node) :request)] (second current)))
                            (= request-shape (:type-id field))
-                           (some #(selector? analysis expressions scopes % expression) carriers))
+                           (some #(selector? analysis expressions scopes % expression (first request-field)) carriers))
                   [current trail])))))))))
 
 
@@ -199,26 +199,88 @@
         (group-by first trails)))
 
 
+(def ^:private get-in-id (ids/fn-id "core.collections" :get-in))
+
+
+(defn- request-path-read
+  "A native get-in reads the original request in the same scope as its
+   checked envelope selector. No record is constructed at that boundary."
+  [analysis expressions scopes carriers reads [scope path :as address]]
+  (let [{:keys [op source type default-source]} (expressions address)
+        node (get-in analysis [:scopes (second scope)])
+        binding (get-in node [:bindings address])
+        request (ids/slot-id (:fn-id node) :request)]
+    (when (and (= :read op) (nil? default-source) (= source [scope [request]])
+               (= [address] (reads source)) (empty? (reads address))
+               (= path [(ids/slot-id get-in-id :map)] (get-in scopes [scope :argument-paths :map]))
+               (native? analysis scopes scope get-in-id)
+               (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))
+               (= source (get-in binding [:reference :source]))
+               (= request-shape (:type-id (descriptor/find-node (:configured-contract node) [request])))
+               (= type (:expected-type binding) (get-in binding [:reference :actual-type]))
+               (contains? (::dictionary-selections analysis) source)
+               (some #(selector? analysis expressions scopes % (expressions source) request) carriers))
+      [source #{source address}])))
+
+
+(def ^:private extraction-request
+  (ids/slot-id (ids/fn-id "web.crud" :extract-entity-params) :request))
+
+
+(defn- extraction-relays
+  "After boot replaces repeated extraction bodies, the original request
+   can remain on non-argument fields. Keep it opaque only if every path
+   terminates without a native consumer or default."
+  [analysis expressions scopes carriers reads defaults [scope path :as source]]
+  (when (and (= path [extraction-request])
+             (contains? #{(ids/fn-id "web.crud" :create-entity-handler)
+                          (ids/fn-id "web.crud" :update-entity-handler)}
+                        (get-in analysis [:scopes (second scope) :fn-id]))
+             (some #(selector? analysis expressions scopes % (expressions source) extraction-request) carriers))
+    (loop [todo [source] seen #{}]
+      (if-let [[at field :as address] (peek todo)]
+        (let [node (get-in analysis [:scopes (second at)])
+              expr (expressions address)
+              binding (get-in node [:bindings address])]
+          (when (and (= path field) (not (seen address)) (not (defaults address))
+                     (= request-shape (:type-id (descriptor/find-node (:configured-contract node) field)))
+                     (not-any? #{field} (vals (get-in scopes [at :argument-paths])))
+                     (or (= address source)
+                         (and (= :projection (get-in binding [:reference :mode]))
+                              (= {:op :read :source (get-in binding [:reference :source]) :type (:type (expressions source))}
+                                 expr))))
+            (recur (into (pop todo) (reads address)) (conj seen address))))
+        [source seen]))))
+
+
 (defn opaque-container-reads
   "Preserve the original request when all consumers are native Ring lookups."
   [analysis expressions scopes carriers]
   (when (seq carriers)
     (let [reads (reduce-kv (fn [out at {:keys [op source]}]
                              (if (= :read op) (update out source (fnil conj []) at) out))
-                           {} expressions)]
+                           {} expressions)
+          defaults (into #{} (keep :default-source) (vals expressions))]
       (closed-trails
         reads
-        (keep (fn [[scope {:keys [fn-id declaration-order]}]]
-                (when-let [field-key (or (ring-reader-keys fn-id)
-                                         (when (and (= get-id fn-id) (seq scope)
-                                                    (= (ids/fn-id "app.branches" :_query-params)
-                                                       (get-in analysis [:scopes (pop scope) :fn-id])))
-                                           :query-string)
-                                         (when (= fn-id (last declaration-order))
-                                           (ring-reader-keys (last (butlast declaration-order)))))]
-                  (ring-reader-chain analysis expressions scopes reads carriers
-                                     [(:fn-id analysis) scope] field-key)))
-              (:scopes analysis))
+        (concat
+          (keep (partial extraction-relays analysis expressions scopes carriers reads defaults)
+                (::dictionary-selections analysis))
+          (keep (fn [[scope {:keys [base-fn-id]}]]
+                  (when (= get-in-id base-fn-id)
+                    (request-path-read analysis expressions scopes carriers reads (argument scopes scope :map))))
+                scopes)
+          (keep (fn [[scope {:keys [fn-id declaration-order]}]]
+                  (when-let [field-key (or (ring-reader-keys fn-id)
+                                           (when (and (= get-id fn-id) (seq scope)
+                                                      (= (ids/fn-id "app.branches" :_query-params)
+                                                         (get-in analysis [:scopes (pop scope) :fn-id])))
+                                             :query-string)
+                                           (when (= fn-id (last declaration-order))
+                                             (ring-reader-keys (last (butlast declaration-order)))))]
+                    (ring-reader-chain analysis expressions scopes reads carriers
+                                       [(:fn-id analysis) scope] field-key)))
+                (:scopes analysis)))
         (partial unused-query-projection? analysis scopes reads)
         (partial unused-preview-request? analysis scopes reads)))))
 

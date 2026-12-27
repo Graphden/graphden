@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration :as migration]
     [graphden.input.native-input-links :as links]
     [graphden.input.signatures :as-alias signatures]
     [graphden.packages.records.ids :as ids]
@@ -292,6 +293,35 @@
            (true? (:required (descriptor/find-node (:configured-contract root) path)))))))
 
 
+(defn- optional-form-end?
+  "The form parser captures the optional exclusive end of subs. The
+   envelope fallback accepts nil when this outer field is omitted."
+  [ctx node {:keys [origin-fn-id binding-id address]} [[root source] path] field port]
+  (when (and (= :end (:name field)) (= :fallback (:name port)))
+    (let [selector-id (ids/fn-id "core.collections" :_callback-envelope-value)
+          end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
+          [[caller via] target] address
+          selection (peek via)
+          row (get-in ctx [:bindings selection])
+          operand (fn [key] (get-in ctx [:bindings (migration/derived-id :callback-envelope-operand selection key)]))
+          native (:signature-source node)]
+      (and (= root caller) (seq via) (prefix? source (pop via))
+           (contains? #{(ids/fn-id "web.crud" :create-entity-handler)
+                        (ids/fn-id "web.crud" :update-entity-handler)} origin-fn-id)
+           (= [end] path (:target-path row)) (= :int (:type field)) (false? (:required field))
+           (not (contains? field :default)) (= :any (:type port))
+           (= selector-id (:fn-id node) (:base-fn-id native) (get-in native [:root-entry :fn-id]) (:ref-fn-id row))
+           (= target [(ids/slot-id selector-id :fallback)] (get-in native [:argument-paths :fallback]))
+           (= origin-fn-id (:fn-id row)) (= (:scope-path row) (subvec (pop via) (count source)))
+           (= selection (migration/derived-id :callback-envelope-lookup origin-fn-id (:scope-path row) path))
+           (= binding-id (migration/derived-id :callback-envelope-operand selection :fallback))
+           (every? (fn [[key value]]
+                     (let [literal (operand key)]
+                       (= [origin-fn-id (conj (:scope-path row) selection) [(ids/slot-id selector-id key)] "value" true value]
+                          (mapv #(get literal %) [:fn-id :scope-path :target-path :expression-kind :value-present :value]))))
+                   [[:preferred end] [:secondary :end]])))))
+
+
 (defn prepare
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
@@ -307,7 +337,8 @@
                               field (descriptor/node-at source-contract (second source))
                               node (get-in graph [:scopes (second (first address))])
                               alias? (or (optional-rename? optional-renames entry source field target)
-                                         (links/optional-port-rename? ctx implementations node entry source field target))
+                                         (links/optional-port-rename? ctx implementations node entry source field target)
+                                         (optional-form-end? ctx node entry source field target))
                               default (:default-source target)
                               sibling? (and (= (first address) (first default))
                                             (= [:union :null [:map :keyword :any]] (:type target))

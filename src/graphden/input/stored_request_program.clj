@@ -6,10 +6,10 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
+    [graphden.input.package-identity :as package-identity]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
-    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -60,9 +60,12 @@
                       {:keys [id ref-fn-id scope-path target-path]} rows
                       :when (= callback-map/selector-id ref-fn-id)]
                   (let [relative (subvec scope-path (count prefix))
-                        projection (migration/derived-id :forwarded-field extractor-parent relative (first target-path))
+                        projection (claims id)
                         row (bindings projection)]
-                    (when (and (= projection (claims id) (:id row))
+                    (when (and (uuid? projection) (= projection (:id row))
+                               (or (= projection (migration/derived-id :forwarded-field extractor-parent relative (first target-path)))
+                                   (and (not (:public-root row))
+                                        (= projection (migration/derived-id :inherited-reader extractor-parent relative target-path))))
                                (= [extractor-parent relative target-path]
                                   (mapv row [:fn-id :scope-path :target-path]))
                                (= [request] (callback-map/forwarding-source row)))
@@ -82,7 +85,7 @@
         references (into #{} (keep (fn [{:keys [id ref-fn-id expression-kind]}]
                                      (when (and (= extractor ref-fn-id) (= "ref" expression-kind)) id)))
                          (vals bindings))]
-    (when (and (every? owned/owned-fn-id? [owner handler extractor extractor-parent])
+    (when (and (every? package-identity/known? [owner handler extractor extractor-parent])
                (= [extractor-parent] (:parent-ids (fns extractor)))
                receipt (empty? extras) member (empty? other-fields) (= "arg" (:name (fields arg)))
                (contains? bindings entry) (seq references))
@@ -156,6 +159,24 @@
          :members (mapv second entries)}))))
 
 
+(defn- extracted-request-relays
+  "The prepared extractor takes only the envelope. Retire a generated
+   request relay only on a caller edge covered by the extraction proof."
+  [bindings profiles]
+  (let [field (ids/slot-id extractor-parent :request)]
+    (into #{}
+          (keep (fn [edge]
+                  (let [{:keys [fn-id ref-fn-id]} (bindings edge)
+                        id (migration/derived-id :installed-request-reader fn-id [edge] field)
+                        relay (bindings id)]
+                    (when (and (= extractor ref-fn-id) (= id (:id relay))
+                               (= fn-id (:fn-id relay)) (= [edge] (:scope-path relay))
+                               (not (:public-root relay))
+                               (= [field] (:target-path relay) (callback-map/forwarding-source relay)))
+                      id))))
+          (set (map peek (keys profiles))))))
+
+
 (defn- replace-extractor
   [{:keys [fns bindings] :as ctx} {:keys [receipt handler carrier arg profiles removed]} result]
   (let [[edge owner _ locals forwarded] receipt
@@ -170,7 +191,8 @@
                       (or (contains? bindings id) (occupied [scope-path target-path]))) projected)
       (let [{:keys [id fields members]} result
             local-ids (into (reduce disj locals removed) (map :id) projected)
-            physical (into {} (remove (fn [[id row]] (or (removed id) (= extractor (:fn-id row))))) bindings)]
+            relays (extracted-request-relays bindings profiles)
+            physical (into {} (remove (fn [[id row]] (or (removed id) (relays id) (= extractor (:fn-id row))))) bindings)]
         (-> ctx
             (assoc :snapshot-id (random-uuid) :bindings (into physical (map (juxt :id identity)) projected))
             (assoc-in [:fns extractor] (assoc (fns extractor) :parent-ids [] :input-type-fn-id carrier :return-type-fn-id id))

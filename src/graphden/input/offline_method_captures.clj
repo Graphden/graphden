@@ -4,12 +4,14 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.ambient-method :as method]
     [graphden.input.callback-map :as callback]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-method-readers :as methods]
     [graphden.input.offline-public-inputs :as public]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -233,3 +235,73 @@
                   [result (delay (resolve-plan result))]
                   prior))
               [plan (delay ctx)] (sort-by key (filter eligible? pending))))))
+
+
+(defn- checked-action?
+  [target trusted caller owner]
+  (try
+    (let [frozen (view/collect-frozen caller target)]
+      (when-let [{:keys [context trusted private-field]} (compile/prepare-request frozen caller trusted)]
+        (let [analysis (:analysis (compile/compile-stored context caller trusted))
+              fields (get-in analysis [:public-input :root :fields])]
+          (and (= :checked (:status analysis))
+               (= [[:end false :int]] (mapv (juxt :name :required-now? :type) fields))
+               (not-any? #(= private-field (:origin-field-id %)) (vals (get-in analysis [:public-input :routes])))
+               (= ["default" "request"] (get-in target [:fns owner :lambda-params]))))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (#{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error)))))
+
+
+(defn- action-support
+  [{:keys [target member-events projected origins] :as ctx} writer scope stamp literal]
+  (let [{caller :fn-id owner :ref-fn-id id :id} writer
+        input (get-in target [:fns owner :input-type-fn-id])
+        prior (get-in target [:members input])
+        end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)
+        member (ids/fn-slot-id input end)
+        via (conj scope id)
+        label (migration/derived-id :public-root caller via [end])]
+    (when (and (not (member-events member)) (not-any? #(= end (:slot-id %)) prior)
+               (not (projected label)) (not (origins [[caller via] [end]]))
+               (false? (get-in target [:fields end :required])))
+      (let [port {:owner owner :input input :events [stamp]
+                  :members [{:id member :fn-id input :slot-id end :position (inc (reduce max -1 (map :position prior)))}]}
+            marker {:owner caller :adapter-stamps {label stamp}
+                    :routes [{:id label :fn-id caller :scope-path via :target-path [end]
+                              :value-present false :public-root true :public-name "end"}]}]
+        (if literal
+          (when-let [frame (methods/literal-frame ctx caller (:id literal) {:scope scope :activation stamp})]
+            [port marker frame])
+          [port marker])))))
+
+
+(defn replay-form-action
+  "Install the captured optional substring endpoint and the method literal
+   together with the callback. Require the complete boot input signature."
+  [{:keys [target graph installed original root] :as ctx} plan
+   {:keys [install trusted resolve-plan family]} [method handler]]
+  (let [caller (ids/fn-id "app.routes" method)
+        owner (ids/fn-id "web.crud" handler)
+        writer (get-in graph [:binding-by-fn-slot [caller method/method-port]])
+        issues (filter #(and (= :cross-reference-input (:code %))
+                             (= caller (get-in target [:by-id (:id %) :fn-id]))) (:exceptions plan))
+        [literal & others] (remove #(= (:id writer) (:id %)) issues)
+        end (ids/slot-id (ids/fn-id "core.strings" :subs) :end)]
+    (or
+      (when (and (= owner (:ref-fn-id writer)) (some #(= (:id writer) (:id %)) issues)
+                 (= (= method :entity-update) (boolean literal)) (empty? others)
+                 (every? #(and (installed %) (migration/same-edn? (installed %) (original %))) [caller owner])
+                 (= [[end :end true true]] (mapv (juxt :slot-id :ext-name :captured? :optional?)
+                                                 (surface/public-free-entries caller graph)))
+                 (= [[:default true] [:request false] [:end true]]
+                    (mapv (juxt :ext-name :optional?) (surface/public-free-entries owner graph))))
+        (when-let [nodes (not-empty (family caller))]
+          (let [stamp (last (sort-by (juxt :created-at :id) (revisions/closure-events ctx nodes)))]
+            (when (revisions/single-root-event root [stamp])
+              (when-let [[trial scope] (callbacks/install-form-action ctx plan trusted writer nodes stamp end capture-selectors)]
+                (when-let [support (action-support ctx writer scope stamp literal)]
+                  (let [result (install target trial support (if literal [literal] []))]
+                    (when-let [after (:target (resolve-plan result))]
+                      (when (checked-action? after trusted caller owner) result)))))))))
+      plan)))

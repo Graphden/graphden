@@ -185,6 +185,12 @@
         (ids/fn-id "app.routes" :api-value-form)))
 
 
+(defn prepare-request
+  "Share the same authenticated request extractor at boot and during offline verification."
+  [frozen owner trusted]
+  (request-program/prepare frozen owner trusted compile-stored-frame))
+
+
 (defn prepare-form
   "Share the checked bounds calculation for direct renderers and the mounted editor."
   [frozen owner trusted]
@@ -216,7 +222,7 @@
         reused (prepare-form frozen owner trusted)
         prepared (or reused (when partitions (marketplace/prepare frozen owner trusted compile-stored))
                      (inheritance-program/prepare frozen owner trusted compile-stored)
-                     (request-program/prepare frozen owner trusted compile-stored-frame)
+                     (prepare-request frozen owner trusted)
                      {:context frozen :trusted trusted})
         references (reference-program/prepare (:context prepared) owner (:trusted prepared) compile-stored-frame)
         private-fields (cond-> (:private-fields references #{})

@@ -399,6 +399,7 @@
                                       (query-key/ordered-label? query-label (second address) (:keys claim))))
                              (not (protected address)) (not (intermediates address))
                              (or query (callback-map/generated-forwarding? (rows projection))
+                                 (and (:installed-history context) (callback-map/form-projection? owner (rows projection)))
                                  (and (:installed-history context)
                                       (or (callback-map/branch-command-reader? (rows projection))
                                           (callback-map/branch-fallback-matches? rows (first (:address claim))
@@ -3091,6 +3092,90 @@
                                            (= model (editor-query-model g writer parameters)))) cuts))
                       (when-let [trial (install-at-activation plan index proposal)]
                         [trial proposal]))))))))))))
+
+
+(defn- pack-form-readers
+  [{:keys [constraint rows additions source] :as proposal}]
+  (let [owner (:ref-fn-id source)
+        [receipt] (callback-map/entries proposal)
+        view {:bindings (into {} (map (juxt :id identity)) rows)
+              :members (group-by :fn-id (:fn-slot additions))
+              :fields (into {} (map (juxt :id identity)) (:slot additions))}
+        encoded (into [] (comp (filter #(and (= selector (:ref-fn-id %)) (seq (:scope-path %))))
+                               (keep #(callback-storage/encode-selector view owner receipt %))) rows)
+        removed (set (for [[key] encoded port selector-ports]
+                       (callback-storage/operand-id (parse-uuid key) port)))]
+    (when (and (seq encoded) (= (* 4 (count encoded)) (count removed)))
+      (assoc (callback-map/pack proposal (vec (sort-by first (into (get constraint 2) encoded))))
+             :rows (filterv #(not (removed (:id %))) rows)))))
+
+
+(defn- form-route
+  [context {owner :ref-fn-id id :id :as writer} scope stamp reads end capture]
+  (let [{:keys [field record additions]} (private-input owner id)
+        request (ids/slot-id (ids/fn-id "web.crud" :extract-entity-params) :request)
+        requests (filter #(= :request (get-in % [:reader :name])) reads)
+        ends (filter #(= :end (get-in % [:reader :name])) reads)
+        closed (fn [xs path]
+                 (every? (fn [{:keys [reader fallback]}]
+                           (when-let [at (reader-address context id owner reader)]
+                             (let [trace (forwarding-path context owner at)]
+                               (and (= :absent (:kind fallback)) (not (:writer trace))
+                                    (= path (:address trace)))))) xs))
+        generated (forwarded-dictionary-projections context id owner field reads
+                                                    (fn [protected _ claims]
+                                                      (split-forwarded-selection context owner field protected claims true)))
+        fixed (when generated (fixed-projections context id owner reads))
+        lookups (filter #(and (= selector (:ref-fn-id %)) (= [end] (:target-path %))) (:rows generated))
+        labels (mapv (fn [{:keys [scope-path target-path]}]
+                       {:id (migration/derived-id :public-reader owner scope-path target-path)
+                        :fn-id owner :scope-path scope-path :target-path target-path :value-present false
+                        :expression-kind "projection" :projection-scope-path [] :projection-path [end] :public-root true})
+                     lookups)
+        selected (set (map (comp str :id) lookups))]
+    (when (and (seq requests) (closed requests [[] [request]])
+               (every? #(= [:request (get-in % [:reader :slot-id])] (:keys %)) requests)
+               (seq labels) (= (count labels) (count selected) (count ends))
+               (= (set (map (juxt :scope-path :target-path) labels))
+                  (set (for [{:keys [reader]} ends
+                             :let [at (reader-address context id owner reader)]]
+                         (:address (forwarding-path context owner at)))))
+               (every? #(and (= [end :end] (:keys %)) (= :absent (get-in % [:fallback :kind]))) ends)
+               (some? fixed))
+      (let [root (ordered-lookup owner field [[] [request]] [:request request]
+                                 {:expression-kind "value" :value-present true :value nil})]
+        (when-let [route (installed-route context writer scope record (update generated :rows into root) fixed)]
+          (when-let [shared (share-public-addresses
+                              (assoc route :activation stamp :source writer :relocated {} :additions additions) labels)]
+            (when-let [constraint (capture shared selected end :end end)]
+              (pack-form-readers (assoc shared :constraint constraint)))))))))
+
+
+(defn install-form-action
+  "Keep each original physical form lookup, including its lexical fallback.
+   Intern only operands which decode to the same selection."
+  [{:keys [origins] :as ctx} plan trusted writer nodes stamp end capture]
+  (when-let [{:keys [graph installed-history callers rows] :as context} (installed-context ctx trusted)]
+    (let [{caller :fn-id owner :ref-fn-id id :id} writer
+          [scope & extra] (seq (route-reference-scopes context caller))
+          birth (installed-use context id)
+          cuts (subseq (revisions/closure-cuts ctx nodes) >= (:created-at stamp))]
+      (when (and birth scope (empty? extra) (= #{caller} (callers owner))
+                 (= id (origins [[caller []] [handler]]))
+                 (installed-scope? context scope birth stamp)
+                 (= [(:created-at stamp)] (vec cuts))
+                 (every? (:reader-isolated? installed-history) (filter (:fn-map graph) nodes)))
+        (let [history ((:graph installed-history) (:created-at stamp))
+              model (editor-query-model graph writer [:default :request])
+              same? (fn [id]
+                      (and (= (get-in graph [:fn-map id]) (get-in history [:fn-map id]))
+                           (= (set (get-in graph [:bindings-by-fn id])) (set (get-in history [:bindings-by-fn id])))))]
+          (when (and (seq (:reads model)) (every? same? nodes))
+            (when-let [proposal (form-route context writer scope stamp (:reads model) end capture)]
+              (let [address (juxt (juxt :fn-id :scope-path) :target-path)]
+                (when (not-any? #(or (rows (:id %)) (origins (address %))) (:rows proposal))
+                  (when-let [trial (install-at-activation plan context proposal)]
+                    [trial scope]))))))))))
 
 
 (defn- command-label

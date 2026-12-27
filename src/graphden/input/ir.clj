@@ -706,6 +706,20 @@
          (= domain (:type receiver)) (= actual (:type supplied) (nullable-record-member domain)))))
 
 
+(defn- shared-public-reader?
+  "A mounted reader is also used inside its callback. On a direct call
+   require the same public source marker and exact generated addresses."
+  [analysis owner row]
+  (let [{:keys [id scope-path target-path projection-scope-path projection-path]} row]
+    (when (and (nil? (:public-root row)) (seq scope-path) (seq projection-scope-path)
+               (= id (migration/derived-id :public-reader owner scope-path target-path)))
+      (let [anchor (migration/derived-id :public-root owner projection-scope-path projection-path)
+            marker (get (::input-bindings analysis) anchor)]
+        (and (true? (:public-root marker)) (string? (:public-name marker))
+             (= [anchor owner projection-scope-path projection-path false nil]
+                (mapv marker [:id :fn-id :scope-path :target-path :value-present :expression-kind])))))))
+
+
 (defn- same-public-field?
   "Two calls can share a supplied field through a public root projection.
    Check the stored path and the exposed source before following it."
@@ -716,7 +730,8 @@
         callback (enclosing-callback callbacks scope)
         required-record? (and (not= domain actual) (= actual (nullable-record-member domain))
                               (types/record-type? actual))]
-    (and (true? (:public-root row)) (= "projection" (:expression-kind row)) (false? (:value-present row))
+    (and (or (true? (:public-root row)) (shared-public-reader? analysis owner row))
+         (= "projection" (:expression-kind row)) (false? (:value-present row))
          (uuid? owner) (uuid? binding-id)
          (= owner root origin-fn-id (:fn-id row) (:fn-id analysis)) (= binding-id (:id row))
          (not-any? #(or (:optional-native-read? %) (:nil-when-absent? %)) (map expressions [address source]))
@@ -1835,6 +1850,30 @@
          (reference/checked-closure-subtype? callable-type expected false))))
 
 
+(defn- optional-json-flag
+  "An absent callback option reaches parse-json as nil. Keep boolean
+   validation for every supplied flag, including projected reads."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (= :bool expected)
+    (let [parser (ids/fn-id "core.system" :parse-json)
+          flag (ids/slot-id parser :keywordize)]
+      (when (= [flag] path)
+        (let [source (if (= :invoke (:op (expressions address))) address (checked-projection-source analysis expressions address expected #{}))
+              node (get-in analysis [:scopes (second scope)])
+              binding (get-in analysis [:scopes (second (first source)) :bindings source])
+              producer (list-domain/value-scope analysis expressions source)
+              operand #(let [cell (expressions [producer (get-in scopes [producer :argument-paths %])])]
+                         [(:op cell) (:value cell)])]
+          (when (and source producer (= path (second source))
+                     (false? (:required (descriptor/find-node (:configured-contract node) path)))
+                     (or (:host-selector? binding) (:callback-selector? binding))
+                     (list-domain/native? analysis scopes scope parser {:string :text :keywordize :bool} :jsonb #{})
+                     (list-domain/native? analysis scopes producer callback-map/selector-id
+                                          {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{})
+                     (= [[:literal :keywordize] [:literal flag] [:literal nil]] (mapv operand [:preferred :secondary :fallback])))
+            [:union :bool :null]))))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -1854,7 +1893,8 @@
                               (when-let [source (hof/projected-call analysis address (:type closure) expected-type)]
                                 (identical? closure (get closures source)))))
                     expected-type)
-                  (or (when (and (= :invoke op) (empty? additional-types))
+                  (or (when (empty? additional-types) (optional-json-flag analysis expressions scopes address expected-type))
+                      (when (and (= :invoke op) (empty? additional-types))
                         (lookup-abi/secret-text-read analysis expressions scopes address expected-type))
                       (when (and (= [:jsonb] additional-types) (= :read op)
                                  (= :jsonb (get-in expressions [address :type])))

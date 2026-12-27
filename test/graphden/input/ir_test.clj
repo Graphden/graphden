@@ -4294,3 +4294,40 @@
     (is (not (accepts? (assoc-in entry [:expression :scope] [(random-uuid) []]))))
     (is (not (accepts? (assoc-in entry [:reference :presence-source] [scope path]))))
     (is (not (accepts? (assoc entry :expected-type :text))))))
+
+
+(deftest shared-public-projections-need-their-exact-source-label
+  (let [[owner via field from port] (repeatedly 5 random-uuid)
+        anchor (migration/derived-id :public-root owner [from] [port])
+        row {:id (migration/derived-id :public-reader owner [via] [field])
+             :scope-path [via] :target-path [field] :projection-scope-path [from] :projection-path [port]}
+        label {:id anchor :fn-id owner :scope-path [from] :target-path [port]
+               :public-name "request" :public-root true :value-present false}
+        accepts? #(#'ir/shared-public-reader? {::ir/input-bindings {anchor %1}} owner %2)]
+    (is (accepts? label row))
+    (is (not (accepts? (assoc label :public-root false) row)))
+    (is (not (accepts? (assoc label :expression-kind "ref") row)))
+    (is (not (accepts? label (assoc row :target-path [port]))))
+    (is (not (accepts? label (assoc row :projection-scope-path [via]))))))
+
+
+(deftest absent-json-option-needs-a-verified-optional-callback-selector
+  (let [flag (ids/slot-id (ids/fn-id "core.system" :parse-json) :keywordize)
+        scope [(random-uuid) []]
+        child [(first scope) [(random-uuid)]]
+        address [scope [flag]]
+        analysis {:scopes {[] {:configured-contract {:fields [{:id flag :required false}]}
+                               :bindings {address {:host-selector? true}}}}}
+        scopes {child {:argument-paths {:preferred [:p] :secondary [:s] :fallback [:f]}}}
+        cells {address {:op :invoke}
+               [child [:p]] {:op :literal :value :keywordize}
+               [child [:s]] {:op :literal :value flag}
+               [child [:f]] {:op :literal :value nil}}
+        check #(#'ir/optional-json-flag %1 %2 scopes address :bool)]
+    (with-redefs [list-domain/value-scope (constantly child)
+                  list-domain/native? (constantly true)]
+      (is (= [:union :bool :null] (check analysis cells)))
+      (is (nil? (check (assoc-in analysis [:scopes [] :configured-contract :fields 0 :required] true) cells)))
+      (is (nil? (check (assoc-in analysis [:scopes [] :bindings address] {}) cells)))
+      (is (nil? (check analysis (assoc-in cells [[child [:p]] :value] :other))))
+      (is (nil? (check analysis (assoc-in cells [[child [:f]] :value] true)))))))

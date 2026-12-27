@@ -2594,6 +2594,26 @@
             (install-positional plan {(:id row) proof} #{})))))))
 
 
+(defn mounted-input
+  "Store handler projections shared by direct calls and the mounted dictionary callback."
+  [{:keys [list-paths]} parameters activation rows {:keys [writer site fields]} record]
+  (let [{route :fn-id target :ref-fn-id} writer
+        [scope] (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]])
+        selectors (mapv (fn [{:keys [id scope-path target-path public-name]}]
+                          [(str (migration/derived-id :callback-envelope-lookup target scope-path target-path))
+                           ["keyword" public-name] ["uuid" (str (fields (keyword public-name)))] nil (str id)])
+                        (filter :public-name rows))
+        owned (into (set (map (comp parse-uuid first) selectors))
+                    (for [[selection] selectors slot callback-storage/ports]
+                      (callback-storage/operand-id (parse-uuid selection) slot)))
+        receipt (callback-map/declaration (:id writer) route record owned {})]
+    (when (= parameters (mapv (comp keyword :public-name) (filter :public-name rows)))
+      {:scope scope :activation activation
+       :constraint (:constraint (callback-map/pack {:constraint receipt} selectors))
+       ;; The handler needs these projections both directly and when mounted.
+       :rows (mapv #(if (:public-name %) % (dissoc % :public-root)) rows)})))
+
+
 (defn install-method
   "Install a checked dictionary layout at the revision where the
    method's dependencies become available. Verify the sole caller,

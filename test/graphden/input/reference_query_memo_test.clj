@@ -596,3 +596,25 @@
       (is (nil? (inputs (update-in plan [:frame-layouts frame :scopes] subvec 1))))
       (is (nil? (inputs (assoc-in plan [:closures :callback :raw-envelope-parameters] [:request]))))
       (is (nil? (inputs (assoc-in plan [:expressions [frame [:extra]]] (get-in plan [:expressions arg]))))))))
+
+
+(deftest mismatch-label-and-reason-share-only-identical-candidate-lookups
+  (let [handler (ids/fn-id "app.editor" :_partial-fn-picker-incompat-handler)
+        candidate (ids/fn-id "app.editor" :_partial-fpi-candidate)
+        root [handler []]
+        request [root [:request]]
+        flag [root [:keywordize]]
+        [a b] (mapv #(vector handler [%]) [:label :reason])
+        plan {:root-scope root :frame-layouts {root {:scopes [root a b]}}
+              :expressions {request {:op :supplied} flag {:op :supplied}
+                            [root [:label]] {:op :invoke :scope a :target-id candidate}
+                            [root [:reason]] {:op :invoke :scope b :target-id candidate}}}
+        analysis {:fn-id handler :public-input {:routes {[:request] {:address request} [:keywordize] {:address flag}}}}]
+    (with-redefs [package-identity/known? (constantly true)
+                  scoped/program (constantly :same)]
+      (is (= {a request b request} (memo/reads plan analysis)))
+      (is (nil? (memo/reads (assoc-in plan [:frame-layouts root :scopes] [root a]) analysis)))
+      (is (nil? (memo/reads (assoc-in plan [:expressions flag :op] :invoke) analysis))))
+    (with-redefs [package-identity/known? (constantly true)
+                  scoped/program (fn [_ _ scope & _] scope)]
+      (is (nil? (memo/reads plan analysis))))))

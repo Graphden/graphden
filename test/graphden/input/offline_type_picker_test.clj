@@ -1,7 +1,9 @@
 (ns graphden.input.offline-type-picker-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.offline-type-picker :as picker]
+    [graphden.input.type-expression-abi :as expression]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -48,3 +50,31 @@
                    [local (assoc attr :callbacks [[via]])] [local (assoc attr :uses [via via])]
                    [(assoc local :fn-id (random-uuid)) attr]]]
       (is (thrown? clojure.lang.ExceptionInfo (project sites))))))
+
+
+(deftest only-the-optional-candidate-with-both-nullable-branches-can-be-missing
+  (let [app (partial ids/fn-id "app.editor")
+        owner (app :_partial-fpi-reason)
+        field @#'expression/picker-candidate
+        address [[owner []] [field]]
+        expected [:union :keyword :text [:list :any] [:map :keyword :any]]
+        actual (conj expected :null)
+        child [owner [:if]]
+        producer (fn [id] {:fn-id (app id) :signature {:return actual}})
+        scopes {child {:argument-paths {:test [:test] :then [:then] :else [:else]}}}
+        analysis {:scopes {[] {:fn-id owner
+                               :configured-contract {:fields [{:id field :required false :type expected
+                                                               :type-id (ids/fn-id "core.refinements" :type-expression)}]}
+                               :bindings {address {:origin-fn-id owner :asserted-read-type expected
+                                                   :reference {:actual-type actual}}}}
+                           [:if] (producer :_partial-fpi-candidate)
+                           [:test] (producer :_partial-fpi-expected-callable?)
+                           [:then] (producer :_partial-fpi-candidate-signature)
+                           [:else] (producer :_partial-fpi-candidate-return)}}
+        check #(#'expression/picker-result % {} scopes address expected)]
+    (with-redefs [domain/value-scope (fn [_ _ at] (if (= address at) child [owner (second at)]))
+                  domain/native? (constantly true)]
+      (is (= actual (check analysis)))
+      (is (nil? (check (assoc-in analysis [:scopes [:else] :signature :return] expected))))
+      (is (nil? (check (assoc-in analysis [:scopes [:then] :fn-id] (random-uuid)))))
+      (is (nil? (check (assoc-in analysis [:scopes [] :configured-contract :fields 0 :required] true)))))))

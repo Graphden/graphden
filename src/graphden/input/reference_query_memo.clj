@@ -830,6 +830,43 @@
           (zipmap (mapcat identity matches) (repeat anchor)))))))
 
 
+(def ^:private picker-handler (editor :_partial-fn-picker-incompat-handler))
+(def ^:private picker-route (ids/fn-id "app.routes" :partial-fn-picker-incompat))
+
+
+(defn- picker-reads
+  "The displayed type and its explanation read the same candidate.
+   Share only identical programs inside a single handler invocation."
+  [{:keys [root-scope expressions scopes closures frame-layouts] :as plan} analysis]
+  (let [[owner] root-scope
+        candidate (editor :_partial-fpi-candidate)
+        calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+        places (mapv (comp :scope val) (filter #(= candidate (:target-id (val %))) calls))
+        [handler & extra] (filter #(= picker-handler (get-in scopes [(:scope %) :target-id])) (vals closures))
+        direct? (= owner picker-handler)
+        frame (if direct? root-scope (:scope handler))
+        local (set (get-in frame-layouts [frame :scopes]))
+        inputs (if direct?
+                 (mapv #(get-in analysis [:public-input :routes [%] :address]) [:request :keywordize])
+                 (for [[at cell] calls :when (and (local (first at)) (= callback/selector-id (:target-id cell)))] at))
+        allowed? (fn [nodes]
+                   (let [[query & more] (filter #(seq (get-in scopes [% :root-entry :effects])) nodes)]
+                     (and query (empty? more)
+                          (domain/native? analysis scopes query (crud :get-entity) {:entity-type :text :id :uuid}
+                                          [:union :null [:map :keyword :any]] #{:db}))))]
+    (when (and frame (empty? extra) (= 2 (count places) (count (set places)) (count inputs) (count (set inputs)))
+               (every? package-identity/known? [owner picker-handler candidate])
+               (every? local (concat places (map first inputs)))
+               (if direct?
+                 (every? #(= :supplied (:op (expressions %))) inputs)
+                 (and (= [:arg] (:parameters handler)) (= [:request :keywordize] (:raw-envelope-parameters handler)))))
+      (let [creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            program #(scoped/program analysis plan % (set inputs) creators allowed?)]
+        (when-let [left (program (first places))]
+          (when (= left (program (second places)))
+            (zipmap places (repeat (first inputs)))))))))
+
+
 (defn reads
   "Share verified reads at their original invocation boundaries."
   [plan {:keys [fn-id] :as analysis}]
@@ -845,6 +882,7 @@
     (update-roots fn-id) (when-let [scope (update-scope plan analysis)] (process-reads plan analysis scope))
     (#{mismatch-handler mismatch-endpoint} fn-id) (mismatch-reads plan analysis)
     (= gallery fn-id) (gallery-reads plan analysis)
+    (#{picker-handler picker-route} fn-id) (picker-reads plan analysis)
     (#{deletion entity-handler delete-route} fn-id) (deletion-reads plan analysis)
     (delete-roots fn-id) (command-row-reads plan analysis)
     (usage-roots fn-id) (row-reads plan analysis (row-inputs plan analysis))

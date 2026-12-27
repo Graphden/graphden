@@ -3,8 +3,6 @@
   (:require
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.surface :as surface]
-    [graphden.input.callback-map :as callback]
-    [graphden.input.callback-storage :as storage-rows]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-public-aliases :as aliases]
@@ -296,24 +294,6 @@
     {:writer writer :site site :fields (into {} fields)}))
 
 
-(defn- mounted-input
-  [{:keys [list-paths]} activation rows {:keys [writer site fields]} record]
-  (let [[scope] (scoped/replay-address @list-paths [(:uses site) [(:slot-id site)]])
-        selectors (mapv (fn [{:keys [id scope-path target-path public-name]}]
-                          [(str (migration/derived-id :callback-envelope-lookup handler scope-path target-path))
-                           ["keyword" public-name] ["uuid" (str (fields (keyword public-name)))] nil (str id)])
-                        (filter :public-name rows))
-        owned (into (set (map (comp parse-uuid first) selectors))
-                    (for [[selection] selectors slot storage-rows/ports]
-                      (storage-rows/operand-id (parse-uuid selection) slot)))
-        receipt (callback/declaration (:id writer) route record owned {})]
-    (prove! (= parameters (mapv (comp keyword :public-name) (filter :public-name rows))))
-    {:scope scope :activation activation
-     :constraint (:constraint (callback/pack {:constraint receipt} selectors))
-     ;; The handler needs these projections both directly and inside PUT.
-     :rows (mapv #(if (:public-name %) % (dissoc % :public-root)) rows)}))
-
-
 (defn installed-route
   "Restore the PUT callback only after the header and record readers exist."
   [{installed-frames :installed :keys [target graph original list-paths] :as ctx} plan
@@ -333,7 +313,7 @@
           (let [analysis (analyze target handler)
                 rows (mapcat (partial exposed analysis graph uses handler {:default 12 :request 15}) parameters)
                 result (callbacks/install-method ctx plan trusted route handler cuts method-evidence
-                                                 (partial mounted-input ctx active rows))]
+                                                 (partial callbacks/mounted-input ctx parameters active rows))]
             (when-let [after (and result (:target (resolve-plan result)))]
               (when (every? (fn [[owner names]]
                               (let [a (analyze after owner)]

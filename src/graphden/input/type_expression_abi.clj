@@ -211,6 +211,41 @@
          (domain/native? analysis scopes scope (ids/fn-id ns-label name) args return #{}))))
 
 
+(def ^:private picker-candidate
+  (ids/slot-id (ids/fn-id "web.crud" :_mismatch-candidate-any?) :candidate))
+
+
+(defn- picker-result
+  "The mismatch explanation also describes a missing function. Both
+   branches of its candidate lookup explicitly return nullable types."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (= [picker-candidate] path)
+    (let [node (get-in analysis [:scopes (second scope)])
+          entry (get-in node [:bindings address])
+          actual (get-in entry [:reference :actual-type])
+          field (descriptor/find-node (:configured-contract node) path)
+          producer (domain/value-scope analysis expressions address)
+          editor #(ids/fn-id "app.editor" %)
+          source #(get-in analysis [:scopes (second %) :fn-id])
+          branch #(domain/value-scope analysis expressions [producer (get-in scopes [producer :argument-paths %])])]
+      (when (and (= (editor :_partial-fpi-reason) (:fn-id node) (:origin-fn-id entry))
+                 (false? (:required field)) (type-expression-field? field)
+                 (= expected (:type field) (:asserted-read-type entry))
+                 (nullable-type-expression? expected actual)
+                 producer (= (editor :_partial-fpi-candidate) (source producer))
+                 (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+                 (domain/native? analysis scopes producer (ids/fn-id "core.logic" :if)
+                                 '{:test :any :then a :else b} '[:union a b] #{})
+                 (every? (fn [[key name]]
+                           (when-let [child (branch key)]
+                             (and (= (editor name) (source child))
+                                  (or (= key :test) (= actual (get-in analysis [:scopes (second child) :signature :return]))))))
+                         [[:test :_partial-fpi-expected-callable?]
+                          [:then :_partial-fpi-candidate-signature]
+                          [:else :_partial-fpi-candidate-return]]))
+        actual))))
+
+
 (defn optional-read-type
   "An optional archived type-expression argument may carry nil through identity reads."
   [analysis expressions scopes address expected]
@@ -230,9 +265,10 @@
               (recur source visited))
 
             :invoke
-            (when-let [producer (domain/value-scope analysis expressions at)]
-              (when (domain/native? analysis scopes producer const-id '{:value a} 'a #{})
-                (recur [producer (get-in scopes [producer :argument-paths :value])] visited)))
+            (or (picker-result analysis expressions scopes at expected)
+                (when-let [producer (domain/value-scope analysis expressions at)]
+                  (when (domain/native? analysis scopes producer const-id '{:value a} 'a #{})
+                    (recur [producer (get-in scopes [producer :argument-paths :value])] visited))))
 
             :supplied
             (let [field (descriptor/find-node (:configured-contract frame) path)]
